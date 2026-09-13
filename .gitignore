@@ -1,0 +1,63 @@
+# 本地工具、依赖与编译产物。
+.tools/
+node_modules/
+.next/
+out/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.tsbuildinfo
+playwright-report/
+test-results/
+artifacts/
+supabase/.temp/
+supabase/.branches/
+
+# 示例配置可以提交，真实环境配置不能提交。
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# 本机编辑器和操作系统文件。
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+
+# 日志、测试覆盖率与其他构建输出。
+*.log
+coverage/
+.coverage.*
+coverage.xml
+dist/
+build/
+.mypy_cache/
+.hypothesis/
+.turbo/
+
+# 本地数据、数据库备份、认证私钥；迁移 SQL 和依赖锁文件仍提交。
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.dump
+*.bak
+*.pem
+*.key
+*.p12
+*.pfx
+/backups/
+/uploads/
+/recordings/

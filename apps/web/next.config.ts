@@ -1,0 +1,16 @@
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  // 根目录还有 Supabase CLI 锁文件；明确前端根目录，避免框架猜错工作区。
+  turbopack: { root: __dirname },
+  // 模型用例总预算 75 秒；代理比浏览器的 90 秒预算稍短，避免默认代理提前断开。
+  experimental: { proxyTimeout: 85000 },
+  // 浏览器始终访问同源 /api/v1，Next.js 仅转发到 Python，不实现业务逻辑。
+  // 这是服务端环境变量，未来的模型密钥也绝不能使用 NEXT_PUBLIC_ 前缀。
+  async rewrites() {
+    const origin = process.env.BACKEND_ORIGIN ?? "http://127.0.0.1:8000";
+    return [{ source: "/api/v1/:path*", destination: `${origin}/api/v1/:path*` }];
+  },
+};
+
+export default nextConfig;

@@ -1,0 +1,12 @@
+{
+  "name": "exhibition-leads-dev",
+  "private": true,
+  "description": "本地 Supabase 开发工具；前端依赖独立放在 apps/web",
+  "scripts": {
+    "infra:start": "supabase start -x studio,imgproxy,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta",
+    "infra:stop": "supabase stop"
+  },
+  "devDependencies": {
+    "supabase": "2.117.0"
+  }
+}

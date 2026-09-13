@@ -1,0 +1,113 @@
+"""公共原文分配使用真实 Auth/PostgreSQL，AI 是显式替身，不验证真实模型质量。"""
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from test_lead_contracts import sample_fields
+from test_workspace_integration import local_users  # noqa: F401
+
+from app.main import create_app
+from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local integration opt-in"
+)
+
+
+def test_public_selection_replay_isolation_and_deleted_target(local_users):  # noqa: F811
+    settings, (alice, bob) = local_users
+    app = create_app(settings)
+    seen = []
+
+    class Model:
+        model_id, prompt_version = "public-test-only", "lead-extraction-v1"
+
+        async def extract(self, source):
+            seen.append(source)
+            return ExtractionResult(
+                LeadFieldsV1.model_validate(sample_fields()), self.model_id, {}, 1
+            )
+
+    app.state.extractor = Model()
+    with TestClient(app) as client:
+
+        def post(path, data, status=200, user=alice):
+            response = client.post("/api/v1" + path, headers=user["headers"], json=data)
+            assert response.status_code == status, response.text
+            return response.json()
+
+        def get(path, status=200, user=alice):
+            response = client.get("/api/v1" + path, headers=user["headers"])
+            assert response.status_code == status, response.text
+            return response.json()
+
+        fair = post("/exhibitions", {"name": "公共记录展"}, 201)["id"]
+        other = post("/exhibitions", {"name": "另一展会"}, 201)["id"]
+        path = f"/exhibitions/{fair}/conversation"
+        conversation = get(path)
+        assert get(path)["id"] == conversation["id"]
+        get(path, 404, bob)
+        messages = f"/conversations/{conversation['id']}/messages"
+        payload = {"client_message_id": str(uuid4()), "content": "他改成 800 个"}
+        first = post(messages, payload, 201)
+        assert first["resolution"] == "needs_selection"
+        assert post(messages, payload, 201)["id"] == first["id"]
+        post(messages, {**payload, "content": "不同原文"}, 409)
+        get(messages, 404, bob)
+        post(messages, {"client_message_id": str(uuid4()), "content": "越权"}, 404, bob)
+        post(f"/messages/{first['id']}/process", {"attempt_id": str(uuid4())}, 409)
+        assert seen == []
+        assert get(f"/exhibitions/{fair}/leads")["items"] == []
+
+        note = post(messages, {"client_message_id": str(uuid4()), "content": "展会笔记：午休"}, 201)
+        resolve = f"/messages/{first['id']}/resolve"
+        note_path = f"/messages/{note['id']}/resolve"
+        assert post(note_path, {"target": "note"})["resolution"] == "note"
+        assert post(note_path, {"target": "note"})["resolution"] == "note"
+        post(resolve, {"target": "existing"}, 422)
+        lead_id = str(uuid4())
+        selection = {"target": "new", "lead_id": lead_id}
+        post(resolve, selection, 404, bob)
+        # 两个页面重复分配必须只创建一条客户消息。
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(lambda _: post(resolve, selection), range(2)))
+        assert responses[0]["routed_message_id"] == responses[1]["routed_message_id"]
+        details = get(f"/leads/{lead_id}")
+        assert len(details["messages"]) == 1
+        assert details["messages"][0]["recorded_at"] == first["recorded_at"]
+        assert details["messages"][0]["content"] == payload["content"]
+        post(resolve, {"target": "new", "lead_id": str(uuid4())}, 409)
+        post(note_path, selection, 409)
+
+        third = post(messages, {"client_message_id": str(uuid4()), "content": "再补充"}, 201)
+        third_path = f"/messages/{third['id']}/resolve"
+        # 上条未整理成功时，分配失败完整回滚，公共原文仍待选择。
+        post(third_path, {"target": "existing", "lead_id": lead_id}, 409)
+        assert get(path)["messages"][-1]["resolution"] == "needs_selection"
+        foreign = post(f"/exhibitions/{other}/leads", {"client_lead_id": str(uuid4())}, 201)
+        post(third_path, {"target": "existing", "lead_id": foreign["id"]}, 409)
+        routed_id = responses[0]["routed_message_id"]
+        assert (
+            post(f"/messages/{routed_id}/process", {"attempt_id": str(uuid4())})["status"]
+            == "succeeded"
+        )
+        assert seen[0].content == payload["content"] and seen[0].history == ()
+        assert seen[0].baseline is None  # 未把公共笔记或其他客户送入模型。
+        post(third_path, {"target": "existing", "lead_id": lead_id})
+        assert len(get(f"/leads/{lead_id}")["messages"]) == 2
+        older = get(messages + "?before=3")
+        assert [item["sequence"] for item in older["items"]] == [1, 2]
+        assert (
+            client.delete(f"/api/v1/leads/{lead_id}", headers=alice["headers"]).status_code == 204
+        )
+        history = get(path)["messages"]
+        assert len(history) == 3 and history[0]["resolution"] == "customer"
+        assert history[0]["routed_message_id"] is None
+        post(resolve, selection, 409)  # 删除目标后不因网络重放重新创建客户。
+
+    with TestClient(create_app(settings)) as restored:
+        history = restored.get("/api/v1" + path, headers=alice["headers"]).json()["messages"]
+        assert [row["resolution"] for row in history] == ["customer", "note", "customer"]

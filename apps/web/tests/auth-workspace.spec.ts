@@ -1,0 +1,114 @@
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+
+// 显式 opt-in：这些测试只面向本机服务，不允许对云端用户执行创建/清理。
+test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase");
+
+async function mailLink(request: APIRequestContext, email: string, subject: string) {
+  let id = "";
+  await expect
+    .poll(
+      async () => {
+        const result = await request.get("http://127.0.0.1:54324/api/v1/messages");
+        const data = await result.json();
+        const mail = data.messages.find(
+          (item: { ID: string; To: { Address: string }[]; Subject: string }) =>
+            item.To.some((to) => to.Address === email) &&
+            item.Subject.toLowerCase().includes(subject),
+        );
+        id = mail?.ID || "";
+        return !!id;
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+  const content = await (await request.get(`http://127.0.0.1:54324/api/v1/message/${id}`)).json();
+  const match = content.HTML.match(/href="([^"]*\/auth\/v1\/verify[^\"]*)"/);
+  if (!match) throw new Error("Verification link not found in local test mail");
+  return match[1].replaceAll("&amp;", "&");
+}
+
+test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏工作区", async ({ page, request }) => {
+  const email = `browser-${randomUUID()}@example.test`;
+  const password = `${randomUUID()}Aa1!`;
+  const newPassword = `${randomUUID()}Bb2!`;
+  const root = path.resolve(__dirname, "../../..");
+  const cli = path.join(root, "node_modules/supabase/dist/supabase.js");
+  const status = JSON.parse(
+    execFileSync(process.execPath, [cli, "status", "-o", "json"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }),
+  );
+  expect(status.API_URL).toBe("http://127.0.0.1:54321");
+  let userId: string | undefined;
+  try {
+    await page.goto("/register");
+    await page.getByLabel("邮箱", { exact: true }).fill(email);
+    await page.getByLabel("密码", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "注册", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("验证邮件已发送");
+    await page.goto(await mailLink(request, email, "confirm"));
+    await expect(page).toHaveURL(/\/exhibitions$/, { timeout: 20_000 });
+    const token = await (
+      await request.post(`${status.API_URL}/auth/v1/token?grant_type=password`, {
+        headers: { apikey: status.ANON_KEY },
+        data: { email, password },
+      })
+    ).json();
+    userId = token.user.id;
+    await page.getByLabel("展会名称").fill("巴黎学习展");
+    await page.getByLabel("开始日期").fill("2026-09-12");
+    await page.getByLabel("结束日期").fill("2026-09-15");
+    await page.getByRole("button", { name: "创建展会" }).click();
+    await expect(page).toHaveURL(/\/exhibitions\/[0-9a-f-]+$/);
+    await expect(page.getByRole("heading", { name: "巴黎学习展", exact: true })).toBeVisible();
+    await page.getByLabel("默认负责人").fill("Marie");
+    await page.getByRole("button", { name: "保存设置" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "展会设置已保存" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel("默认负责人")).toHaveValue("Marie");
+    await page.getByLabel("公司介绍").fill("出口棉布袋");
+    await page.getByRole("button", { name: "保存公司背景" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "公司背景已保存" })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({ path: "../../artifacts/m1-workspace-mobile.png", fullPage: true });
+    await page.getByRole("button", { name: "退出登录" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    await page.getByLabel("邮箱", { exact: true }).fill(email);
+    await page.getByLabel("密码", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "登录", exact: true }).click();
+    await page.getByRole("link", { name: "继续上次的展会" }).click();
+    await expect(page.getByLabel("公司介绍")).toHaveValue("出口棉布袋");
+    await page.getByRole("button", { name: "退出登录" }).click();
+    await page.goto("/forgot-password");
+    await page.getByLabel("邮箱", { exact: true }).fill(email);
+    await page.getByRole("button", { name: "发送重置邮件" }).click();
+    await expect(page.getByRole("status")).toContainText("重置邮件");
+    await page.goto(await mailLink(request, email, "reset"));
+    await page.getByLabel("新密码").fill(newPassword);
+    await page.getByRole("button", { name: "更新密码" }).click();
+    await expect(page.getByRole("status")).toContainText("密码已更新");
+    await page.goto("/login");
+    await page.getByLabel("邮箱", { exact: true }).fill(email);
+    await page.getByLabel("密码", { exact: true }).fill(newPassword);
+    await page.getByRole("button", { name: "登录", exact: true }).click();
+    await expect(page).toHaveURL(/\/exhibitions$/);
+  } finally {
+    if (userId) {
+      const response = await request.delete(`${status.API_URL}/auth/v1/admin/users/${userId}`, {
+        headers: {
+          apikey: status.SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${status.SERVICE_ROLE_KEY}`,
+        },
+      });
+      expect(response.ok()).toBe(true);
+    }
+  }
+});

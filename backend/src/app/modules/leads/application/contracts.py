@@ -1,0 +1,112 @@
+"""模型与 HTTP 共用的数据边界；领域状态本身不依赖 LangChain。
+
+Pydantic 类似带运行时验证的 DTO。字段必须出现，null 才表示未知；
+默认值会掩盖模型遗漏字段，因此本 schema 不给字段设置默认值。
+"""
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Annotated, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+Text = Annotated[str, Field(max_length=2000)]
+
+LeadFieldName = Literal[
+    "company",
+    "contact_name",
+    "country",
+    "city",
+    "contact_details",
+    "business_type",
+    "product",
+    "requirements",
+    "quantity",
+    "moq",
+    "target_price",
+    "delivery_requirement",
+    "next_action",
+    "owner_name",
+    "follow_up_date",
+    "follow_up_date_raw",
+    "notes",
+]
+
+
+class LeadFieldsV1(BaseModel):
+    """固定输出契约；数量与报价保留原单位，禁止模型写权限等系统属性。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    company: Text | None
+    contact_name: Text | None
+    country: Text | None
+    city: Text | None
+    contact_details: Text | None
+    business_type: Text | None
+    product: Text | None
+    requirements: Text | None
+    quantity: Text | None
+    moq: Text | None
+    target_price: Text | None
+    delivery_requirement: Text | None
+    next_action: Text | None
+    owner_name: Text | None
+    follow_up_date: date | None
+    follow_up_date_raw: Text | None
+    notes: Text | None
+
+
+class LeadPatchV1(LeadFieldsV1):
+    """增量模型边界：完整候选字段 + 明确变更名单。名单外的候选值不会生效。"""
+
+    changed_fields: list[LeadFieldName] = Field(max_length=17)
+
+    @field_validator("changed_fields")
+    @classmethod
+    def unique_changes(cls, value: list[LeadFieldName]) -> list[LeadFieldName]:
+        if len(value) != len(set(value)):
+            raise ValueError("changed_fields must be unique")
+        return value
+
+
+@dataclass(frozen=True)
+class ExtractionInput:
+    """一次提取的快照；baseline 优先取当前草稿，否则取已确认资料。"""
+
+    content: str
+    recorded_at: datetime
+    timezone: str
+    exhibition_name: str
+    company_background: str
+    product_glossary: str
+    baseline: dict | None = None
+    history: tuple[dict, ...] = ()
+    omitted_history_count: int = 0
+
+
+@dataclass(frozen=True)
+class ExtractionResult:
+    fields: LeadFieldsV1
+    model_id: str
+    token_usage: dict
+    calls: int
+    changed_fields: tuple[str, ...] | None = None
+
+
+class ExtractionFailed(Exception):
+    """安全的失败码，不包含供应商响应原文或客户输入。"""
+
+    def __init__(
+        self, code: str = "EXTRACTION_FAILED", *, calls: int = 0, token_usage: dict | None = None
+    ):
+        self.code = code
+        self.calls = calls
+        self.token_usage = token_usage or {}
+        super().__init__(code)
+
+
+class LeadExtractor(Protocol):
+    model_id: str
+    prompt_version: str
+
+    async def extract(self, source: ExtractionInput) -> ExtractionResult: ...
