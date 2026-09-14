@@ -1,10 +1,12 @@
 # 提取回归样例
 
-`extraction_cases.json` 包含 32 条虚构文字样例（含 8 条增量修改），尚未跑真实模型。默认记录时间为 2026-09-12 10:00 UTC、展会时区 Europe/Paris；样例可覆盖时间和时区，不能用执行测试当天。覆盖缺失值、注入、数量与币种限定、跨午夜/夏令时/跨年、明确清空和跨天更正。
+`extraction_cases.json` 包含 32 条虚构文字样例（含 8 条增量修改），尚未完成整批真实模型验收；2026-09-14 OpenRouter 免费入口单条 John 样例返回结果但事实不符。默认记录时间为 2026-09-12 10:00 UTC、展会时区 Europe/Paris；样例可覆盖时间和时区，不能用执行测试当天。覆盖缺失值、注入、数量与币种限定、跨午夜/夏令时/跨年、明确清空和跨天更正。
 
 expected 只列关键字段；checks 需人工核对限定词与事实。日期原话可包含“下周二之前”等完整短语，不以机械字符串匹配否定等价表达。每次切换模型记录模型 ID、提示词版本、结果和人工更正，不能用离线 HTTP 替身通过来替代事实验收。
 
 在 backend 目录运行：
+
+当前 CLI 读取 `AI_PROVIDER`（默认 openrouter）；`--provider openrouter|deepseek|ollama` 可覆盖此次选择。各供应商配置说明见[笔记 09](../../../docs/学习笔记/09_模型供应商切换与本地Ollama.md)。DeepSeek 读取独立 `DEEPSEEK_API_KEY`；Ollama 读取服务地址，无云端 Key。原有命令兼容 OpenRouter，报告新增 provider 字段。
 
 ```powershell
 python examples/evaluate_extraction.py

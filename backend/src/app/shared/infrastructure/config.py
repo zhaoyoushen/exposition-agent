@@ -2,8 +2,9 @@
 
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[4]
@@ -33,6 +34,27 @@ class Settings(BaseSettings):
     database_url: SecretStr = SecretStr("")
     migration_database_url: SecretStr = SecretStr("")
     openrouter_api_key: SecretStr = SecretStr("")
+    ai_provider: Literal["openrouter", "deepseek", "ollama"] = "openrouter"
+    deepseek_api_key: SecretStr = SecretStr("")
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_num_ctx: int = Field(default=16384, ge=2048, le=131072)
     extraction_model: str = ""
     summary_model: str = ""
     prompt_version: Literal["lead-extraction-v1"] = "lead-extraction-v1"
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def ollama_origin(cls, value: str) -> str:
+        """只允许服务根地址，拒绝嵌入密钥、查询参数或重复 API 路径。"""
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or parsed.path not in {"", "/"}
+        ):
+            raise ValueError("OLLAMA_BASE_URL 必须是不含凭证或路径的 HTTP(S) 服务地址")
+        return value.rstrip("/")

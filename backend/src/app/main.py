@@ -20,8 +20,7 @@ from app.modules.capture.infrastructure.transcriber import GroqSpeechTranscriber
 from app.modules.capture.presentation.router import router as audio_router
 from app.modules.exhibitions.presentation.router import router as workspace_router
 from app.modules.identity.infrastructure.auth import SupabaseTokenVerifier
-from app.modules.leads.infrastructure.extractor import OpenRouterLeadExtractor
-from app.modules.leads.infrastructure.summarizer import OpenRouterHistorySummarizer
+from app.modules.leads.infrastructure.model_factory import create_models
 from app.modules.leads.presentation.router import router as leads_router
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
@@ -73,13 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.state.settings = settings
     application.state.audio_inspector = ProcessAudioInspector()
-    application.state.extractor = OpenRouterLeadExtractor(
-        settings.openrouter_api_key, settings.extraction_model, settings.prompt_version
-    )
-    application.state.summarizer = OpenRouterHistorySummarizer(
-        settings.openrouter_api_key,
-        settings.summary_model or settings.extraction_model,
-    )
+    application.state.extractor, application.state.summarizer = create_models(settings)
 
     @application.middleware("http")
     async def trace_request(

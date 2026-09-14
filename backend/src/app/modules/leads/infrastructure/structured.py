@@ -1,0 +1,109 @@
+"""三家模型共用的输出校验和有界重试，不包含供应商 HTTP 协议。
+
+输入是真实 LangChain Runnable 和业务快照，输出为已校验业务结果。
+仅 ainvoke 触发模型调用；格式失败修复一次，瞬态错误最多三次尝试。
+"""
+
+import asyncio
+import json
+from dataclasses import asdict
+
+import httpx
+from pydantic import ValidationError
+
+from app.modules.leads.application.contracts import (
+    ExtractionFailed,
+    ExtractionInput,
+    ExtractionResult,
+    LeadFieldsV1,
+    LeadPatchV1,
+)
+from app.modules.leads.application.dates import resolve_follow_up_date
+from app.modules.leads.application.summaries import (
+    HistorySummaryV1,
+    SummaryFailed,
+    SummaryInput,
+    SummaryResult,
+)
+
+
+async def invoke_extraction(chain, source: ExtractionInput, model_id: str) -> ExtractionResult:
+    """执行真实 Runnable；测试可注入网络传输替身来检查解析和调用次数。"""
+    feedback, repaired, usage = "无。", False, {}
+    for call in range(1, 4):
+        try:
+            result = await chain.ainvoke(
+                {
+                    "source": json.dumps(asdict(source), ensure_ascii=False, default=str),
+                    "feedback": feedback,
+                }
+            )
+        except Exception as exc:
+            # 供应商 SDK 使用 status_code；只重试网络错误/429/5xx。
+            status = getattr(exc, "status_code", None)
+            transient = isinstance(exc, (httpx.TransportError, TimeoutError)) or (
+                isinstance(status, int) and (status == 429 or status >= 500)
+            )
+            if transient and call < 3:
+                response = getattr(exc, "response", None)
+                retry_after = getattr(response, "headers", {}).get("Retry-After", "")
+                try:
+                    delay = float(retry_after) if retry_after else float(call)
+                except ValueError:
+                    delay = float(call)
+                if delay > 10:
+                    raise ExtractionFailed(
+                        "PROVIDER_RETRY_LATER", calls=call, token_usage=usage
+                    ) from None
+                await asyncio.sleep(max(0, delay))
+                continue
+            raise ExtractionFailed("PROVIDER_UNAVAILABLE", calls=call, token_usage=usage) from None
+        raw = result["raw"]
+        for key in ("input_tokens", "output_tokens", "total_tokens"):
+            usage[key] = usage.get(key, 0) + (raw.usage_metadata or {}).get(key, 0)
+        try:
+            if result.get("parsing_error") or result.get("parsed") is None:
+                raise ValueError("Invalid structured output")
+            changes = None
+            if source.baseline is not None:
+                patch = LeadPatchV1.model_validate(result["parsed"])
+                changes = tuple(patch.changed_fields)
+                fields = LeadFieldsV1.model_validate(patch.model_dump(exclude={"changed_fields"}))
+            else:
+                fields = LeadFieldsV1.model_validate(result["parsed"])
+            return ExtractionResult(
+                resolve_follow_up_date(source, fields, changes),
+                raw.response_metadata.get("model_name")
+                or raw.response_metadata.get("model")
+                or model_id,
+                usage,
+                call,
+                changes,
+            )
+        except (ValidationError, ValueError):
+            if repaired or call == 3:
+                raise ExtractionFailed(
+                    "INVALID_MODEL_OUTPUT", calls=call, token_usage=usage
+                ) from None
+            # 不回传可能含注入指令的原始模型错误；只要求一次按契约重建。
+            feedback = "上次结果未通过结构校验。请重新检查所有字段、null、日期和额外字段。"
+            repaired = True
+    raise ExtractionFailed()
+
+
+async def invoke_summary(chain, source: SummaryInput, model_id: str) -> SummaryResult:
+    """校验模型输出后返回正文和用量；失败仅返回安全错误，不回传原始响应。"""
+    try:
+        result = await chain.ainvoke(
+            {"source": json.dumps(asdict(source), ensure_ascii=False, default=str)}
+        )
+        if result.get("parsing_error") or result.get("parsed") is None:
+            raise SummaryFailed("SUMMARY_INVALID_OUTPUT")
+        parsed = HistorySummaryV1.model_validate(result["parsed"])
+        raw = result["raw"]
+        model = raw.response_metadata.get("model_name") or raw.response_metadata.get("model")
+        return SummaryResult(parsed.content, model or model_id, raw.usage_metadata or {})
+    except SummaryFailed:
+        raise
+    except Exception:
+        raise SummaryFailed() from None

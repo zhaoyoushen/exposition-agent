@@ -114,7 +114,9 @@ def test_cli_report_and_no_overwrite(tmp_path, monkeypatch):
     monkeypatch.setattr(
         evaluation,
         "Settings",
-        lambda: SimpleNamespace(
+        lambda **kwargs: SimpleNamespace(
+            ai_provider="openrouter",
+            deepseek_api_key=SecretStr(""),
             openrouter_api_key=SecretStr("offline-test"),
             extraction_model="offline-test",
             prompt_version="lead-extraction-v1",
@@ -131,7 +133,7 @@ def test_cli_report_and_no_overwrite(tmp_path, monkeypatch):
             calls.append(source.content)
             return result(contact_name="John")
 
-    monkeypatch.setattr(evaluation, "OpenRouterLeadExtractor", lambda *args: CheckingExtractor())
+    monkeypatch.setattr(evaluation, "create_models", lambda *args: (CheckingExtractor(), None))
     assert asyncio.run(evaluation.main()) == 1
     saved = json.loads(output.read_text("utf-8"))
     assert saved["completed"] is True

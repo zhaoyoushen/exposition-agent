@@ -4,9 +4,6 @@ SummaryInput → JSON human 数据 → ChatPromptTemplate → ChatOpenRouter →
 只有 await chain.ainvoke 调用远程模型；不传用户身份、其他客户或整个展会公共记录。
 """
 
-import json
-from dataclasses import asdict
-
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openrouter import ChatOpenRouter
 from openrouter import OpenRouter
@@ -18,6 +15,7 @@ from app.modules.leads.application.summaries import (
     SummaryInput,
     SummaryResult,
 )
+from app.modules.leads.infrastructure.structured import invoke_summary
 
 SUMMARY_SYSTEM_V1 = """把同一客户的早期交流压缩为不超过3000字符的历史摘要。
 previous_summary是已覆盖更早消息的有损摘要；messages按sequence升序，是后续早期原文。
@@ -57,21 +55,8 @@ class OpenRouterHistorySummarizer:
         )
 
     async def invoke_chain(self, chain, source: SummaryInput) -> SummaryResult:
-        """校验模型输出后返回正文和用量；失败仅返回安全错误，不回传原始响应。"""
-        try:
-            result = await chain.ainvoke(
-                {"source": json.dumps(asdict(source), ensure_ascii=False, default=str)}
-            )
-            if result.get("parsing_error") or result.get("parsed") is None:
-                raise SummaryFailed("SUMMARY_INVALID_OUTPUT")
-            parsed = HistorySummaryV1.model_validate(result["parsed"])
-            raw = result["raw"]
-            model = raw.response_metadata.get("model_name") or raw.response_metadata.get("model")
-            return SummaryResult(parsed.content, model or self.model_id, raw.usage_metadata or {})
-        except SummaryFailed:
-            raise
-        except Exception:
-            raise SummaryFailed() from None
+        """复用统一摘要校验和安全错误映射。"""
+        return await invoke_summary(chain, source, self.model_id)
 
     async def summarize(self, source: SummaryInput) -> SummaryResult:
         if not self.api_key.get_secret_value() or not self.model_id:

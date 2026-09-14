@@ -10,7 +10,7 @@
 |---|---|
 | 注册、登录、密码找回 | 本地 Supabase Auth 与开发邮件验证通过 |
 | 展会、公共笔记、客户历史 | PostgreSQL 持久化，用户隔离；显式选择客户归属 |
-| AI 整理与人工确认 | LangChain/OpenRouter 适配器、草稿编辑、版本冲突与确认事务已实现；真实模型待配置验证 |
+| AI 整理与人工确认 | OpenRouter、DeepSeek 官网、Ollama 适配器及草稿确认已实现；模型事实质量与本地性能待验收 |
 | 客户增量与 Excel | 追加上下文、人工确认后更新资料、导出已确认客户 |
 | 录音与私有存储 | 录音/回听、幂等上传、实际解码时长校验、鉴权下载、主动删除及清理命令 |
 | 语音转写 | Groq Whisper 适配器、原始转写缓存、人工核对与消息保存已实现；真实识别效果待验收 |
@@ -20,7 +20,7 @@
 
 ## 技术栈与目录
 
-前端使用 Next.js、React、TypeScript；后端使用 Python、FastAPI、Pydantic、SQLAlchemy/Alembic；AI 使用 LangChain/OpenRouter；身份、数据库和私有对象存储使用 Supabase。后端采用模块化单体，业务用例与数据库、模型、文件存储适配器分开，核心实现附中文说明与 .NET 类比。
+前端使用 Next.js、React、TypeScript；后端使用 Python、FastAPI、Pydantic、SQLAlchemy/Alembic；AI 使用 LangChain，可选 OpenRouter、DeepSeek 官网或 Ollama；身份、数据库和私有对象存储使用 Supabase。后端采用模块化单体，业务用例与数据库、模型、文件存储适配器分开，核心实现附中文说明与 .NET 类比。
 
 ```text
 apps/web/       Next.js 页面、组件与浏览器测试
@@ -272,6 +272,8 @@ M1 推荐先读[账号、数据库与依赖注入](docs/学习笔记/02_账号�
 7. [从 .NET 到 Python 项目](docs/学习笔记/01_从NET到Python项目.md)：解释这些文件和 Python 概念。
 
 ## 常见问题
+
+模型切换：在已有 `backend/.env` 设置 `AI_PROVIDER=openrouter|deepseek|ollama` 和对应 `EXTRACTION_MODEL`。DeepSeek 官网另填 `DEEPSEEK_API_KEY`，Ollama 不需要云端密钥；OpenRouter 原配置保留。提取与摘要同时切换，`SUMMARY_MODEL` 为空时复用提取模型。完整配置块、Compose 重建和单条验证命令见[模型切换与本地 Ollama](docs/学习笔记/09_模型供应商切换与本地Ollama.md)。
 
 排查后端请求时，从响应头 `X-Request-ID` 获取编号，在本地 Compose 的 `docker compose --env-file .tools/compose.env logs api` 输出中搜索。HTTP 日志包含路由模板、状态码和总耗时；文字整理的 `processing_result` 同时包含实际 `run_id`、`status` 和 `error_code`。HTTP 200 仍可能对应 `status=failed`，按错误码排查。缓存重放使用已有运行编号，不表示再次调用模型。
 

@@ -1,4 +1,4 @@
-"""调用真实 OpenRouter 的学习入口；直接复用业务适配器和 schema。
+"""调用当前配置供应商的学习入口；直接复用业务适配器和 schema。
 
 在 backend/ 执行 python examples/01_structured_extraction.py。
 缺配置退出，不使用假结果；实际调用会消耗供应商额度。
@@ -12,18 +12,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from app.modules.leads.application.contracts import ExtractionFailed, ExtractionInput  # noqa: E402
-from app.modules.leads.infrastructure.extractor import OpenRouterLeadExtractor  # noqa: E402
+from app.modules.leads.infrastructure.model_factory import (  # noqa: E402
+    create_models,
+    model_configured,
+)
 from app.shared.infrastructure.config import Settings  # noqa: E402
 
 
 async def main() -> int:
     settings = Settings()
-    if not settings.openrouter_api_key.get_secret_value() or not settings.extraction_model:
-        print("请先在 backend/.env 配置 OPENROUTER_API_KEY 和 EXTRACTION_MODEL；未调用模型。")
+    if not model_configured(settings):
+        print("请先配置 AI_PROVIDER、EXTRACTION_MODEL 及所选云端供应商密钥；未调用模型。")
         return 2
-    extractor = OpenRouterLeadExtractor(
-        settings.openrouter_api_key, settings.extraction_model, settings.prompt_version
-    )
+    extractor, _ = create_models(settings)
     source = ExtractionInput(
         content=(
             "刚才这个客户叫 John，是法国 Lyon 的，主要做礼品批发，对我们的 organic cotton "

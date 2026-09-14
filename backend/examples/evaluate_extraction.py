@@ -24,7 +24,10 @@ from app.modules.leads.application.contracts import (  # noqa: E402
     LeadExtractor,
     LeadFieldsV1,
 )
-from app.modules.leads.infrastructure.extractor import OpenRouterLeadExtractor  # noqa: E402
+from app.modules.leads.infrastructure.model_factory import (  # noqa: E402
+    create_models,
+    model_configured,
+)
 from app.shared.infrastructure.config import Settings  # noqa: E402
 
 DEFAULT_CASES = Path(__file__).resolve().parents[1] / "tests/fixtures/extraction_cases.json"
@@ -128,6 +131,11 @@ async def main() -> int:
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
     parser.add_argument("--run", action="store_true", help="调用真实模型，会消耗额度")
     parser.add_argument("--model", help="覆盖本次模型 ID，不修改环境配置")
+    parser.add_argument(
+        "--provider",
+        choices=["openrouter", "deepseek", "ollama"],
+        help="覆盖本次供应商，不修改环境配置",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output", type=Path, help="真实调用必填；新建 JSON 报告，拒绝覆盖")
     args = parser.parse_args()
@@ -143,15 +151,21 @@ async def main() -> int:
         return 0
     if args.output is None:
         parser.error("--run 必须指定 --output")
-    settings = Settings()
-    model = args.model or settings.extraction_model
-    if not settings.openrouter_api_key.get_secret_value() or not model:
-        print("缺少 OPENROUTER_API_KEY 或 EXTRACTION_MODEL；未调用模型。")
+    overrides = {}
+    if args.provider:
+        overrides["ai_provider"] = args.provider
+    if args.model:
+        overrides["extraction_model"] = args.model
+    settings = Settings(**overrides)
+    model = settings.extraction_model
+    if not model_configured(settings):
+        print("缺少所选供应商的密钥或 EXTRACTION_MODEL；未调用模型。")
         return 2
-    extractor = OpenRouterLeadExtractor(settings.openrouter_api_key, model, settings.prompt_version)
+    extractor, _ = create_models(settings)
     report = {
         "started_at": datetime.now(UTC).isoformat(),
         "requested_model": model,
+        "provider": settings.ai_provider,
         "prompt_version": settings.prompt_version,
         "update_prompt_version": "lead-update-v1",
         "schema_versions": ["lead-fields-v1", "lead-patch-v1"],

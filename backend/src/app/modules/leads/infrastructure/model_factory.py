@@ -1,0 +1,41 @@
+"""启动时按配置装配模型端口，类似 .NET 在 Program.cs 选择 DI 实现。
+
+显式选择供应商，失败不跨供应商回退；摘要沿用同一供应商，模型可单独指定。
+"""
+
+from app.modules.leads.application.contracts import LeadExtractor
+from app.modules.leads.application.summaries import HistorySummarizer
+from app.modules.leads.infrastructure.deepseek import DeepSeekAdapter
+from app.modules.leads.infrastructure.extractor import OpenRouterLeadExtractor
+from app.modules.leads.infrastructure.ollama import OllamaAdapter
+from app.modules.leads.infrastructure.summarizer import OpenRouterHistorySummarizer
+from app.shared.infrastructure.config import Settings
+
+
+def model_configured(settings: Settings) -> bool:
+    """仅检查所选供应商必填项，不联网验证余额或模型存在性。"""
+    key = {"openrouter": settings.openrouter_api_key, "deepseek": settings.deepseek_api_key}
+    return bool(settings.extraction_model) and (
+        settings.ai_provider == "ollama" or bool(key[settings.ai_provider].get_secret_value())
+    )
+
+
+def create_models(settings: Settings) -> tuple[LeadExtractor, HistorySummarizer]:
+    """创建无网络副作用的独立实例；不缓存密钥，不把配置写进业务快照。"""
+    model, summary = settings.extraction_model, settings.summary_model or settings.extraction_model
+    if settings.ai_provider == "deepseek":
+        return (
+            DeepSeekAdapter(settings.deepseek_api_key, model, settings.prompt_version),
+            DeepSeekAdapter(settings.deepseek_api_key, summary),
+        )
+    if settings.ai_provider == "ollama":
+        return (
+            OllamaAdapter(
+                settings.ollama_base_url, model, settings.prompt_version, settings.ollama_num_ctx
+            ),
+            OllamaAdapter(settings.ollama_base_url, summary, num_ctx=settings.ollama_num_ctx),
+        )
+    return (
+        OpenRouterLeadExtractor(settings.openrouter_api_key, model, settings.prompt_version),
+        OpenRouterHistorySummarizer(settings.openrouter_api_key, summary),
+    )
