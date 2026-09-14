@@ -90,9 +90,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         started = perf_counter()
         try:
             response = await call_next(request)
-        except Exception:
-            # 兜底异常也采用同一错误格式；细节只留在服务端日志。
-            logger.exception("Unhandled error request_id=%s", request.state.request_id)
+        except Exception as exc:
+            # 异常文本及 traceback 可能包含供应商响应、SQL 或客户原文。
+            # 默认只记异常类型；通过 request_id 关联请求，不序列化异常对象。
+            logger.error(
+                "unhandled_error request_id=%s exception_type=%s",
+                request.state.request_id,
+                type(exc).__name__,
+            )
             response = error_response(
                 request,
                 status_code=500,
@@ -103,9 +108,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["X-Request-ID"] = request.state.request_id
         response.headers["Cache-Control"] = "no-store"
         logger.info(
-            "request_id=%s method=%s status=%s duration_ms=%.1f",
+            "request_id=%s method=%s route=%s status=%s duration_ms=%.1f",
             request.state.request_id,
             request.method,
+            getattr(request.scope.get("route"), "path", "unmatched"),
             response.status_code,
             (perf_counter() - started) * 1000,
         )

@@ -273,6 +273,10 @@ M1 推荐先读[账号、数据库与依赖注入](docs/学习笔记/02_账号�
 
 ## 常见问题
 
+排查后端请求时，从响应头 `X-Request-ID` 获取编号，在本地 Compose 的 `docker compose --env-file .tools/compose.env logs api` 输出中搜索。HTTP 日志包含路由模板、状态码和总耗时；文字整理的 `processing_result` 同时包含实际 `run_id`、`status` 和 `error_code`。HTTP 200 仍可能对应 `status=failed`，按错误码排查。缓存重放使用已有运行编号，不表示再次调用模型。
+
+默认兜底日志仅保留异常类型，不输出异常正文或堆栈；不打印请求体、认证头及具体查询参数。当前未完成转写/摘要阶段日志和生产日志链路验收。已有 Compose 容器需重新构建 API 才能使用本次代码：`docker compose --env-file .tools/compose.env up -d --build --wait api`。
+
 | 现象 | 处理 |
 |---|---|
 | 找不到 python/模块 | 用 `python -c "import sys; print(sys.executable)"` 检查解释器；本机可传入 README 中的完整路径 |

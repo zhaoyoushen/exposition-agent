@@ -1,8 +1,9 @@
 """验证跨前后端的 HTTP 契约和错误边界，不调用外部模型。"""
 
 from contextlib import asynccontextmanager
-from uuid import UUID
+from uuid import UUID, uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -62,7 +63,7 @@ def test_validation_error_does_not_echo_input() -> None:
     assert "private-input" not in response.text
 
 
-def test_unhandled_failure_has_request_id_without_stack_leak() -> None:
+def test_unhandled_failure_has_request_id_without_stack_leak(caplog) -> None:
     application = create_app(Settings(app_env="test"))
 
     @application.get("/test/failure")
@@ -75,6 +76,43 @@ def test_unhandled_failure_has_request_id_without_stack_leak() -> None:
     assert response.json()["error"]["retryable"] is True
     assert response.json()["request_id"] == response.headers["X-Request-ID"]
     assert "internal-sensitive-detail" not in response.text
+    records = [record for record in caplog.records if record.name == "uvicorn.error"]
+    assert any("exception_type=RuntimeError" in record.getMessage() for record in records)
+    assert all("internal-sensitive-detail" not in record.getMessage() for record in records)
+    assert all(record.exc_info is None for record in records)
+
+
+@pytest.mark.parametrize("status,error_code", [("succeeded", None), ("failed", "MODEL_TIMEOUT")])
+def test_processing_log_links_actual_run_without_private_payload(caplog, status, error_code):
+    from app.modules.leads.presentation.router import lead_service
+
+    application = create_app(Settings(app_env="test"))
+    run_id, attempt_id, message_id = uuid4(), uuid4(), uuid4()
+
+    class Service:
+        async def process(self, message, attempt):
+            assert message == message_id and attempt == attempt_id
+            return {
+                "id": str(run_id),
+                "status": status,
+                "error_code": error_code,
+                "context_snapshot": {"content": "private-customer-text"},
+            }
+
+    application.dependency_overrides[lead_service] = lambda: Service()
+    with caplog.at_level("INFO", logger="uvicorn.error"), TestClient(application) as client:
+        response = client.post(
+            f"/api/v1/messages/{message_id}/process?secret=private-query",
+            json={"attempt_id": str(attempt_id)},
+            headers={"Authorization": "Bearer private-token", "X-Request-ID": "untrusted-id"},
+        )
+    assert response.status_code == 200
+    logs = "\n".join(r.getMessage() for r in caplog.records if r.name == "uvicorn.error")
+    assert f"request_id={response.headers['X-Request-ID']} run_id={run_id} status={status}" in logs
+    assert f"error_code={error_code or 'none'}" in logs
+    assert "route=/api/v1/messages/{message_id}/process" in logs
+    for private in ("private-customer-text", "private-query", "private-token", "untrusted-id"):
+        assert private not in logs
 
 
 def test_api_docs_are_available_only_outside_production() -> None:

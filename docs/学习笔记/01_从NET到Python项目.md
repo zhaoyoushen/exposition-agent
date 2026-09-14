@@ -72,6 +72,8 @@ Uvicorn 承载 ASGI 应用，职责上可借助 Kestrel 的经验理解，但两
 
 ## 8. 参考
 
+日志阅读补充：`logging.getLogger("uvicorn.error")` 复用服务端日志输出，职责类似 .NET 的 `ILogger`，但这里没有使用 DI 注入或结构化日志作用域。`logger.info("request_id=%s", value)` 延迟格式化消息；`logger.exception` 会附带异常堆栈和正文，可能带出客户数据，因此兜底只使用 `logger.error` 记录异常类型。请求编号放在 `request.state`，仅属于当前请求；文字路由显式把它与数据库返回的实际运行编号关联，不把整个处理结果字典写入日志。
+
 - [FastAPI 错误处理](https://fastapi.tiangolo.com/tutorial/handling-errors/)
 - [uv 使用现有环境](https://docs.astral.sh/uv/pip/environments/)
 - [Next.js 项目安装与结构](https://nextjs.org/docs/app/getting-started/installation)

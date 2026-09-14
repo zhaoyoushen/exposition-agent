@@ -1,5 +1,6 @@
 """客户 HTTP 边界：验证 DTO 并装配用例，处理期间没有请求级长事务。"""
 
+import logging
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 from app.presentation.dependencies import current_user
 
 router = APIRouter(prefix="/api/v1", tags=["leads"])
+logger = logging.getLogger("uvicorn.error")
 
 
 def lead_service(
@@ -128,9 +130,21 @@ async def submit_message(conversation_id: UUID, body: SubmitMessage, service: Se
 
 
 @router.post("/messages/{message_id}/process")
-async def process_message(message_id: UUID, body: ProcessMessage, service: Service) -> dict:
+async def process_message(
+    message_id: UUID, body: ProcessMessage, service: Service, request: Request
+) -> dict:
     # 运行失败也是一个已持久化的结果，前端根据 status/error_code 展示可重试状态。
-    return await service.process(message_id, body.attempt_id)
+    result = await service.process(message_id, body.attempt_id)
+    # 使用实际返回的运行 ID：成功缓存/幂等重放可能返回较早的运行。
+    # 只记录诊断字段，不把包含上下文快照的整个结果写入日志。
+    logger.info(
+        "processing_result request_id=%s run_id=%s status=%s error_code=%s",
+        request.state.request_id,
+        result["id"],
+        result["status"],
+        result.get("error_code") or "none",
+    )
+    return result
 
 
 @router.get("/processing-runs/{run_id}")
