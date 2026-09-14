@@ -1,0 +1,38 @@
+# 仅本地无凭证冒烟；不读生产 env 文件、不连数据库、不申请证书。
+services:
+  api:
+    image: exhibition-leads-api:local
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ""
+      MIGRATION_DATABASE_URL: ""
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health').close()"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+  web:
+    image: exhibition-leads-web:local
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+  gateway:
+    image: caddy:2
+    tmpfs: ["/data:size=16m,mode=1777", "/config:size=16m,mode=1777"]
+    environment:
+      SITE_ADDRESS: ":80"
+    ports: ["127.0.0.1::80"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      web:
+        condition: service_healthy

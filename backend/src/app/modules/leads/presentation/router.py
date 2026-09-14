@@ -25,6 +25,7 @@ def lead_service(
     return LeadService(
         SqlLeadUnitOfWork(request.app.state.session_factory, principal.user_id),
         request.app.state.extractor,
+        request.app.state.summarizer,
     )
 
 

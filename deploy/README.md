@@ -1,0 +1,95 @@
+# 单机容器部署
+
+这些文件用于 Linux Docker Engine/Compose 部署准备，Supabase 为外部服务。当前没有创建云资源、配置真实域名/凭证或部署生产定时器，不能将本地容器验证当作 M5 完成。
+
+## 结构与配置
+
+Caddy 暴露 80/443，`/api/v1/*` 保留原路径转发 FastAPI，其他请求转给 Next.js。API/web 不发布宿主机端口。生产 Compose 等待 API 数据库就绪、web 登录页健康后再启动网关；运行中的 unhealthy 不会自动重启，restart 策略处理的是进程退出，不代替监控。
+
+API 使用非 root 用户和只读根文件系统，/tmp 为临时盘；web 使用 node 用户。迁移/清理使用单独 maintenance profile，管理数据库凭证不进入 API/web。镜像不复制 .env、开发凭证或测试数据。基础镜像目前固定大版本，正式发布前记录实际 digest 和应用 IMAGE_TAG，以便追溯，而非每次覆盖唯一镜像。
+
+在仓库根目录、三个目标文件尚不存在时复制模板：
+
+```powershell
+Copy-Item deploy/.env.example deploy/.env
+Copy-Item deploy/.env.api.example deploy/.env.api
+Copy-Item deploy/.env.maintenance.example deploy/.env.maintenance
+```
+
+在实际服务器用自己的配置替换占位符，文件只允许运维账号读取（Linux 可设置权限 600）。这些真实文件已被 .gitignore 排除。不要在聊天或终端日志中输出密钥；`docker compose config` 请用 `--quiet`，完整输出会展开凭证。
+
+| 文件 | 内容 | 修改后操作 |
+|---|---|---|
+| .env | 域名、端口、镜像标签、公开 Supabase URL/key | 公开配置需重建 web，域名需重建 gateway |
+| .env.api | 受限 DATABASE_URL、Auth/Storage 和模型密钥 | 重建 API 容器 |
+| .env.maintenance | 管理连接与 Storage 清理凭证 | 下次一次性命令读取 |
+
+NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运行环境变量不能改变已有前端镜像。BACKEND_ORIGIN 在容器构建时固定为 `http://api:8000`，外部请求通常由 Caddy 直接路由到 API。Supabase URL 必须是手机/PC 都能访问的 HTTPS 地址，不要填容器 localhost。
+
+## Supabase 准备
+
+使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。业务迁移由项目管理员执行，0001–0009 会建立 app schema、表、授权与 RLS。不要在生产运行 scripts/configure-local.py。
+
+连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
+
+Storage 建立私有 bucket `exhibition-audio`，文件上限 10485760 字节，MIME 允许 audio/webm、audio/mp4、audio/ogg；不为浏览器角色增加公开对象策略，后端使用 service-role key。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址，配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
+
+## 构建、迁移、启动
+
+在仓库根目录执行；Docker/Compose 已安装，以下会下载依赖和镜像：
+
+```powershell
+docker compose --env-file deploy/.env -f deploy/compose.yaml config --quiet
+docker compose --env-file deploy/.env -f deploy/compose.yaml build api web
+docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance
+docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api web gateway
+```
+
+先迁移，成功后再启动服务。生产迁移前须有经过验证的备份，当前尚未做云端恢复演练。迁移不是 API 启动的隐式副作用，不给 HTTP 进程管理连接。
+
+SITE_ADDRESS 填真实域名，A/AAAA 记录指向服务器，80/443 可达，Caddy 数据卷持久保存。满足条件后 Caddy 自动申请、续期并将 HTTP 重定向 HTTPS；当前没有验证实际证书签发。依据：[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)。不要执行带 `-v` 的 down 来清除证书卷。
+
+API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接和 0009 摘要表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
+
+```powershell
+docker compose --env-file deploy/.env -f deploy/compose.yaml ps
+docker compose --env-file deploy/.env -f deploy/compose.yaml logs --tail 100 api web gateway
+```
+
+API 自定义请求日志只记录 request_id、方法、状态和耗时，容器关闭 uvicorn access log，避免默认记录带查询参数的 URL。网关未启用访问日志。未知异常日志仍可能包含技术异常，生产日志访问应受控；本轮未实现按账号调用限额或完整 run_id 关联日志。
+
+## 音频清理定时器
+
+先预览再执行清理；只读预览不会删除对象：
+
+```powershell
+docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/cleanup_audio.py --dry-run
+docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/cleanup_audio.py --limit 1000
+```
+
+Linux systemd 模板默认仓库路径 `/opt/exhibition-leads`、Docker `/usr/bin/docker`，部署前按实际路径修改。将 `.service`/`.timer` 放入 `/etc/systemd/system/` 后执行 `systemctl daemon-reload` 和 `systemctl enable --now exhibition-audio-cleanup.timer`。每五分钟尝试，失败可在 `journalctl -u exhibition-audio-cleanup.service` 查看；每轮最多 1000 条，需监控积压，不能把执行成功等同清理全部录音。这些安装命令本轮未执行。
+
+## 无凭证的本地镜像冒烟
+
+冒烟只验证 Linux 运行与网关，不访问 Supabase、不调用模型、不签发证书：
+
+```powershell
+docker build -t exhibition-leads-api:local -f backend/Dockerfile backend
+docker build -t exhibition-leads-web:local --build-arg NEXT_PUBLIC_SUPABASE_URL=https://deployment-test.invalid --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=public-placeholder -f apps/web/Dockerfile apps/web
+python scripts/smoke-containers.py
+```
+
+脚本用随机 Compose 项目和仅本机随机 HTTP 端口启动，检查登录页、同域 API、未登录拒绝、就绪 503、开发页 404 和 Linux PyAV 子进程解码；finally 只删除本次项目的容器、网络和临时卷，不触碰生产证书卷。进程被强制终止可能留下带 exhibition-smoke- 前缀的容器，应核对项目名后清理。该 web 镜像包含虚构公开配置，上线前必须用真实公开配置重新构建；HTTP 冒烟不能替代 HTTPS 手机麦克风测试。
+
+生产依赖由 backend/uv.lock 导出 `requirements.lock`，不包含 pytest/Ruff 等开发依赖。依赖变化后同步执行：
+
+```powershell
+Set-Location backend
+python -m uv export --frozen --no-dev --format requirements-txt --no-emit-project --output-file requirements.lock --quiet
+```
+
+## 更新与恢复
+
+新版本使用不同 IMAGE_TAG，构建/保存好旧镜像再执行迁移和 up。只有数据库结构兼容时才可切回旧镜像；不自动执行 alembic downgrade，已有迁移含防止丢数据的限制。备份需覆盖业务数据库、Auth 及 Storage 对象，证书卷只用于恢复网关；具体生产备份方案与恢复演练仍待托管环境确定。
+
+参考：[Compose 启动依赖](https://docs.docker.com/compose/how-tos/startup-order/)、[Compose 生产部署](https://docs.docker.com/compose/how-tos/production/)。

@@ -66,6 +66,8 @@ python examples/01_structured_extraction.py
 
 脚本直接复用实际业务适配器，以需求文档中的 John 文本为例：预期联系人 John、法国 Lyon、每款 500 个、起订量 300、负责人 Marie；没提供的公司和联系方式应为空。固定记录时间为 2026-09-12，所以“下周二”应解释为 2026-09-15。真实调用消耗额度；未配置时明确退出，不生成假结果。
 
-真实模型验收样例在 `backend/tests/fixtures/extraction_cases.json`，目前 8 条，尚未执行供应商回归。`test_lead_contracts.py` 使用真实 LangChain/SDK/解析器加 HTTP 替身；Playwright 的独立 workflow 配置使用 AI 端口替身。二者都不能代替真实模型质量验收。
+真实模型验收样例在 `backend/tests/fixtures/extraction_cases.json`，目前 32 条虚构样例，尚未执行供应商回归。批量入口 `examples/evaluate_extraction.py` 默认离线校验，显式 `--run --output 新报告.json` 才调用供应商。输入为 EvaluationCase → ExtractionInput，网络调用仍在既有适配器的 ainvoke；输出 ExtractionResult 经实际 merge_changes 合并后与部分 expected 字段比较。它类似 .NET 测试中的数据驱动案例，但模型事实判断不能完全交给确定性断言：报告的人工核对状态始终待处理，需阅读输出与原文。详见[使用说明](../../backend/tests/fixtures/README.md)。
 
-M2 交付时只支持每客户一条原文。现在客户追加、changed_fields 和上下文窗口已实现，见[学习笔记 04](./04_客户上下文与增量更新.md)；公共会话和自动摘要仍待实现。
+`test_lead_contracts.py` 使用真实 LangChain/SDK/解析器加 HTTP 替身；Playwright 的独立 workflow 配置使用 AI 端口替身。二者都不能代替真实模型质量验收。
+
+M2 交付时只支持每客户一条原文。现在客户追加、changed_fields、上下文窗口和公共记录显式分配已实现，见[学习笔记 04](./04_客户上下文与增量更新.md)；自动摘要仍待实现。

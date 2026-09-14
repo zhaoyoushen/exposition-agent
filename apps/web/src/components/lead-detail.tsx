@@ -35,6 +35,7 @@ function Editor({ leadId }: { leadId: string }) {
   const [text, setText] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [draftDirty, setDraftDirty] = useState(false);
+  const draftDirtyRef = useRef(false);
   const messageId = useRef<string | null>(null);
   const attemptId = useRef<string | null>(null);
   const alive = useRef(true);
@@ -64,6 +65,17 @@ function Editor({ leadId }: { leadId: string }) {
     if (data.messages.some((item) => item.client_message_id === messageId.current))
       messageId.current = null;
     if (alive.current) setLead(data);
+  }
+
+  async function refreshAfterAudio() {
+    const data = (await apiRequest(`/leads/${leadId}`)) as Lead;
+    if (!alive.current) return;
+    // 保存转写期间用户可能开始编辑草稿，不能让晚到的刷新覆盖本页输入。
+    if (draftDirtyRef.current) {
+      setNotice("转写文字已保存。请先保存当前草稿，再刷新查看新消息。");
+      return;
+    }
+    setLead(data);
   }
 
   async function process(id: string) {
@@ -200,7 +212,11 @@ function Editor({ leadId }: { leadId: string }) {
           <div className="lead-columns">
             <section className="panel">
               <h2>交流原文</h2>
-              <AudioRecorder conversationId={lead.conversation_id} />
+              <AudioRecorder
+                conversationId={lead.conversation_id}
+                onMessageSaved={refreshAfterAudio}
+                blocked={busy || draftDirty}
+              />
               {lead.messages.length ? (
                 <>
                   {lead.older_messages_before && (
@@ -274,10 +290,14 @@ function Editor({ leadId }: { leadId: string }) {
                   draft={lead.draft}
                   confirmed={lead.confirmed_data}
                   processing={busy}
-                  onDirty={() => setDraftDirty(true)}
+                  onDirty={() => {
+                    draftDirtyRef.current = true;
+                    setDraftDirty(true);
+                  }}
                   onSaved={async () => {
                     await refresh();
                     setDraftDirty(false);
+                    draftDirtyRef.current = false;
                   }}
                 />
               ) : lead.confirmed_data ? (

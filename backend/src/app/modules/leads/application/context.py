@@ -1,7 +1,7 @@
 """有界客户上下文：数据库历史与发送给模型的窗口分开管理。
 
 这里控制的是字符预算，不冒充精确 token 计数。确认资料/当前草稿和本条原文
-永不裁剪；历史仅保留最近的完整消息。摘要尚未实现，截断数量明确记录。
+永不裁剪；历史仅保留最近的完整消息，更早部分由摘要编排补入，遗漏量明确记录。
 """
 
 from app.modules.leads.application.contracts import ExtractionInput, LeadFieldsV1
@@ -46,6 +46,7 @@ class ContextBuilder:
             baseline=baseline,
             history=tuple(reversed(selected)),
             omitted_history_count=total_previous - len(selected),
+            unsummarized_history_count=total_previous - len(selected),
         )
 
 

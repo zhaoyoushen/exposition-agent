@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/api-client";
+import { AudioTranscription } from "./audio-transcription";
 
 type Asset = {
   id: string;
@@ -20,10 +21,14 @@ export function AudioArchive({
   conversationId,
   revision,
   onDeleted,
+  onMessageSaved,
+  blocked,
 }: {
   conversationId: string;
   revision: number;
   onDeleted?: (id: string) => void;
+  onMessageSaved?: () => Promise<void>;
+  blocked?: boolean;
 }) {
   const [data, setData] = useState<Page>({ items: [], next_offset: null });
   const [error, setError] = useState("");
@@ -156,7 +161,7 @@ export function AudioArchive({
               : asset.expired
                 ? "已到期，等待清理"
                 : asset.status === "uploaded"
-                  ? "已上传，尚未转写"
+                  ? "录音已上传"
                   : "上传未完成，请保留原文件"}
           </p>
           <p className="fine-print">
@@ -189,9 +194,19 @@ export function AudioArchive({
               />
             </label>
           )}
+          {asset.status === "uploaded" && (
+            <AudioTranscription
+              audioId={asset.id}
+              expired={asset.expired}
+              blocked={blocked || busy}
+              onMessageSaved={onMessageSaved}
+            />
+          )}
           {confirmId === asset.id ? (
             <div className="lead-actions">
-              <p>删除这段录音？下载备份不受影响，服务器录音将不可恢复。</p>
+              <p>
+                删除这段录音？服务器录音将不可恢复。已保存的会话文字仍保留；尚未保存的转写请先保存为文字。
+              </p>
               <button
                 type="button"
                 className="button secondary"

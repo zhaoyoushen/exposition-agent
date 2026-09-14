@@ -82,6 +82,10 @@ class ExtractionInput:
     baseline: dict | None = None
     history: tuple[dict, ...] = ()
     omitted_history_count: int = 0
+    history_summary: str | None = None
+    summary_through_sequence: int = 0
+    summary_version: int = 0
+    unsummarized_history_count: int = 0
 
 
 @dataclass(frozen=True)

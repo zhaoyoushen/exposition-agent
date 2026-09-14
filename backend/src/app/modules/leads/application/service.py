@@ -19,12 +19,23 @@ from app.modules.leads.application.contracts import (
     LeadFieldsV1,
 )
 from app.modules.leads.application.ports import LeadUnitOfWork
+from app.modules.leads.application.summaries import (
+    HistorySummarizer,
+    prepare_summary,
+    update_summary,
+)
 from app.modules.leads.domain.entities import Conflict, LeadVersion
 
 
 class LeadService:
-    def __init__(self, unit: LeadUnitOfWork, extractor: LeadExtractor):
+    def __init__(
+        self,
+        unit: LeadUnitOfWork,
+        extractor: LeadExtractor,
+        summarizer: HistorySummarizer | None = None,
+    ):
         self.unit, self.extractor = unit, extractor
+        self.summarizer = summarizer
 
     async def create(self, exhibition_id: UUID, client_lead_id: UUID) -> dict:
         async with self.unit() as repo:
@@ -148,11 +159,14 @@ class LeadService:
                 previous,
                 message["sequence"] - 1,
             )
+            source, summary_plan = await prepare_summary(repo, message["conversation_id"], source)
             run = await repo.start_run(
                 message_id,
                 attempt_id,
                 self.extractor.model_id,
-                "lead-update-v1" if source.baseline is not None else self.extractor.prompt_version,
+                ("lead-update-summary-v2" if source.omitted_history_count else "lead-update-v1")
+                if source.baseline is not None
+                else self.extractor.prompt_version,
                 {
                     **asdict(source),
                     "base_version": lead["version"],
@@ -166,6 +180,15 @@ class LeadService:
         failed_calls, failed_usage = 0, {}
         try:
             async with asyncio.timeout(75):
+                source = await update_summary(
+                    self.unit,
+                    self.summarizer,
+                    lead["id"],
+                    message["conversation_id"],
+                    run["id"],
+                    source,
+                    summary_plan,
+                )
                 result = await self.extractor.extract(source)
         except TimeoutError:
             error = "EXTRACTION_TIMEOUT"

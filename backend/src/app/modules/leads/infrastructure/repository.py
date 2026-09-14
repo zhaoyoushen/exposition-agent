@@ -42,6 +42,76 @@ class SqlLeadRepository:
         rows = await self.rows("SELECT * FROM app.profiles WHERE owner_id=:owner")
         return rows[0] if rows else {"company_background": "", "product_glossary": ""}
 
+    async def summary(self, conversation_id: UUID) -> dict | None:
+        await self.conversation(conversation_id)
+        rows = await self.rows(
+            """SELECT * FROM app.conversation_summaries
+            WHERE owner_id=:owner AND conversation_id=:id""",
+            id=conversation_id,
+        )
+        return rows[0] if rows else None
+
+    async def summary_messages(self, conversation_id: UUID, after: int, through: int) -> list[dict]:
+        await self.conversation(conversation_id)
+        return await self.rows(
+            """SELECT id,sequence,content,recorded_at FROM app.messages
+            WHERE owner_id=:owner AND conversation_id=:id AND sequence>:after AND sequence<=:through
+            ORDER BY sequence LIMIT 20""",
+            id=conversation_id,
+            after=after,
+            through=through,
+        )
+
+    async def save_summary(
+        self,
+        conversation_id: UUID,
+        version: int,
+        message_id: UUID,
+        sequence: int,
+        content: str,
+        model: str,
+        prompt: str,
+        usage: dict,
+    ) -> dict:
+        """调用方先锁客户；校验覆盖消息归属及版本，绝不让模型决定覆盖范围。"""
+        message = await self.message(message_id)
+        if message["conversation_id"] != conversation_id or message["sequence"] != sequence:
+            raise Conflict("摘要覆盖范围与当前会话不符。")
+        previous = await self.summary(conversation_id)
+        if (previous["version"] if previous else 0) != version or (
+            previous and sequence <= previous["through_sequence"]
+        ):
+            raise Conflict("摘要版本已变化，请重试读取最新上下文。")
+        return await self.one(
+            """INSERT INTO app.conversation_summaries
+            (owner_id,conversation_id,content,through_sequence,through_message_id,version,
+             model_id,prompt_version,token_usage)
+            VALUES(:owner,:id,:content,:sequence,:message,:version,:model,:prompt,
+                CAST(:usage AS jsonb))
+            ON CONFLICT(owner_id,conversation_id) DO UPDATE SET content=:content,
+                through_sequence=:sequence,through_message_id=:message,version=:version,
+                model_id=:model,prompt_version=:prompt,token_usage=CAST(:usage AS jsonb),
+                updated_at=now()
+            RETURNING *""",
+            id=conversation_id,
+            content=content,
+            sequence=sequence,
+            message=message_id,
+            version=version + 1,
+            model=model,
+            prompt=prompt,
+            usage=json.dumps(usage),
+        )
+
+    async def update_run_context(self, run_id: UUID, context: dict) -> None:
+        await self.rows(
+            """UPDATE app.processing_runs
+            SET context_snapshot=context_snapshot || CAST(:context AS jsonb)
+            WHERE owner_id=:owner AND id=:id AND status='running' RETURNING id""",
+            id=run_id,
+            context=json.dumps(context, default=str),
+        )
+
     async def create(self, exhibition_id: UUID, lead_id: UUID) -> dict:
         await self.exhibition(exhibition_id)
         inserted = await self.rows(

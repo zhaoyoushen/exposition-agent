@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   // 根目录还有 Supabase CLI 锁文件；明确前端根目录，避免框架猜错工作区。
   turbopack: { root: __dirname },
   // 模型用例总预算 75 秒；代理比浏览器的 90 秒预算稍短，避免默认代理提前断开。

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run exhibition audio cleanup every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+RandomizedDelaySec=15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

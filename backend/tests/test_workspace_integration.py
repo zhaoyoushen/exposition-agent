@@ -73,6 +73,8 @@ def local_users():
 def test_auth_and_workspace_ownership(local_users):
     settings, (alice, bob) = local_users
     with TestClient(create_app(settings)) as client:
+        ready = client.get("/api/v1/ready")
+        assert ready.status_code == 200 and ready.json()["database"] == "ok"
         assert client.get("/api/v1/exhibitions").status_code == 401
         assert (
             client.get(

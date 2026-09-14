@@ -4,9 +4,11 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
 from app.modules.capture.application.service import AudioService
+from app.modules.capture.application.transcription import TranscriptionService
 from app.modules.capture.infrastructure.repository import AudioUnitOfWork
 from app.modules.identity.application.ports import Principal
 from app.presentation.dependencies import current_user
@@ -28,6 +30,35 @@ def audio_service(
 
 
 Service = Annotated[AudioService, Depends(audio_service)]
+
+
+def transcription_service(request: Request, audio: Service) -> TranscriptionService:
+    return TranscriptionService(audio.unit, audio, request.app.state.transcriber)
+
+
+Transcription = Annotated[TranscriptionService, Depends(transcription_service)]
+
+
+class TranscriptMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    content: str = Field(min_length=1, max_length=12000)
+
+
+@router.get("/audio-assets/{audio_id}/transcription")
+async def get_transcription(audio_id: UUID, service: Transcription) -> dict:
+    return await service.get(audio_id)
+
+
+@router.post("/audio-assets/{audio_id}/transcription")
+async def transcribe(audio_id: UUID, service: Transcription) -> dict:
+    return await service.transcribe(audio_id)
+
+
+@router.post("/audio-assets/{audio_id}/message")
+async def submit_transcript(
+    audio_id: UUID, body: TranscriptMessage, service: Transcription
+) -> dict:
+    return await service.submit(audio_id, body.content)
 
 
 @router.delete("/audio-assets/{audio_id}")

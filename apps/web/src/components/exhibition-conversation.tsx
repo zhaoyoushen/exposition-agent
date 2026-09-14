@@ -102,7 +102,14 @@ export function ExhibitionConversation({ exhibitionId }: { exhibitionId: string 
   return (
     <section className="panel lead-list-panel" aria-label="展会公共记录">
       <h2>展会随手记</h2>
-      {conversation && <AudioRecorder key={conversation.id} conversationId={conversation.id} />}
+      {conversation && (
+        <AudioRecorder
+          key={conversation.id}
+          conversationId={conversation.id}
+          onMessageSaved={refresh}
+          blocked={busy}
+        />
+      )}
       <p className="fine-print">
         先保存刚才的交流，再选择新客户、已有客户或仅留作展会笔记。笔记不会自动写入客户资料。
       </p>

@@ -16,10 +16,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.modules.capture.infrastructure.inspector import ProcessAudioInspector
 from app.modules.capture.infrastructure.storage import SupabaseAudioStorage
+from app.modules.capture.infrastructure.transcriber import GroqSpeechTranscriber
 from app.modules.capture.presentation.router import router as audio_router
 from app.modules.exhibitions.presentation.router import router as workspace_router
 from app.modules.identity.infrastructure.auth import SupabaseTokenVerifier
 from app.modules.leads.infrastructure.extractor import OpenRouterLeadExtractor
+from app.modules.leads.infrastructure.summarizer import OpenRouterHistorySummarizer
 from app.modules.leads.presentation.router import router as leads_router
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
@@ -46,6 +48,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async_sessionmaker(engine, expire_on_commit=False) if engine else None
         )
         async with httpx.AsyncClient(timeout=10) as client:
+            application.state.transcriber = GroqSpeechTranscriber(
+                client, settings.groq_api_key.get_secret_value(), settings.stt_model
+            )
             application.state.audio_storage = SupabaseAudioStorage(
                 client, settings.supabase_url, settings.supabase_storage_key.get_secret_value()
             )
@@ -70,6 +75,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.audio_inspector = ProcessAudioInspector()
     application.state.extractor = OpenRouterLeadExtractor(
         settings.openrouter_api_key, settings.extraction_model, settings.prompt_version
+    )
+    application.state.summarizer = OpenRouterHistorySummarizer(
+        settings.openrouter_api_key,
+        settings.summary_model or settings.extraction_model,
     )
 
     @application.middleware("http")

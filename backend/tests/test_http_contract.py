@@ -1,11 +1,31 @@
 """验证跨前后端的 HTTP 契约和错误边界，不调用外部模型。"""
 
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.shared.infrastructure.config import Settings
+
+
+def test_readiness_requires_database_and_keeps_failure_private() -> None:
+    settings = Settings(app_env="test", database_url="")
+    application = create_app(settings)
+    with TestClient(application) as client:
+        assert client.get("/api/v1/health").status_code == 200
+        assert client.get("/api/v1/ready").status_code == 503
+
+        @asynccontextmanager
+        async def unavailable():
+            raise OSError("private database credentials")
+            yield  # pragma: no cover
+
+        application.state.session_factory = unavailable
+        response = client.get("/api/v1/ready")
+        assert response.status_code == 503
+        assert "private" not in response.text
+        assert response.json()["request_id"] == response.headers["X-Request-ID"]
 
 
 def test_health_is_live_and_request_ids_are_unique() -> None:

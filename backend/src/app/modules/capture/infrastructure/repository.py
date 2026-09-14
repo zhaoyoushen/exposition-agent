@@ -3,11 +3,12 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.modules.leads.infrastructure.repository import SqlLeadRepository
 from app.shared.domain.errors import Conflict, NotFound
 
 
@@ -35,6 +36,111 @@ class AudioRepository:
         if not rows:
             raise NotFound()
         return rows[0]
+
+    async def transcription(self, audio_id: UUID) -> dict | None:
+        rows = await self.rows(
+            "SELECT * FROM app.audio_transcriptions WHERE owner_id=:owner AND audio_id=:id",
+            id=audio_id,
+        )
+        return rows[0] if rows else None
+
+    async def claim_transcription(self, audio_id: UUID, attempt: UUID, model: str) -> dict:
+        """锁单段音频串行领取；成功结果缓存，活跃租约复用，过期租约换代。"""
+        await self.asset(audio_id)
+        asset = (
+            await self.rows(
+                "SELECT * FROM app.audio_assets WHERE owner_id=:owner AND id=:id FOR UPDATE",
+                id=audio_id,
+            )
+        )[0]
+        previous = await self.transcription(audio_id)
+        if previous and (
+            previous["status"] == "succeeded"
+            or (
+                previous["status"] == "running"
+                and (datetime.now(UTC) - previous["started_at"]).total_seconds() < 120
+            )
+        ):
+            return previous
+        if asset["status"] in ("deleting", "deleted") or asset["expires_at"] <= datetime.now(UTC):
+            raise NotFound()
+        if asset["status"] != "uploaded":
+            raise Conflict("请先完成录音上传。")
+        return (
+            await self.rows(
+                """INSERT INTO app.audio_transcriptions
+            (owner_id,audio_id,conversation_id,status,attempt_id,model_id)
+            VALUES(:owner,:id,:conversation,'running',:attempt,:model)
+            ON CONFLICT(owner_id,audio_id) DO UPDATE SET status='running',
+                attempt_id=:attempt,model_id=:model,started_at=now(),finished_at=NULL,error_code=NULL
+            RETURNING *""",
+                id=audio_id,
+                conversation=asset["conversation_id"],
+                attempt=attempt,
+                model=model,
+            )
+        )[0]
+
+    async def finish_transcription(
+        self, audio_id: UUID, attempt: UUID, transcript: str | None, error: str | None
+    ) -> dict:
+        """CAS 阻止超时旧结果覆盖新尝试；会话删除后禁止重新生成文字。"""
+        await self.asset(audio_id)
+        await self.rows(
+            """UPDATE app.audio_transcriptions SET status=:status,original_text=:transcript,
+            error_code=:error,finished_at=now()
+            WHERE owner_id=:owner AND audio_id=:id AND attempt_id=:attempt AND status='running'
+            RETURNING audio_id""",
+            id=audio_id,
+            attempt=attempt,
+            transcript=transcript,
+            error=error,
+            status="failed" if error else "succeeded",
+        )
+        row = await self.transcription(audio_id)
+        if row is None:
+            raise NotFound()
+        return row
+
+    async def submit_transcript(self, audio_id: UUID, content: str) -> dict:
+        """复用文字仓储的顺序约束；锁顺序同文字流程，保证消息和音频绑定原子提交。"""
+        asset = await self.asset(audio_id)
+        leads = SqlLeadRepository(self.session, self.owner_id)
+        conversation = await leads.conversation(asset["conversation_id"])
+        if conversation["lead_id"] is None:
+            await leads.conversation(conversation["id"], lock=True)
+        else:
+            await leads.lead(conversation["lead_id"], lock=True)
+        rows = await self.rows(
+            """SELECT * FROM app.audio_transcriptions
+            WHERE owner_id=:owner AND audio_id=:id FOR UPDATE""",
+            id=audio_id,
+        )
+        if not rows or rows[0]["status"] != "succeeded":
+            raise Conflict("请先完成转写，再核对文字。")
+        row = rows[0]
+        if row["message_id"]:
+            message = await leads.message(row["message_id"])
+            if message["content"] != content:
+                raise Conflict("这段转写已保存为不同文字；请在会话中追加更正，原文保持不变。")
+            return message
+        message = await leads.submit(conversation["id"], uuid4(), content)
+        # 日期以首次上传登记时间解释，不以数天后的转写/人工确认时间计算。
+        message = (
+            await self.rows(
+                """UPDATE app.messages SET recorded_at=:recorded
+            WHERE owner_id=:owner AND id=:id RETURNING *""",
+                id=message["id"],
+                recorded=asset["created_at"],
+            )
+        )[0]
+        await self.rows(
+            """UPDATE app.audio_transcriptions SET message_id=:message
+            WHERE owner_id=:owner AND audio_id=:id RETURNING audio_id""",
+            id=audio_id,
+            message=message["id"],
+        )
+        return message
 
     async def reserve(
         self,

@@ -30,6 +30,7 @@ export type Run = {
   status: "running" | "succeeded" | "failed";
   error_code: string | null;
   started_at: string;
+  context_snapshot?: { unsummarized_history_count?: number } | null;
 };
 export type Lead = {
   id: string;
@@ -54,7 +55,10 @@ export type Lead = {
 export function runMessage(run?: Run) {
   if (!run) return "原文已保存，可以开始整理。";
   if (run.status === "running") return "正在整理。可以刷新查看结果；若处理已中断，两分钟后可重试。";
-  if (run.status === "succeeded") return "整理完成，请核对并确认。";
+  if (run.status === "succeeded")
+    return (run.context_snapshot?.unsummarized_history_count ?? 0) > 0
+      ? "整理完成，请核对并确认。部分较早记录尚未纳入本次整理；若涉及旧约定，请对照历史核对。"
+      : "整理完成，请核对并确认。";
   if (run.error_code === "MODEL_NOT_CONFIGURED")
     return "AI 服务尚未配置，原文已保存。配置完成后可重试。";
   if (run.error_code === "CONTEXT_CHANGED")

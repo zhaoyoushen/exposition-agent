@@ -38,6 +38,7 @@ def main() -> None:
                 json={"prefixes": [object_key(row) for row in rows]},
             )
             deleted.raise_for_status()
+        db.execute("DELETE FROM app.audio_transcriptions WHERE owner_id=%s", (owner,))
         db.execute("DELETE FROM app.audio_assets WHERE owner_id=%s", (owner,))
 
 

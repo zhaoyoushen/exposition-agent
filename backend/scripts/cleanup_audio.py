@@ -14,11 +14,25 @@ from uuid import UUID
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import httpx  # noqa: E402
+from sqlalchemy.engine import URL, make_url  # noqa: E402
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
 
 from app.modules.capture.infrastructure.cleanup import cleanup_audio  # noqa: E402
 from app.modules.capture.infrastructure.storage import SupabaseAudioStorage  # noqa: E402
 from app.shared.infrastructure.config import Settings  # noqa: E402
+
+
+def cleanup_database_url(value: str) -> URL:
+    """管理连接转 asyncpg URL；两种驱动的 TLS 参数名不同，不能只替换驱动名。
+
+    类似 DbConnectionStringBuilder 的结构化修改，保留 URL 编码密码而不拼接或输出秘密。
+    这里只转换已说明的 sslmode 参数，自定义证书/其他供应商参数仍需独立验证。
+    """
+    url = make_url(value).set(drivername="postgresql+asyncpg")
+    mode = url.query.get("sslmode")
+    if mode is not None:
+        url = url.difference_update_query(["sslmode"]).update_query_dict({"ssl": mode})
+    return url
 
 
 async def main() -> int:
@@ -32,9 +46,7 @@ async def main() -> int:
     if not url or not settings.supabase_storage_key.get_secret_value():
         print("Cleanup requires database and storage management configuration.")
         return 1
-    engine = create_async_engine(
-        url.replace("postgresql+psycopg://", "postgresql+asyncpg://"), hide_parameters=True
-    )
+    engine = create_async_engine(cleanup_database_url(url), hide_parameters=True)
     try:
         async with httpx.AsyncClient() as client:
             result = await cleanup_audio(

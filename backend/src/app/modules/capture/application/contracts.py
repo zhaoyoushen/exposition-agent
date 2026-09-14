@@ -1,4 +1,4 @@
-"""音频存储的真实外部边界；此阶段不定义尚未接入的转写接口。"""
+"""音频存储、解码及转写的外部边界；异常只携带安全错误码。"""
 
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
@@ -15,6 +15,18 @@ class InspectionUnavailable(Exception):
     """解码服务不可用或超时；区别于用户提交了不合法音频。"""
 
 
+class TranscriptionFailed(Exception):
+    def __init__(self, code: str = "TRANSCRIPTION_UNAVAILABLE"):
+        self.code = code
+        super().__init__(code)
+
+
+class SpeechTranscriber(Protocol):
+    model_id: str
+
+    async def transcribe(self, content: bytes, content_type: str) -> str: ...
+
+
 class AudioInspector(Protocol):
     async def inspect(self, content: bytes, kind: str) -> int: ...
 
@@ -26,6 +38,12 @@ class AudioStorage(Protocol):
 
 
 class AudioRepositoryPort(Protocol):
+    async def transcription(self, audio_id: UUID) -> dict | None: ...
+    async def claim_transcription(self, audio_id: UUID, attempt: UUID, model: str) -> dict: ...
+    async def finish_transcription(
+        self, audio_id: UUID, attempt: UUID, transcript: str | None, error: str | None
+    ) -> dict: ...
+    async def submit_transcript(self, audio_id: UUID, content: str) -> dict: ...
     async def conversation(self, conversation_id: UUID) -> None: ...
     async def asset(self, audio_id: UUID) -> dict: ...
     async def reserve(

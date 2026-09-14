@@ -1,0 +1,10 @@
+[Unit]
+Description=Clean expired exhibition audio
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/exhibition-leads
+ExecStart=/usr/bin/docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/cleanup_audio.py --limit 1000
+TimeoutStartSec=15min

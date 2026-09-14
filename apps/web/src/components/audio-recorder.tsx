@@ -19,11 +19,19 @@ function microphoneError(error: unknown): string {
   return "无法开始录音，请重试或继续输入文字。";
 }
 
-/** 页面内真实录音；业务会话可显式上传，开发设备页只回听下载。尚不转写。
+/** 页面内真实录音；业务会话可上传并转写，开发设备页只回听下载。
  * getUserMedia 可能长时间等待授权，序号使取消后才到达的媒体流立即关闭。
  * stop 是异步收尾，须等最后的 dataavailable 和 stop 才能生成完整回听文件。
  */
-export function AudioRecorder({ conversationId }: { conversationId?: string }) {
+export function AudioRecorder({
+  conversationId,
+  onMessageSaved,
+  blocked,
+}: {
+  conversationId?: string;
+  onMessageSaved?: () => Promise<void>;
+  blocked?: boolean;
+}) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [seconds, setSeconds] = useState(0);
   const [clip, setClip] = useState<Clip | null>(null);
@@ -236,7 +244,7 @@ export function AudioRecorder({ conversationId }: { conversationId?: string }) {
       <h3>录音备忘</h3>
       <p className="fine-print">
         {conversationId
-          ? "停止录音后可上传到当前会话；未上传前请下载备份。转写尚未接入，文字仍可正常保存。"
+          ? "停止录音后上传，再在会话录音中转写并核对文字；未上传前请下载备份。"
           : "录音仅暂存在本页，尚不支持上传和转写。请下载备份后再离开，文字仍可正常保存。"}
       </p>
       <p role="status">
@@ -319,6 +327,8 @@ export function AudioRecorder({ conversationId }: { conversationId?: string }) {
         <AudioArchive
           conversationId={conversationId}
           revision={archiveRevision}
+          onMessageSaved={onMessageSaved}
+          blocked={blocked}
           onDeleted={(id) => {
             setClip((current) =>
               current?.id === id ? { ...current, saved: false, id: crypto.randomUUID() } : current,

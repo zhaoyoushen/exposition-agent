@@ -28,8 +28,11 @@ class Settings(BaseSettings):
     supabase_publishable_key: SecretStr = SecretStr("")
     supabase_storage_key: SecretStr = SecretStr("")
     audio_retention_days: int = Field(default=7, ge=1, le=365)
+    groq_api_key: SecretStr = SecretStr("")
+    stt_model: Literal["whisper-large-v3", "whisper-large-v3-turbo"] = "whisper-large-v3"
     database_url: SecretStr = SecretStr("")
     migration_database_url: SecretStr = SecretStr("")
     openrouter_api_key: SecretStr = SecretStr("")
     extraction_model: str = ""
+    summary_model: str = ""
     prompt_version: Literal["lead-extraction-v1"] = "lead-extraction-v1"

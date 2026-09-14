@@ -1,0 +1,12 @@
+**
+!requirements.lock
+!Dockerfile
+!src/
+!src/**
+!alembic/
+!alembic/**
+!alembic.ini
+!scripts/
+!scripts/cleanup_audio.py
+**/__pycache__
+**/*.pyc

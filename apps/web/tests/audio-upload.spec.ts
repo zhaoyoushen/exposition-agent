@@ -69,6 +69,54 @@ test("录音上传响应丢失后原标识重试、刷新恢复与鉴权下载",
     await panel.getByRole("button", { name: "下载已上传录音" }).click();
     const remote = await remoteEvent;
     expect(await readFile((await remote.path())!)).toEqual(original);
+    // 这里只用 HTTP 替身验证核对与丢响应 UI；真实转写状态/事务由后端集成测试覆盖。
+    let transcript = {
+      status: "failed",
+      original_text: null as string | null,
+      message_id: null as string | null,
+      error_code: "TRANSCRIPTION_NOT_CONFIGURED" as string | null,
+    };
+    let transcriptionCalls = 0;
+    await page.route("**/api/v1/audio-assets/*/transcription", async (route) => {
+      if (route.request().method() === "POST") {
+        transcriptionCalls++;
+        if (transcriptionCalls > 1)
+          transcript = {
+            status: "succeeded",
+            original_text: "John 要棉布袋。",
+            message_id: null,
+            error_code: null,
+          };
+      }
+      await route.fulfill({ json: transcript });
+    });
+    await panel.getByRole("button", { name: "转写录音", exact: true }).click();
+    await expect(
+      panel.getByText("转写服务尚未配置，录音已保留。可继续使用文字入口。", { exact: true }),
+    ).toBeVisible();
+    await panel.getByRole("button", { name: "转写录音", exact: true }).click();
+    await expect(panel.getByLabel("核对转写文字", { exact: true })).toHaveValue("John 要棉布袋。");
+    await page.reload();
+    await panel.getByLabel("核对转写文字", { exact: true }).fill("John 要有机棉袋。");
+    let saveCalls = 0;
+    await page.route("**/api/v1/audio-assets/*/message", async (route) => {
+      saveCalls++;
+      expect(route.request().postDataJSON().content).toBe("John 要有机棉袋。");
+      if (saveCalls === 1) await route.abort("failed");
+      else {
+        transcript.message_id = "saved-message";
+        await route.fulfill({ json: { id: "saved-message" } });
+      }
+    });
+    await panel.getByRole("button", { name: "保存核对文字到会话" }).click();
+    await expect(panel.getByLabel("核对转写文字", { exact: true })).toHaveValue(
+      "John 要有机棉袋。",
+    );
+    await panel.getByRole("button", { name: "保存核对文字到会话" }).click();
+    await expect(
+      panel.getByText("转写文字已保存到会话，后续请在会话中追加更正或重试整理。", { exact: true }),
+    ).toBeVisible();
+    expect(transcriptionCalls).toBe(2);
     await panel.getByRole("button", { name: "删除录音", exact: true }).click();
     await panel.getByRole("button", { name: "取消删除", exact: true }).click();
     await expect(panel.getByRole("button", { name: "下载已上传录音" })).toHaveCount(1);

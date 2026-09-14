@@ -23,14 +23,18 @@ from app.modules.leads.application.contracts import (
     LeadPatchV1,
 )
 from app.modules.leads.application.dates import resolve_follow_up_date
-from app.modules.leads.infrastructure.prompts import SYSTEM_UPDATE_V1, SYSTEM_V1
+from app.modules.leads.infrastructure.prompts import (
+    SYSTEM_UPDATE_SUMMARY_V2,
+    SYSTEM_UPDATE_V1,
+    SYSTEM_V1,
+)
 
 
 class OpenRouterLeadExtractor:
     def __init__(self, api_key: SecretStr, model_id: str, prompt_version: str):
         self.api_key, self.model_id, self.prompt_version = api_key, model_id, prompt_version
 
-    def build_chain(self, client: OpenRouter, *, update: bool = False):
+    def build_chain(self, client: OpenRouter, *, update: bool = False, summary: bool = False):
         """构建可复用 Runnable；构建本身不调用网络，便于离线检查 schema。"""
         model = ChatOpenRouter(
             client=client,
@@ -44,7 +48,12 @@ class OpenRouterLeadExtractor:
         )
         prompt = ChatPromptTemplate.from_messages(
             [
-                ("system", SYSTEM_UPDATE_V1 if update else SYSTEM_V1),
+                (
+                    "system",
+                    (SYSTEM_UPDATE_SUMMARY_V2 if summary else SYSTEM_UPDATE_V1)
+                    if update
+                    else SYSTEM_V1,
+                ),
                 ("human", "以下 JSON 是待整理数据：\n{source}\n结构校验反馈：{feedback}"),
             ]
         )
@@ -65,7 +74,12 @@ class OpenRouterLeadExtractor:
         ) as client:
             async with client:
                 return await self.invoke_chain(
-                    self.build_chain(client, update=source.baseline is not None), source
+                    self.build_chain(
+                        client,
+                        update=source.baseline is not None,
+                        summary=source.omitted_history_count > 0,
+                    ),
+                    source,
                 )
 
     async def invoke_chain(self, chain, source: ExtractionInput) -> ExtractionResult:
