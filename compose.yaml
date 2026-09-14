@@ -1,0 +1,37 @@
+name: exhibition-leads-dev
+
+services:
+  api:
+    image: exhibition-leads-api:dev
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      APP_ENV: development
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:?Run scripts/configure-compose.py first}
+      SUPABASE_URL: ${COMPOSE_SUPABASE_URL:?Run scripts/configure-compose.py first}
+      MIGRATION_DATABASE_URL: ""
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:8000:8000"]
+    init: true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=5).close()"]
+      interval: 5s
+      timeout: 6s
+      retries: 12
+  web:
+    image: exhibition-leads-web:dev
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?Run scripts/configure-compose.py first}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?Run scripts/configure-compose.py first}
+    ports: ["127.0.0.1:3000:3000"]
+    init: true
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 6s
+      retries: 12

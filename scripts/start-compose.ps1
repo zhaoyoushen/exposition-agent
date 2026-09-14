@@ -1,0 +1,13 @@
+param([string]$Python = 'python')
+$ErrorActionPreference = 'Stop'
+# Initialize existing infrastructure without resetting data.
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'start-infra.ps1') -Python $Python
+if ($LASTEXITCODE -ne 0) { throw 'Infrastructure initialization failed.' }
+Push-Location (Split-Path $PSScriptRoot -Parent)
+try {
+    & $Python scripts/configure-compose.py
+    if ($LASTEXITCODE -ne 0) { throw 'Compose configuration failed.' }
+    & docker compose --env-file .tools/compose.env up -d --build --wait
+    if ($LASTEXITCODE -ne 0) { throw 'Compose startup failed. Check port 3000/8000 and container logs.' }
+    Write-Host 'Web: http://127.0.0.1:3000; API docs: http://127.0.0.1:8000/docs'
+} finally { Pop-Location }

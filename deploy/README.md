@@ -1,5 +1,7 @@
 # 单机容器部署
 
+本机日常测试优先使用根目录 `compose.yaml` 和 `scripts/start-compose.ps1`，见 [README 本地启动](../README.md#现在启动)。这里的配置用于公网部署，独立于本地测试项目。
+
 这些文件用于 Linux Docker Engine/Compose 部署准备，Supabase 为外部服务。当前没有创建云资源、配置真实域名/凭证或部署生产定时器，不能将本地容器验证当作 M5 完成。
 
 ## 结构与配置

@@ -42,7 +42,7 @@ git clone https://github.com/zhaoyoushen/exposition-agent.git
 Set-Location exposition-agent
 ```
 
-首次克隆后，先按下文“从干净依赖开始安装”安装 Python、前端与根目录依赖，再按“现在启动”初始化基础设施并启动前后端。启动命令默认使用当前终端的 Python；已有 Conda 环境可先激活，或通过 `-Python` 指定解释器路径。
+首次克隆后，先按下文“从干净依赖开始安装”安装 Python、前端与根目录依赖，再按“现在启动”通过 Compose 初始化基础设施并启动前后端。启动命令默认使用当前终端的 Python；已有 Conda 环境可先激活，或通过 `-Python` 指定解释器路径。
 
 ## 数据与配置
 
@@ -65,6 +65,28 @@ Set-Location exposition-agent
 - 仅健康联调页无需模型凭证和数据库；账号及业务流程需要本地 Supabase。AI 草稿还需配置 OpenRouter。
 
 ## 现在启动
+
+### 推荐：Compose 运行前后端
+
+安装下文依赖并打开 Docker Desktop 后，在根目录执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-compose.ps1 -Python python
+```
+
+这会初始化/迁移现有 Supabase 容器，再构建并后台启动根目录 `compose.yaml` 中的 `api` 和 `web`。访问 http://127.0.0.1:3000，Swagger 为 http://127.0.0.1:8000/docs，开发邮件仍在 http://127.0.0.1:54324。如果此前通过两个终端启动服务，先用 Ctrl+C 停止它们，释放 3000/8000 端口。
+
+```powershell
+docker compose --env-file .tools/compose.env ps
+docker compose --env-file .tools/compose.env logs --tail 100 api web
+docker compose --env-file .tools/compose.env down
+```
+
+`down` 只停止此 Compose 的前后端，Supabase 继续运行并保留数据；停止基础设施仍用 `npm.cmd run infra:stop`。修改代码后重新运行启动脚本，或执行 `docker compose --env-file .tools/compose.env up -d --build --wait`。当前使用构建镜像，没有源码热更新；前端运行生产构建，`/dev/*` 页面关闭。
+
+`.tools/compose.env` 自动从现有本机配置生成，包含数据库连接，已被 Git 忽略，不要分享。容器访问 Supabase 使用 `host.docker.internal`，浏览器继续使用 `127.0.0.1`；脚本拒绝云端配置。这里只将前后端交给项目 Compose，Supabase 容器继续由现有 CLI 管理。公网部署使用独立的 `deploy/compose.yaml`。
+
+### 可选：宿主机运行前后端
 
 完成下文依赖安装后，先打开 Docker Desktop，在项目根目录执行基础设施启动：
 
