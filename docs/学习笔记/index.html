@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="用一个展会客户的故事，看懂这个项目的 Python、LangChain、数据库和录音流程。">
+<title>把这个项目看明白 · 图解学习笔记</title>
+<style>
+:root{--paper:#f7f6f2;--ink:#243b38;--muted:#586b66;--green:#176954;--line:#d9e0d8;--mint:#e4eee5;--orange:#a64f2b;--cream:#fff0d9}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:30px}body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.85 "Segoe UI","Microsoft YaHei",sans-serif}a{color:var(--green);text-underline-offset:4px}button,select{font:inherit}button{cursor:pointer}button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible{outline:3px solid var(--orange);outline-offset:4px}.skip{position:fixed;top:-100px;left:15px;background:white;padding:10px;z-index:5}.skip:focus{top:10px}.layout{max-width:1480px;margin:auto;display:grid;grid-template-columns:260px minmax(0,1fr)}aside{padding:34px 24px;position:sticky;top:0;height:100vh;overflow:auto;border-right:1px solid var(--line)}.brand{font-size:19px;font-weight:800;letter-spacing:1px}.small,.meta{font-size:13px;color:var(--muted)}nav{margin:32px 0}nav a{display:block;text-decoration:none;font-size:14px;padding:9px 11px;border-radius:7px;margin:3px 0}nav a:hover,nav a[aria-current]{background:var(--mint);color:#124b3d}nav span{font:12px Consolas,monospace;margin-right:10px;color:var(--muted)}main{min-width:0;padding:52px 64px 80px;max-width:1130px}.eyebrow{font-size:12px;font-weight:700;letter-spacing:2px;color:var(--green);text-transform:uppercase}h1{font-size:clamp(34px,4.4vw,59px);line-height:1.24;letter-spacing:-2px;margin:19px 0 22px}h2{font-size:30px;line-height:1.4;margin:10px 0 22px;letter-spacing:-.6px}h3{font-size:20px;margin:28px 0 9px}p{margin:12px 0}strong{font-weight:700}.lead{font-size:20px;max-width:690px}.hero{padding-bottom:34px}.tags{display:flex;gap:8px;flex-wrap:wrap;margin-top:25px}.tag{border:1px solid var(--line);border-radius:20px;padding:3px 12px;font-size:12px;background:#fff}.intro-art{margin:32px 0 0;background:var(--mint);border-radius:18px;padding:24px}.intro-art svg{display:block;width:100%;height:auto}.caption{font-size:13px;color:var(--muted);margin:10px 0 0}section{border-top:1px solid var(--line);padding:45px 0;scroll-margin-top:24px}.section-no{font:12px Consolas,monospace;color:var(--green);letter-spacing:2px}.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:22px 0}.card{border:1px solid var(--line);border-radius:12px;padding:20px;background:#fff}.card h3{margin:0 0 8px;font-size:18px}.card p{font-size:15px;margin:5px 0}.two{grid-template-columns:repeat(2,minmax(0,1fr))}.callout{padding:17px 21px;border-left:4px solid var(--green);background:var(--mint);border-radius:0 10px 10px 0;margin:22px 0}.warm{border-color:var(--orange);background:var(--cream)}.flow{display:flex;align-items:stretch;gap:10px;margin:24px 0;flex-wrap:wrap}.flow .node{flex:1;min-width:115px;padding:17px 12px;background:white;border:1px solid var(--line);border-radius:9px;text-align:center;font-size:15px}.node b{display:block;color:var(--green)}.arrow{align-self:center;color:var(--green);font-size:21px}.bubble{border-radius:15px 15px 15px 2px;background:white;border:1px solid var(--line);padding:20px;font-size:19px;margin:18px 0}.bubble small{display:block;color:var(--muted);font-size:12px}.table-wrap{overflow:auto;margin:20px 0}table{border-collapse:collapse;width:100%;font-size:15px}th,td{padding:13px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}th{background:var(--mint);font-weight:600}td:first-child{font-weight:600}code{font:14px/1.6 Consolas,"Microsoft YaHei",monospace;background:#e9ede6;padding:2px 5px;border-radius:4px;overflow-wrap:anywhere}pre{padding:21px;border-radius:10px;background:#203b35;color:#eff6ef;overflow:auto;line-height:1.8;font-size:14px}pre code{background:none;padding:0;color:inherit;overflow-wrap:normal}details{border:1px solid var(--line);border-radius:10px;margin:15px 0;background:#fff}summary{cursor:pointer;padding:14px 18px;font-size:15px;font-weight:600}details>div{padding:0 20px 20px;font-size:15px}details p{margin:10px 0}.demo{background:#edf1e9;border:1px solid #ccd9c8;border-radius:14px;padding:24px;margin:25px 0}.demo-label{font-size:12px;color:var(--green);font-weight:700;letter-spacing:1px}.controls{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}button,.button{border:1px solid var(--green);border-radius:7px;background:white;color:var(--green);padding:9px 15px;font-size:14px;text-decoration:none;display:inline-block}button[aria-pressed="true"],.button{background:var(--green);color:white}button:hover{box-shadow:0 0 0 2px #17695422}.result{background:white;padding:18px;border-radius:9px;font-size:15px;min-height:95px}.result strong{color:var(--green)}.chips{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}.chip{font:13px Consolas,monospace;padding:9px 12px;background:white;border:1px solid var(--line);border-radius:6px}.chip.old{background:#f4dfbd;border-color:#d6b583}.chip.now{background:var(--green);color:white}.legend{font-size:13px}.sources{font-size:13px;color:var(--muted);margin-top:24px}.sources a{margin-right:14px;display:inline-block;overflow-wrap:anywhere}.steps{padding-left:24px}.steps li{padding:5px 0}.footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:26px}.print{width:100%}.progress{height:3px;background:var(--green);position:fixed;left:0;top:0;width:0;z-index:4}select{max-width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:white;color:var(--ink)}noscript p{padding:15px;background:var(--cream)}
+@media(max-width:1100px){main{padding:35px 30px}.layout{grid-template-columns:220px minmax(0,1fr)}aside{padding:28px 15px}}@media(max-width:760px){.layout{display:block}aside{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:20px}aside .meta,aside .print{display:none}nav{display:flex;overflow:auto;margin:12px 0 0;gap:6px}nav a{white-space:nowrap;background:#fff;flex-shrink:0}main{padding:28px 20px}.cards{grid-template-columns:1fr}.flow{flex-direction:column}.arrow{transform:rotate(90deg)}h2{font-size:26px}.intro-art{padding:10px}.demo{padding:17px}h1{letter-spacing:-1px}section{padding:32px 0}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}@media print{aside,.controls,.progress,.skip,.button{display:none}.layout{display:block}main{max-width:none;padding:0}body{background:white;font-size:12pt}section{padding:20px 0}.card,.demo,figure,pre{break-inside:avoid}h2,h3{break-after:avoid}details>div{display:block}a{color:inherit}.flow{flex-direction:row}.cards{grid-template-columns:repeat(3,1fr)}}
+.mobile-overview{display:none}@media(max-width:760px){.intro-art svg{display:none}.mobile-overview{display:flex;margin:8px}.mobile-overview .node{text-align:left;padding:16px}h1{font-size:32px}}
+</style>
+</head>
+<body>
+<a class="skip" href="#start">跳到正文</a><div class="progress" aria-hidden="true"></div>
+<div class="layout">
+<aside><div class="brand">把这个项目看明白<span style="color:var(--orange)">.</span></div><div class="meta">第一桶金 / 大白话学习手册</div>
+<nav aria-label="学习章节">
+<a href="#structure"><span>地图</span>项目目录怎么找</a>
+<a href="#start"><span>00</span>先看整个故事</a><a href="#python"><span>01</span>Python 从哪儿启动</a><a href="#database"><span>02</span>谁在访问，数据在哪</a><a href="#langchain"><span>03</span>AI 怎么帮你填表</a><a href="#context"><span>04</span>隔天补一句，它懂吗</a><a href="#routing"><span>05</span>这句话到底说的是谁</a><a href="#recording"><span>06</span>录下来 ≠ 存好了</a><a href="#retry"><span>07</span>出错了，从哪步再来</a><a href="#summary"><span>08</span>聊天太长，怎么办</a><a href="#providers"><span>09</span>换个模型，换了什么</a><a href="#reading"><span>→</span>接下来怎么读代码</a>
+</nav><button class="print" id="print-button" type="button">打印 / 保存成 PDF</button><p class="meta">单文件 · 离线可读<br>无需启动项目，也不调用 AI。<br>按 2026-09-22 仓库内容整理。</p></aside>
+<main id="start">
+<header class="hero"><div class="eyebrow">A field guide · 从一个真实场景说起</div><h1>先别背概念。<br>我们一起记下一个客户。</h1><p class="lead">你在展会上遇到 John，聊完随手记了一句话。这个项目要做的，就是把这句话变成一份<strong>你看过、改过、敢拿去跟进</strong>的客户资料。</p><p>下面一直用这件小事讲。遇到新词，先说它在干什么；想看代码，再展开。九篇原笔记的主要内容都在这里。</p><div class="tags"><span class="tag">有 .NET 经验就能跟上</span><span class="tag">先读 00 → 03 → 04</span><span class="tag">示意交互使用固定虚构数据</span></div>
+<figure class="intro-art"><svg viewBox="0 0 780 230" role="img" aria-labelledby="overview-title overview-desc"><title id="overview-title">从现场原话到已确认客户资料</title><desc id="overview-desc">现场原话先保存，AI 整理成草稿，人核对确认，之后进入 Excel。</desc><defs><marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="none" stroke="#176954"/></marker></defs><g fill="#fff" stroke="#bdcfc0" stroke-width="1.5"><rect x="20" y="34" width="200" height="158" rx="12"/><rect x="290" y="34" width="200" height="158" rx="12"/><rect x="560" y="34" width="200" height="158" rx="12"/></g><g fill="none" stroke="#176954" stroke-width="2" marker-end="url(#tip)"><path d="M232 112H275"/><path d="M502 112H545"/></g><g font-family="Microsoft YaHei, sans-serif" fill="#243b38"><g font-size="12" fill="#176954"><text x="40" y="62">01 / 留下原话</text><text x="310" y="62">02 / AI 整理</text><text x="580" y="62">03 / 人工确认</text></g><g font-size="20" font-weight="bold"><text x="40" y="99">“John 要 500 个”</text><text x="310" y="99">一张待核对的表</text><text x="580" y="99">正式客户资料</text></g><g font-size="14"><text x="40" y="137">先放进数据库</text><text x="40" y="164">AI 失败，原话还在</text><text x="310" y="137">姓名：John</text><text x="310" y="164">数量：500 个</text><text x="580" y="137">核对、修改、确认</text><text x="580" y="164">再进入 Excel</text></g></g></svg><div class="mobile-overview flow" aria-label="从原话到确认"><div class="node"><b>① 留下原话</b>John 要 500 个，先存数据库。</div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>② AI 整理成草稿</b>姓名 John，数量 500 个。</div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>③ 你核对并确认</b>正式资料更新，再进 Excel。</div></div><figcaption class="caption">先把原话收好，再整理，最后由你拍板。AI 返回成功，还不代表资料已经确认。</figcaption></figure></header>
+<div class="callout"><strong>先认识三个地方：</strong>网页是你操作的桌面；后端是接活、安排步骤的工作人员；数据库是长期保存资料的柜子。AI 是后端请来帮忙整理文字的助手。</div>
+<noscript><p>当前浏览器关闭了 JavaScript。正文、图示和折叠说明仍可阅读；按钮演示需要启用 JavaScript。</p></noscript>
+
+<section id="structure"><div class="section-no">PROJECT MAP / 先认路，再读代码</div><h2>文件到底在哪？从项目最外层往里找</h2>
+<p>你电脑上的项目根目录是 <code>E:\Project\第一桶金</code>。“根目录”就是同时放着 README.md、backend、apps、docs 的最外层文件夹。下面的路径都从这里开始；换电脑后，前面的盘符可能不同，后面的目录关系不变。</p>
+<div class="callout warm"><strong>先纠正前面容易让人迷路的写法：</strong>笔记 03 的 <code>infrastructure/prompts.py</code> 省略了前半段，它实际在 <code>backend/src/app/modules/leads/</code> 里面。项目里有好几个 infrastructure 文件夹，必须先看属于哪个业务模块。</div>
+<h3>第一层：网页、后端、文档，各放一边</h3>
+<pre><code>第一桶金/                         ← 项目根目录
+├─ apps/web/                     ← 你看到和点击的网页
+│  ├─ src/app/                   ← 页面入口
+│  ├─ src/components/            ← 按钮、录音、客户详情等界面组件
+│  └─ tests/                     ← 浏览器操作检查
+├─ backend/                      ← Python 后端
+│  ├─ src/app/                   ← 真正运行的后端代码
+│  ├─ tests/                     ← 后端测试
+│  ├─ examples/                  ← 复用实际实现的学习、验证入口
+│  ├─ alembic/                   ← 数据库表结构的变更记录
+│  └─ pyproject.toml             ← Python 项目与依赖清单
+├─ docs/                         ← 方案、计划、开发记录、学习笔记
+├─ scripts/                      ← 启动、安装和配置脚本
+├─ supabase/                     ← 本地基础设施配置
+├─ deploy/                       ← 部署文件和运行说明
+├─ compose.yaml                 ← 本地容器启动配置
+└─ README.md                     ← 项目说明与启动入口</code></pre>
+<p><code>src</code> 是 source 的缩写，意思就是“源代码放这里”。前端的 <code>apps/web/src/app</code> 和后端的 <code>backend/src/app</code> 恰好都叫 app，但前者是网页页面，后者是 Python 应用包，别点错了。</p>
+<h3>第二层：后端先按“做哪件事”分文件夹</h3>
+<pre><code>backend/src/app/
+├─ main.py                       ← 把应用、路由、外部服务接起来
+├─ presentation/                 ← 公共入口：健康检查、身份依赖、错误处理
+├─ shared/                       ← 共用配置、基础错误等
+└─ modules/                      ← 按业务分组
+   ├─ identity/                  ← 核验登录身份
+   ├─ exhibitions/               ← 展会、用户背景和工作区
+   ├─ leads/                     ← 客户、原话、AI 整理、草稿、确认、Excel
+   └─ capture/                   ← 音频上传、存储、转写和清理</code></pre>
+<p>你想看“AI 怎么整理客户”，就先进入 <strong>leads</strong>；想看“录音怎么上传”，就进 <strong>capture</strong>。这里列的是现在真实存在的结构。技术方案里还画过 conversations、ai_processing、exports 等目标模块，目前相关能力主要放在 leads 中，不要照着目标图寻找尚未独立的文件夹。</p>
+<h3>第三层：同一件事，再按“谁负责哪一步”分工</h3>
+<div class="cards two"><article class="card"><h3>presentation：接待窗口</h3><p>接收 HTTP 请求，检查请求格式，把任务交给业务服务，再返回结果。可借助 .NET Controller 的分工理解。</p></article><article class="card"><h3>application：安排做事顺序</h3><p>决定先保存原话，再调用模型，再存草稿。像 .NET 应用服务。这里关心流程，不关心某家 AI 的 HTTP 请求具体长什么样。</p></article><article class="card"><h3>domain：业务本身的规则</h3><p>放业务对象、状态和规则。可联想领域模型，不负责访问网络或数据库。简单模块只建需要的部分。</p></article><article class="card"><h3>infrastructure：具体怎么接外部工具</h3><p>数据库 SQL、模型请求、存储和导出实现放这里。可联想 Repository 和外部服务适配器，但并非所有文件都是一个 .NET Service。</p></article></div>
+<p>这些名字表示职责，没有魔法。它们也不是四个独立运行的服务，而是同一个 Python 后端里的代码分组。用例通过约定的方法调用外部能力，启动时再接上具体实现。</p>
+<h3>放大 leads：你要找的两个文件就在这里</h3>
+<pre><code>backend/src/app/modules/leads/
+├─ presentation/
+│  └─ router.py                  ← 客户相关 HTTP 接口
+├─ application/
+│  ├─ service.py                 ← 保存、处理、确认等流程
+│  ├─ contracts.py               ← 模型输入输出、客户字段定义
+│  ├─ context.py                 ← 准备上下文，只合并指定字段
+│  ├─ ports.py                   ← 数据库等协作边界的约定
+│  ├─ dates.py                   ← 简单相对日期处理
+│  └─ summaries.py               ← 准备早期历史摘要输入
+├─ domain/
+│  └─ entities.py                ← 客户业务规则与状态
+└─ infrastructure/
+   ├─ prompts.py                 ← 给 AI 的中文工作说明 ★
+   ├─ extractor.py               ← OpenRouter 提取链 ★
+   ├─ structured.py              ← 实际执行、校验和有限重试
+   ├─ model_factory.py           ← 按配置选择模型实现
+   ├─ deepseek.py / ollama.py    ← 另外两种模型接法
+   ├─ summarizer.py              ← OpenRouter 摘要链
+   ├─ repository.py              ← 实际数据库读写
+   └─ export.py                  ← 生成 Excel</code></pre>
+<p class="caption">为方便找文件，这里只列主要文件，没有展开所有辅助文件。</p>
+<p><strong>给 AI 写规则：</strong><br><a href="../../backend/src/app/modules/leads/infrastructure/prompts.py"><code>backend/src/app/modules/leads/infrastructure/prompts.py</code></a></p>
+<p><strong>把提示词和 OpenRouter 模型接起来：</strong><br><a href="../../backend/src/app/modules/leads/infrastructure/extractor.py"><code>backend/src/app/modules/leads/infrastructure/extractor.py</code></a></p>
+<div class="callout"><strong>在编辑器里最快的找法：</strong>用 VS Code 打开项目根目录，按 <code>Ctrl+P</code>，粘贴上面的完整项目内路径。只搜 service.py 或 repository.py 会出现多个结果，要看前面是 leads、capture 还是 exhibitions。浏览器点源码链接可能显示文本或下载文件，读代码建议用编辑器。</div>
+<h3>带着目录再走一遍“整理客户”</h3>
+<div class="flow"><div class="node"><b>leads/presentation/router.py</b>收到整理请求</div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>leads/application/service.py</b>安排保存和处理</div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>context.py + 模型适配器</b>准备材料、调用模型</div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>repository.py</b>把草稿存回数据库</div></div>
+<p>这张图画的是做事顺序。数据库会在流程中多次读写；模型调用期间不会一直占着数据库事务。确认是后面的另一个动作，仍由路由进入用例，再让数据库一起提交相关修改。</p>
+<p class="sources">对照阅读：<a href="../../backend/src/app/main.py">后端入口</a><a href="../../backend/src/app/modules/leads/presentation/router.py">客户接口</a><a href="../../backend/src/app/modules/leads/application/service.py">客户用例</a><a href="../../README.md">启动说明</a></p>
+</section>
+
+<section id="python"><div class="section-no">CHAPTER 01 / 对应笔记 01</div><h2>点一下网页，Python 到底做了什么？</h2><p>先从最小的动作看：点“检查连接”。网页发出一句“后端在吗”，后端回一句“在，这是我的时间和请求编号”。这一步还不需要问 AI。</p>
+<div class="flow" aria-label="健康检查路径"><div class="node"><b>浏览器</b>发出检查请求</div><span class="arrow">→</span><div class="node"><b>Next.js</b>把 API 请求转过去</div><span class="arrow">→</span><div class="node"><b>FastAPI</b>找到对应函数</div><span class="arrow">→</span><div class="node"><b>返回 JSON</b>网页显示结果</div></div>
+<p><strong>FastAPI</strong> 负责“这个网址该找哪个 Python 函数”。<strong>Uvicorn</strong> 负责让这个后端能接收网络请求。你可以分别借助 ASP.NET Core Web API 和 Kestrel 的经验理解它们的分工，但具体用法不同。</p>
+<div class="table-wrap"><table><thead><tr><th>看到这个名字</th><th>先这样理解</th><th>.NET 里熟悉的感觉</th></tr></thead><tbody><tr><td>main.py / create_app()</td><td>从这里把应用组装起来，接好路由和配置。</td><td>Program.cs 的部分工作</td></tr><tr><td>pyproject.toml</td><td>写项目要哪些包、用哪个 Python 版本范围。</td><td>.csproj 的部分工作</td></tr><tr><td>uv / uv.lock</td><td>前者帮忙装包，后者记住依赖版本。</td><td>NuGet / 锁文件；uv 不是运行时</td></tr><tr><td>__init__.py</td><td>这里用来标记普通 Python 包，也放模块说明。</td><td>方便理解成代码分组，别当成构造函数</td></tr></tbody></table></div>
+<details><summary>展开看看：四种 Python 写法，读懂就够用</summary><div><pre><code>def create_app(settings: Settings | None = None) -> FastAPI:</code></pre><p><code>def</code> 是定义函数；<code>Settings | None</code> 是配置对象或者空；<code>= None</code> 是不传时的默认值；<code>-> FastAPI</code> 告诉读代码的人和工具，预期返回什么。Python 不会仅凭这行标注就自动拦住所有错误类型。</p><p><code>@router.get(...)</code> 把函数登记为一个 GET 接口。可以联想 C# 特性路由，但 Python 装饰器会执行代码，不只是贴一个描述标签。</p><p><code>async def</code> 定义异步函数。调用它会得到一个等待执行的协程，<code>await</code> 或调度后才继续执行；不能直接套用 C# async 方法的启动细节。等待网络时可以让其他任务运行，不等于自动新开线程。</p><p><code>"""说明文字"""</code> 是 docstring，IDE 能读到。核心函数里的中文说明可以先看，暂时跳过内部细节。</p></div></details>
+<div class="callout"><strong>可以动手：</strong>项目启动后，点两次“检查连接”，看请求编号是否变化。你观察的是两次真实请求，还没有涉及客户数据或模型调用。启动步骤沿用根目录 README。</div>
+<p class="sources">对照阅读：<a href="01_从NET到Python项目.md">原笔记 01</a><a href="../../backend/src/app/main.py">main.py</a><a href="../../README.md">项目启动说明</a></p></section>
+
+<section id="database"><div class="section-no">CHAPTER 02 / 对应笔记 02</div><h2>数据库不是公共抽屉：先确认“你是谁”</h2><p>假设你和同事各有一个账号。即使同事猜到了你的客户编号，也不能看你的资料。页面把按钮藏起来没用，后端和数据库必须真的拦住。</p><div class="flow"><div class="node"><b>带上登录凭证</b>浏览器发 token</div><span class="arrow">→</span><div class="node"><b>后端核验</b>向 Auth 确认身份</div><span class="arrow">→</span><div class="node"><b>限定归属</b>只能操作自己的记录</div><span class="arrow">→</span><div class="node"><b>数据库再检查</b>RLS 限制可见行</div></div>
+<p><strong>token</strong> 可以先当成登录后的通行凭证，后端会验证它。<strong>RLS</strong> 可以理解成数据库给每一行资料加的访问规则。这里的用户身份来自后端核验，不能由前端随口说“我是某某”。</p>
+<div class="cards two"><article class="card"><h3>Depends：把工具递给函数</h3><p>函数要当前用户、业务服务，FastAPI 按声明先准备好，再调用它。像 .NET 依赖注入，但这里主要通过函数参数组织依赖，不需要照搬一个全局注册容器。</p></article><article class="card"><h3>Session：这次操作的工作台</h3><p>SQLAlchemy 的 AsyncSession 可借助 EF Core DbContext 理解：用它和数据库打交道。每次请求有自己的会话，底层连接池可以共用；它们不是同一个东西。</p></article></div>
+<h3>事务：这几笔修改，得一起算数</h3><p>你确认一份草稿时，需要同时更新正式资料、增加版本号、关闭草稿。假如只成功了第一步，界面就可能自相矛盾。事务把它们绑成一组：全部成功才提交，有一步失败就回滚。</p><div class="callout warm"><strong>别占着工作台等 AI。</strong>AI 可能要等几十秒。项目会先登记状态并结束事务，等 AI 回来后再开一个短事务保存结果。<code>await</code> 会让出执行机会，但不会帮你自动归还事务占用的连接或锁。</div>
+<details><summary>展开看看：连接复用，会不会把上个人的身份带过来？</summary><div><p>业务查询会带归属条件，数据库还用 RLS 再检查。后端把核验过的用户 ID 设置成“仅这次事务有效”；事务结束就清除。因此连接下次给另一个账号使用时，不应继承上次身份。业务连接用受限角色，不用数据库管理员账号。</p><p><code>async with session.begin()</code> 在此建立事务，成功退出提交，异常退出回滚。<code>async with</code> 本身只是异步资源管理语法，并非写在哪儿都代表事务；要看对象实现了什么。</p><p><code>Protocol</code> 可以帮助表达“我需要一个有这些方法的对象”，有点像接口。差别是 Python 的实现类不必显式继承它。项目只在数据库、模型等真实边界用它。</p></div></details>
+<p class="sources">对照阅读：<a href="02_账号数据库与依赖注入.md">原笔记 02</a><a href="../../backend/src/app/presentation/dependencies.py">依赖与身份装配</a><a href="../../backend/src/app/modules/exhibitions/infrastructure/repository.py">工作区数据库实现</a></p></section>
+
+<section id="langchain"><div class="section-no">CHAPTER 03 / 对应笔记 03</div><h2>LangChain 做的事：把材料交给 AI，再收回一张表</h2><div class="bubble"><small>假设你保存了这段原话</small>John 想要 500 个杯子，先寄两个样品。</div><p>我们的目标不是收到一篇漂亮回复，而是拿到“姓名、产品、数量、备注”这些固定格子。<strong>结构化输出</strong>就是让 AI 按表格要求交作业，通常用 JSON 传回来。</p>
+<div class="flow"><div class="node"><b>准备材料</b>原话、时间、背景</div><span class="arrow">→</span><div class="node"><b>写清要求</b>不知道就留空</div><span class="arrow">→</span><div class="node"><b>调用模型</b>这一步才问 AI</div><span class="arrow">→</span><div class="node"><b>检查格式</b>再保存为草稿</div></div>
+<div class="cards"><article class="card"><h3>Prompt：交代任务</h3><p>“把客户信息填到这些字段里；原话没说的别猜。”背景和原话单独作为数据提供。</p></article><article class="card"><h3>LangChain：连接步骤</h3><p>把准备消息、调用模型等步骤接起来。它本身不会思考，也不会自动替你保存客户资料。</p></article><article class="card"><h3>Pydantic：检查表格</h3><p>字段齐不齐？日期格式对不对？有没多出奇怪字段？这是运行时检查，和仅写类型标注不同。</p></article></div>
+<div class="demo"><div class="demo-label">点着看 / 一条记录的三个阶段</div><p>下面展示固定示例，不会联网，也不会真的保存客户。</p><div class="controls" id="stage-controls"><button type="button" data-stage="0" aria-pressed="true">1. 原话已保存</button><button type="button" data-stage="1" aria-pressed="false">2. AI 草稿</button><button type="button" data-stage="2" aria-pressed="false">3. 人工确认</button></div><div class="result" id="stage-result" aria-live="polite"><strong>数据库已有原话。</strong> 还没有客户字段结果。即使下一步 AI 超时，这句话也不会因此消失。</div></div>
+<div class="callout warm"><strong>格式正确，内容仍可能错。</strong>把 “John” 填进公司栏，JSON 也可能完全合法。Pydantic 能检查这个值是不是合格的字符串，却不能证明 John 真的是公司。所以最后还要你看一遍。</div>
+<details><summary>展开看看：代码里的竖线 | 和 ainvoke 是什么意思？</summary><div><p>在本项目 OpenRouter 适配器里，<code>prompt | model.with_structured_output(...)</code> 把“生成消息”和“模型输出”接起来。这里的竖线是 LangChain 定义的组合运算，类似组合两个处理函数；没有因此启动线程。</p><p><code>await chain.ainvoke(...)</code> 才执行这条链、发生模型请求。单纯创建 chain 不会调用模型。</p><pre><code>ExtractionInput（原话 + 背景 + 时间 + 当前客户资料）
+  → JSON 数据字符串
+  → ChatPromptTemplate 生成带角色的消息
+  → 模型调用，得到原始回复与解析结果
+  → LeadFieldsV1（新客户）/ LeadPatchV1（已有客户）
+  → ExtractionResult（字段 + 调用次数等信息）
+  → pending 草稿</code></pre><p>新客户的 17 个字段必须齐全，允许的空值用 <code>null</code> 表示；数量保存成“500 个”这样的文本，是为了保留单位和“约、大概”等限定词。</p><p>格式不合格，最多要求修复一次；网络抖动、429 或临时服务错误才有限重试，提取链总共最多调用三次。密钥错误反复请求不会自己变好。摘要与提取共享 75 秒总预算。</p></div></details>
+<p class="sources">对照阅读：<a href="03_LangChain第一次结构化提取.md">原笔记 03</a><a href="../../backend/src/app/modules/leads/infrastructure/extractor.py">链如何构建</a><a href="../../backend/src/app/modules/leads/infrastructure/structured.py">执行、校验与重试</a><a href="../../backend/src/app/modules/leads/application/contracts.py">字段定义</a></p></section>
+
+<section id="context"><div class="section-no">CHAPTER 04 / 对应笔记 04</div><h2>第二天只说“改成 800 个”，它怎么知道改谁？</h2><p>前提是你正在 John 的客户会话里。后端把 John 的资料、近期聊天和这句新话一起交给模型。这个“本次一并带过去的材料包”，就叫<strong>上下文</strong>。</p><div class="cards"><article class="card"><h3>数据库里的历史</h3><p>长期存下来的原话。退出账号再登录，资料还在。</p></article><article class="card"><h3>本次上下文</h3><p>这次挑出来交给模型的材料，只属于当前用户、展会和客户。</p></article><article class="card"><h3>模型自身</h3><p>调用不会训练它。本项目每次重新送材料，不依赖它自动记住上次请求。</p></article></div>
+<p>更新时也不能整张表直接覆盖。否则你只提了数量，AI 把未提及的电话填成空，就把原来的电话抹掉了。项目要求模型额外交一张<strong>“这次要改哪些格子”的名单</strong>，代码只应用名单内的值。</p>
+<div class="demo"><div class="demo-label">点着看 / 不提、修改、清空，是三件事</div><p>每个按钮都从同一份示意基线开始：John · 500 个 · 电话 010-12345678 · 先寄两个样品。</p><div class="controls" id="merge-controls"><button type="button" data-merge="quantity" aria-pressed="true">“改成 800 个”</button><button type="button" data-merge="omit" aria-pressed="false">这次没提电话</button><button type="button" data-merge="clear" aria-pressed="false">“删掉电话”</button></div><div class="result" id="merge-result" aria-live="polite"><strong>只改数量：</strong>John · 800 个 · 010-12345678 · 先寄两个样品。<br>变更名单只有 quantity，其他资料沿用原值。</div><p class="caption">这是预写的教学对照，实际合并逻辑在 context.py；页面没有另一套提取或业务算法。</p></div>
+<h3>你改了资料，迟到的 AI 结果怎么办？</h3><p>想象 AI 出发时拿的是第 3 版，你等待期间改出了第 4 版。它回来后不能拿旧材料算的结果盖掉你的新修改。项目会比对客户版本和草稿版本，发现变了就返回 <code>CONTEXT_CHANGED</code>，保留原话，等你重试。</p>
+<details><summary>展开看看：null、草稿版本和“明天”</summary><div><p>普通 PATCH 接口：不传某字段表示保持；允许清空的字段传 <code>null</code> 表示清空，名称等必填内容不能清空。AI 增量：还要看 <code>changed_fields</code>。只有字段在名单里，而且值为 null，才会清空。名单外即使返回 null，也不应用。</p><p>客户 <code>version</code> 和草稿 <code>revision</code> 可以借助 EF Core 并发 token 的目的理解，但这里显式维护两种版本。旧页面编辑返回 409，意思是“你看的版本过时了，请先核对”。</p><p>“明天跟进”以原消息时间和展会时区为准，隔两天重试也不应变成“重试日的明天”。<code>ZoneInfo</code> 可借助 .NET TimeZoneInfo 理解。代码能重新计算部分简单日期，但模型选错了原话里的日期短语，仍需你核对。</p><p>有待确认草稿时，用草稿作为这次更新的起点；否则用已确认资料。产生新草稿后旧草稿保留为已替代，正式资料要等再次确认才更新。当前要求上一条消息处理成功后再继续下一条。</p></div></details>
+<p class="sources">对照阅读：<a href="04_客户上下文与增量更新.md">原笔记 04</a><a href="../../backend/src/app/modules/leads/application/context.py">上下文与真实合并函数</a><a href="../../backend/src/app/modules/leads/application/dates.py">简单日期处理</a></p></section>
+
+<section id="routing"><div class="section-no">CHAPTER 05 / 对应笔记 05</div><h2>在展会随手记里写“他”，先别让 AI 猜人</h2><p>展会公共记录里可能混着 John、Anna，还有“下午去 B 馆”。你写“他改成 800 个”，系统光凭这句不应该擅自认定是谁。</p><div class="flow"><div class="node"><b>先保存</b>“他改成 800 个”</div><span class="arrow">→</span><div class="node"><b>由你选择</b>John / 新客户 / 仅笔记</div><span class="arrow">→</span><div class="node"><b>进入客户会话</b>保留原始时间</div><span class="arrow">→</span><div class="node"><b>再整理</b>使用该客户上下文</div></div>
+<p>“仅留作展会笔记”就停在那里，不会自动塞进 John 的模型输入。选择客户时，后端还会确认它确实属于你的当前展会。</p><div class="cards two"><article class="card"><h3>幂等：重按一次，别多存一份</h3><p>就像快递单号。网页为这次提交带一个固定编号，网络断了再发同一件事，后端找到原记录就返回它。同编号却换内容，会被拒绝。</p></article><article class="card"><h3>分配事务：别只做一半</h3><p>复制原话到客户会话、记录分配去向，要一起成功。两个页面同时分配，会先排队检查最新状态；同目标返回原结果，不同目标返回冲突。</p></article></div>
+<details><summary>展开看看：为什么分配成功后不能随便再分配？</summary><div><p>分配用例先锁公共会话，再锁客户，按固定顺序处理，避免两个操作互相等对方。这里的锁只在短事务里持有，之后才调用模型。</p><p>删除目标客户以后，原公共消息仍保留“曾经分配”的状态。目标引用虽然变空，也不表示从没分配；否则旧请求重放可能把已删除客户又创建回来。当前流程不支持随意改派。</p></div></details>
+<p class="sources">对照阅读：<a href="05_公共原文分配与事务.md">原笔记 05</a><a href="../../backend/src/app/modules/leads/application/service.py">LeadService.resolve 与确认流程</a></p></section>
+
+<section id="recording"><div class="section-no">CHAPTER 06 / 对应笔记 06</div><h2>你能回听录音，不代表服务器已经收到了</h2><p>录完以后，声音最初还在浏览器里。这个时候能播放，但刷新或关闭页面，未上传的内容可能丢失。只有服务器确认上传成功，才能把它当成已经远端保存的录音。</p><div class="flow"><div class="node"><b>申请麦克风</b>你点击并授权</div><span class="arrow">→</span><div class="node"><b>收集声音小块</b>MediaRecorder</div><span class="arrow">→</span><div class="node"><b>停止并收尾</b>合成 Blob，供回听</div><span class="arrow">→</span><div class="node"><b>显式上传</b>私有存储确认接收</div></div>
+<p><strong>Blob</strong> 先理解成一包文件数据。<strong>对象 URL</strong> 是浏览器给它开的临时播放地址，不是云端下载地址。给 WebM 文件改个 .mp3 后缀，也不会把里面的声音格式转换掉。</p><div class="callout"><strong>停止录音还要“收最后一块”。</strong><code>stop()</code> 发出停止请求，之后还会收到最后一块音频数据，再收到结束事件。太早合并文件，最后一截可能没收进去。</div>
+<details><summary>展开看看：为什么录音代码里有那么多清理动作？</summary><div><p>录制器、麦克风音轨、计时器、临时 URL 是不同资源。停止录制器后，还要关闭麦克风 track；换录音或离开页面，要释放对象 URL 和计时器。可以借助 .NET IDisposable 的习惯理解，但浏览器这些对象没有统一的 using。</p><p>你点“取消等待授权”，浏览器权限框不一定能被程序撤回。代码给每次申请编号；旧申请晚到时，发现已过期，立即关掉它拿到的麦克风。只把按钮变回“开始录音”不够。</p><p>上传流程：短事务登记 <code>pending</code> → 结束事务，传文件到私有存储 → 新短事务标记 <code>uploaded</code>。数据库事务无法把远程文件服务也自动纳入一次提交。失败时保留 pending，用相同编号和相同文件重试。</p><p>前后端都有限额，服务端还实际解码检查时长，不只相信文件声明。到期后拒绝下载；真正删除对象需要清理任务运行，不能把“到期”理解成磁盘已经清空。</p></div></details>
+<p class="sources">对照阅读：<a href="06_浏览器录音与资源生命周期.md">原笔记 06（录音阶段）</a><a href="../../apps/web/src/components/audio-recorder.tsx">浏览器录音组件</a><a href="../../backend/src/app/modules/capture/application/service.py">上传与存储流程</a></p></section>
+
+<section id="retry"><div class="section-no">CHAPTER 07 / 对应笔记 07</div><h2>语音要过两关：先听成文字，再整理成资料</h2><p>转写模型回答“录音里说了什么”；文字模型回答“这些话该填进哪些格子”。中间让你核对文字，是为了避免产品名听错了，还一路错到客户表里。</p><div class="flow"><div class="node"><b>上传录音</b>私有文件</div><span class="arrow">→</span><div class="node"><b>语音转写</b>保存原始文字</div><span class="arrow">→</span><div class="node"><b>你核对文字</b>保存为会话消息</div><span class="arrow">→</span><div class="node"><b>文字整理</b>草稿 → 确认</div></div>
+<div class="demo"><div class="demo-label">点着看 / 哪一步坏了，就从哪里恢复</div><label for="failure">假设这次遇到：</label><select id="failure"><option value="upload">录音上传失败</option><option value="transcribe">上传成功，转写失败</option><option value="save">转写成功，核对文字保存失败</option><option value="extract">文字已保存，AI 整理失败</option></select><div class="result" id="retry-result" aria-live="polite" style="margin-top:16px"><strong>重试上传。</strong> 使用原音频编号和相同文件；此时尚未进入转写。还没传成功前，可以先下载一份备份。</div></div>
+<p>成功转写的文字已存数据库，文字提取失败时直接复用它。这样不用为了重新填表又把同一段录音听一遍。但如果供应商已经成功，程序却在结果落库前崩溃，就无法保证下次不会再次调用、再次计费。</p>
+<details><summary>展开看看：旧请求晚到，怎么防止写乱？</summary><div><p>每次转写尝试有 <code>attempt_id</code>，像本轮工作的领取编号。结果回来必须仍对应当前 running 的尝试才能写入。旧结果晚到不能覆盖新尝试；这不是 CancellationToken，也无法取消供应商已经完成的计算。</p><p>输入是音频 bytes 和格式；Groq 适配器通过 <code>await client.post</code> 发出转写请求，得到非空文本。原始转写单独保存，你修正后的文字再作为普通 message 保存。后续 LangChain 只接收文字和当前客户上下文。</p><p>当前按首次上传登记时间解释录音里的相对日期。若今天上传三天前的录音，最好在核对文字时写明实际年月日，别让“明天”产生歧义。</p></div></details>
+<p class="sources">对照阅读：<a href="07_语音转写与分阶段重试.md">原笔记 07</a><a href="../../backend/src/app/modules/capture/application/transcription.py">转写、缓存和保存</a><a href="../../backend/src/app/modules/capture/infrastructure/transcriber.py">实际转写请求位置</a></p></section>
+
+<section id="summary"><div class="section-no">CHAPTER 08 / 对应笔记 08</div><h2>聊了几十条，总不能每次把整本聊天记录念一遍</h2><p>所以项目准备三份材料：<strong>当前资料、最近原话、更早聊天的摘要</strong>，再加上本次输入。像你给同事交接客户：先给最新版表格，再给近期聊天截图，早期内容附一段简要说明。</p>
+<div class="demo"><div class="demo-label">点着看 / 最近窗口怎么往前走</div><p>假设每条消息都很短，摘要也成功生成。绿色是本条输入，白色是最近原话，浅棕色是只通过摘要带入的旧消息。</p><div class="controls" id="history-controls"><button type="button" data-history="13" aria-pressed="true">正在处理第 13 条</button><button type="button" data-history="14" aria-pressed="false">又来了第 14 条</button></div><div class="chips" id="history-chips" aria-hidden="true"><span class="chip old">1–2 摘要</span><span class="chip">3–12 原话</span><span class="chip now">13 本条</span></div><div class="result" id="history-result" aria-live="polite"><strong>第 13 条：</strong>最近原话是 3–12；更早的 1–2 用摘要带入；第 13 条完整发送。数据库仍保留全部原文。</div></div>
+<p>最近历史最多 10 条、正文合计 12000 字符；太长时会少放几条。摘要每次处理更早的一批连续记录，输出最多 3000 字符。这是项目用来控制材料长度的办法，<strong>字符数不是精确 token 数</strong>。token 可以先理解成模型计量文字时使用的小块，并不总是一个汉字或一个单词。</p>
+<div class="callout warm"><strong>摘要是帮忙回忆，不能当成最新决定。</strong>摘要里还写着“500 个”，你已经确认了“800 个”，新消息只说换产品，那数量就应该保持 800。名单规则能保护未声明变更的字段，但模型如果错误地声明“数量也要改”，仍得靠人工核对。</div>
+<details><summary>展开看看：摘要失败，会不会整个流程都失败？</summary><div><p>摘要最多占用 20 秒，和提取共用 75 秒总预算。摘要失败可以继续用旧摘要、最近原话和当前资料，页面会提示还有旧历史没覆盖。旧原文并没删除。</p><p>摘要成功后先保存，再提取字段。这样提取失败重试时，不必重新总结相同范围。保存的覆盖序号由数据库读取范围决定，不能由模型随便报告。</p><p>摘要输入 <code>SummaryInput</code> → JSON → 提示消息 → <code>await chain.ainvoke</code> 调用模型 → <code>HistorySummaryV1</code> 校验 → 保存摘要与覆盖版本。这里的 frozen dataclass 可借助不可变 C# record 理解，但里面若放可变 dict，并不等于深层全部不可变。</p></div></details>
+<p class="sources">对照阅读：<a href="08_滚动摘要与上下文预算.md">原笔记 08</a><a href="../../backend/src/app/modules/leads/application/summaries.py">摘要输入和选取规则</a><a href="../../backend/src/app/modules/leads/infrastructure/summarizer.py">摘要模型链</a></p></section>
+
+<section id="providers"><div class="section-no">CHAPTER 09 / 对应笔记 09</div><h2>换模型，就像换一个帮你填表的人</h2><p>表格要求、原话保存、人工确认这些规则都不变。换的是“请求发到哪里、由哪个模型回答”。后端用适配器把不同服务的请求格式接起来，业务流程继续用同一套规则。</p><div class="flow"><div class="node"><b>同一业务用例</b>整理当前客户</div><span class="arrow">→</span><div class="node"><b>工厂看配置</b>AI_PROVIDER</div><span class="arrow">→</span><div class="node"><b>选中的适配器</b>OpenRouter / DeepSeek / Ollama</div><span class="arrow">→</span><div class="node"><b>统一检查</b>结构校验与草稿</div></div>
+<div class="table-wrap"><table><thead><tr><th>选择</th><th>请求去哪儿</th><th>要理解的区别</th></tr></thead><tbody><tr><td>OpenRouter</td><td>经 OpenRouter 接入模型</td><td>用它的密钥和它识别的模型 ID。</td></tr><tr><td>DeepSeek 官网</td><td>直连 DeepSeek 服务</td><td>需要独立官网密钥，不能拿 OpenRouter 密钥顶替。</td></tr><tr><td>Ollama</td><td>你配置的 Ollama 服务</td><td>本地模型要提前安装；速度取决于机器、模型和输入长度。</td></tr></tbody></table></div>
+<p><code>AI_PROVIDER</code> 选服务，<code>EXTRACTION_MODEL</code> 选该服务里的模型。<code>SUMMARY_MODEL</code> 留空，就让摘要复用提取模型。切换服务时，也要检查旧摘要模型名是否还适用。</p>
+<details><summary>展开看看：工厂、适配器和 Docker 的“本机”</summary><div><p><code>model_factory.create_models</code> 像在 .NET Program.cs 根据配置选择不同实现。工厂只创建对象，没有实际请求模型。DeepSeek、Ollama 通过 RunnableLambda 包装异步 HTTP 函数，仍由 ainvoke 执行。</p><p>三家生成输出的方法有差别，后端仍保留共同的 Pydantic 校验。切换不会自动重算旧结果，也不会失败后悄悄换另一家。转写仍单独走 Groq，不跟着文字模型切换。</p><p>容器里的 <code>127.0.0.1</code> 指容器自己。Ollama 跑在 Windows 宿主机时，本地 Compose 配置脚本会把回环地址转成 <code>host.docker.internal</code>。这只是改寻址方式，不能保证服务监听与网络已经可达。</p><p>本页不列可能变化的模型推荐。具体配置与已有验证命令见笔记 09；模型能否调用、输出是否准确，需要分别验证。</p></div></details>
+<div class="callout warm"><strong>按仓库最新记录，哪些还没验收？</strong>OpenRouter 免费入口曾真实返回结果，但 John 样例有事实错误；DeepSeek 官网缺独立密钥，真实调用未验收；Ollama 本机 7B 的完整样例曾在 75 秒预算内超时。真实转写、摘要质量和手机真机体验也仍待验收。这些是已有测试记录，不代表刚刚重新测过。</div>
+<p class="sources">对照阅读：<a href="09_模型供应商切换与本地Ollama.md">原笔记 09</a><a href="../../backend/src/app/modules/leads/infrastructure/model_factory.py">供应商工厂</a><a href="../开发记录.md">实际验证记录</a></p></section>
+
+<section id="reading"><div class="section-no">YOUR NEXT STEP / 带着问题读代码</div><h2>现在打开代码，只追一条线就行</h2><p>不用把所有文件读完。第一遍只追“John 的一句话怎么变成待确认资料”，看到异常处理先知道它在保护什么，细节可以下一遍再看。</p><ol class="steps"><li><a href="../../backend/src/app/modules/leads/application/contracts.py">contracts.py</a>：看看最终要填哪些格子。先找 <code>LeadFieldsV1</code>。</li><li><a href="../../backend/src/app/modules/leads/application/context.py">context.py</a>：看看把哪些材料交给模型。再找 <code>merge_changes</code>，对照“只改数量”。</li><li><a href="../../backend/src/app/modules/leads/infrastructure/prompts.py">prompts.py</a>：这是给模型的工作说明，直接读中文规则。</li><li><a href="../../backend/src/app/modules/leads/infrastructure/extractor.py">extractor.py</a>：看消息和模型怎样接成 chain。</li><li><a href="../../backend/src/app/modules/leads/infrastructure/structured.py">structured.py</a>：找到 <code>ainvoke</code>，看真正调用后怎样检查结果。</li><li><a href="../../backend/src/app/modules/leads/application/service.py">service.py</a>：最后把“保存 → 调模型 → 草稿 → 确认”的顺序串起来。</li></ol>
+<details><summary>给自己出道题：AI 成功返回 JSON，为什么还不能直接进 Excel？</summary><div><p>因为能解析只说明格式过关，不代表事实正确。模型结果先是草稿，你核对并确认以后才更新正式资料，Excel 读取已确认版本。如果已有旧确认版本，新草稿待确认时仍导出旧版本。</p></div></details><details><summary>再一道：给 John 改数量，为什么不能把所有 null 都过滤掉？</summary><div><p>因为“没提电话”和“明确删除电话”不同。把 null 一律过滤，用户就无法清空电话；把 null 一律应用，又可能误删旧资料。所以要连同变更名单一起判断。</p></div></details>
+<div class="callout"><strong>读到一个陌生词时，先问：</strong>它是在接请求、准备材料、调用外部服务，还是保存结果？先把位置对上，再记名字，会轻松很多。</div><a class="button" href="#start">回到开头，再串一次流程 ↑</a></section>
+<footer class="footer">这是现有 01–09 学习笔记的图解入口。图里的 John 和按钮结果均为虚构教学示意，不连接业务数据库或外部模型。原 Markdown 保留详细实现和历史阶段说明；当前进度以开发记录为准。<br>整页无需网络；源码链接需与项目目录一起保留。想单独分享正文，可以直接发送这个 HTML。打印时会展开代码说明。</footer>
+</main></div>
+<script>
+// 仅切换预写说明，不实现第二套业务逻辑，也不调用任何外部服务。
+const stages = [
+  '<strong>数据库已有原话。</strong> 还没有客户字段结果。即使下一步 AI 超时，这句话也不会因此消失。',
+  '<strong>得到待确认草稿：</strong>姓名 John，数量 500 个，备注“先寄两个样品”，没提的联系方式为 null。你还需要检查它有没有填错格子；这份草稿还不用于导出。',
+  '<strong>你核对并确认后：</strong>正式客户资料更新，版本增加，草稿关闭，这几件事在同一事务中完成。Excel 使用这份已确认资料。'
+];
+const merges = {
+  quantity: '<strong>只改数量：</strong>John · 800 个 · 010-12345678 · 先寄两个样品。<br>变更名单只有 quantity，其他资料沿用原值。',
+  omit: '<strong>电话保持：</strong>John · 500 个 · 010-12345678 · 先寄两个样品。<br>contact_details 不在变更名单中，即使候选值是 null，也不会把旧电话擦掉。',
+  clear: '<strong>电话清空：</strong>John · 500 个 · 电话为空 · 先寄两个样品。<br>contact_details 在变更名单中，且候选值为 null，才表示明确清空。'
+};
+function selectButton(group, button) {
+  group.querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+}
+const stageControls = document.querySelector('#stage-controls');
+stageControls.addEventListener('click', event => {
+  const button = event.target.closest('button[data-stage]');
+  if (!button) return;
+  selectButton(stageControls, button);
+  document.querySelector('#stage-result').innerHTML = stages[Number(button.dataset.stage)];
+});
+const mergeControls = document.querySelector('#merge-controls');
+mergeControls.addEventListener('click', event => {
+  const button = event.target.closest('button[data-merge]');
+  if (!button) return;
+  selectButton(mergeControls, button);
+  document.querySelector('#merge-result').innerHTML = merges[button.dataset.merge];
+});
+const retries = {
+  upload: '<strong>重试上传。</strong> 使用原音频编号和相同文件；此时尚未进入转写。还没传成功前，可以先下载一份备份。',
+  transcribe: '<strong>只重试转写。</strong> 已上传且仍可用的录音保留在私有存储，不用重新录一遍。',
+  save: '<strong>重试保存核对文字。</strong> 使用已缓存的原始转写和本页修正，不重复转写；未保存的修改不要当作已入库。',
+  extract: '<strong>只重试文字整理。</strong> 普通消息已经保存，复用这条消息调用提取链；不重新上传，不再转写已成功缓存的录音。'
+};
+document.querySelector('#failure').addEventListener('change', event => {
+  document.querySelector('#retry-result').innerHTML = retries[event.target.value];
+});
+const historyControls = document.querySelector('#history-controls');
+historyControls.addEventListener('click', event => {
+  const button = event.target.closest('button[data-history]');
+  if (!button) return;
+  selectButton(historyControls, button);
+  const next = button.dataset.history === '14';
+  document.querySelector('#history-chips').innerHTML = next
+    ? '<span class="chip old">1–3 摘要</span><span class="chip">4–13 原话</span><span class="chip now">14 本条</span>'
+    : '<span class="chip old">1–2 摘要</span><span class="chip">3–12 原话</span><span class="chip now">13 本条</span>';
+  document.querySelector('#history-result').innerHTML = next
+    ? '<strong>第 14 条：</strong>最近原话变成 4–13；把旧摘要和第 3 条合成新摘要，覆盖 1–3；第 14 条完整发送。原文依旧全部保留。'
+    : '<strong>第 13 条：</strong>最近原话是 3–12；更早的 1–2 用摘要带入；第 13 条完整发送。数据库仍保留全部原文。';
+});
+const navLinks = Array.from(document.querySelectorAll('nav a'));
+function updateReadingPosition() {
+  const height = document.documentElement.scrollHeight - innerHeight;
+  document.querySelector('.progress').style.width = (height > 0 ? scrollY / height * 100 : 0) + '%';
+  let active = navLinks[0];
+  let nearestTop = -Infinity;
+  for (const link of navLinks) {
+    const top = document.querySelector(link.getAttribute('href')).getBoundingClientRect().top;
+    if (top <= 150 && top > nearestTop) { active = link; nearestTop = top; }
+  }
+  navLinks.forEach(link => link === active ? link.setAttribute('aria-current', 'location') : link.removeAttribute('aria-current'));
+}
+addEventListener('scroll', updateReadingPosition, {passive:true});
+addEventListener('resize', updateReadingPosition);
+updateReadingPosition();
+let closedDetails = [];
+addEventListener('beforeprint', () => {
+  closedDetails = Array.from(document.querySelectorAll('details:not([open])'));
+  closedDetails.forEach(item => item.open = true);
+});
+addEventListener('afterprint', () => closedDetails.forEach(item => item.open = false));
+document.querySelector('#print-button').addEventListener('click', () => window.print());
+</script>
+</body>
+</html>
