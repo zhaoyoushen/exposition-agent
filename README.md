@@ -18,6 +18,8 @@
 | 部署准备 | Linux 镜像、Compose/Caddy、就绪探针和清理定时模板已提供；公网部署待执行 |
 | 后续工作 | 真实模型/转写/摘要验证、手机真机验收、生产部署与清理定时器 |
 
+本地 CPU 语音识别选型实验见 [Python 3.13 faster-whisper 基准](experiments/faster-whisper-cpu/README.md)；目前独立于产品转写入口，尚无真实展会录音质量验收。
+
 ## 技术栈与目录
 
 前端使用 Next.js、React、TypeScript；后端使用 Python、FastAPI、Pydantic、SQLAlchemy/Alembic；AI 使用 LangChain，可选 OpenRouter、DeepSeek 官网或 Ollama；身份、数据库和私有对象存储使用 Supabase。后端采用模块化单体，业务用例与数据库、模型、文件存储适配器分开，核心实现附中文说明与 .NET 类比。
