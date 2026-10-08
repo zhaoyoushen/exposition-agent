@@ -13,12 +13,12 @@
 | AI 整理与人工确认 | 三种适配器及草稿确认已实现；DeepSeek 官网 32 条虚构提取样例及一次 Docker 网页建展、整理、确认、刷新和 Excel 闭环通过；长历史与 Ollama 本地性能待验收 |
 | 客户增量与 Excel | 追加上下文、人工确认后更新资料、导出已确认客户 |
 | 录音与私有存储 | 录音/回听、幂等上传、实际解码时长校验、鉴权下载、主动删除及清理命令 |
-| 语音转写 | Groq Whisper 适配器、原始转写缓存、人工核对与消息保存已实现；真实识别效果待验收 |
+| 语音转写 | Groq 与本地 Whisper small CPU INT8 适配器、原始转写缓存、人工核对与消息保存已实现；真实展会录音效果待验收 |
 | 历史摘要 | 超出最近窗口后分批压缩早期原文，保存覆盖范围/版本，失败降级；真实摘要质量待验收 |
 | 部署准备 | Linux 镜像、Compose/Caddy、就绪探针和清理定时模板已提供；公网部署待执行 |
 | 后续工作 | 真实模型/转写/摘要验证、手机真机验收、生产部署与清理定时器 |
 
-本地 CPU 语音识别选型实验见 [Python 3.13 faster-whisper 基准](experiments/faster-whisper-cpu/README.md)；目前独立于产品转写入口，尚无真实展会录音质量验收。
+本地 CPU 语音识别的 [基准与模型准备](experiments/faster-whisper-cpu/README.md)已接入产品转写入口；[离线 HTML 流程图](docs/学习笔记/10_本地Whisper转写.html)解释实现。真实展会录音质量仍待验收。
 
 ## 技术栈与目录
 
@@ -55,7 +55,7 @@ Set-Location exposition-agent
 
 ## 开发状态说明
 
-当前实现 **M0/M1、M2 文字流程与 M3 客户追加/公共记录/滚动摘要代码**：账号、展会、原文持久化、显式客户选择、LangChain/OpenRouter 适配器、草稿编辑/确认、客户内增量合并和 Excel。数据保存在本机 Docker PostgreSQL。M4 支持录音、私有上传、刷新恢复、鉴权下载与 Groq 转写/核对消息流程，真实转写效果尚未验收。按用户要求，真实模型稍后配置；当前可以保存原文，缺配置时不会生成 AI 草稿。真实模型与摘要质量验收、公共 AI 回复和 M4 真实语音闭环尚未完成。
+当前实现 **M0/M1、M2 文字流程与 M3 客户追加/公共记录/滚动摘要代码**：账号、展会、原文持久化、显式客户选择、LangChain/OpenRouter 适配器、草稿编辑/确认、客户内增量合并和 Excel。数据保存在本机 Docker PostgreSQL。M4 支持录音、私有上传、刷新恢复、鉴权下载、Groq 或本地 Whisper 转写及核对消息流程，真实展会录音效果尚未验收。文字模型、长历史摘要和手机真机仍需更多实际场景验证。
 
 验证结果与兼容性说明见[开发记录](docs/开发记录.md)。本地邮件进入开发收件箱，不发送到外部邮箱；云端部署和手机真机仍待后续验收。
 
@@ -189,7 +189,7 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 展会随手记和客户页均可点击“开始录音”，停止后回听、下载备份或点击“上传录音到当前会话”。只有收到服务器确认才显示“录音已上传”；刷新后在“会话录音”中下载。上传失败时本页音频保留，重试使用相同标识；刷新后若看到 pending 记录，可选择此前下载的原文件重传，内容不一致会返回冲突。未上传前请下载备份，浏览器返回等操作不保证出现离开提醒。上传后需显式转写和核对保存，不自动填写客户资料；公共会话的音频不会随文字分配移动到客户。
 
-转写配置：`STT_PROVIDER` 默认并且当前只支持 `groq`；在 `backend/.env` 填写 `GROQ_API_KEY`，`STT_MODEL` 默认 `whisper-large-v3`，也可设 `whisper-large-v3-turbo`。供应商工厂在启动时选择 `SpeechTranscriber` 实现，今后接其他服务只需在适配层和配置中增加供应商，不改录音/核对用例；仅改 `STT_PROVIDER` 为未知名称会在启动时被拒绝。已有成功转写继续复用，不因切换供应商自动重转。密钥只放后端，不与文字模型供应商共享。先在 `backend/` 执行 `python -m alembic upgrade head`（当前 0009，含 0008 转写和 0009 摘要）并重启后端；Docker 运行时重新构建 API 容器。点击“转写录音”会把录音发给 Groq 并可能计费；缺配置显示明确提示，不产生假文本。
+转写配置：`STT_PROVIDER` 可选 `groq`（默认）或 `local_whisper`。Groq 使用后端 `GROQ_API_KEY` 与 `STT_MODEL`（`whisper-large-v3` 或 `whisper-large-v3-turbo`），会向供应商上传录音并可能计费。本地模式使用 Whisper small CPU INT8，不需要 Groq Key；先用 `experiments/faster-whisper-cpu/prepare_model.py` 从 Hugging Face 下载固定模型到 `.tools/models/faster-whisper-small`，然后在 `backend/.env` 设置 `STT_PROVIDER=local_whisper`。当前本机已这样配置，Compose 将该目录只读挂载到 API 的 `/models/faster-whisper-small`；Windows 直接运行后端时另需将 `STT_LOCAL_MODEL_PATH` 指向本机绝对目录。`STT_LOCAL_THREADS` 默认 4，`STT_LOCAL_LANGUAGE` 默认 `zh`，可设 `en` 或 `auto`；`auto` 在静音冒烟测试中明显更慢，中英混合效果仍待真实录音检查。依赖已锁定，Docker 运行需重建 API：`docker compose --env-file .tools/compose.env up -d --build --wait api`。新环境仍先在 `backend/` 执行 `python -m alembic upgrade head`（当前 0009）。缺模型返回明确错误，不产生假文本；已有成功转写继续复用，不因切换供应商自动重转。
 
 转写成功 → 核对转写文字 → 保存核对文字到会话 → 客户页整理，或公共记录先选择客户 → 核对字段并确认。原始转写可恢复，修正内容未提交时只保留在本页；保存后再更正请追加会话消息。提取失败只重试整理，成功的转写不会重调供应商。转写运行中可手动刷新，120 秒后可重试；供应商成功但落库前进程崩溃仍可能重复计费。消息时间采用首次上传登记时间，晚上传的旧录音请在文字里明确日期。录音删除或到期不删除已保存会话文字；删除录音前先保存核对文字。详见[转写学习笔记](docs/学习笔记/07_语音转写与分阶段重试.md)。
 

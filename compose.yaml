@@ -11,6 +11,9 @@ services:
       SUPABASE_URL: ${COMPOSE_SUPABASE_URL:?Run scripts/configure-compose.py first}
       MIGRATION_DATABASE_URL: ""
       OLLAMA_BASE_URL: ${COMPOSE_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      STT_LOCAL_MODEL_PATH: /models/faster-whisper-small
+    volumes:
+      - ./.tools/models/faster-whisper-small:/models/faster-whisper-small:ro
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["127.0.0.1:8000:8000"]
     init: true

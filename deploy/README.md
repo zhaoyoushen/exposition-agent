@@ -98,3 +98,5 @@ python -m uv export --frozen --no-dev --format requirements-txt --no-emit-projec
 ## 模型供应商配置补充
 
 API 的 `.env.api` 可设置 `AI_PROVIDER=openrouter|deepseek|ollama`；默认 OpenRouter。DeepSeek 官网使用独立 `DEEPSEEK_API_KEY`，Ollama 的 `OLLAMA_BASE_URL` 必须为容器可达的受信服务地址，生产 Compose 不自动部署 Ollama。修改配置后重新创建 API 容器使配置生效；源码更新需 build。切换时同步修改 `EXTRACTION_MODEL` 并清空或修改 `SUMMARY_MODEL`，不重算已有成功结果。详见[模型配置说明](../docs/学习笔记/09_模型供应商切换与本地Ollama.md)。
+
+语音可在 `.env.api` 设置 `STT_PROVIDER=local_whisper`；此模式无需 Groq Key，但必须先在部署主机准备 `Systran/faster-whisper-small` 模型目录，并在 Compose 的 `.env` 设置 `STT_LOCAL_MODEL_DIR` 为该目录。API 将其只读挂到 `/models/faster-whisper-small`，不会在请求期间下载模型。目录至少含 `model.bin`、`config.json`、`tokenizer.json`、`vocabulary.txt`；未准备好时转写返回可重试的未配置错误。生产主机可运行仓库的 `experiments/faster-whisper-cpu/prepare_model.py` 下载固定修订号，再复制到部署目录。CPU 推理消耗内存和计算资源，按真实 1–3 分钟录音验证后再确定生产容量。详见[离线流程图](../docs/学习笔记/10_本地Whisper转写.html)。

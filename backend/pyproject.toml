@@ -20,6 +20,7 @@ dependencies = [
     "openpyxl>=3.1,<4",
     "zstandard==0.24.0",
     "av==18.1.0",
+    "faster-whisper==1.2.1",
 ]
 
 [dependency-groups]

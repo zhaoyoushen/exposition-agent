@@ -8,6 +8,7 @@
 import httpx
 
 from app.modules.capture.application.contracts import SpeechTranscriber
+from app.modules.capture.infrastructure.local_whisper import LocalWhisperTranscriber
 from app.modules.capture.infrastructure.transcriber import GroqSpeechTranscriber
 from app.shared.infrastructure.config import Settings
 
@@ -17,5 +18,11 @@ def create_transcriber(settings: Settings, client: httpx.AsyncClient) -> SpeechT
     if settings.stt_provider == "groq":
         return GroqSpeechTranscriber(
             client, settings.groq_api_key.get_secret_value(), settings.stt_model
+        )
+    if settings.stt_provider == "local_whisper":
+        return LocalWhisperTranscriber(
+            settings.stt_local_model_path,
+            threads=settings.stt_local_threads,
+            language=settings.stt_local_language,
         )
     raise ValueError("Unsupported STT_PROVIDER")

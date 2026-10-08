@@ -2,8 +2,10 @@
 
 import asyncio
 import os
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from time import monotonic
 from uuid import uuid4
 
 import httpx
@@ -16,6 +18,7 @@ from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
 from app.modules.capture.application.contracts import TranscriptionFailed
+from app.modules.capture.infrastructure.local_whisper import LocalWhisperTranscriber
 from app.modules.capture.infrastructure.transcriber import GroqSpeechTranscriber
 from app.modules.capture.infrastructure.transcriber_factory import create_transcriber
 from app.modules.leads.application.contracts import (
@@ -53,6 +56,69 @@ def test_transcriber_factory_selects_groq_and_keeps_text_key_separate():
 def test_unknown_stt_provider_is_rejected_before_startup():
     with pytest.raises(ValidationError):
         Settings(stt_provider="unsupported")
+
+
+def test_local_whisper_factory_uses_model_path_without_groq_key(tmp_path):
+    """本地供应商由工厂选择；模型不存在时返回可重试错误，不调用 Groq。"""
+    settings = Settings(
+        stt_provider="local_whisper",
+        stt_local_model_path=str(tmp_path),
+        stt_local_threads=2,
+        stt_local_language="zh",
+        groq_api_key="should-not-be-used",
+    )
+
+    async def run():
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: pytest.fail("HTTP called"))
+        ) as client:
+            transcriber = create_transcriber(settings, client)
+            assert isinstance(transcriber, LocalWhisperTranscriber)
+            assert transcriber.model_id == "faster-whisper-small-cpu-int8-zh"
+            with pytest.raises(TranscriptionFailed) as error:
+                await transcriber.transcribe(b"audio", "audio/webm")
+            assert error.value.code == "TRANSCRIPTION_NOT_CONFIGURED"
+
+    asyncio.run(run())
+
+
+def test_local_whisper_rejects_invalid_settings():
+    with pytest.raises(ValidationError):
+        Settings(stt_local_threads=0)
+    with pytest.raises(ValidationError):
+        Settings(stt_local_language="unsupported")
+
+
+def test_local_whisper_timeout_ends_worker(monkeypatch):
+    """CPU 推理超时必须真正结束子进程，不能只取消等待它的 coroutine。"""
+    processes = []
+
+    class SlowProcess:
+        returncode = None
+
+        def __init__(self, *_args, **_kwargs):
+            self.killed = False
+            processes.append(self)
+
+        def communicate(self, input=None, timeout=None):
+            if self.killed:
+                return b"", b""
+            raise subprocess.TimeoutExpired("worker", timeout)
+
+        def poll(self):
+            return None if not self.killed else -9
+
+        def kill(self):
+            self.killed = True
+
+    monkeypatch.setattr(
+        "app.modules.capture.infrastructure.local_whisper.subprocess.Popen", SlowProcess
+    )
+    transcriber = LocalWhisperTranscriber("unused")
+    with pytest.raises(TranscriptionFailed) as error:
+        transcriber._run(b"audio", Event(), monotonic() + 0.01)
+    assert error.value.code == "TRANSCRIPTION_TIMEOUT"
+    assert len(processes) == 1 and processes[0].killed
 
 
 @pytest.mark.parametrize("kind", ["audio/webm", "audio/mp4", "audio/ogg"])

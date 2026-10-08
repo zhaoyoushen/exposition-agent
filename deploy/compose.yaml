@@ -10,6 +10,9 @@ services:
       APP_ENV: production
       # 管理凭证只注入 maintenance，一般 HTTP 进程不能用于迁移/批量清理。
       MIGRATION_DATABASE_URL: ""
+      STT_LOCAL_MODEL_PATH: /models/faster-whisper-small
+    volumes:
+      - ${STT_LOCAL_MODEL_DIR:-./models/faster-whisper-small}:/models/faster-whisper-small:ro
     restart: unless-stopped
     init: true
     read_only: true

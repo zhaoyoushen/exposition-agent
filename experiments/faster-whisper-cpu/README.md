@@ -1,12 +1,13 @@
 # 本地语音转写实验（Python 3.13）
 
-这个目录只用于验证 Windows + Python 3.13 + faster-whisper + Whisper small + CPU INT8。它不连接数据库，也不修改当前 Groq 转写流程。录音仅从本机读取；首次加载模型需要联网下载，之后使用用户模型缓存。
+这个目录保留独立基准脚本，用于验证 Windows + Python 3.13 + faster-whisper + Whisper small + CPU INT8。产品后端现已通过 `STT_PROVIDER=local_whisper` 接入同一模型；基准脚本本身仍不连接数据库。录音仅从本机读取；准备模型时需要联网下载，之后 API 只读使用本地模型文件。
 
 在 PowerShell 中从仓库根目录执行：
 
 ```powershell
 uv venv --python 3.13 experiments/faster-whisper-cpu/.venv
 uv pip install --python experiments/faster-whisper-cpu/.venv/Scripts/python.exe -r experiments/faster-whisper-cpu/requirements.txt
+& experiments/faster-whisper-cpu/.venv/Scripts/python.exe experiments/faster-whisper-cpu/prepare_model.py
 & experiments/faster-whisper-cpu/.venv/Scripts/python.exe experiments/faster-whisper-cpu/benchmark.py "C:\录音\展会样本.webm" --threads 4
 ```
 
@@ -19,3 +20,5 @@ uv pip install --python experiments/faster-whisper-cpu/.venv/Scripts/python.exe 
 脚本完整遍历 faster-whisper 返回的片段生成器；否则只调用 `transcribe()` 会少算实际推理时间。这里类似 .NET 的延迟枚举：创建枚举器不代表工作已经执行。速度与质量取决于本机 CPU 和录音内容；在真实录音验证前不视为 M4 完成。
 
 目前固定 PyAV 18.1.0：实测 19.0.1 与 faster-whisper 1.2.1 的 `metadata_errors` 解码参数不兼容。该固定与后端当前 PyAV 版本一致。
+
+`prepare_model.py` 从 Hugging Face 的 `Systran/faster-whisper-small` 下载固定修订号 `536b0662742c02347bc0e980a01041f333bce120` 到 `.tools/models/faster-whisper-small`。这是产品 API 的只读模型目录，Git 不跟踪权重。详细集成流程和图见[本地 HTML 说明](../../docs/学习笔记/10_本地Whisper转写.html)。
