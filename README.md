@@ -76,7 +76,7 @@ Set-Location exposition-agent
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-compose.ps1 -Python python
 ```
 
-这会初始化/迁移现有 Supabase 容器，再构建并后台启动根目录 `compose.yaml` 中的 `api` 和 `web`。访问 http://127.0.0.1:3000，Swagger 为 http://127.0.0.1:8000/docs，开发邮件仍在 http://127.0.0.1:54324。如果此前通过两个终端启动服务，先用 Ctrl+C 停止它们，释放 3000/8000 端口。
+这会初始化/迁移现有 Supabase 容器，再构建并后台启动根目录 `compose.yaml` 中的 `api` 和 `web`。网页默认访问 http://127.0.0.1:3000，Swagger 为 http://127.0.0.1:8000/docs，开发邮件仍在 http://127.0.0.1:54324。若 Windows 保留 3000 端口，在被 Git 忽略的 `.tools/compose.env` 增加 `WEB_PORT=3200` 并重新运行 Compose；当前这台电脑已设置为 http://127.0.0.1:3200。`start-compose.ps1` 会输出实际网页端口。此前通过两个终端启动服务时，先用 Ctrl+C 停止它们。
 
 ```powershell
 docker compose --env-file .tools/compose.env ps
@@ -116,10 +116,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-frontend.ps1
 
 打开：
 
-- 首页：http://127.0.0.1:3000
-- 注册：http://127.0.0.1:3000/register
+- 首页：http://127.0.0.1:3000（本机当前为 3200）
+- 注册：http://127.0.0.1:3000/register（本机当前为 3200）
 - 本地邮件收件箱：http://127.0.0.1:54324 （打开确认邮件/找回密码邮件中的链接）
-- 开发联调：http://127.0.0.1:3000/dev/health
+- 开发联调：http://127.0.0.1:3000/dev/health（本机当前为 3200）
 - 后端 Swagger：http://127.0.0.1:8000/docs
 - 后端健康接口：http://127.0.0.1:8000/api/v1/health
 
@@ -203,7 +203,7 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 每段录音前台计时最多 3 分钟，接收到的音频最多 10 MB。保持页面前台，后台挂起可能延迟停止。浏览器按实际支持的格式录制，下载扩展名为 webm/m4a/ogg。权限被拒绝、没有麦克风或设备占用时页面提供重试说明。
 
-开发服务器可访问 `http://127.0.0.1:3000/dev/audio` 独立检查设备（不要求登录，不上传录音）；生产环境无此入口。手机需要可访问的 HTTPS 地址，不能用普通局域网 HTTP 推断录音兼容性。尚未做手机真机或物理麦克风验收。
+开发服务器默认可访问 `http://127.0.0.1:3000/dev/audio` 独立检查设备（本机当前端口为 3200；不要求登录，不上传录音）；生产环境无此入口。手机需要可访问的 HTTPS 地址，不能用普通局域网 HTTP 推断录音兼容性。尚未做手机真机或物理麦克风验收。
 
 在 `apps/web/` 执行 `npx.cmd playwright test tests/audio-recorder.spec.ts tests/health.spec.ts`，使用独立 3100/8100 测试服务。真实上传测试需先启用本地 Storage，再设置 `$env:TEST_LOCAL_SUPABASE='1'` 并执行 `npx.cmd playwright test tests/audio-upload.spec.ts`；终端 PATH 需包含 Python、项目 Node 和 Docker CLI。录音测试使用 Edge 合成音频设备，不需要真实麦克风或转写凭证。详见[录音与资源生命周期](docs/学习笔记/06_浏览器录音与资源生命周期.md)。
 

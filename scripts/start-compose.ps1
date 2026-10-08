@@ -9,5 +9,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Compose configuration failed.' }
     & docker compose --env-file .tools/compose.env up -d --build --wait
     if ($LASTEXITCODE -ne 0) { throw 'Compose startup failed. Check port 3000/8000 and container logs.' }
-    Write-Host 'Web: http://127.0.0.1:3000; API docs: http://127.0.0.1:8000/docs'
+    $webPort = '3000'
+    $portLine = Get-Content '.tools/compose.env' | Where-Object { $_ -match '^WEB_PORT=' } | Select-Object -First 1
+    if ($portLine -match '^WEB_PORT=[\x27\x22]?([0-9]+)') { $webPort = $Matches[1] }
+    Write-Host "Web: http://127.0.0.1:$webPort; API docs: http://127.0.0.1:8000/docs"
 } finally { Pop-Location }
