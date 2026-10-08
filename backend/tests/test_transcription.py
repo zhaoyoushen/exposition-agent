@@ -11,16 +11,48 @@ import psycopg
 import pytest
 from audio_samples import make_audio
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
 from app.modules.capture.application.contracts import TranscriptionFailed
 from app.modules.capture.infrastructure.transcriber import GroqSpeechTranscriber
+from app.modules.capture.infrastructure.transcriber_factory import create_transcriber
 from app.modules.leads.application.contracts import (
     ExtractionFailed,
     ExtractionResult,
     LeadFieldsV1,
 )
+from app.shared.infrastructure.config import Settings
+
+
+def test_transcriber_factory_selects_groq_and_keeps_text_key_separate():
+    """工厂只向语音适配器传 Groq 密钥；DeepSeek 文字密钥不进入转写请求。"""
+    settings = Settings(
+        stt_provider="groq",
+        groq_api_key="speech-only-key",
+        deepseek_api_key="text-only-key",
+        stt_model="whisper-large-v3-turbo",
+    )
+
+    def respond(request):
+        assert request.headers["authorization"] == "Bearer speech-only-key"
+        assert b"whisper-large-v3-turbo" in request.content
+        assert b"text-only-key" not in request.content
+        return httpx.Response(200, json={"text": "John 要棉布袋。"})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            transcriber = create_transcriber(settings, client)
+            assert isinstance(transcriber, GroqSpeechTranscriber)
+            assert await transcriber.transcribe(b"audio", "audio/webm") == "John 要棉布袋。"
+
+    asyncio.run(run())
+
+
+def test_unknown_stt_provider_is_rejected_before_startup():
+    with pytest.raises(ValidationError):
+        Settings(stt_provider="unsupported")
 
 
 @pytest.mark.parametrize("kind", ["audio/webm", "audio/mp4", "audio/ogg"])

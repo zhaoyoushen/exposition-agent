@@ -1,0 +1,21 @@
+"""启动时选择语音转写供应商，类似 .NET 在 Program.cs 注册接口实现。
+
+输入为已校验配置和共享 HTTP 客户端；返回 SpeechTranscriber 端口实现。
+工厂本身不联网，缺密钥仍由适配器返回安全错误码，保留已上传录音。
+新增供应商只需在这里装配适配器，不改转写用例或路由。
+"""
+
+import httpx
+
+from app.modules.capture.application.contracts import SpeechTranscriber
+from app.modules.capture.infrastructure.transcriber import GroqSpeechTranscriber
+from app.shared.infrastructure.config import Settings
+
+
+def create_transcriber(settings: Settings, client: httpx.AsyncClient) -> SpeechTranscriber:
+    """按 STT_PROVIDER 装配适配器；供应商密钥只传给对应实现。"""
+    if settings.stt_provider == "groq":
+        return GroqSpeechTranscriber(
+            client, settings.groq_api_key.get_secret_value(), settings.stt_model
+        )
+    raise ValueError("Unsupported STT_PROVIDER")
