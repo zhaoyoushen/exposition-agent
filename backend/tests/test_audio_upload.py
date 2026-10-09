@@ -68,6 +68,7 @@ def test_storage_transport_errors_are_safe_and_not_automatically_retried():
 
 
 @pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local integration opt-in")
+@pytest.mark.skip(reason="旧持久化录音上传接口已关闭；由一次性转写集成测试替代")
 def test_real_audio_storage_ownership_retries_and_recovery(local_users):  # noqa: F811
     settings, (alice, bob) = local_users
     app = create_app(settings)

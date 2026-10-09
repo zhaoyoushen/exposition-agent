@@ -102,6 +102,12 @@ async def resolve_message(message_id: UUID, body: ResolveMessage, service: Servi
     return await service.resolve(message_id, body.target, body.lead_id)
 
 
+@router.delete("/public-messages/{message_id}", status_code=204)
+async def delete_public_message(message_id: UUID, service: Service) -> Response:
+    await service.delete_public_message(message_id)
+    return Response(status_code=204)
+
+
 @router.get("/leads/{lead_id}")
 async def get_lead(lead_id: UUID, service: Service) -> dict:
     return await service.details(lead_id)

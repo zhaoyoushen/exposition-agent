@@ -214,6 +214,7 @@ function Editor({ leadId }: { leadId: string }) {
               <h2>交流原文</h2>
               <AudioRecorder
                 conversationId={lead.conversation_id}
+                guide={lead.confirmed_data ? "customer_update" : "new_customer"}
                 onMessageSaved={refreshAfterAudio}
                 blocked={busy || draftDirty}
               />

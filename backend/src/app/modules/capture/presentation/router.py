@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
 from app.modules.capture.application.service import AudioService
 from app.modules.capture.application.transcription import TranscriptionService
+from app.modules.capture.application.transient_transcription import TransientTranscriptionService
 from app.modules.capture.infrastructure.repository import AudioUnitOfWork
 from app.modules.identity.application.ports import Principal
 from app.presentation.dependencies import current_user
@@ -51,7 +52,7 @@ async def get_transcription(audio_id: UUID, service: Transcription) -> dict:
 
 @router.post("/audio-assets/{audio_id}/transcription")
 async def transcribe(audio_id: UUID, service: Transcription) -> dict:
-    return await service.transcribe(audio_id)
+    raise HTTPException(410)
 
 
 @router.post("/audio-assets/{audio_id}/message")
@@ -80,14 +81,35 @@ async def delete(audio_id: UUID, service: Service) -> dict:
 )
 async def upload(conversation_id: UUID, audio_id: UUID, request: Request, service: Service) -> dict:
     await service.authorize(conversation_id)
+    raise HTTPException(410)
+
+
+@router.post(
+    "/conversations/{conversation_id}/transient-transcription",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                kind: {"schema": {"type": "string", "format": "binary"}}
+                for kind in ("audio/webm", "audio/mp4", "audio/ogg")
+            },
+        }
+    },
+)
+async def transient_transcribe(conversation_id: UUID, request: Request, service: Service) -> dict:
+    """先鉴权，再有界读取；本地模型处理完毕即丢弃请求字节，不写 Storage。"""
+    await service.authorize(conversation_id)
+    if request.app.state.settings.stt_provider != "local_whisper":
+        raise HTTPException(503)
     content = bytearray()
     async for chunk in request.stream():
         if len(content) + len(chunk) > MAX_AUDIO_BYTES:
             raise HTTPException(413)
         content.extend(chunk)
-    return await service.upload(
-        conversation_id, audio_id, bytes(content), request.headers.get("content-type", "")
+    handler = TransientTranscriptionService(
+        request.app.state.audio_inspector, request.app.state.transcriber
     )
+    return await handler.transcribe(bytes(content), request.headers.get("content-type", ""))
 
 
 @router.get("/conversations/{conversation_id}/audio")
@@ -97,13 +119,4 @@ async def list_audio(conversation_id: UUID, service: Service, offset: int = Quer
 
 @router.get("/audio-assets/{audio_id}/content")
 async def download(audio_id: UUID, service: Service) -> Response:
-    content, kind = await service.download(audio_id)
-    extension = {"audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg"}[kind]
-    return Response(
-        content,
-        media_type=kind,
-        headers={
-            "Content-Disposition": f'attachment; filename="recording.{extension}"',
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    raise HTTPException(410)

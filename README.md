@@ -2,27 +2,26 @@
 
 把展会现场的零散交流整理成可核对、可追踪、可导出的客户线索。面向手机和 PC 网页：先保存原始记录，AI 提取结构化草稿，再由人工确认客户资料，最终导出 Excel。
 
-> 当前处于 MVP 开发阶段。账号、展会、文字记录、客户确认与录音存储已接入真实本地基础设施；DeepSeek 官网已通过固定虚构样例和一次 Docker 网页/数据库真实模型闭环，语音转写、手机真机和生产部署尚未验收。
+> 当前处于 MVP 开发阶段。账号、展会、文字记录和客户确认已接入真实本地基础设施；录音采用一次性本地转写，不写入录音存储。DeepSeek 官网已通过固定虚构样例和一次 Docker 网页/数据库真实模型闭环；手机真机和生产部署尚未验收。
 
 ## 功能进度
 
 | 功能 | 当前状态 |
 |---|---|
 | 注册、登录、密码找回 | 本地 Supabase Auth 与开发邮件验证通过 |
-| 展会、公共笔记、客户历史 | PostgreSQL 持久化，用户隔离；显式选择客户归属 |
+| 展会、公共笔记、客户历史 | PostgreSQL 持久化，用户隔离；公共记录可删除，客户归属显式选择 |
 | AI 整理与人工确认 | 三种适配器及草稿确认已实现；DeepSeek 官网 32 条虚构提取样例及一次 Docker 网页建展、整理、确认、刷新和 Excel 闭环通过；长历史与 Ollama 本地性能待验收 |
 | 客户增量与 Excel | 追加上下文、人工确认后更新资料、导出已确认客户 |
-| 录音与私有存储 | 录音/回听、幂等上传、实际解码时长校验、鉴权下载、主动删除及清理命令 |
-| 语音转写 | Groq 与本地 Whisper small CPU INT8 适配器、原始转写缓存、人工核对与消息保存已实现；真实展会录音效果待验收 |
+| 录音与转写 | 停止后一次性提交到本地 Whisper small CPU INT8；不创建录音对象，核对后只保存文字；真实展会录音效果待验收 |
 | 历史摘要 | 超出最近窗口后分批压缩早期原文，保存覆盖范围/版本，失败降级；真实摘要质量待验收 |
 | 部署准备 | Linux 镜像、Compose/Caddy、就绪探针和清理定时模板已提供；公网部署待执行 |
-| 后续工作 | 真实模型/转写/摘要验证、手机真机验收、生产部署与清理定时器 |
+| 后续工作 | 真实模型/转写/摘要验证、手机真机验收、生产部署；其他环境旧录音对象需迁移清理 |
 
 本地 CPU 语音识别的 [基准与模型准备](experiments/faster-whisper-cpu/README.md)已接入产品转写入口；[离线 HTML 流程图](docs/学习笔记/10_本地Whisper转写.html)解释实现。真实展会录音质量仍待验收。
 
 ## 技术栈与目录
 
-前端使用 Next.js、React、TypeScript；后端使用 Python、FastAPI、Pydantic、SQLAlchemy/Alembic；AI 使用 LangChain，可选 OpenRouter、DeepSeek 官网或 Ollama；身份、数据库和私有对象存储使用 Supabase。后端采用模块化单体，业务用例与数据库、模型、文件存储适配器分开，核心实现附中文说明与 .NET 类比。
+前端使用 Next.js、React、TypeScript；后端使用 Python、FastAPI、Pydantic、SQLAlchemy/Alembic；AI 使用 LangChain，可选 OpenRouter、DeepSeek 官网或 Ollama；身份和数据库使用 Supabase。语音由本地模型一次性转写，旧版私有 Storage 只用于历史对象清理。后端采用模块化单体，业务用例与数据库、模型适配器分开，核心实现附中文说明与 .NET 类比。
 
 ```text
 apps/web/       Next.js 页面、组件与浏览器测试
@@ -50,12 +49,12 @@ Set-Location exposition-agent
 
 - 环境模板：[后端](backend/.env.example)、[前端](apps/web/.env.example)。真实 `.env`、`.env.local`、密钥、日志、录音和数据库备份不提交。
 - 本地初始化脚本生成开发配置；不要将后端数据库管理凭证或 Storage 服务密钥放入前端 `NEXT_PUBLIC_*`。
-- 录音默认保留 7 天，到期后禁止下载；物理清理需运行维护命令，生产定时器尚未部署。重要录音请提前下载。
+- 新录音不写入 Storage、数据库或临时音频文件；旧版部署的录音对象需按下文运行一次清理命令。
 - 仓库保留 npm、uv 和导出的 Python 依赖锁文件，以便复现开发环境。详细操作与当前限制见下文。
 
 ## 开发状态说明
 
-当前实现 **M0/M1、M2 文字流程与 M3 客户追加/公共记录/滚动摘要代码**：账号、展会、原文持久化、显式客户选择、LangChain/OpenRouter 适配器、草稿编辑/确认、客户内增量合并和 Excel。数据保存在本机 Docker PostgreSQL。M4 支持录音、私有上传、刷新恢复、鉴权下载、Groq 或本地 Whisper 转写及核对消息流程，真实展会录音效果尚未验收。文字模型、长历史摘要和手机真机仍需更多实际场景验证。
+当前实现 **M0/M1、M2 文字流程与 M3 客户追加/公共记录/滚动摘要代码**：账号、展会、原文持久化、公共记录删除与显式客户选择、LangChain/OpenRouter 适配器、草稿编辑/确认、客户内增量合并和 Excel。数据保存在本机 Docker PostgreSQL。M4 录音直接交给本地 Whisper 转写，人工核对后才保存文字，不保留录音对象；真实展会录音效果仍未验收。文字模型、长历史摘要和手机真机仍需更多实际场景验证。
 
 验证结果与兼容性说明见[开发记录](docs/开发记录.md)。本地邮件进入开发收件箱，不发送到外部邮箱；云端部署和手机真机仍待后续验收。
 
@@ -185,27 +184,17 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 ## 检查命令
 
-### 录音与私有上传（M4 部分实现）
+### 一次性录音转写（M4 部分实现）
 
-展会随手记和客户页均可点击“开始录音”，停止后回听、下载备份或点击“上传录音到当前会话”。只有收到服务器确认才显示“录音已上传”；刷新后在“会话录音”中下载。上传失败时本页音频保留，重试使用相同标识；刷新后若看到 pending 记录，可选择此前下载的原文件重传，内容不一致会返回冲突。未上传前请下载备份，浏览器返回等操作不保证出现离开提醒。上传后需显式转写和核对保存，不自动填写客户资料；公共会话的音频不会随文字分配移动到客户。
+展会随手记和客户页均可点击“开始录音”；停止后经鉴权把音频一次性发到本地 API，校验格式/时长并调用本地 Whisper small CPU INT8。API 不创建录音数据库行、Storage 对象或临时音频文件；识别成功或失败后，网页都丢弃本次录音。没有录音回听、下载和刷新恢复，失败需重录或改用文字。开发 `/dev/audio` 只检查麦克风，停止后也立即丢弃。
 
-转写配置：`STT_PROVIDER` 可选 `groq`（默认）或 `local_whisper`。Groq 使用后端 `GROQ_API_KEY` 与 `STT_MODEL`（`whisper-large-v3` 或 `whisper-large-v3-turbo`），会向供应商上传录音并可能计费。本地模式使用 Whisper small CPU INT8，不需要 Groq Key；先用 `experiments/faster-whisper-cpu/prepare_model.py` 从 Hugging Face 下载固定模型到 `.tools/models/faster-whisper-small`，然后在 `backend/.env` 设置 `STT_PROVIDER=local_whisper`。当前本机已这样配置，Compose 将该目录只读挂载到 API 的 `/models/faster-whisper-small`；Windows 直接运行后端时另需将 `STT_LOCAL_MODEL_PATH` 指向本机绝对目录。`STT_LOCAL_THREADS` 默认 4，`STT_LOCAL_LANGUAGE` 默认 `zh`，可设 `en` 或 `auto`；`auto` 在静音冒烟测试中明显更慢，中英混合效果仍待真实录音检查。依赖已锁定，Docker 运行需重建 API：`docker compose --env-file .tools/compose.env up -d --build --wait api`。新环境仍先在 `backend/` 执行 `python -m alembic upgrade head`（当前 0009）。缺模型返回明确错误，不产生假文本；已有成功转写继续复用，不因切换供应商自动重转。
+录音按钮旁有可展开的口述清单，提示新客户的身份、产品、数量、价格、交付和跟进信息。转写成功后在当前页核对文字，点击“保存核对文字到会话”才进入数据库；未保存的转写文字刷新即丢失。客户页随后手动整理与确认，展会随手记需选择客户或仅留作笔记。公共记录可二次确认删除；已分配到客户的副本独立保留。音频不发送 Groq；即使环境变量选择 `groq`，一次性转写入口也会拒绝请求。旧持久化上传、对象转写和下载 API 返回 410。
 
-转写成功 → 核对转写文字 → 保存核对文字到会话 → 客户页整理，或公共记录先选择客户 → 核对字段并确认。原始转写可恢复，修正内容未提交时只保留在本页；保存后再更正请追加会话消息。提取失败只重试整理，成功的转写不会重调供应商。转写运行中可手动刷新，120 秒后可重试；供应商成功但落库前进程崩溃仍可能重复计费。消息时间采用首次上传登记时间，晚上传的旧录音请在文字里明确日期。录音删除或到期不删除已保存会话文字；删除录音前先保存核对文字。详见[转写学习笔记](docs/学习笔记/07_语音转写与分阶段重试.md)。
+转写只允许 `STT_PROVIDER=local_whisper`。先用 `experiments/faster-whisper-cpu/prepare_model.py` 从 Hugging Face 准备固定修订版模型到 `.tools/models/faster-whisper-small`，本地 Compose 只读挂载到 `/models/faster-whisper-small`；Windows 直接运行后端时设置 `STT_LOCAL_MODEL_PATH` 为本机绝对目录。`STT_LOCAL_THREADS` 默认 4，`STT_LOCAL_LANGUAGE` 默认 `zh`，可设 `en` 或 `auto`。每段最多 3 分钟、10 MB；服务端通过独立 PyAV 子进程验证 WebM/MP4/Ogg 的真实时长，模型子进程从 stdin 读音频字节。手机仍需 HTTPS 和真机验收。详见 [ADR 0011](docs/adr/0011-一次性本地转写且不留存录音.md)。
 
-后端新增 `SUPABASE_STORAGE_KEY`，仅用于 Storage 的 service-role JWT，不能放到 `NEXT_PUBLIC_*`。本地配置脚本从 CLI 写入后端 `.env`，不需要手工粘贴。云端需自行创建同名私有 bucket、限制 10 MB 和 audio/webm、audio/mp4、audio/ogg，并保持普通用户无直接对象权限；本轮未验证云端部署。缺配置时上传返回 503，保留原文件重试；改配置后重启后端。
+升级旧版部署时，先部署已关闭旧上传的 API，再在 `backend/` 执行 `python scripts/purge_legacy_audio.py` 预览计数，确认环境后执行 `python scripts/purge_legacy_audio.py --apply`。默认仅允许本机 Supabase，远程环境还需显式 `--allow-remote`；需要管理数据库 URL 和仅后端可见的 `SUPABASE_STORAGE_KEY`。脚本通过 Storage API 删除旧 bucket 对象，确认对象数为零后封锁旧元数据，保留文字消息和原始转写文本。本机 2026-10-10 执行后对象数为零；其他环境、外部备份和已导出的旧录音需分别检查，不能因本机结果视为已清除。
 
-服务端限制 10 MB，并在独立进程用 PyAV 实际解码 WebM/MP4/Ogg，要求单音轨、单/双声道、8–96 kHz，时长不超过 180 秒加 0.5 秒封装余量。页面显示实际时长与到期时间，支持确认删除和删除失败重试。旧录音显示“未校验时长”。详见 [ADR 0006](docs/adr/0006-音频解码与可重试清理.md)。
-
-新增录音默认保留 7 天，后端 `AUDIO_RETENTION_DAYS=7` 可配置为 1–365 天，仅影响新登记。旧录音从迁移 0007 执行时起保留 7 天。过期后 API 不再允许下载；请提前下载重要录音。删除会话或账号后保留清理清单，外部对象由维护命令清理。
-
-在 `backend/` 使用已安装锁文件依赖的 Python 执行 `python scripts/cleanup_audio.py --dry-run` 预览；执行 `python scripts/cleanup_audio.py --limit 100` 处理到期、孤立和待删除对象。可追加 `--owner <账号 UUID>` 限定范围。需要后端 `MIGRATION_DATABASE_URL` 和 `SUPABASE_STORAGE_KEY`，只在受控运维终端运行。输出仅包含计数；失败退出码为 1，清单保留并在五分钟后可重试。成功墓碑每天再核对一次，覆盖在途上传晚到的对象。**尚未部署定时器**，生产需周期运行该命令；仅运行 API 不会物理清理过期对象。
-
-每段录音前台计时最多 3 分钟，接收到的音频最多 10 MB。保持页面前台，后台挂起可能延迟停止。浏览器按实际支持的格式录制，下载扩展名为 webm/m4a/ogg。权限被拒绝、没有麦克风或设备占用时页面提供重试说明。
-
-开发服务器默认可访问 `http://127.0.0.1:3000/dev/audio` 独立检查设备（本机当前端口为 3200；不要求登录，不上传录音）；生产环境无此入口。手机需要可访问的 HTTPS 地址，不能用普通局域网 HTTP 推断录音兼容性。尚未做手机真机或物理麦克风验收。
-
-在 `apps/web/` 执行 `npx.cmd playwright test tests/audio-recorder.spec.ts tests/health.spec.ts`，使用独立 3100/8100 测试服务。真实上传测试需先启用本地 Storage，再设置 `$env:TEST_LOCAL_SUPABASE='1'` 并执行 `npx.cmd playwright test tests/audio-upload.spec.ts`；终端 PATH 需包含 Python、项目 Node 和 Docker CLI。录音测试使用 Edge 合成音频设备，不需要真实麦克风或转写凭证。详见[录音与资源生命周期](docs/学习笔记/06_浏览器录音与资源生命周期.md)。
+在 `apps/web/` 执行 `npx.cmd playwright test tests/audio-recorder.spec.ts tests/health.spec.ts` 检查设备页。设置 `$env:TEST_LOCAL_SUPABASE='1'` 后执行 `npx.cmd playwright test tests/audio-transient.spec.ts` 检查一次性转写 UI；测试用 Edge 合成设备和 HTTP 转写替身，不代表真实展会噪声或手机真机。后端 `tests/test_transient_transcription.py` 验证鉴权、无 Storage 写入及旧上传关闭。
 
 ### M2 文字录入与模型配置
 

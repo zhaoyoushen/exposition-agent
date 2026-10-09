@@ -97,6 +97,15 @@ class LeadService:
             resolved = await repo.resolve_message(message_id, "customer", routed["id"])
             return {**resolved, "routed_lead_id": lead["id"]}
 
+    async def delete_public_message(self, message_id: UUID) -> None:
+        """锁公共会话后删除展会原文，避免与并发分配交错；客户副本不受影响。"""
+        async with self.unit() as repo:
+            source = await repo.message(message_id)
+            if source["lead_id"] is not None:
+                raise Conflict("只能在展会随手记中删除公共记录。")
+            await repo.conversation(source["conversation_id"], lock=True)
+            await repo.delete_public_message(message_id)
+
     async def submit(self, conversation_id: UUID, client_id: UUID, content: str) -> dict:
         async with self.unit() as repo:
             conversation = await repo.conversation(conversation_id)

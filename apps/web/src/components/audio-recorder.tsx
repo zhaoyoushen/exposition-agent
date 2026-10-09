@@ -2,13 +2,17 @@
 
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/api-client";
-import { AudioArchive } from "./audio-archive";
 
 const MAX_SECONDS = 180;
 const MAX_BYTES = 10 * 1024 * 1024;
 const FORMATS = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"];
-type Phase = "idle" | "requesting" | "recording" | "stopping";
-type Clip = { url: string; extension: string; blob: Blob; id: string; saved: boolean };
+type Phase = "idle" | "requesting" | "recording" | "stopping" | "transcribing" | "saving";
+type RecordingGuide = "new_customer" | "customer_update" | "exhibition";
+type TranscriptionResult = {
+  status: "succeeded" | "failed";
+  original_text: string | null;
+  error_code?: string;
+};
 
 function microphoneError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : "";
@@ -19,31 +23,33 @@ function microphoneError(error: unknown): string {
   return "无法开始录音，请重试或继续输入文字。";
 }
 
-/** 页面内真实录音；业务会话可上传并转写，开发设备页只回听下载。
- * getUserMedia 可能长时间等待授权，序号使取消后才到达的媒体流立即关闭。
- * stop 是异步收尾，须等最后的 dataavailable 和 stop 才能生成完整回听文件。
+/** 录音结束后只向一次性转写接口提交内存中的 Blob；请求完成便释放字节。
+ * MediaRecorder 的 stop 回调可能晚于按钮点击，类似 .NET 异步事件收尾；
+ * 不能在最后一段 dataavailable 到达前调用模型。服务端不写录音对象。
  */
 export function AudioRecorder({
   conversationId,
+  guide,
   onMessageSaved,
   blocked,
 }: {
   conversationId?: string;
+  guide?: RecordingGuide;
   onMessageSaved?: () => Promise<void>;
   blocked?: boolean;
 }) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [seconds, setSeconds] = useState(0);
-  const [clip, setClip] = useState<Clip | null>(null);
+  const [originalText, setOriginalText] = useState<string | null>(null);
+  const [content, setContent] = useState("");
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [archiveRevision, setArchiveRevision] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const url = useRef<string | null>(null);
   const generation = useRef(0);
+  const messageId = useRef<string | null>(null);
   const active = useRef(false);
 
   function releaseMedia() {
@@ -55,48 +61,58 @@ export function AudioRecorder({
 
   useEffect(() => {
     return () => {
-      // 这里需要递增最新请求序号来作废仍在等待的授权，不是清理某个旧 DOM 节点。
+      // 取消仍在等待的授权，忽略已卸载页面的异步转写响应。
       // eslint-disable-next-line react-hooks/exhaustive-deps
       generation.current++;
       const current = recorder.current;
       if (current && current.state !== "inactive") current.stop();
       releaseMedia();
-      if (url.current) URL.revokeObjectURL(url.current);
     };
   }, []);
 
   useEffect(() => {
-    if ((!clip || clip.saved) && phase === "idle") return;
+    if (phase === "idle" && (!originalText || saved)) return;
     function beforeUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = "";
     }
-    function beforeNavigation(event: MouseEvent) {
-      const link = (event.target as Element).closest?.("a[href]") as HTMLAnchorElement | null;
-      if (
-        !link ||
-        link.hasAttribute("download") ||
-        link.target === "_blank" ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        event.altKey ||
-        event.button !== 0
-      )
-        return;
-      if (link.pathname === location.pathname && link.search === location.search) return;
-      if (!window.confirm("录音尚未上传，离开会丢失页面内录音。请先下载备份。仍要离开吗？")) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    }
     window.addEventListener("beforeunload", beforeUnload);
-    document.addEventListener("click", beforeNavigation, true);
-    return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
-      document.removeEventListener("click", beforeNavigation, true);
-    };
-  }, [clip, phase]);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [phase, originalText, saved]);
+
+  async function transcribe(blob: Blob, ticket: number) {
+    if (!conversationId) {
+      setNotice("设备检查完成，录音已丢弃，没有上传或保存。");
+      setPhase("idle");
+      return;
+    }
+    setPhase("transcribing");
+    setError("");
+    try {
+      const result = (await apiRequest(
+        `/conversations/${conversationId}/transient-transcription`,
+        { method: "POST", body: blob, headers: { "Content-Type": blob.type } },
+        { timeoutMs: 90000 },
+      )) as TranscriptionResult;
+      if (ticket !== generation.current) return;
+      if (result.status !== "succeeded" || !result.original_text)
+        throw new Error("转写未完成，录音已丢弃。请重新录制或使用文字输入。");
+      setOriginalText(result.original_text);
+      setContent(result.original_text);
+      setSaved(false);
+      messageId.current = null;
+      setNotice("转写完成，原录音已丢弃。请核对文字并保存。");
+    } catch (err) {
+      if (ticket === generation.current)
+        setError(
+          err instanceof Error
+            ? `${err.message} 录音未保存，请重新录制或使用文字输入。`
+            : "转写失败，录音未保存。请重新录制或使用文字输入。",
+        );
+    } finally {
+      if (ticket === generation.current) setPhase("idle");
+    }
+  }
 
   function stop() {
     const current = recorder.current;
@@ -108,7 +124,12 @@ export function AudioRecorder({
   }
 
   async function start() {
-    if (active.current) return;
+    if (active.current || phase !== "idle" || (originalText && !saved)) return;
+    if (saved) {
+      setOriginalText(null);
+      setContent("");
+      setSaved(false);
+    }
     setError("");
     setNotice("");
     if (!window.isSecureContext) {
@@ -145,13 +166,13 @@ export function AudioRecorder({
         if (bytes > MAX_BYTES) {
           oversized = true;
           chunks.length = 0;
-          setError("录音超过 10 MB，请缩短录音后重试。上一段回听如有则仍保留。");
+          setError("录音超过 10 MB，请缩短录音后重试。当前录音不会保存。");
           stop();
         } else if (event.data.size) chunks.push(event.data);
       };
       current.onerror = () => {
         if (ticket === generation.current) {
-          setError("录音意外中断，请检查回听内容；可下载已录部分或重新录制。");
+          setError("录音意外中断，本次录音未保存。请重新录制或使用文字输入。");
           releaseMedia();
         }
       };
@@ -160,33 +181,28 @@ export function AudioRecorder({
         releaseMedia();
         active.current = false;
         recorder.current = null;
-        setPhase("idle");
-        if (oversized) return;
+        if (oversized) {
+          setPhase("idle");
+          return;
+        }
         if (!chunks.length) {
-          setError("没有录到音频，请检查麦克风后重试。上一段回听如有则仍保留。");
+          setError("没有录到音频，本次录音未保存。请检查麦克风后重试。");
+          setPhase("idle");
           return;
         }
         const blob = new Blob(chunks, { type: current.mimeType || mimeType });
-        if (url.current) URL.revokeObjectURL(url.current);
-        url.current = URL.createObjectURL(blob);
-        setClip({
-          blob,
-          id: crypto.randomUUID(),
-          saved: false,
-          url: url.current,
-          extension: blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm",
-        });
+        chunks.length = 0;
+        void transcribe(blob, ticket);
       };
       current.start(1000);
       setSeconds(0);
       setPhase("recording");
       const startedAt = performance.now();
-      // 用单调时钟计算经过时间；不能用 dataavailable 次数充当秒数。
       timer.current = setInterval(() => {
         const elapsed = Math.floor((performance.now() - startedAt) / 1000);
         setSeconds(elapsed);
         if (elapsed >= MAX_SECONDS) {
-          setNotice("已达到 3 分钟，录音自动停止。请回听并下载备份。");
+          setNotice("已达到 3 分钟，录音自动停止并转写。");
           stop();
         }
       }, 250);
@@ -200,66 +216,64 @@ export function AudioRecorder({
     }
   }
 
-  function discard() {
-    if (url.current) URL.revokeObjectURL(url.current);
-    url.current = null;
-    setClip(null);
-    setSeconds(0);
+  async function save() {
+    if (!conversationId || !content.trim()) return;
+    setPhase("saving");
     setError("");
-    setNotice("");
-  }
-
-  async function upload() {
-    if (!clip || !conversationId || uploading) return;
-    setUploading(true);
-    setError("");
-    const ticket = generation.current;
+    const key = messageId.current ?? crypto.randomUUID();
+    messageId.current = key;
     try {
-      const result = (await apiRequest(
-        `/conversations/${conversationId}/audio/${clip.id}`,
-        {
-          method: "PUT",
-          body: clip.blob,
-          headers: { "Content-Type": clip.blob.type },
-        },
-        { timeoutMs: 90000 },
-      )) as { id: string; status: string };
-      if (result.id !== clip.id || result.status !== "uploaded")
-        throw new Error("服务器未确认上传完成，请保留录音后重试。");
-      if (ticket === generation.current) {
-        setClip({ ...clip, saved: true });
-        setNotice("录音已上传，刷新后可在会话录音中下载。尚未转写或整理成客户资料。");
-        setArchiveRevision((value) => value + 1);
+      await apiRequest(`/conversations/${conversationId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ client_message_id: key, content }),
+      });
+      setSaved(true);
+      setNotice(
+        guide === "exhibition"
+          ? "文字已保存。请在下方展会记录中选择客户或保留为笔记。"
+          : "文字已保存。请在客户记录中继续整理并核对。",
+      );
+      try {
+        await onMessageSaved?.();
+      } catch {
+        setNotice("文字已保存；列表刷新失败，请刷新页面查看记录。");
       }
     } catch (err) {
-      if (ticket === generation.current)
-        setError(err instanceof Error ? err.message : "上传失败，请保留录音后重试。");
+      setError(err instanceof Error ? err.message : "文字保存失败，请保留当前页面并重试。");
     } finally {
-      if (ticket === generation.current) setUploading(false);
+      setPhase("idle");
     }
   }
 
   return (
     <section className="audio-recorder" aria-label="本地录音">
-      <h3>录音备忘</h3>
+      <h3>录音转写</h3>
       <p className="fine-print">
         {conversationId
-          ? "停止录音后上传，再在会话录音中转写并核对文字；未上传前请下载备份。"
-          : "录音仅暂存在本页，尚不支持上传和转写。请下载备份后再离开，文字仍可正常保存。"}
+          ? "停止后自动转写；原录音不会保存，成功或失败都会丢弃。请核对并保存文字。"
+          : "仅检查麦克风，停止后立即丢弃录音；不会上传或保存。"}
       </p>
+      {guide && <RecordingTips guide={guide} />}
       <p role="status">
         {phase === "requesting"
           ? "等待麦克风授权…"
           : phase === "stopping"
-            ? "正在生成回听…"
-            : `${phase === "recording" ? "正在录音" : "录音时长"} ${Math.floor(seconds / 60)
-                .toString()
-                .padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`}
+            ? "正在结束录音…"
+            : phase === "transcribing"
+              ? "正在转写，原录音仅在请求中暂存…"
+              : `${phase === "recording" ? "正在录音" : "录音时长"} ${Math.floor(seconds / 60)
+                  .toString()
+                  .padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`}
       </p>
       <div className="lead-actions">
         {phase === "idle" && (
-          <button type="button" className="button secondary" disabled={uploading} onClick={start}>
-            {clip ? "重新录制" : "开始录音"}
+          <button
+            type="button"
+            className="button secondary"
+            disabled={blocked || (!!originalText && !saved)}
+            onClick={start}
+          >
+            开始录音
           </button>
         )}
         {phase === "recording" && (
@@ -281,38 +295,57 @@ export function AudioRecorder({
           </button>
         )}
       </div>
-      {clip && (
-        <>
-          <audio key={clip.url} controls src={clip.url} aria-label="录音回听" />
-          <div className="lead-actions">
-            <a
-              className="button secondary"
-              href={clip.url}
-              download={`exhibition-recording.${clip.extension}`}
-            >
-              下载录音备份
-            </a>
-            <button
-              type="button"
-              className="text-button"
-              disabled={phase !== "idle" || uploading}
-              onClick={discard}
-            >
-              丢弃录音
-            </button>
-          </div>
-          {conversationId && (
-            <button
-              type="button"
-              className="button primary"
-              disabled={phase !== "idle" || uploading || clip.saved}
-              onClick={upload}
-            >
-              {uploading ? "正在上传录音…" : clip.saved ? "录音已上传" : "上传录音到当前会话"}
-            </button>
+      {originalText && (
+        <div className="form-stack" aria-label="录音转写文字">
+          <details>
+            <summary>查看原始转写</summary>
+            <p>{originalText}</p>
+          </details>
+          {saved ? (
+            <p className="fine-print">核对文字已保存到会话，原录音没有保留。</p>
+          ) : (
+            <>
+              <label>
+                核对转写文字
+                <textarea
+                  aria-label="核对转写文字"
+                  rows={4}
+                  maxLength={12000}
+                  value={content}
+                  disabled={phase !== "idle" || blocked}
+                  onChange={(event) => {
+                    setContent(event.target.value);
+                    messageId.current = null;
+                  }}
+                />
+              </label>
+              <p className="fine-print">尚未保存的文字仅在本页，刷新后无法恢复。</p>
+              <div className="lead-actions">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={phase !== "idle" || blocked || !content.trim()}
+                  onClick={save}
+                >
+                  保存核对文字到会话
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={phase !== "idle"}
+                  onClick={() => {
+                    if (!window.confirm("放弃未保存的转写文字？")) return;
+                    setOriginalText(null);
+                    setContent("");
+                    messageId.current = null;
+                  }}
+                >
+                  放弃转写文字
+                </button>
+              </div>
+            </>
           )}
-          <p className="fine-print">重新录制成功后替换本段录音；需要保留请先下载。</p>
-        </>
+        </div>
       )}
       {notice && <p className="notice">{notice}</p>}
       {error && (
@@ -320,22 +353,43 @@ export function AudioRecorder({
           {error}
         </p>
       )}
-      <p className="fine-print">
-        每段最多 3 分钟。录音时请保持页面在前台，切换账号或页面会清除尚未上传的录音。
-      </p>
-      {conversationId && (
-        <AudioArchive
-          conversationId={conversationId}
-          revision={archiveRevision}
-          onMessageSaved={onMessageSaved}
-          blocked={blocked}
-          onDeleted={(id) => {
-            setClip((current) =>
-              current?.id === id ? { ...current, saved: false, id: crypto.randomUUID() } : current,
-            );
-          }}
-        />
-      )}
+      <p className="fine-print">每段最多 3 分钟。转写失败需重新录制，也可以直接输入文字。</p>
     </section>
+  );
+}
+
+/** 口述清单对应现有客户字段；用于提醒用户，未知项不要求猜测或补齐。 */
+function RecordingTips({ guide }: { guide: RecordingGuide }) {
+  const isNew = guide === "new_customer";
+  return (
+    <aside className="recording-guide" aria-label="录音内容提示">
+      <p>
+        <strong>{isNew ? "新客户录音建议：" : "录音建议："}</strong>
+        公司与联系人、产品需求、数量和价格、交付与下一步，知道多少说多少。
+      </p>
+      <details>
+        <summary>查看完整口述清单</summary>
+        <ul>
+          <li>客户是谁：公司、联系人、国家/城市、业务类型，以及电话、邮箱或其他联系方式。</li>
+          <li>
+            想要什么：产品名称、材质、规格、颜色、型号、用途和定制要求；有多个产品就分别说清。
+          </li>
+          <li>采购条件：每款数量、提到的起订量、目标价格，并说清币种及“每件/每款/总价”。</li>
+          <li>交付与沟通：期望交期、交付地点、样品或报价要求，以及重要的限制条件。</li>
+          <li>下一步：谁负责做什么、何时跟进；日期尽量说具体，其他备注也可补充。</li>
+          {guide === "customer_update" && (
+            <li>补充已有客户时，明确哪些信息变了；纠错可说旧值和新值，需要清空的内容请直说。</li>
+          )}
+          {guide === "exhibition" && (
+            <li>暂时不确定属于哪位客户也可以先录；保存文字后再选择客户或保留为展会笔记。</li>
+          )}
+        </ul>
+        <p>
+          示例：法国 Lyon 的 ABC 公司，联系人 John，想要两款有机棉袋，每款约 500 个，目标价每件 2
+          欧元；请 Marie 下周二前发报价和两个样品。
+        </p>
+        <p>没有问到的信息可以留空，不要为了填满字段猜测。转写和 AI 整理后仍需核对。</p>
+      </details>
+    </aside>
   );
 }

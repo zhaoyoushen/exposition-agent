@@ -111,3 +111,41 @@ def test_public_selection_replay_isolation_and_deleted_target(local_users):  # n
     with TestClient(create_app(settings)) as restored:
         history = restored.get("/api/v1" + path, headers=alice["headers"]).json()["messages"]
         assert [row["resolution"] for row in history] == ["customer", "note", "customer"]
+
+
+def test_public_record_delete_keeps_routed_customer_copy(local_users):  # noqa: F811
+    """仅公共原文可删除；用户隔离和已分配客户副本都不能被误伤。"""
+    settings, (alice, bob) = local_users
+    with TestClient(create_app(settings)) as client:
+        fair = client.post(
+            "/api/v1/exhibitions", headers=alice["headers"], json={"name": "删除公共笔记"}
+        ).json()
+        conversation = client.get(
+            f"/api/v1/exhibitions/{fair['id']}/conversation", headers=alice["headers"]
+        ).json()
+        base = f"/api/v1/conversations/{conversation['id']}/messages"
+        source = client.post(
+            base,
+            headers=alice["headers"],
+            json={"client_message_id": str(uuid4()), "content": "John 要 500 个袋子"},
+        ).json()
+        lead_id = str(uuid4())
+        client.post(
+            f"/api/v1/messages/{source['id']}/resolve",
+            headers=alice["headers"],
+            json={"target": "new", "lead_id": lead_id},
+        ).raise_for_status()
+        path = f"/api/v1/public-messages/{source['id']}"
+        assert client.delete(path, headers=bob["headers"]).status_code == 404
+        assert client.delete(path, headers=alice["headers"]).status_code == 204
+        assert client.delete(path, headers=alice["headers"]).status_code == 404
+        assert client.get(base, headers=alice["headers"]).json()["items"] == []
+        customer = client.get(f"/api/v1/leads/{lead_id}", headers=alice["headers"]).json()
+        assert customer["messages"][0]["content"] == "John 要 500 个袋子"
+        assert (
+            client.delete(
+                f"/api/v1/public-messages/{customer['messages'][0]['id']}",
+                headers=alice["headers"],
+            ).status_code
+            == 409
+        )

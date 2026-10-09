@@ -34,7 +34,7 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 
-Storage 建立私有 bucket `exhibition-audio`，文件上限 10485760 字节，MIME 允许 audio/webm、audio/mp4、audio/ogg；不为浏览器角色增加公开对象策略，后端使用 service-role key。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址，配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
+新录音只走一次性本地转写，不需要音频 bucket。旧部署如曾创建私有 `exhibition-audio` bucket，应保留管理访问直到历史对象清理完毕，不为浏览器角色增加公开对象策略。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址，配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
 
 ## 构建、迁移、启动
 
@@ -60,16 +60,16 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml logs --tail 100 api
 
 API 自定义请求日志只记录 request_id、方法、状态和耗时，容器关闭 uvicorn access log，避免默认记录带查询参数的 URL。网关未启用访问日志。未知异常日志仍可能包含技术异常，生产日志访问应受控；本轮未实现按账号调用限额或完整 run_id 关联日志。
 
-## 音频清理定时器
+## 历史音频清理
 
-先预览再执行清理；只读预览不会删除对象：
+部署关闭旧上传入口的版本后，先预览，再一次性删除此环境的旧 bucket 对象和活跃音频元数据；只读预览不会删除对象：
 
 ```powershell
-docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/cleanup_audio.py --dry-run
-docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/cleanup_audio.py --limit 1000
+docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/purge_legacy_audio.py --allow-remote
+docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/purge_legacy_audio.py --allow-remote --apply
 ```
 
-Linux systemd 模板默认仓库路径 `/opt/exhibition-leads`、Docker `/usr/bin/docker`，部署前按实际路径修改。将 `.service`/`.timer` 放入 `/etc/systemd/system/` 后执行 `systemctl daemon-reload` 和 `systemctl enable --now exhibition-audio-cleanup.timer`。每五分钟尝试，失败可在 `journalctl -u exhibition-audio-cleanup.service` 查看；每轮最多 1000 条，需监控积压，不能把执行成功等同清理全部录音。这些安装命令本轮未执行。
+确认命令输出的 `remaining_storage_objects` 与 `active_audio_rows` 均为 0。旧 systemd 清理定时器模板不再用于新录音；其他环境、外部备份及已导出录音应另行检查。脚本需要 maintenance 容器的管理数据库连接与 Storage service-role key。对远程环境的命令仅为操作说明，本轮未执行。
 
 ## 无凭证的本地镜像冒烟
 
@@ -99,4 +99,4 @@ python -m uv export --frozen --no-dev --format requirements-txt --no-emit-projec
 
 API 的 `.env.api` 可设置 `AI_PROVIDER=openrouter|deepseek|ollama`；默认 OpenRouter。DeepSeek 官网使用独立 `DEEPSEEK_API_KEY`，Ollama 的 `OLLAMA_BASE_URL` 必须为容器可达的受信服务地址，生产 Compose 不自动部署 Ollama。修改配置后重新创建 API 容器使配置生效；源码更新需 build。切换时同步修改 `EXTRACTION_MODEL` 并清空或修改 `SUMMARY_MODEL`，不重算已有成功结果。详见[模型配置说明](../docs/学习笔记/09_模型供应商切换与本地Ollama.md)。
 
-语音可在 `.env.api` 设置 `STT_PROVIDER=local_whisper`；此模式无需 Groq Key，但必须先在部署主机准备 `Systran/faster-whisper-small` 模型目录，并在 Compose 的 `.env` 设置 `STT_LOCAL_MODEL_DIR` 为该目录。API 将其只读挂到 `/models/faster-whisper-small`，不会在请求期间下载模型。目录至少含 `model.bin`、`config.json`、`tokenizer.json`、`vocabulary.txt`；未准备好时转写返回可重试的未配置错误。生产主机可运行仓库的 `experiments/faster-whisper-cpu/prepare_model.py` 下载固定修订号，再复制到部署目录。CPU 推理消耗内存和计算资源，按真实 1–3 分钟录音验证后再确定生产容量。详见[离线流程图](../docs/学习笔记/10_本地Whisper转写.html)。
+新语音入口要求 `.env.api` 设置 `STT_PROVIDER=local_whisper`；一次性转写不接受 Groq。必须先在部署主机准备 `Systran/faster-whisper-small` 模型目录，并在 Compose 的 `.env` 设置 `STT_LOCAL_MODEL_DIR` 为该目录。API 将其只读挂到 `/models/faster-whisper-small`，不会在请求期间下载模型。目录至少含 `model.bin`、`config.json`、`tokenizer.json`、`vocabulary.txt`；未准备好时需重新录制或改用文字。生产主机可运行仓库的 `experiments/faster-whisper-cpu/prepare_model.py` 下载固定修订号，再复制到部署目录。CPU 推理消耗内存和计算资源，按真实 1–3 分钟录音验证后再确定生产容量。详见[离线流程图](../docs/学习笔记/10_本地Whisper转写.html)。

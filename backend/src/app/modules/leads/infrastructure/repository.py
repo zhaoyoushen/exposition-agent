@@ -215,6 +215,16 @@ class SqlLeadRepository:
             id=message_id,
         )
 
+    async def delete_public_message(self, message_id: UUID) -> None:
+        """仅删当前用户公共会话的原文；已分配的客户副本独立保留。"""
+        await self.one(
+            """DELETE FROM app.messages m USING app.conversations c
+               WHERE m.owner_id=:owner AND m.id=:id
+               AND c.owner_id=m.owner_id AND c.id=m.conversation_id
+               AND c.lead_id IS NULL RETURNING m.id""",
+            id=message_id,
+        )
+
     async def submit(self, conversation_id: UUID, client_id: UUID, content: str) -> dict:
         conversation = await self.conversation(conversation_id)
         rows = await self.rows(

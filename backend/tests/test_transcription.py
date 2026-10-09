@@ -170,6 +170,7 @@ def test_provider_failures_safe_without_retries(status, body):
 
 
 @pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local integration opt-in")
+@pytest.mark.skip(reason="旧录音对象转写接口已关闭；由一次性转写集成测试替代")
 def test_transcription_persistence_isolation_and_retries(local_users):  # noqa: F811
     settings, (alice, bob) = local_users
     app = create_app(settings)
@@ -303,6 +304,7 @@ def test_transcription_persistence_isolation_and_retries(local_users):  # noqa: 
 
 
 @pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local integration opt-in")
+@pytest.mark.skip(reason="旧录音对象转写接口已关闭；由一次性转写集成测试替代")
 def test_expired_attempt_cannot_overwrite_public_transcript(local_users):  # noqa: F811
     settings, (alice, _) = local_users
     app = create_app(settings)

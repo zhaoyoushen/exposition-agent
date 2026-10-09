@@ -492,6 +492,28 @@ button:focus-visible {
   width: 100%;
   min-width: 0;
 }
+.recording-guide {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #edf6f0;
+}
+.recording-guide p {
+  margin: 0;
+}
+.recording-guide details {
+  margin-top: 6px;
+}
+.recording-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.recording-guide li {
+  margin: 6px 0;
+}
+.recording-guide details p + p {
+  margin-top: 8px;
+}
 
 .history-message + .history-message {
   border-top: 1px solid #dbe4dd;

@@ -106,6 +106,7 @@ export function ExhibitionConversation({ exhibitionId }: { exhibitionId: string 
         <AudioRecorder
           key={conversation.id}
           conversationId={conversation.id}
+          guide="exhibition"
           onMessageSaved={refresh}
           blocked={busy}
         />
@@ -185,6 +186,7 @@ function PublicEntry({
   const [newId, setNewId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   async function resolve() {
     setBusy(true);
     setError("");
@@ -200,6 +202,22 @@ function PublicEntry({
       else await onResolved();
     } catch (err) {
       setError(err instanceof Error ? err.message : "分配失败，原文仍保留。");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    setBusy(true);
+    setError("");
+    try {
+      await apiRequest(`/public-messages/${entry.id}`, { method: "DELETE" });
+      try {
+        await onResolved();
+      } catch {
+        setError("记录已删除；列表刷新失败，请刷新页面。");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败，原记录仍保留。");
     } finally {
       setBusy(false);
     }
@@ -240,11 +258,6 @@ function PublicEntry({
           >
             确认记录归属
           </button>
-          {error && (
-            <p className="error-message" role="alert">
-              {error}
-            </p>
-          )}
         </div>
       ) : entry.resolution === "note" ? (
         <p className="fine-print">已保留为展会笔记</p>
@@ -252,6 +265,32 @@ function PublicEntry({
         <Link href={`/leads/${entry.routed_lead_id}`}>查看客户并整理 →</Link>
       ) : (
         <p className="fine-print">原目标客户已删除，展会原文仍保留。</p>
+      )}
+      {confirmDelete ? (
+        <div className="lead-actions">
+          <p>
+            删除这条展会记录？{entry.resolution === "customer" && "已分配到客户的副本仍会保留。"}
+          </p>
+          <button className="button secondary" disabled={busy || disabled} onClick={remove}>
+            确认删除记录
+          </button>
+          <button className="text-button" disabled={busy} onClick={() => setConfirmDelete(false)}>
+            取消删除
+          </button>
+        </div>
+      ) : (
+        <button
+          className="text-button"
+          disabled={busy || disabled}
+          onClick={() => setConfirmDelete(true)}
+        >
+          删除这条记录
+        </button>
+      )}
+      {error && (
+        <p className="error-message" role="alert">
+          {error}
+        </p>
       )}
     </article>
   );
