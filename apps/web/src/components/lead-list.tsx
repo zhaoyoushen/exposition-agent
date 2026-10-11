@@ -14,6 +14,7 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [createKey, setCreateKey] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
     apiRequest(`/exhibitions/${exhibitionId}/leads`)
@@ -88,6 +89,24 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
     }
   }
 
+  async function remove(lead: Lead) {
+    setBusy(true);
+    setError("");
+    try {
+      await apiRequest(`/leads/${lead.id}`, { method: "DELETE" });
+      setItems((old) => old.filter((item) => item.id !== lead.id));
+      // 列表按 offset 分页；删除已加载行后，下一页起点也要前移。
+      setOffset((old) => (old === null ? null : Math.max(0, old - 1)));
+      setDeleteId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败，客户记录仍保留。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const selectedLead = items.find((lead) => lead.id === deleteId);
+
   return (
     <section className="panel lead-list-panel" aria-label="客户记录">
       <h2>客户记录</h2>
@@ -107,22 +126,108 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
           {error}
         </p>
       )}
-      {!items.length && <p>还没有客户记录，从刚才的一段交流开始。</p>}
-      <ul className="exhibition-list">
-        {items.map((lead) => (
-          <li key={lead.id}>
-            <Link href={`/leads/${lead.id}`}>
-              <strong>
-                {lead.confirmed_data?.contact_name || lead.confirmed_data?.company || "新客户"}
-              </strong>
-              <span>
-                {lead.confirmed_data ? "已确认" : "待确认"}
-                {lead.has_draft ? " · 有待确认草稿" : ""}
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+      {!items.length && <p>还没有客户记录，可以新建客户开始记录。</p>}
+      {!!items.length && (
+        <table className="lead-record-table">
+          <thead>
+            <tr>
+              <th scope="col">公司</th>
+              <th scope="col">国家</th>
+              <th scope="col">联系人</th>
+              <th scope="col" className="lead-record-extra">
+                产品或需求
+              </th>
+              <th scope="col" className="lead-record-extra">
+                状态
+              </th>
+              <th scope="col">操作</th>
+            </tr>
+          </thead>
+          <tbody className="lead-record-list">
+            {items.map((lead) => (
+              <tr key={lead.id}>
+                <td>
+                  <span
+                    className="lead-record-text"
+                    title={lead.confirmed_data?.company || "公司未填写"}
+                  >
+                    {lead.confirmed_data?.company || "公司未填写"}
+                  </span>
+                </td>
+                <td>
+                  <span
+                    className="lead-record-text"
+                    title={lead.confirmed_data?.country || "未填写"}
+                  >
+                    {lead.confirmed_data?.country || "—"}
+                  </span>
+                </td>
+                <td>
+                  <span
+                    className="lead-record-text"
+                    title={lead.confirmed_data?.contact_name || "未填写"}
+                  >
+                    {lead.confirmed_data?.contact_name || "—"}
+                  </span>
+                </td>
+                <td className="lead-record-extra">
+                  <span
+                    className="lead-record-text"
+                    title={
+                      lead.confirmed_data?.product || lead.confirmed_data?.requirements || "未填写"
+                    }
+                  >
+                    {lead.confirmed_data?.product || lead.confirmed_data?.requirements || "—"}
+                  </span>
+                </td>
+                <td className="lead-record-extra">
+                  {lead.has_draft ? "草稿待确认" : lead.confirmed_data ? "已确认" : "待确认"}
+                </td>
+                <td>
+                  <div className="lead-record-actions">
+                    <Link
+                      href={`/leads/${lead.id}`}
+                      aria-label={`查看并编辑 ${lead.confirmed_data?.company || lead.confirmed_data?.contact_name || "未命名客户"}`}
+                    >
+                      查看
+                    </Link>
+                    <button
+                      className="text-button"
+                      disabled={busy}
+                      onClick={() => setDeleteId(lead.id)}
+                    >
+                      删除
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {selectedLead && (
+        <div className="lead-delete-confirm">
+          <p>
+            删除“
+            {selectedLead.confirmed_data?.company ||
+              selectedLead.confirmed_data?.contact_name ||
+              "未命名客户"}
+            ”及其原文、草稿和处理记录？此操作无法撤销。
+          </p>
+          <div className="lead-actions">
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={() => remove(selectedLead)}
+            >
+              确定删除
+            </button>
+            <button className="text-button" disabled={busy} onClick={() => setDeleteId(null)}>
+              取消
+            </button>
+          </div>
+        </div>
+      )}
       {offset !== null && (
         <button className="text-button" disabled={busy} onClick={more}>
           加载更多客户

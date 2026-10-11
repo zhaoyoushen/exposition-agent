@@ -7,6 +7,7 @@ import path from "node:path";
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires explicit local Supabase opt-in");
 
 test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI 替身）", async ({ page, request }) => {
+  test.setTimeout(180_000);
   const root = path.resolve(__dirname, "../../..");
   const status = JSON.parse(
     execFileSync(
@@ -48,6 +49,10 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await page.getByRole("button", { name: "整理 / 重试" }).click();
     await expect(page.getByText("AI 服务尚未配置，原文已保存。配置完成后可重试。")).toBeVisible();
     await page.getByRole("link", { name: "返回展会" }).click();
+    await expect(page.getByRole("navigation", { name: "展会功能" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "展会公共记录" })).toHaveCount(0);
+    await page.getByRole("link", { name: "展会随手记" }).click();
+    await expect(page.getByRole("region", { name: "客户记录" })).toHaveCount(0);
     await page.getByLabel("展会交流原文").fill("展会笔记：午休时间");
     await page.getByRole("button", { name: "保存到展会记录" }).click();
     await page.getByLabel("第 1 条记录归属").selectOption("note");
@@ -80,6 +85,14 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await expect(page.getByRole("heading", { name: "已确认资料" })).toBeVisible();
     const leadUrl = page.url();
     await page.getByRole("link", { name: "返回展会" }).click();
+    const customerList = page.getByRole("region", { name: "客户记录" });
+    await expect(customerList.locator("tbody tr")).toHaveCount(2);
+    await expect(customerList.getByRole("row", { name: /John/ })).toContainText("已确认");
+    await expect(customerList.getByRole("textbox")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.getByRole("link", { name: "展会随手记" }).click();
     await page.getByLabel("展会交流原文").fill("他把数量改成 800 个");
     await page.getByRole("button", { name: "保存到展会记录" }).click();
     await page.reload();
@@ -127,7 +140,20 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await page.getByRole("button", { name: "删除客户", exact: true }).click();
     await page.getByRole("button", { name: "确定删除" }).click();
     await expect(page).toHaveURL(/\/exhibitions\/[0-9a-f-]+$/);
-    await expect(page.getByRole("link", { name: "John 已确认" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "客户记录" })).not.toContainText("John");
+    await page.getByRole("button", { name: "新建客户" }).click();
+    await page.getByLabel("刚才聊了什么？").waitFor();
+    await page.getByRole("link", { name: "← 返回展会", exact: true }).click();
+    const records = page
+      .getByRole("region", { name: "客户记录" })
+      .locator(".lead-record-list > tr");
+    await expect(records).toHaveCount(2);
+    await records.first().getByRole("button", { name: "删除" }).click();
+    await page
+      .getByRole("region", { name: "客户记录" })
+      .getByRole("button", { name: "确定删除" })
+      .click();
+    await expect(records).toHaveCount(1);
   } finally {
     const cleaned = await request.delete(`${status.API_URL}/auth/v1/admin/users/${user.id}`, {
       headers: admin,

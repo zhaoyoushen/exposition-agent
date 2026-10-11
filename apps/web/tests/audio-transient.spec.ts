@@ -74,6 +74,7 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await expect(panel.getByLabel("录音回听")).toHaveCount(0);
     await expect(panel.getByRole("link", { name: "下载录音备份" })).toHaveCount(0);
     await page.getByRole("link", { name: "返回展会" }).click();
+    await page.getByRole("link", { name: "展会随手记" }).click();
     const publicPanel = page.getByRole("region", { name: "展会公共记录" });
     await publicPanel.getByLabel("展会交流原文").fill("暂记：展台有人问样品。");
     await publicPanel.getByRole("button", { name: "保存到展会记录" }).click();

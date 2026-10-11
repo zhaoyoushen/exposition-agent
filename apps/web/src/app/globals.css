@@ -479,6 +479,121 @@ button:focus-visible {
 .lead-list-panel {
   margin-top: 28px;
 }
+.workspace-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 24px;
+  border-bottom: 1px solid var(--line);
+}
+.workspace-nav a {
+  padding: 10px 16px;
+  border-radius: 10px 10px 0 0;
+  color: var(--accent);
+}
+.workspace-nav a[aria-current="page"] {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 650;
+}
+.exhibition-workspace {
+  display: flex;
+  flex-direction: column;
+}
+.exhibition-workspace > .lead-list-panel {
+  order: 1;
+}
+.exhibition-workspace > .diagnostic-grid {
+  order: 2;
+}
+.lead-record-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin-top: 20px;
+}
+.lead-record-table th,
+.lead-record-table td {
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+.lead-record-table th {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.lead-record-table th:nth-child(1) {
+  width: 21%;
+}
+.lead-record-table th:nth-child(2) {
+  width: 12%;
+}
+.lead-record-table th:nth-child(3) {
+  width: 17%;
+}
+.lead-record-table th:nth-child(4) {
+  width: 26%;
+}
+.lead-record-table th:nth-child(5) {
+  width: 12%;
+}
+.lead-record-table th:nth-child(6) {
+  width: 12%;
+}
+.lead-record-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lead-record-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  white-space: nowrap;
+}
+.lead-record-actions a,
+.lead-record-actions button {
+  font-size: 13px;
+}
+.lead-record-actions a:hover {
+  text-decoration: underline;
+}
+.lead-record-actions .text-button {
+  padding: 0;
+}
+@media (max-width: 640px) {
+  .lead-record-extra {
+    display: none;
+  }
+  .lead-record-table th:nth-child(1) {
+    width: 29%;
+  }
+  .lead-record-table th:nth-child(2) {
+    width: 22%;
+  }
+  .lead-record-table th:nth-child(3) {
+    width: 19%;
+  }
+  .lead-record-table th:nth-child(6) {
+    width: 30%;
+  }
+  .lead-record-table th,
+  .lead-record-table td {
+    padding: 10px 4px;
+  }
+  .lead-record-actions {
+    gap: 8px;
+  }
+}
+.lead-delete-confirm {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 10px;
+  background: #fff3ee;
+}
 
 .audio-recorder {
   border: 1px solid #dbe4dd;

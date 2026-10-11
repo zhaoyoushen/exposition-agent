@@ -182,7 +182,11 @@ function Editor({ leadId }: { leadId: string }) {
 
   return (
     <main className="diagnostic-main">
-      <Link href={lead ? `/exhibitions/${lead.exhibition_id}` : "/exhibitions"}>← 返回展会</Link>
+      {lead ? (
+        <Link href={`/exhibitions/${lead.exhibition_id}`}>← 返回展会</Link>
+      ) : (
+        <Link href="/exhibitions">← 返回展会列表</Link>
+      )}
       {lead && <p className="eyebrow">{lead.exhibition_name} · 当前客户</p>}
       <h1 className="workspace-title">{lead?.confirmed_data?.contact_name || "客户记录"}</h1>
       {error && (

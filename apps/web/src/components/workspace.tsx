@@ -24,7 +24,13 @@ type Profile = {
 };
 
 /** M1 工作区。数据来自真实 API，没有用 localStorage 伪装数据库。 */
-export function Workspace({ exhibitionId }: { exhibitionId?: string }) {
+export function Workspace({
+  exhibitionId,
+  section = "leads",
+}: {
+  exhibitionId?: string;
+  section?: "leads" | "notes";
+}) {
   const router = useRouter();
   const { session, loading, error: authError } = useAuth();
   const [items, setItems] = useState<Exhibition[]>([]);
@@ -74,7 +80,7 @@ export function Workspace({ exhibitionId }: { exhibitionId?: string }) {
   useEffect(() => {
     if (!loading && !session && !authError && !signingOut.current)
       router.replace(
-        `/login?next=${encodeURIComponent(exhibitionId ? `/exhibitions/${exhibitionId}` : "/exhibitions")}`,
+        `/login?next=${encodeURIComponent(exhibitionId ? `/exhibitions/${exhibitionId}${section === "notes" ? "/notes" : ""}` : "/exhibitions")}`,
       );
     // load 在 await 网络请求后才更新状态；这是同步外部数据，且清理函数防止旧响应回写。
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -83,7 +89,7 @@ export function Workspace({ exhibitionId }: { exhibitionId?: string }) {
     return () => {
       generation.current += 1;
     };
-  }, [userId, loading, session, authError, exhibitionId, router, load]);
+  }, [userId, loading, session, authError, exhibitionId, section, router, load]);
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -180,7 +186,7 @@ export function Workspace({ exhibitionId }: { exhibitionId?: string }) {
       </main>
     );
   return (
-    <main className="diagnostic-main">
+    <main className={current ? "diagnostic-main exhibition-workspace" : "diagnostic-main"}>
       <div className="workspace-top">
         <Link href="/exhibitions">我的展会</Link>
         <span>{session.user.email}</span>
@@ -204,6 +210,22 @@ export function Workspace({ exhibitionId }: { exhibitionId?: string }) {
         <p role="status" className="notice">
           {notice}
         </p>
+      )}
+      {ready && current && (
+        <nav className="workspace-nav" aria-label="展会功能">
+          <Link
+            href={`/exhibitions/${current.id}`}
+            aria-current={section === "leads" ? "page" : undefined}
+          >
+            客户记录
+          </Link>
+          <Link
+            href={`/exhibitions/${current.id}/notes`}
+            aria-current={section === "notes" ? "page" : undefined}
+          >
+            展会随手记
+          </Link>
+        </nav>
       )}
       {!ready ? (
         <p>正在加载工作区…</p>
@@ -319,8 +341,10 @@ export function Workspace({ exhibitionId }: { exhibitionId?: string }) {
           </aside>
         </div>
       )}
-      {ready && current && <LeadList key={`${userId}:${current.id}`} exhibitionId={current.id} />}
-      {ready && current && (
+      {ready && current && section === "leads" && (
+        <LeadList key={`${userId}:${current.id}`} exhibitionId={current.id} />
+      )}
+      {ready && current && section === "notes" && (
         <ExhibitionConversation key={`public:${userId}:${current.id}`} exhibitionId={current.id} />
       )}
     </main>
