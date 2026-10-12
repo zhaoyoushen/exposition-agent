@@ -97,9 +97,9 @@ async def upload(conversation_id: UUID, audio_id: UUID, request: Request, servic
     },
 )
 async def transient_transcribe(conversation_id: UUID, request: Request, service: Service) -> dict:
-    """先鉴权，再有界读取；本地模型处理完毕即丢弃请求字节，不写 Storage。"""
+    """先鉴权，再有界读取；所选适配器处理完毕即丢弃字节，不写 Storage。"""
     await service.authorize(conversation_id)
-    if request.app.state.settings.stt_provider != "local_whisper":
+    if request.app.state.settings.stt_provider not in {"local_whisper", "dashscope_fun_asr"}:
         raise HTTPException(503)
     content = bytearray()
     async for chunk in request.stream():

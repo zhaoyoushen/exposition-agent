@@ -8,7 +8,7 @@ test.use({
 test("开发设备页真实浏览器录音后立即丢弃，不提供回听下载", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/dev/audio");
-  const panel = page.getByRole("region", { name: "本地录音" });
+  const panel = page.getByRole("region", { name: "录音" });
   await panel.getByRole("button", { name: "开始录音" }).click();
   await expect(panel.getByRole("status")).toContainText("正在录音 00:01");
   await panel.getByRole("button", { name: "停止录音" }).click();
@@ -33,7 +33,7 @@ for (const [name, message] of [
     }, name);
     await page.goto("/dev/audio");
     await page.getByRole("button", { name: "开始录音" }).click();
-    await expect(page.getByRole("region", { name: "本地录音" }).getByRole("alert")).toContainText(
+    await expect(page.getByRole("region", { name: "录音" }).getByRole("alert")).toContainText(
       message,
     );
     await expect(page.getByRole("button", { name: "开始录音" })).toBeEnabled();
@@ -49,7 +49,7 @@ test("无支持格式时不会请求麦克风", async ({ page }) => {
   });
   await page.goto("/dev/audio");
   await page.getByRole("button", { name: "开始录音" }).click();
-  await expect(page.getByRole("region", { name: "本地录音" }).getByRole("alert")).toContainText(
+  await expect(page.getByRole("region", { name: "录音" }).getByRole("alert")).toContainText(
     "没有支持的录音格式",
   );
 });

@@ -29,8 +29,9 @@ class Settings(BaseSettings):
     supabase_publishable_key: SecretStr = SecretStr("")
     supabase_storage_key: SecretStr = SecretStr("")
     audio_retention_days: int = Field(default=7, ge=1, le=365)
-    stt_provider: Literal["groq", "local_whisper"] = "local_whisper"
+    stt_provider: Literal["groq", "local_whisper", "dashscope_fun_asr"] = "local_whisper"
     groq_api_key: SecretStr = SecretStr("")
+    dashscope_api_key: SecretStr = SecretStr("")
     stt_model: Literal["whisper-large-v3", "whisper-large-v3-turbo"] = "whisper-large-v3"
     stt_local_model_path: str = ""
     stt_local_threads: int = Field(default=4, ge=1, le=16)

@@ -40,7 +40,7 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await page.getByRole("button", { name: "新建客户" }).click();
     await expect(page).toHaveURL(/\/leads\/[0-9a-f-]+$/);
     await page.getByLabel("刚才聊了什么？").waitFor();
-    const panel = page.getByRole("region", { name: "本地录音" });
+    const panel = page.getByRole("region", { name: "录音" });
     let calls = 0;
     await page.route("**/api/v1/conversations/*/transient-transcription", async (route) => {
       calls++;

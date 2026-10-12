@@ -8,6 +8,7 @@
 import httpx
 
 from app.modules.capture.application.contracts import SpeechTranscriber
+from app.modules.capture.infrastructure.dashscope_fun_asr import DashScopeFunASRTranscriber
 from app.modules.capture.infrastructure.local_whisper import LocalWhisperTranscriber
 from app.modules.capture.infrastructure.transcriber import GroqSpeechTranscriber
 from app.shared.infrastructure.config import Settings
@@ -25,4 +26,6 @@ def create_transcriber(settings: Settings, client: httpx.AsyncClient) -> SpeechT
             threads=settings.stt_local_threads,
             language=settings.stt_local_language,
         )
+    if settings.stt_provider == "dashscope_fun_asr":
+        return DashScopeFunASRTranscriber(client, settings.dashscope_api_key.get_secret_value())
     raise ValueError("Unsupported STT_PROVIDER")

@@ -246,13 +246,16 @@ export function AudioRecorder({
   }
 
   return (
-    <section className="audio-recorder" aria-label="本地录音">
+    <section className="audio-recorder" aria-label="录音">
       <h3>录音转写</h3>
       <p className="fine-print">
         {conversationId
-          ? "停止后自动转写；原录音不会保存，成功或失败都会丢弃。请核对并保存文字。"
+          ? "停止后自动转写；本应用不保存原录音，成功或失败都会丢弃。请核对并保存文字。"
           : "仅检查麦克风，停止后立即丢弃录音；不会上传或保存。"}
       </p>
+      {conversationId && (
+        <p className="fine-print">识别方式由服务器配置；使用百炼时，录音会发送到阿里云处理。</p>
+      )}
       {guide && <RecordingTips guide={guide} />}
       <p role="status">
         {phase === "requesting"

@@ -2,7 +2,7 @@
 
 把展会现场的零散交流整理成可核对、可追踪、可导出的客户线索。面向手机和 PC 网页：先保存原始记录，AI 提取结构化草稿，再由人工确认客户资料，最终导出 Excel。
 
-> 当前处于 MVP 开发阶段。账号、展会、文字记录和客户确认已接入真实本地基础设施；录音采用一次性本地转写，不写入录音存储。DeepSeek 官网已通过固定虚构样例和一次 Docker 网页/数据库真实模型闭环；手机真机和生产部署尚未验收。
+> 当前处于 MVP 开发阶段。账号、展会、文字记录和客户确认已接入真实本地基础设施；录音采用一次性转写，默认本地模型，也可选百炼，不写入应用录音存储。DeepSeek 官网已通过固定虚构样例和一次 Docker 网页/数据库真实模型闭环；手机真机和生产部署尚未验收。
 
 ## 功能进度
 
@@ -12,7 +12,7 @@
 | 展会、公共笔记、客户历史 | PostgreSQL 持久化，用户隔离；公共记录可删除，客户归属显式选择 |
 | AI 整理与人工确认 | 三种适配器及草稿确认已实现；DeepSeek 官网 32 条虚构提取样例及一次 Docker 网页建展、整理、确认、刷新和 Excel 闭环通过；长历史与 Ollama 本地性能待验收 |
 | 客户增量与 Excel | 追加上下文、人工确认后更新资料、导出已确认客户 |
-| 录音与转写 | 停止后一次性提交到本地 Whisper small CPU INT8；不创建录音对象，核对后只保存文字；真实展会录音效果待验收 |
+| 录音与转写 | 停止后一次性提交到所选适配器，默认本地 Whisper、可选百炼 Fun-ASR-Realtime；不创建录音对象，核对后只保存文字；真实展会录音效果待验收 |
 | 历史摘要 | 超出最近窗口后分批压缩早期原文，保存覆盖范围/版本，失败降级；真实摘要质量待验收 |
 | 部署准备 | Linux 镜像、Compose/Caddy、就绪探针和清理定时模板已提供；公网部署待执行 |
 | 后续工作 | 真实模型/转写/摘要验证、手机真机验收、生产部署；其他环境旧录音对象需迁移清理 |
@@ -54,7 +54,7 @@ Set-Location exposition-agent
 
 ## 开发状态说明
 
-当前实现 **M0/M1、M2 文字流程与 M3 客户追加/公共记录/滚动摘要代码**：账号、展会、原文持久化、公共记录删除与显式客户选择、LangChain/OpenRouter 适配器、草稿编辑/确认、客户内增量合并和 Excel。数据保存在本机 Docker PostgreSQL。M4 录音直接交给本地 Whisper 转写，人工核对后才保存文字，不保留录音对象；真实展会录音效果仍未验收。文字模型、长历史摘要和手机真机仍需更多实际场景验证。
+当前实现 **M0/M1、M2 文字流程与 M3 客户追加/公共记录/滚动摘要代码**：账号、展会、原文持久化、公共记录删除与显式客户选择、LangChain/OpenRouter 适配器、草稿编辑/确认、客户内增量合并和 Excel。数据保存在本机 Docker PostgreSQL。M4 录音默认交给本地 Whisper 转写，也可配置百炼；人工核对后才保存文字，不保留应用录音对象。百炼已用示例音频完成真实调用和浏览器闭环；真实展会录音效果仍未验收。文字模型、长历史摘要和手机真机仍需更多实际场景验证。
 
 验证结果与兼容性说明见[开发记录](docs/开发记录.md)。本地邮件进入开发收件箱，不发送到外部邮箱；云端部署和手机真机仍待后续验收。
 
@@ -186,11 +186,13 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 ### 一次性录音转写（M4 部分实现）
 
-展会随手记和客户页均可点击“开始录音”；停止后经鉴权把音频一次性发到本地 API，校验格式/时长并调用本地 Whisper small CPU INT8。API 不创建录音数据库行、Storage 对象或临时音频文件；识别成功或失败后，网页都丢弃本次录音。没有录音回听、下载和刷新恢复，失败需重录或改用文字。开发 `/dev/audio` 只检查麦克风，停止后也立即丢弃。
+展会随手记和客户页均可点击“开始录音”；停止后经鉴权把音频一次性发到本地 API，校验格式/时长并调用所选转写适配器。默认是本地 Whisper small CPU INT8；配置百炼后音频会发送给阿里云北京地域处理。API 不创建录音数据库行、Storage 对象或临时音频文件；识别成功或失败后，网页都丢弃本次录音。没有录音回听、下载和刷新恢复，失败需重录或改用文字。开发 `/dev/audio` 只检查麦克风，停止后也立即丢弃。
 
 录音按钮旁有可展开的口述清单，提示新客户的身份、产品、数量、价格、交付和跟进信息。转写成功后在当前页核对文字，点击“保存核对文字到会话”才进入数据库；未保存的转写文字刷新即丢失。客户页随后手动整理与确认，展会随手记需选择客户或仅留作笔记。公共记录可二次确认删除；已分配到客户的副本独立保留。音频不发送 Groq；即使环境变量选择 `groq`，一次性转写入口也会拒绝请求。旧持久化上传、对象转写和下载 API 返回 410。
 
-转写只允许 `STT_PROVIDER=local_whisper`。先用 `experiments/faster-whisper-cpu/prepare_model.py` 从 Hugging Face 准备固定修订版模型到 `.tools/models/faster-whisper-small`，本地 Compose 只读挂载到 `/models/faster-whisper-small`；Windows 直接运行后端时设置 `STT_LOCAL_MODEL_PATH` 为本机绝对目录。`STT_LOCAL_THREADS` 默认 4，`STT_LOCAL_LANGUAGE` 默认 `zh`，可设 `en` 或 `auto`。每段最多 3 分钟、10 MB；服务端通过独立 PyAV 子进程验证 WebM/MP4/Ogg 的真实时长，模型子进程从 stdin 读音频字节。手机仍需 HTTPS 和真机验收。详见 [ADR 0011](docs/adr/0011-一次性本地转写且不留存录音.md)。
+默认 `STT_PROVIDER=local_whisper`。先用 `experiments/faster-whisper-cpu/prepare_model.py` 从 Hugging Face 准备固定修订版模型到 `.tools/models/faster-whisper-small`，本地 Compose 只读挂载到 `/models/faster-whisper-small`；Windows 直接运行后端时设置 `STT_LOCAL_MODEL_PATH` 为本机绝对目录。`STT_LOCAL_THREADS` 默认 4，`STT_LOCAL_LANGUAGE` 默认 `zh`，可设 `en` 或 `auto`。每段最多 3 分钟、10 MB；服务端通过独立 PyAV 子进程验证 WebM/MP4/Ogg 的真实时长，模型子进程从 stdin 读音频字节。
+
+要使用百炼，在百炼**北京地域**创建 API Key，填入被 Git 忽略的 `backend/.env`：`STT_PROVIDER=dashscope_fun_asr`、`DASHSCOPE_API_KEY=你的密钥`，然后重建/重启 API：`docker compose --env-file .tools/compose.env up -d --build --wait api`。直接运行后端时也读取同一 `backend/.env`。百炼 HTTP 非实时入口使用 `fun-asr-realtime`，把 WebM/MP4/Ogg 录音以 Base64 发给供应商；不使用公开音频 URL，也不在应用中保存音频。非北京地域的密钥不可用于此入口，云端对音频的处理与保留按阿里云政策执行。2026-10-11 已用示例音频完成真实 API 调用和浏览器录音闭环；费用、真实展会噪声和手机真机仍需验收。详见 [ADR 0011](docs/adr/0011-一次性本地转写且不留存录音.md)和 [ADR 0012](docs/adr/0012-百炼可选云端转写.md)。[百炼接口文档](https://help.aliyun.com/zh/model-studio/non-real-time-speech-recognition-for-fun-asr-realtime)。
 
 升级旧版部署时，先部署已关闭旧上传的 API，再在 `backend/` 执行 `python scripts/purge_legacy_audio.py` 预览计数，确认环境后执行 `python scripts/purge_legacy_audio.py --apply`。默认仅允许本机 Supabase，远程环境还需显式 `--allow-remote`；需要管理数据库 URL 和仅后端可见的 `SUPABASE_STORAGE_KEY`。脚本通过 Storage API 删除旧 bucket 对象，确认对象数为零后封锁旧元数据，保留文字消息和原始转写文本。本机 2026-10-10 执行后对象数为零；其他环境、外部备份和已导出的旧录音需分别检查，不能因本机结果视为已清除。
 

@@ -15,9 +15,10 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_transient_transcription_never_writes_audio_storage(local_users):  # noqa: F811
+@pytest.mark.parametrize("provider", ["local_whisper", "dashscope_fun_asr"])
+def test_transient_transcription_never_writes_audio_storage(local_users, provider):  # noqa: F811
     settings, (alice, bob) = local_users
-    settings = settings.model_copy(update={"stt_provider": "local_whisper"})
+    settings = settings.model_copy(update={"stt_provider": provider})
     app = create_app(settings)
 
     class Inspector:
