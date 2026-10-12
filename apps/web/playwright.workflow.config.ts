@@ -4,7 +4,7 @@ import base from "./playwright.config";
 /** 单独入口明确区分模型替身；不向正式后端增加任何启用假 AI 的环境开关。 */
 export default defineConfig({
   ...base,
-  testMatch: "leads-workflow.spec.ts",
+  testMatch: ["leads-workflow.spec.ts", "audio-auto-process.spec.ts"],
   testIgnore: [],
   webServer: [
     {

@@ -4,7 +4,14 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
-import { leadFields, runMessage, type Draft, type Lead, type LeadFields } from "@/lib/lead-fields";
+import {
+  leadFields,
+  runMessage,
+  type Draft,
+  type Lead,
+  type LeadFields,
+  type Run,
+} from "@/lib/lead-fields";
 import { useAuth } from "./auth-provider";
 import { AudioRecorder } from "./audio-recorder";
 
@@ -67,27 +74,45 @@ function Editor({ leadId }: { leadId: string }) {
     if (alive.current) setLead(data);
   }
 
-  async function refreshAfterAudio() {
+  async function processAfterAudio(messageId: string) {
+    // 录音文字已经由子组件单独提交；这里复用文字入口的整理用例，不再提交一份原文。
+    // 与 .NET 的提交后异步调用相似：AI 失败不能回滚已保存的消息。
     const data = (await apiRequest(`/leads/${leadId}`)) as Lead;
     if (!alive.current) return;
     // 保存转写期间用户可能开始编辑草稿，不能让晚到的刷新覆盖本页输入。
     if (draftDirtyRef.current) {
       setNotice("转写文字已保存。请先保存当前草稿，再刷新查看新消息。");
-      return;
+      throw new Error("草稿正在编辑，暂不自动整理。");
     }
     setLead(data);
+    setBusy(true);
+    setNotice("转写文字已保存，正在自动整理…");
+    setError("");
+    try {
+      const run = await process(messageId);
+      if (run.status !== "succeeded") throw new Error(runMessage(run));
+      setNotice("");
+    } catch (err) {
+      await refresh().catch(() => undefined);
+      setError(err instanceof Error ? err.message : "自动整理失败，原文已保存。");
+      setNotice("");
+      throw err;
+    } finally {
+      setBusy(false);
+    }
   }
 
-  async function process(id: string) {
+  async function process(id: string): Promise<Run> {
     const key = attemptId.current ?? crypto.randomUUID();
     attemptId.current = key;
-    await apiRequest(
+    const run = (await apiRequest(
       `/messages/${id}/process`,
       { method: "POST", body: JSON.stringify({ attempt_id: key }) },
       { timeoutMs: 90000 },
-    );
+    )) as Run;
     attemptId.current = null; // 明确收到结果后才允许下一次显式尝试使用新标识。
     await refresh();
+    return run;
   }
 
   async function submit(event: React.FormEvent) {
@@ -219,7 +244,7 @@ function Editor({ leadId }: { leadId: string }) {
               <AudioRecorder
                 conversationId={lead.conversation_id}
                 guide={lead.confirmed_data ? "customer_update" : "new_customer"}
-                onMessageSaved={refreshAfterAudio}
+                onMessageSaved={processAfterAudio}
                 blocked={busy || draftDirty}
               />
               {lead.messages.length ? (

@@ -1,0 +1,71 @@
+import { expect, test } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+
+test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase Auth and AI double");
+test.use({
+  launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
+});
+
+test("客户录音保存后自动整理一次，原文与草稿均可刷新恢复", async ({ page, request }) => {
+  const root = path.resolve(__dirname, "../../..");
+  const local = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [path.join(root, "node_modules/supabase/dist/supabase.js"), "status", "-o", "json"],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ),
+  );
+  const admin = {
+    apikey: local.SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${local.SERVICE_ROLE_KEY}`,
+  };
+  const email = `audio-process-${randomUUID()}@example.test`;
+  const password = `${randomUUID()}Aa1!`;
+  const created = await request.post(`${local.API_URL}/auth/v1/admin/users`, {
+    headers: admin,
+    data: { email, password, email_confirm: true },
+  });
+  expect(created.ok()).toBeTruthy();
+  const user = await created.json();
+  try {
+    await page.goto("/login");
+    await page.getByLabel("邮箱", { exact: true }).fill(email);
+    await page.getByLabel("密码", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "登录", exact: true }).click();
+    await page.getByLabel("展会名称").fill("录音自动整理验证");
+    await page.getByRole("button", { name: "创建展会" }).click();
+    await page.getByRole("button", { name: "新建客户" }).click();
+    const audio = page.getByRole("region", { name: "录音" });
+    await page.route("**/api/v1/conversations/*/transient-transcription?stream=true", (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        body: `data: ${JSON.stringify({ status: "succeeded", original_text: "John 来自法国，需要 500 个棉布袋。" })}\n\n`,
+      }),
+    );
+    let processCalls = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/api\/v1\/messages\/[^/]+\/process$/.test(request.url()))
+        processCalls++;
+    });
+    await audio.getByRole("button", { name: "开始录音" }).click();
+    await expect(audio.getByRole("status")).toContainText("正在录音 00:01");
+    await audio.getByRole("button", { name: "停止录音" }).click();
+    await expect(audio.getByLabel("核对转写文字")).toHaveValue(
+      "John 来自法国，需要 500 个棉布袋。",
+    );
+    await audio.getByRole("button", { name: "保存核对文字到会话" }).click();
+    await expect(audio.getByText("自动整理完成，请核对结果并确认。")).toBeVisible();
+    await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John");
+    expect(processCalls).toBe(1);
+    await page.reload();
+    await expect(page.locator(".source-text")).toContainText("John 来自法国");
+    await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John");
+  } finally {
+    const cleaned = await request.delete(`${local.API_URL}/auth/v1/admin/users/${user.id}`, {
+      headers: admin,
+    });
+    expect(cleaned.ok()).toBeTruthy();
+  }
+});

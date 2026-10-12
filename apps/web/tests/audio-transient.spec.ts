@@ -42,17 +42,35 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await page.getByLabel("刚才聊了什么？").waitFor();
     const panel = page.getByRole("region", { name: "录音" });
     let calls = 0;
-    await page.route("**/api/v1/conversations/*/transient-transcription", async (route) => {
-      calls++;
-      expect(route.request().method()).toBe("POST");
-      expect(route.request().headers()["content-type"]).toMatch(/^audio\/(webm|mp4|ogg)/);
+    let processCalls = 0;
+    await page.route("**/api/v1/messages/*/process", async (route) => {
+      processCalls++;
       await route.fulfill({
-        json:
-          calls === 1
-            ? { status: "failed", original_text: null, error_code: "TRANSCRIPTION_UNAVAILABLE" }
-            : { status: "succeeded", original_text: "John 要棉布袋。" },
+        json: { id: randomUUID(), status: "failed", error_code: "EXTRACTION_FAILED" },
       });
     });
+    await page.route(
+      "**/api/v1/conversations/*/transient-transcription?stream=true",
+      async (route) => {
+        calls++;
+        expect(route.request().method()).toBe("POST");
+        expect(route.request().headers()["content-type"]).toMatch(/^audio\/(webm|mp4|ogg)/);
+        const events =
+          calls === 1
+            ? [
+                { status: "partial", text: "未完成" },
+                { status: "failed", original_text: null, error_code: "TRANSCRIPTION_UNAVAILABLE" },
+              ]
+            : [
+                { status: "partial", text: "John 要棉布" },
+                { status: "succeeded", original_text: "John 要棉布袋。" },
+              ];
+        await route.fulfill({
+          contentType: "text/event-stream",
+          body: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+        });
+      },
+    );
     await page.route("**/api/v1/conversations/*/audio/*", () => {
       throw new Error("旧录音存储接口不应被调用");
     });
@@ -68,6 +86,12 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await panel.getByLabel("核对转写文字").fill("John 要有机棉袋。");
     await panel.getByRole("button", { name: "保存核对文字到会话" }).click();
     await expect(panel.getByText("核对文字已保存到会话，原录音没有保留。")).toBeVisible();
+    await expect(
+      panel.getByText("文字已保存，但自动整理未完成。请在下方点“整理 / 重试”。"),
+    ).toBeVisible();
+    expect(processCalls).toBe(1);
+    await page.getByRole("button", { name: "整理 / 重试" }).click();
+    expect(processCalls).toBe(2);
     await page.reload();
     await expect(page.getByText("John 要有机棉袋。", { exact: true })).toBeVisible();
     expect(calls).toBe(2);

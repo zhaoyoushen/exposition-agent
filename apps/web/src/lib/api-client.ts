@@ -67,6 +67,70 @@ export async function apiRequest(
   }
 }
 
+/** 一次性录音的 SSE 传输。中间文字只用于预览，只有 succeeded 才返回可保存的原文。 */
+export async function streamTranscription(
+  path: string,
+  blob: Blob,
+  onPartial: (text: string) => void,
+): Promise<string> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 90000);
+  try {
+    const { data, error } = await getSupabase().auth.getSession();
+    if (error || !data.session) throw new ApiError("请先登录。", 401);
+    const response = await fetch(`/api/v1${path}?stream=true`, {
+      method: "POST",
+      body: blob,
+      cache: "no-store",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${data.session.access_token}`,
+        "Content-Type": blob.type,
+        Accept: "text/event-stream",
+      },
+    });
+    if (!response.ok || !response.body) {
+      if (response.status === 401) window.dispatchEvent(new Event("auth-expired"));
+      throw new ApiError("转写请求失败，请重新录制或使用文字输入。", response.status);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let result = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, "\n");
+      if (buffer.length > 65536) throw new Error("转写响应过长，请重新录制。");
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const event = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const data = event.split("\n").find((line) => line.startsWith("data: "))?.slice(6);
+        if (data) {
+          const message: unknown = JSON.parse(data);
+          if (!isRecord(message)) throw new Error("转写响应无效。");
+          if (message.status === "partial" && typeof message.text === "string")
+            onPartial(message.text);
+          else if (message.status === "succeeded" && typeof message.original_text === "string")
+            result = message.original_text;
+          else if (message.status === "failed") throw new Error("转写未完成，请重新录制或使用文字输入。");
+          else throw new Error("转写响应无效。");
+        }
+        boundary = buffer.indexOf("\n\n");
+      }
+      if (done) break;
+    }
+    if (!result.trim()) throw new Error("转写未完成，请重新录制或使用文字输入。");
+    return result;
+  } catch (error) {
+    if (controller.signal.aborted) throw new ApiError("转写超时，请重新录制或使用文字输入。", 0);
+    if (error instanceof Error) throw error;
+    throw new Error("转写失败，请重新录制或使用文字输入。");
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export type HealthResponse = {
   status: "ok";
   service: string;

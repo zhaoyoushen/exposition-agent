@@ -5,6 +5,7 @@
 """
 
 import asyncio
+from collections.abc import AsyncIterator
 
 from app.modules.capture.application.contracts import (
     AudioInspector,
@@ -19,6 +20,40 @@ from app.shared.domain.errors import InvalidInput
 class TransientTranscriptionService:
     def __init__(self, inspector: AudioInspector, transcriber: SpeechTranscriber):
         self.inspector, self.transcriber = inspector, transcriber
+
+    async def stream(self, content: bytes, content_type: str) -> AsyncIterator[dict]:
+        """先验时长，再发送可变草稿；完整结束才发成功事件，不保存音频或文字。
+
+        与 .NET 的异步流类似，迭代期间持有请求内存而非数据库事务；中途失败
+        必须发 failed，让前端丢弃此前的预览，防止把不完整识别误存为正式记录。
+        """
+        kind = validate_audio(content, content_type)
+        try:
+            async with asyncio.timeout(75):
+                await self.inspector.inspect(content, kind)
+                streaming = getattr(self.transcriber, "stream_transcribe", None)
+                if streaming is None:
+                    original_text = await self.transcriber.transcribe(content, kind)
+                else:
+                    original_text = ""
+                    async for value in streaming(content, kind):
+                        if len(value.strip()) > 12000:
+                            raise TranscriptionFailed("TRANSCRIPTION_INVALID_TEXT")
+                        original_text = value
+                        yield {"status": "partial", "text": value}
+            if not 0 < len(original_text.strip()) <= 12000:
+                raise TranscriptionFailed("TRANSCRIPTION_INVALID_TEXT")
+            yield {"status": "succeeded", "original_text": original_text.strip()}
+        except TranscriptionFailed as exc:
+            yield {"status": "failed", "original_text": None, "error_code": exc.code}
+        except InspectionUnavailable:
+            yield {
+                "status": "failed",
+                "original_text": None,
+                "error_code": "AUDIO_INSPECTION_UNAVAILABLE",
+            }
+        except TimeoutError:
+            yield {"status": "failed", "original_text": None, "error_code": "TRANSCRIPTION_TIMEOUT"}
 
     async def transcribe(self, content: bytes, content_type: str) -> dict:
         """校验格式/时长后调用模型；失败仅返回安全错误码，不保存原音频。"""

@@ -12,7 +12,7 @@
 | 展会、公共笔记、客户历史 | PostgreSQL 持久化，用户隔离；公共记录可删除，客户归属显式选择 |
 | AI 整理与人工确认 | 三种适配器及草稿确认已实现；DeepSeek 官网 32 条虚构提取样例及一次 Docker 网页建展、整理、确认、刷新和 Excel 闭环通过；长历史与 Ollama 本地性能待验收 |
 | 客户增量与 Excel | 追加上下文、人工确认后更新资料、导出已确认客户 |
-| 录音与转写 | 停止后一次性提交到所选适配器，默认本地 Whisper、可选百炼 Fun-ASR-Realtime；不创建录音对象，核对后只保存文字；真实展会录音效果待验收 |
+| 录音与转写 | 停止后一次性提交到所选适配器，默认本地 Whisper、可选百炼 Fun-ASR-Realtime；百炼有中间结果时预览识别草稿，完成后才可核对保存；不创建录音对象；真实展会录音效果待验收 |
 | 历史摘要 | 超出最近窗口后分批压缩早期原文，保存覆盖范围/版本，失败降级；真实摘要质量待验收 |
 | 部署准备 | Linux 镜像、Compose/Caddy、就绪探针和清理定时模板已提供；公网部署待执行 |
 | 后续工作 | 真实模型/转写/摘要验证、手机真机验收、生产部署；其他环境旧录音对象需迁移清理 |
@@ -188,11 +188,13 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 展会随手记和客户页均可点击“开始录音”；停止后经鉴权把音频一次性发到本地 API，校验格式/时长并调用所选转写适配器。默认是本地 Whisper small CPU INT8；配置百炼后音频会发送给阿里云北京地域处理。API 不创建录音数据库行、Storage 对象或临时音频文件；识别成功或失败后，网页都丢弃本次录音。没有录音回听、下载和刷新恢复，失败需重录或改用文字。开发 `/dev/audio` 只检查麦克风，停止后也立即丢弃。
 
-录音按钮旁有可展开的口述清单，提示新客户的身份、产品、数量、价格、交付和跟进信息。转写成功后在当前页核对文字，点击“保存核对文字到会话”才进入数据库；未保存的转写文字刷新即丢失。客户页随后手动整理与确认，展会随手记需选择客户或仅留作笔记。公共记录可二次确认删除；已分配到客户的副本独立保留。音频不发送 Groq；即使环境变量选择 `groq`，一次性转写入口也会拒绝请求。旧持久化上传、对象转写和下载 API 返回 410。
+录音按钮旁有可展开的口述清单，提示新客户的身份、产品、数量、价格、交付和跟进信息。转写成功后在当前页核对文字，点击“保存核对文字到会话”才进入数据库；未保存的转写文字刷新即丢失。客户页保存录音文字后自动发起一次 AI 整理，成功后仍需人工核对确认；整理失败时原文已保存，可点“整理 / 重试”，不会重新调用语音转写。展会随手记需先选择客户或仅留作笔记，不自动整理。公共记录可二次确认删除；已分配到客户的副本独立保留。音频不发送 Groq；即使环境变量选择 `groq`，一次性转写入口也会拒绝请求。旧持久化上传、对象转写和下载 API 返回 410。
 
 默认 `STT_PROVIDER=local_whisper`。先用 `experiments/faster-whisper-cpu/prepare_model.py` 从 Hugging Face 准备固定修订版模型到 `.tools/models/faster-whisper-small`，本地 Compose 只读挂载到 `/models/faster-whisper-small`；Windows 直接运行后端时设置 `STT_LOCAL_MODEL_PATH` 为本机绝对目录。`STT_LOCAL_THREADS` 默认 4，`STT_LOCAL_LANGUAGE` 默认 `zh`，可设 `en` 或 `auto`。每段最多 3 分钟、10 MB；服务端通过独立 PyAV 子进程验证 WebM/MP4/Ogg 的真实时长，模型子进程从 stdin 读音频字节。
 
 要使用百炼，在百炼**北京地域**创建 API Key，填入被 Git 忽略的 `backend/.env`：`STT_PROVIDER=dashscope_fun_asr`、`DASHSCOPE_API_KEY=你的密钥`，然后重建/重启 API：`docker compose --env-file .tools/compose.env up -d --build --wait api`。直接运行后端时也读取同一 `backend/.env`。百炼 HTTP 非实时入口使用 `fun-asr-realtime`，把 WebM/MP4/Ogg 录音以 Base64 发给供应商；不使用公开音频 URL，也不在应用中保存音频。非北京地域的密钥不可用于此入口，云端对音频的处理与保留按阿里云政策执行。2026-10-11 已用示例音频完成真实 API 调用和浏览器录音闭环；费用、真实展会噪声和手机真机仍需验收。详见 [ADR 0011](docs/adr/0011-一次性本地转写且不留存录音.md)和 [ADR 0012](docs/adr/0012-百炼可选云端转写.md)。[百炼接口文档](https://help.aliyun.com/zh/model-studio/non-real-time-speech-recognition-for-fun-asr-realtime)。
+
+2026-10-12 起，网页调用 `POST /api/v1/conversations/{id}/transient-transcription?stream=true`，以 SSE 接收百炼可能逐步更新的文字；本地 Whisper 仍在完成后返回一次。服务端先鉴权和校验音频，`partial` 只用于屏幕预览，只有 `succeeded` 才可核对保存；`failed` 会清除预览。旧 JSON 接口仍可用。该方式仍在停止录音后上传整段音频，目标是缩短首次见到文字的等待，实际样例暂未观察到提前出字，并不等同边录边识别。网页和 API 改动后同时重建：`docker compose --env-file .tools/compose.env up -d --build --wait api web`。见 [ADR 0013](docs/adr/0013-一次性录音的流式转写预览.md)。
 
 升级旧版部署时，先部署已关闭旧上传的 API，再在 `backend/` 执行 `python scripts/purge_legacy_audio.py` 预览计数，确认环境后执行 `python scripts/purge_legacy_audio.py --apply`。默认仅允许本机 Supabase，远程环境还需显式 `--allow-remote`；需要管理数据库 URL 和仅后端可见的 `SUPABASE_STORAGE_KEY`。脚本通过 Storage API 删除旧 bucket 对象，确认对象数为零后封锁旧元数据，保留文字消息和原始转写文本。本机 2026-10-10 执行后对象数为零；其他环境、外部备份和已导出的旧录音需分别检查，不能因本机结果视为已清除。
 

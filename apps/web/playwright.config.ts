@@ -3,7 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 /** M0 的少量端到端测试：自己启动独立端口，避免操作用户手动启动的服务。 */
 export default defineConfig({
   testDir: "./tests",
-  testIgnore: "leads-workflow.spec.ts",
+  testIgnore: ["leads-workflow.spec.ts", "audio-auto-process.spec.ts"],
   fullyParallel: false,
   workers: 1,
   timeout: 60_000,

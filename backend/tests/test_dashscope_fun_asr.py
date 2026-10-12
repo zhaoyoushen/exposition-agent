@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from app.modules.capture.application.contracts import TranscriptionFailed
+from app.modules.capture.application.transient_transcription import TransientTranscriptionService
 from app.modules.capture.infrastructure.dashscope_fun_asr import DashScopeFunASRTranscriber
 from app.modules.capture.infrastructure.transcriber_factory import create_transcriber
 from app.shared.infrastructure.config import Settings
@@ -118,3 +119,75 @@ def test_fun_asr_timeout_is_safe_and_does_not_retry():
 
     asyncio.run(run())
     assert len(calls) == 1
+
+
+def test_fun_asr_stream_yields_revisions_and_rejects_incomplete_failure():
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        assert request.headers["x-dashscope-sse"] == "enable"
+        events = [
+            {"output": {"text": "John 要", "sentence": {"sentence_end": False}}},
+            {"output": {"text": "John 要棉布袋。", "sentence": {"sentence_end": True}}},
+        ]
+        if len(calls) == 2:
+            events.append({"code": "SupplierError", "message": "private"})
+        body = "".join(f"data:{json.dumps(event, ensure_ascii=False)}\n\n" for event in events)
+        return httpx.Response(200, text=body)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            transcriber = DashScopeFunASRTranscriber(client, "test-key")
+            assert [
+                part async for part in transcriber.stream_transcribe(b"audio", "audio/webm")
+            ] == [
+                "John 要",
+                "John 要棉布袋。",
+            ]
+            with pytest.raises(TranscriptionFailed) as error:
+                _ = [part async for part in transcriber.stream_transcribe(b"audio", "audio/webm")]
+            assert error.value.code == "TRANSCRIPTION_UNAVAILABLE"
+            assert "private" not in str(error.value)
+
+    asyncio.run(run())
+    assert len(calls) == 2
+
+
+def test_fun_asr_stream_requires_final_sentence_marker():
+    def respond(_request):
+        event = {"output": {"text": "未完", "sentence": {"sentence_end": False}}}
+        return httpx.Response(200, text=f"data:{json.dumps(event)}\n\n")
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            with pytest.raises(TranscriptionFailed) as error:
+                _ = [
+                    part
+                    async for part in DashScopeFunASRTranscriber(
+                        client, "test-key"
+                    ).stream_transcribe(b"audio", "audio/webm")
+                ]
+            assert error.value.code == "TRANSCRIPTION_INVALID_TEXT"
+
+    asyncio.run(run())
+
+
+def test_partial_transcription_is_never_reported_as_success_after_stream_failure():
+    class Inspector:
+        async def inspect(self, content, kind):
+            return 1000
+
+    class BrokenTranscriber:
+        async def stream_transcribe(self, content, kind):
+            yield "半句话"
+            raise TranscriptionFailed("TRANSCRIPTION_TIMEOUT")
+
+    async def run():
+        handler = TransientTranscriptionService(Inspector(), BrokenTranscriber())
+        return [event async for event in handler.stream(b"\x1a\x45\xdf\xa3test", "audio/webm")]
+
+    assert asyncio.run(run()) == [
+        {"status": "partial", "text": "半句话"},
+        {"status": "failed", "original_text": None, "error_code": "TRANSCRIPTION_TIMEOUT"},
+    ]

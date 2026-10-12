@@ -1,13 +1,15 @@
 """音频 HTTP 边界：先鉴权和归属检查，再按实际读取字节限制上传；不解析 multipart。"""
 
+import json
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
-from app.modules.capture.application.service import AudioService
+from app.modules.capture.application.service import AudioService, validate_audio
 from app.modules.capture.application.transcription import TranscriptionService
 from app.modules.capture.application.transient_transcription import TransientTranscriptionService
 from app.modules.capture.infrastructure.repository import AudioUnitOfWork
@@ -96,7 +98,9 @@ async def upload(conversation_id: UUID, audio_id: UUID, request: Request, servic
         }
     },
 )
-async def transient_transcribe(conversation_id: UUID, request: Request, service: Service) -> dict:
+async def transient_transcribe(
+    conversation_id: UUID, request: Request, service: Service, stream: bool = Query(False)
+):
     """先鉴权，再有界读取；所选适配器处理完毕即丢弃字节，不写 Storage。"""
     await service.authorize(conversation_id)
     if request.app.state.settings.stt_provider not in {"local_whisper", "dashscope_fun_asr"}:
@@ -109,7 +113,19 @@ async def transient_transcribe(conversation_id: UUID, request: Request, service:
     handler = TransientTranscriptionService(
         request.app.state.audio_inspector, request.app.state.transcriber
     )
-    return await handler.transcribe(bytes(content), request.headers.get("content-type", ""))
+    kind = request.headers.get("content-type", "")
+    if stream:
+        # 422 必须在 SSE 响应开始前返回；其余运行期失败由 failed 事件交给页面。
+        validate_audio(bytes(content), kind)
+
+        async def events():
+            async for event in handler.stream(bytes(content), kind):
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(
+            events(), media_type="text/event-stream", headers={"Cache-Control": "no-store"}
+        )
+    return await handler.transcribe(bytes(content), kind)
 
 
 @router.get("/conversations/{conversation_id}/audio")

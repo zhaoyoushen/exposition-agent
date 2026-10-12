@@ -1,18 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { apiRequest } from "@/lib/api-client";
+import { apiRequest, streamTranscription } from "@/lib/api-client";
 
 const MAX_SECONDS = 180;
 const MAX_BYTES = 10 * 1024 * 1024;
 const FORMATS = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"];
 type Phase = "idle" | "requesting" | "recording" | "stopping" | "transcribing" | "saving";
 type RecordingGuide = "new_customer" | "customer_update" | "exhibition";
-type TranscriptionResult = {
-  status: "succeeded" | "failed";
-  original_text: string | null;
-  error_code?: string;
-};
 
 function microphoneError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : "";
@@ -35,16 +30,18 @@ export function AudioRecorder({
 }: {
   conversationId?: string;
   guide?: RecordingGuide;
-  onMessageSaved?: () => Promise<void>;
+  onMessageSaved?: (messageId: string) => Promise<void>;
   blocked?: boolean;
 }) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [seconds, setSeconds] = useState(0);
+  const [transcriptionSeconds, setTranscriptionSeconds] = useState(0);
   const [originalText, setOriginalText] = useState<string | null>(null);
   const [content, setContent] = useState("");
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [preview, setPreview] = useState("");
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -80,37 +77,53 @@ export function AudioRecorder({
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [phase, originalText, saved]);
 
+  useEffect(() => {
+    if (phase !== "transcribing") return;
+    const startedAt = performance.now();
+    const clock = setInterval(() => {
+      setTranscriptionSeconds(Math.floor((performance.now() - startedAt) / 1000));
+    }, 500);
+    return () => clearInterval(clock);
+  }, [phase]);
+
   async function transcribe(blob: Blob, ticket: number) {
     if (!conversationId) {
       setNotice("设备检查完成，录音已丢弃，没有上传或保存。");
       setPhase("idle");
       return;
     }
+    setTranscriptionSeconds(0);
     setPhase("transcribing");
     setError("");
+    setPreview("");
     try {
-      const result = (await apiRequest(
+      const originalText = await streamTranscription(
         `/conversations/${conversationId}/transient-transcription`,
-        { method: "POST", body: blob, headers: { "Content-Type": blob.type } },
-        { timeoutMs: 90000 },
-      )) as TranscriptionResult;
+        blob,
+        (text) => {
+          if (ticket === generation.current) setPreview(text);
+        },
+      );
       if (ticket !== generation.current) return;
-      if (result.status !== "succeeded" || !result.original_text)
-        throw new Error("转写未完成，录音已丢弃。请重新录制或使用文字输入。");
-      setOriginalText(result.original_text);
-      setContent(result.original_text);
+      setOriginalText(originalText);
+      setContent(originalText);
       setSaved(false);
       messageId.current = null;
       setNotice("转写完成，原录音已丢弃。请核对文字并保存。");
     } catch (err) {
-      if (ticket === generation.current)
+      if (ticket === generation.current) {
+        setPreview("");
         setError(
           err instanceof Error
             ? `${err.message} 录音未保存，请重新录制或使用文字输入。`
             : "转写失败，录音未保存。请重新录制或使用文字输入。",
         );
+      }
     } finally {
-      if (ticket === generation.current) setPhase("idle");
+      if (ticket === generation.current) {
+        setPreview("");
+        setPhase("idle");
+      }
     }
   }
 
@@ -223,20 +236,25 @@ export function AudioRecorder({
     const key = messageId.current ?? crypto.randomUUID();
     messageId.current = key;
     try {
-      await apiRequest(`/conversations/${conversationId}/messages`, {
+      const message = (await apiRequest(`/conversations/${conversationId}/messages`, {
         method: "POST",
         body: JSON.stringify({ client_message_id: key, content }),
-      });
+      })) as { id: string };
       setSaved(true);
       setNotice(
         guide === "exhibition"
           ? "文字已保存。请在下方展会记录中选择客户或保留为笔记。"
-          : "文字已保存。请在客户记录中继续整理并核对。",
+          : "文字已保存，正在自动整理…",
       );
       try {
-        await onMessageSaved?.();
+        await onMessageSaved?.(message.id);
+        if (onMessageSaved && guide !== "exhibition") setNotice("自动整理完成，请核对结果并确认。");
       } catch {
-        setNotice("文字已保存；列表刷新失败，请刷新页面查看记录。");
+        setNotice(
+          guide === "exhibition"
+            ? "文字已保存；列表刷新失败，请刷新页面查看记录。"
+            : "文字已保存，但自动整理未完成。请在下方点“整理 / 重试”。",
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "文字保存失败，请保留当前页面并重试。");
@@ -250,9 +268,14 @@ export function AudioRecorder({
       <h3>录音转写</h3>
       <p className="fine-print">
         {conversationId
-          ? "停止后自动转写；本应用不保存原录音，成功或失败都会丢弃。请核对并保存文字。"
+          ? "停止后自动转写；百炼有中间结果时会显示预览，最终结果出来后请核对并保存。本应用不保存原录音。"
           : "仅检查麦克风，停止后立即丢弃录音；不会上传或保存。"}
       </p>
+      {phase === "transcribing" && preview && (
+        <p className="notice" aria-label="转写预览">
+          {preview}（识别中，文字可能变化）
+        </p>
+      )}
       {conversationId && (
         <p className="fine-print">识别方式由服务器配置；使用百炼时，录音会发送到阿里云处理。</p>
       )}
@@ -263,10 +286,14 @@ export function AudioRecorder({
           : phase === "stopping"
             ? "正在结束录音…"
             : phase === "transcribing"
-              ? "正在转写，原录音仅在请求中暂存…"
-              : `${phase === "recording" ? "正在录音" : "录音时长"} ${Math.floor(seconds / 60)
-                  .toString()
-                  .padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`}
+              ? `正在识别，已等待 ${transcriptionSeconds} 秒；原录音仅在请求中暂存…`
+              : phase === "saving"
+                ? saved && guide !== "exhibition"
+                  ? "文字已保存，正在自动整理…"
+                  : "正在保存文字…"
+                : `${phase === "recording" ? "正在录音" : "录音时长"} ${Math.floor(seconds / 60)
+                    .toString()
+                    .padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`}
       </p>
       <div className="lead-actions">
         {phase === "idle" && (
