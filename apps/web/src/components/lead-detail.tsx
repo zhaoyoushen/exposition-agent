@@ -14,6 +14,7 @@ import {
 } from "@/lib/lead-fields";
 import { useAuth } from "./auth-provider";
 import { AudioRecorder } from "./audio-recorder";
+import { ImageRecognizer } from "./image-recognizer";
 
 export function LeadDetail({ leadId }: { leadId: string }) {
   const { session, loading } = useAuth();
@@ -38,6 +39,7 @@ function Editor({ leadId }: { leadId: string }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [recognizing, setRecognizing] = useState(false);
   const [reload, setReload] = useState(0);
   const [text, setText] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -284,10 +286,16 @@ function Editor({ leadId }: { leadId: string }) {
               ) : null}
               {(!lead.messages.length || lead.runs[0]?.status === "succeeded") && (
                 <form className="form-stack" onSubmit={submit}>
+                  <ImageRecognizer
+                    conversationId={lead.conversation_id}
+                    blocked={busy || draftDirty}
+                    onRecognized={(recognized) => setText((current) => current.trim() ? `${current.trim()}\n${recognized}` : recognized)}
+                    onBusyChange={setRecognizing}
+                  />
                   <label>
                     {lead.messages.length ? "继续补充这位客户" : "刚才聊了什么？"}
                     <textarea
-                      disabled={busy}
+                      disabled={busy || recognizing}
                       required
                       maxLength={12000}
                       rows={8}
@@ -296,7 +304,7 @@ function Editor({ leadId }: { leadId: string }) {
                       placeholder="例如：John 来自法国，需要 500 个棉布袋，明天发送报价。"
                     />
                   </label>
-                  <button className="button primary" disabled={busy || draftDirty || !text.trim()}>
+                  <button className="button primary" disabled={busy || recognizing || draftDirty || !text.trim()}>
                     {busy
                       ? "保存和整理中…"
                       : lead.messages.length

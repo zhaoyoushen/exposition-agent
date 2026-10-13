@@ -2,18 +2,15 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
 
 /** 只读取当前展会的客户；父组件用用户/展会 key 隔离账户切换时的界面状态。 */
 export function LeadList({ exhibitionId }: { exhibitionId: string }) {
-  const router = useRouter();
   const [items, setItems] = useState<Lead[]>([]);
   const [offset, setOffset] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [createKey, setCreateKey] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
@@ -31,24 +28,6 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
       active = false;
     };
   }, [exhibitionId]);
-
-  async function create() {
-    setBusy(true);
-    setError("");
-    const id = createKey ?? crypto.randomUUID();
-    setCreateKey(id); // 网络失败后继续复用，避免重复创建空客户。
-    try {
-      const lead = (await apiRequest(`/exhibitions/${exhibitionId}/leads`, {
-        method: "POST",
-        body: JSON.stringify({ client_lead_id: id }),
-      })) as Lead;
-      router.push(`/leads/${lead.id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "创建失败。");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function more() {
     if (offset === null) return;
@@ -111,9 +90,9 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
     <section className="panel lead-list-panel" aria-label="客户记录">
       <h2>客户记录</h2>
       <div className="lead-actions">
-        <button className="button primary" disabled={busy} onClick={create}>
+        <Link className="button primary" href={`/exhibitions/${exhibitionId}/leads/new`}>
           新建客户
-        </button>
+        </Link>
         <button className="button secondary" disabled={busy} onClick={download}>
           导出已确认客户
         </button>

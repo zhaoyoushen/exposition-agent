@@ -40,9 +40,9 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await page.getByRole("button", { name: "登录", exact: true }).click();
     await page.getByLabel("展会名称").fill("文字闭环测试展");
     await page.getByRole("button", { name: "创建展会" }).click();
-    await page.getByRole("button", { name: "新建客户" }).click();
-    await page.getByLabel("刚才聊了什么？").fill("失败测试：这段原文需要保存。");
-    await page.getByRole("button", { name: "保存原文并整理" }).click();
+    await page.getByRole("link", { name: "新建客户" }).click();
+    await page.getByLabel("第一条交流原文").fill("失败测试：这段原文需要保存。");
+    await page.getByRole("button", { name: "保存客户并整理" }).click();
     await expect(page.getByText("AI 服务尚未配置，原文已保存。配置完成后可重试。")).toBeVisible();
     await page.reload();
     await expect(page.locator(".source-text")).toContainText("这段原文需要保存");
@@ -53,7 +53,22 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await expect(page.getByRole("region", { name: "展会公共记录" })).toHaveCount(0);
     await page.getByRole("link", { name: "展会随手记" }).click();
     await expect(page.getByRole("region", { name: "客户记录" })).toHaveCount(0);
-    await page.getByLabel("展会交流原文").fill("展会笔记：午休时间");
+    await page.route("**/image-recognition", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ status: "succeeded", original_text: "City: Paris", localized_text: "城市：巴黎", localization_status: "succeeded" }),
+      });
+    });
+    await page.getByLabel("拍照或选择名片、手写笔记图片").setInputFiles({
+      name: "handwriting.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/4V8AAAAASUVORK5CYII=", "base64"),
+    });
+    await expect(page.getByLabel("展会交流原文")).toHaveValue("城市：巴黎");
+    await page.getByText("查看图片原始识别文字").click();
+    await expect(page.getByText("City: Paris")).toBeVisible();
+    await page.unroute("**/image-recognition");
     await page.getByRole("button", { name: "保存到展会记录" }).click();
     await page.getByLabel("第 1 条记录归属").selectOption("note");
     await page.getByRole("button", { name: "确认记录归属" }).click();
@@ -141,19 +156,19 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await page.getByRole("button", { name: "确定删除" }).click();
     await expect(page).toHaveURL(/\/exhibitions\/[0-9a-f-]+$/);
     await expect(page.getByRole("region", { name: "客户记录" })).not.toContainText("John");
-    await page.getByRole("button", { name: "新建客户" }).click();
-    await page.getByLabel("刚才聊了什么？").waitFor();
-    await page.getByRole("link", { name: "← 返回展会", exact: true }).click();
+    await page.getByRole("link", { name: "新建客户" }).click();
+    await page.getByLabel("第一条交流原文").waitFor();
+    await page.getByRole("link", { name: "← 返回客户列表", exact: true }).click();
     const records = page
       .getByRole("region", { name: "客户记录" })
       .locator(".lead-record-list > tr");
-    await expect(records).toHaveCount(2);
+    await expect(records).toHaveCount(1);
     await records.first().getByRole("button", { name: "删除" }).click();
     await page
       .getByRole("region", { name: "客户记录" })
       .getByRole("button", { name: "确定删除" })
       .click();
-    await expect(records).toHaveCount(1);
+    await expect(records).toHaveCount(0);
   } finally {
     const cleaned = await request.delete(`${status.API_URL}/auth/v1/admin/users/${user.id}`, {
       headers: admin,
