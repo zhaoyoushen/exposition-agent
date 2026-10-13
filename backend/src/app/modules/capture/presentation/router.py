@@ -1,6 +1,8 @@
 """音频 HTTP 边界：先鉴权和归属检查，再按实际读取字节限制上传；不解析 multipart。"""
 
 import json
+import logging
+from time import perf_counter
 from typing import Annotated
 from uuid import UUID
 
@@ -9,14 +11,17 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
+from app.modules.capture.application.image_recognition import MAX_IMAGE_BYTES, validate_image
 from app.modules.capture.application.service import AudioService, validate_audio
 from app.modules.capture.application.transcription import TranscriptionService
 from app.modules.capture.application.transient_transcription import TransientTranscriptionService
+from app.modules.capture.infrastructure.dashscope_ocr import ImageRecognitionFailed
 from app.modules.capture.infrastructure.repository import AudioUnitOfWork
 from app.modules.identity.application.ports import Principal
 from app.presentation.dependencies import current_user
 
 router = APIRouter(prefix="/api/v1", tags=["audio"])
+logger = logging.getLogger("uvicorn.error")
 
 
 def audio_service(
@@ -33,6 +38,50 @@ def audio_service(
 
 
 Service = Annotated[AudioService, Depends(audio_service)]
+
+
+@router.post("/conversations/{conversation_id}/image-recognition")
+async def recognize_image(
+    conversation_id: UUID,
+    request: Request,
+    service: Service,
+) -> dict:
+    """先检查会话归属，再限量读图并调 OCR；只返回核对文字，不持久化图片。"""
+    await service.authorize(conversation_id)
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > MAX_IMAGE_BYTES:
+            raise HTTPException(413, detail="IMAGE_TOO_LARGE")
+        content.extend(chunk)
+    kind = validate_image(bytes(content), request.headers.get("content-type", ""))
+    ocr_started = perf_counter()
+    try:
+        original_text = await request.app.state.image_recognizer.recognize(bytes(content), kind)
+    except ImageRecognitionFailed as exc:
+        return {"status": "failed", "original_text": None, "error_code": exc.code}
+    ocr_ms = (perf_counter() - ocr_started) * 1000
+    localize_started = perf_counter()
+    try:
+        localized_text = await request.app.state.image_recognizer.localize(original_text)
+        localization_status = "succeeded"
+    except ImageRecognitionFailed:
+        # OCR 原文仍可人工编辑，不能因第二次模型调用失败丢失已识别内容。
+        localized_text = original_text
+        localization_status = "failed"
+    logger.info(
+        "image_recognition_timing request_id=%s ocr_ms=%.1f "
+        "localization_ms=%.1f localization_status=%s",
+        request.state.request_id,
+        ocr_ms,
+        (perf_counter() - localize_started) * 1000,
+        localization_status,
+    )
+    return {
+        "status": "succeeded",
+        "original_text": original_text,
+        "localized_text": localized_text,
+        "localization_status": localization_status,
+    }
 
 
 def transcription_service(request: Request, audio: Service) -> TranscriptionService:

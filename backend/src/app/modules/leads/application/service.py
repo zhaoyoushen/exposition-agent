@@ -41,6 +41,21 @@ class LeadService:
         async with self.unit() as repo:
             return await repo.create(exhibition_id, client_lead_id)
 
+    async def create_with_message(
+        self, exhibition_id: UUID, client_lead_id: UUID, client_message_id: UUID, content: str
+    ) -> dict:
+        """首次有核对文字时，在一个短事务内创建客户及原文。
+
+        与 .NET 的事务服务方法类似：没有文字就不会调用此用例；任一写入失败
+        会一起回滚，重试复用两个客户端 ID，避免点击或网络重试留下空客户。
+        模型整理另走短事务之外的既有流程。
+        """
+        async with self.unit() as repo:
+            lead = await repo.create(exhibition_id, client_lead_id)
+            await repo.lead(client_lead_id, lock=True)
+            message = await repo.submit(lead["conversation_id"], client_message_id, content)
+            return {"lead_id": lead["id"], "message_id": message["id"]}
+
     async def list(self, exhibition_id: UUID, offset: int, limit: int) -> dict:
         async with self.unit() as repo:
             rows = await repo.list(exhibition_id, offset, limit + 1)

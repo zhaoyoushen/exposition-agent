@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
 import { AudioRecorder } from "./audio-recorder";
+import { ImageRecognizer } from "./image-recognizer";
 
 type Entry = {
   id: string;
@@ -26,6 +27,7 @@ export function ExhibitionConversation({ exhibitionId }: { exhibitionId: string 
   const [content, setContent] = useState("");
   const [messageKey, setMessageKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [recognizing, setRecognizing] = useState(false);
   const [error, setError] = useState("");
   function accept(data: Conversation) {
     setConversation(data);
@@ -108,7 +110,7 @@ export function ExhibitionConversation({ exhibitionId }: { exhibitionId: string 
           conversationId={conversation.id}
           guide="exhibition"
           onMessageSaved={refresh}
-          blocked={busy}
+          blocked={busy || recognizing}
         />
       )}
       <p className="fine-print">
@@ -148,13 +150,25 @@ export function ExhibitionConversation({ exhibitionId }: { exhibitionId: string 
           void perform(save);
         }}
       >
+        {conversation && (
+          <ImageRecognizer
+            conversationId={conversation.id}
+            blocked={busy}
+            onBusyChange={setRecognizing}
+            onRecognized={(recognized) => {
+              setContent((current) => current.trim() ? `${current.trim()}\n${recognized}` : recognized);
+              setMessageKey(null);
+            }}
+            saveTarget="展会随手记"
+          />
+        )}
         <label>
           展会交流原文
           <textarea
             required
             maxLength={12000}
             value={content}
-            disabled={busy}
+            disabled={busy || recognizing}
             onChange={(event) => {
               setContent(event.target.value);
               setMessageKey(null);
@@ -162,7 +176,7 @@ export function ExhibitionConversation({ exhibitionId }: { exhibitionId: string 
             placeholder="例如：他把数量改成了 800 个，先记下来，稍后选择对应客户。"
           />
         </label>
-        <button className="button primary" disabled={busy || !conversation || !content.trim()}>
+        <button className="button primary" disabled={busy || recognizing || !conversation || !content.trim()}>
           保存到展会记录
         </button>
       </form>

@@ -26,11 +26,13 @@ export function AudioRecorder({
   conversationId,
   guide,
   onMessageSaved,
+  onTextConfirmed,
   blocked,
 }: {
   conversationId?: string;
   guide?: RecordingGuide;
   onMessageSaved?: (messageId: string) => Promise<void>;
+  onTextConfirmed?: (content: string) => Promise<void>;
   blocked?: boolean;
 }) {
   const [phase, setPhase] = useState<Phase>("idle");
@@ -236,6 +238,12 @@ export function AudioRecorder({
     const key = messageId.current ?? crypto.randomUUID();
     messageId.current = key;
     try {
+      if (onTextConfirmed) {
+        await onTextConfirmed(content.trim());
+        setSaved(true);
+        setNotice("客户及核对文字已保存，正在打开客户详情…");
+        return;
+      }
       const message = (await apiRequest(`/conversations/${conversationId}/messages`, {
         method: "POST",
         body: JSON.stringify({ client_message_id: key, content }),

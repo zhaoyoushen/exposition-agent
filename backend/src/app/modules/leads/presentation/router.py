@@ -42,6 +42,11 @@ class CreateLead(RequestBody):
     client_lead_id: UUID
 
 
+class CreateLeadWithMessage(CreateLead):
+    client_message_id: UUID
+    content: str = Field(min_length=1, max_length=12000, pattern=r"\S")
+
+
 class SubmitMessage(RequestBody):
     client_message_id: UUID
     content: str = Field(min_length=1, max_length=12000, pattern=r"\S")
@@ -80,6 +85,16 @@ class ConfirmDraft(BaseVersion):
 @router.post("/exhibitions/{exhibition_id}/leads", status_code=201)
 async def create_lead(exhibition_id: UUID, body: CreateLead, service: Service) -> dict:
     return await service.create(exhibition_id, body.client_lead_id)
+
+
+@router.post("/exhibitions/{exhibition_id}/leads/with-message", status_code=201)
+async def create_lead_with_message(
+    exhibition_id: UUID, body: CreateLeadWithMessage, service: Service
+) -> dict:
+    """首次提交内容才建客户；创建客户和首条原文在同一事务内完成。"""
+    return await service.create_with_message(
+        exhibition_id, body.client_lead_id, body.client_message_id, body.content
+    )
 
 
 @router.get("/exhibitions/{exhibition_id}/leads")
