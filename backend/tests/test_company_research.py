@@ -15,38 +15,52 @@ from app.main import create_app
 from app.modules.leads.infrastructure.company_research import (
     DashScopeCompanyResearch,
     ResearchUnavailable,
-    verified_summary,
+    _public_https,
 )
 
 
-def test_only_known_citations_are_shown():
-    sources = [{"index": 2, "url": "https://example.org", "title": "Example"}]
-    assert verified_summary("有据 [2]\n无据\n错误引用 [8]", sources) == "有据 [2]"
+def test_only_public_https_urls_are_accepted():
+    assert _public_https("https://example.org/about")
+    for url in (
+        "http://example.org", "https://127.0.0.1/", "https://localhost/",
+        "https://user:pass@example.org/", "https://example.org:8080/",
+        "https://[invalid/", "javascript:alert(1)",
+    ):
+        assert _public_https(url) is None
 
 
-def test_research_requires_real_search_sources():
+def test_agent_search_opens_matching_public_page(monkeypatch):
+    monkeypatch.setattr(
+        "socket.getaddrinfo", lambda *_: [(None, None, None, None, ("93.184.215.14", 443))]
+    )
+
     def response(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(
+                200, headers={"content-type": "text/html"},
+                text="<html><script>ignore</script><body>Acme France sells bags.</body></html>",
+            )
         assert request.url.host == "dashscope.aliyuncs.com"
         body = json.loads(request.content)
-        assert body["parameters"]["enable_search"] is True
-        assert body["parameters"]["search_options"]["forced_search"] is True
-        return httpx.Response(200, json={
-            "output": {
-                "choices": [{"message": {"content": "公开信息 [1]\n无来源推断"}}],
-                "search_info": {"search_results": [
-                    {"index": 1, "url": "https://example.org/about", "title": "官网"},
-                    {"index": 2, "url": "javascript:alert(1)", "title": "危险"},
-                ]},
-            },
-        })
+        assert body["parameters"]["search_options"]["search_strategy"] == "max"
+        return httpx.Response(200, json={"output": {
+            "choices": [{"message": {"content": "可能是 Acme France [1]。"}}],
+            "search_info": {"search_results": [
+                {"index": 1, "url": "https://example.org/acme-france", "title": "Acme France"},
+                {"index": 2, "url": "https://other.org/unrelated", "title": "Other"},
+                {"index": 3, "url": "javascript:alert(1)", "title": "危险"},
+            ]},
+        }})
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(response)) as client:
             return await DashScopeCompanyResearch(client, "test").research("Acme", "France")
 
     summary, sources = asyncio.run(run())
-    assert summary == "公开信息 [1]"
-    assert len(sources) == 1 and sources[0]["url"] == "https://example.org/about"
+    assert summary == "可能是 Acme France [1]。"
+    assert len(sources) == 1 and sources[0]["url"] == "https://example.org/acme-france"
+    assert sources[0]["page_status"] == "name_found"
+    assert "sells bags" in sources[0]["excerpt"]
 
 
 def test_missing_key_fails_without_request():
@@ -56,6 +70,20 @@ def test_missing_key_fails_without_request():
 
     with pytest.raises(ResearchUnavailable):
         asyncio.run(run())
+
+
+def test_provider_account_failure_has_safe_code():
+    async def run():
+        transport = httpx.MockTransport(
+            lambda _: httpx.Response(400, json={"code": "Arrearage", "message": "private"})
+        )
+        async with httpx.AsyncClient(transport=transport) as client:
+            await DashScopeCompanyResearch(client, "test").research("Acme", None)
+
+    with pytest.raises(ResearchUnavailable) as captured:
+        asyncio.run(run())
+    assert captured.value.code == "PROVIDER_ACCOUNT_UNAVAILABLE"
+    assert "private" not in str(captured.value)
 
 
 @pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")

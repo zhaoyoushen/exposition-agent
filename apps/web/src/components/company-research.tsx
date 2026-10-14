@@ -9,7 +9,13 @@ type Research = {
   country: string | null;
   status: "running" | "succeeded" | "no_evidence" | "failed";
   summary: string | null;
-  sources: { index: number; title: string; url: string }[];
+  sources: {
+    index: number;
+    title: string;
+    url: string;
+    page_status?: "not_opened" | "name_found" | "name_not_found";
+    excerpt?: string | null;
+  }[];
   searched_at: string;
 };
 
@@ -37,7 +43,7 @@ export function CompanyResearch({ leadId, company }: { leadId: string; company: 
       const data = await apiRequest(
         `/leads/${leadId}/company-research`,
         { method: "POST", body: JSON.stringify({ request_id: id }) },
-        { timeoutMs: 60000 },
+        { timeoutMs: 85000 },
       ) as Research;
       setResult(data);
       requestId.current = null;
@@ -51,7 +57,7 @@ export function CompanyResearch({ leadId, company }: { leadId: string; company: 
   return (
     <section className="panel" aria-label="公司公开信息调查">
       <h2>公司公开信息调查</h2>
-      <p className="fine-print">仅使用已确认的公司名称和国家联网查找；同名公司需核对官网与所在国家。公开网页和 AI 摘要可能有误，调查结果不会覆盖客户资料。</p>
+      <p className="fine-print">AI 会多轮搜索公司名称，并尝试读取部分候选网页。结果是待核对线索；请用国家、官网和名片判断是否为同一家公司。调查不会覆盖客户资料。</p>
       <button className="button secondary" disabled={!company || busy} onClick={start}>
         {busy ? "正在查询…" : result ? "重新调查" : "调查公司公开信息"}
       </button>
@@ -60,15 +66,27 @@ export function CompanyResearch({ leadId, company }: { leadId: string; company: 
       {result && <div aria-live="polite">
         <p className="fine-print">查询对象：{result.company}{result.country ? ` · ${result.country}` : ""} · {new Date(result.searched_at).toLocaleString()}</p>
         {result.status === "running" && <p>查询仍在进行，请稍后刷新页面。</p>}
-        {result.status === "failed" && <p>查询失败，可重新调查。客户资料未受影响。</p>}
-        {result.status === "no_evidence" && <p>没有找到足以形成带来源摘要的证据，请自行核对公司身份。</p>}
+        {result.status === "failed" && <p>
+          {result.summary === "PROVIDER_ACCOUNT_UNAVAILABLE"
+            ? "百炼账户当前无法调用模型，请检查账户余额或欠费状态后再试。"
+            : result.summary === "PROVIDER_KEY_INVALID"
+              ? "百炼密钥已失效，请更新后端配置后再试。"
+              : "查询失败，可稍后重试。客户资料未受影响。"}
+        </p>}
+        {result.status === "no_evidence" && <p>本次未找到名称相关的公开链接。可先补全客户国家，再重新调查；也可用名片上的官网人工核对。</p>}
         {result.status === "succeeded" && <>
-          <pre className="source-text">{result.summary}</pre>
-          <h3>公开来源</h3>
+          {result.summary && <>
+            <h3>AI 初步整理（未确认身份）</h3>
+            <pre className="source-text">{result.summary}</pre>
+          </>}
+          <h3>候选网页</h3>
           <ul>{result.sources.map((source) => <li key={source.index}>
             [{source.index}] <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
+            {source.page_status === "name_found" && <p className="fine-print">已读取页面，出现完整公司名称。{source.excerpt}</p>}
+            {source.page_status === "name_not_found" && <p className="fine-print">已读取页面，未发现完整公司名称。</p>}
+            {source.page_status === "not_opened" && <p className="fine-print">页面暂未读取，请打开链接核对。</p>}
           </li>)}</ul>
-          <p className="fine-print">请打开来源核对具体公司、日期和事实。搜索结果不等于官方认证。</p>
+          <p className="fine-print">同名公司的来源不能合并使用；AI 整理和搜索结果都不等于身份认证。</p>
         </>}
       </div>}
     </section>

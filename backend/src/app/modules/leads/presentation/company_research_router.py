@@ -82,7 +82,8 @@ async def create_company_research(
         counts = await repo.one(
             """SELECT count(*) FILTER(WHERE lead_id=:lead) AS lead_calls,
             count(*) AS owner_calls FROM app.company_research
-            WHERE owner_id=:owner AND searched_at > now() - interval '24 hours'""",
+            WHERE owner_id=:owner AND status<>'failed'
+            AND searched_at > now() - interval '24 hours'""",
             lead=lead_id,
         )
         if counts["lead_calls"] >= 3 or counts["owner_calls"] >= 20:
@@ -102,9 +103,9 @@ async def create_company_research(
     )
     try:
         summary, sources = await researcher.research(company, country)
-        status = "succeeded" if summary else "no_evidence"
-    except ResearchUnavailable:
-        summary, sources, status = None, [], "failed"
+        status = "succeeded" if sources else "no_evidence"
+    except ResearchUnavailable as exc:
+        summary, sources, status = exc.code, [], "failed"
     async with work() as repo:
         rows = await repo.rows(
             """UPDATE app.company_research SET status=:status,summary=:summary,
