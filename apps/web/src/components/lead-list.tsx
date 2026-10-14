@@ -1,49 +1,76 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
+
+const PAGE_SIZE = 20;
+type LeadPage = { items: Lead[]; total: number };
 
 /** 只读取当前展会的客户；父组件用用户/展会 key 隔离账户切换时的界面状态。 */
 export function LeadList({ exhibitionId }: { exhibitionId: string }) {
   const [items, setItems] = useState<Lead[]>([]);
-  const [offset, setOffset] = useState<number | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [searchInput, setSearchInput] = useState("");
+  const [query, setQuery] = useState("");
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
-    apiRequest(`/exhibitions/${exhibitionId}/leads`)
+    const params = new URLSearchParams({
+      offset: String((page - 1) * PAGE_SIZE),
+      limit: String(PAGE_SIZE),
+    });
+    if (query) params.set("q", query);
+    apiRequest(`/exhibitions/${exhibitionId}/leads?${params}`)
       .then((value) => {
         if (!active) return;
-        const data = value as { items: Lead[]; next_offset: number | null };
+        const data = value as LeadPage;
+        if (page > 1 && data.total <= (page - 1) * PAGE_SIZE) {
+          setPage(Math.max(1, Math.ceil(data.total / PAGE_SIZE)));
+          return;
+        }
         setItems(data.items);
-        setOffset(data.next_offset);
+        setTotal(data.total);
       })
       .catch((err) => {
         if (active) setError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [exhibitionId]);
+  }, [exhibitionId, page, query, revision]);
 
-  async function more() {
-    if (offset === null) return;
-    setBusy(true);
-    try {
-      const data = (await apiRequest(`/exhibitions/${exhibitionId}/leads?offset=${offset}`)) as {
-        items: Lead[];
-        next_offset: number | null;
-      };
-      setItems((old) => [...old, ...data.items]);
-      setOffset(data.next_offset);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "加载失败。");
-    } finally {
-      setBusy(false);
-    }
+  function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextQuery = searchInput.trim();
+    if (page === 1 && query === nextQuery) return;
+    setLoading(true);
+    setError("");
+    setPage(1);
+    setQuery(nextQuery);
+  }
+
+  function changePage(nextPage: number) {
+    setLoading(true);
+    setError("");
+    setPage(nextPage);
+  }
+
+  function clearSearch() {
+    setSearchInput("");
+    setLoading(true);
+    setError("");
+    setQuery("");
+    setPage(1);
   }
 
   async function download() {
@@ -73,10 +100,10 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
     setError("");
     try {
       await apiRequest(`/leads/${lead.id}`, { method: "DELETE" });
-      setItems((old) => old.filter((item) => item.id !== lead.id));
-      // 列表按 offset 分页；删除已加载行后，下一页起点也要前移。
-      setOffset((old) => (old === null ? null : Math.max(0, old - 1)));
       setDeleteId(null);
+      setLoading(true);
+      if (page > 1 && items.length === 1) setPage(page - 1);
+      else setRevision((old) => old + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败，客户记录仍保留。");
     } finally {
@@ -85,6 +112,12 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
   }
 
   const selectedLead = items.find((lead) => lead.id === deleteId);
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const firstPageButton = Math.max(1, Math.min(page - 2, pageCount - 4));
+  const pageButtons = Array.from(
+    { length: Math.min(5, pageCount) },
+    (_, index) => firstPageButton + index,
+  );
 
   return (
     <section className="panel lead-list-panel" aria-label="客户记录">
@@ -100,13 +133,38 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
       <p className="fine-print">
         只有人工确认后的信息进入 Excel。没有确认记录时下载的文件仅含列标题。
       </p>
+      <form className="lead-search" onSubmit={search} role="search">
+        <label htmlFor="lead-search-input">搜索客户</label>
+        <input
+          id="lead-search-input"
+          value={searchInput}
+          maxLength={100}
+          placeholder="公司、国家、联系人、产品或需求"
+          onChange={(event) => setSearchInput(event.target.value)}
+        />
+        <button className="button secondary" type="submit">
+          搜索
+        </button>
+        {query && (
+          <button
+            className="text-button"
+            type="button"
+            onClick={clearSearch}
+          >
+            清除搜索
+          </button>
+        )}
+      </form>
       {error && (
         <p role="alert" className="error-message">
           {error}
         </p>
       )}
-      {!items.length && <p>还没有客户记录，可以新建客户开始记录。</p>}
-      {!!items.length && (
+      {!loading && !error && !items.length && (
+        <p>{query ? "没有匹配的客户记录。" : "还没有客户记录，可以新建客户开始记录。"}</p>
+      )}
+      {loading && <p role="status">正在加载客户记录…</p>}
+      {!loading && !!items.length && (
         <table className="lead-record-table">
           <thead>
             <tr>
@@ -207,10 +265,38 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
           </div>
         </div>
       )}
-      {offset !== null && (
-        <button className="text-button" disabled={busy} onClick={more}>
-          加载更多客户
-        </button>
+      {!loading && !error && total > 0 && (
+        <nav className="lead-pagination" aria-label="客户记录分页">
+          <span>
+            共 {total} 条，第 {page} / {pageCount} 页
+          </span>
+          <button
+            className="text-button"
+            disabled={busy || page === 1}
+            onClick={() => changePage(page - 1)}
+          >
+            上一页
+          </button>
+          {pageButtons.map((number) => (
+            <button
+              key={number}
+              className="text-button"
+              aria-label={`第 ${number} 页`}
+              aria-current={number === page ? "page" : undefined}
+              disabled={busy || number === page}
+                onClick={() => changePage(number)}
+            >
+              {number}
+            </button>
+          ))}
+          <button
+            className="text-button"
+            disabled={busy || page === pageCount}
+            onClick={() => changePage(page + 1)}
+          >
+            下一页
+          </button>
+        </nav>
       )}
     </section>
   );

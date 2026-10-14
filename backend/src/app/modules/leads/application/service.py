@@ -56,12 +56,15 @@ class LeadService:
             message = await repo.submit(lead["conversation_id"], client_message_id, content)
             return {"lead_id": lead["id"], "message_id": message["id"]}
 
-    async def list(self, exhibition_id: UUID, offset: int, limit: int) -> dict:
+    async def list(self, exhibition_id: UUID, offset: int, limit: int, query: str = "") -> dict:
+        """按当前展会筛选已确认字段并分页；总数供网页绘制页码。"""
         async with self.unit() as repo:
-            rows = await repo.list(exhibition_id, offset, limit + 1)
+            total = await repo.count(exhibition_id, query)
+            rows = await repo.list(exhibition_id, offset, limit, query)
             return {
-                "items": rows[:limit],
-                "next_offset": offset + limit if len(rows) > limit else None,
+                "items": rows,
+                "total": total,
+                "next_offset": offset + limit if offset + limit < total else None,
             }
 
     async def details(self, lead_id: UUID) -> dict:

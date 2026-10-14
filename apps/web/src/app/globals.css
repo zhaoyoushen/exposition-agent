@@ -479,6 +479,25 @@ button:focus-visible {
 .lead-list-panel {
   margin-top: 28px;
 }
+.lead-search,
+.lead-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.lead-search input {
+  min-width: 0;
+  flex: 1 1 240px;
+  max-width: 440px;
+}
+.lead-pagination {
+  margin-top: 18px;
+}
+.lead-pagination [aria-current="page"] {
+  font-weight: 700;
+  color: var(--accent);
+}
 .workspace-nav {
   display: flex;
   flex-wrap: wrap;

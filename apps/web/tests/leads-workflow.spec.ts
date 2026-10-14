@@ -57,13 +57,21 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ status: "succeeded", original_text: "City: Paris", localized_text: "城市：巴黎", localization_status: "succeeded" }),
+        body: JSON.stringify({
+          status: "succeeded",
+          original_text: "City: Paris",
+          localized_text: "城市：巴黎",
+          localization_status: "succeeded",
+        }),
       });
     });
     await page.getByLabel("拍照或选择名片、手写笔记图片").setInputFiles({
       name: "handwriting.png",
       mimeType: "image/png",
-      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/4V8AAAAASUVORK5CYII=", "base64"),
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/4V8AAAAASUVORK5CYII=",
+        "base64",
+      ),
     });
     await expect(page.getByLabel("展会交流原文")).toHaveValue("城市：巴黎");
     await page.getByText("查看图片原始识别文字").click();
@@ -103,7 +111,37 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     const customerList = page.getByRole("region", { name: "客户记录" });
     await expect(customerList.locator("tbody tr")).toHaveCount(2);
     await expect(customerList.getByRole("row", { name: /John/ })).toContainText("已确认");
-    await expect(customerList.getByRole("textbox")).toHaveCount(0);
+    await expect(customerList.getByRole("navigation", { name: "客户记录分页" })).toContainText(
+      "共 2 条",
+    );
+    await customerList.getByRole("textbox", { name: "搜索客户" }).fill("John");
+    await customerList.getByRole("button", { name: "搜索", exact: true }).click();
+    await expect(customerList.locator("tbody tr")).toHaveCount(1);
+    await customerList.getByRole("textbox", { name: "搜索客户" }).fill("不存在的公司");
+    await customerList.getByRole("button", { name: "搜索", exact: true }).click();
+    await expect(customerList.getByText("没有匹配的客户记录。")).toBeVisible();
+    await customerList.getByRole("button", { name: "清除搜索" }).click();
+    await expect(customerList.locator("tbody tr")).toHaveCount(2);
+    let sampleLead: Record<string, unknown> | null = null;
+    await page.route("**/api/v1/exhibitions/*/leads?*", async (route) => {
+      const offset = Number(new URL(route.request().url()).searchParams.get("offset"));
+      if (!sampleLead) {
+        const response = await route.fetch();
+        sampleLead = (await response.json()).items[0] as Record<string, unknown>;
+      }
+      const items =
+        offset === 20
+          ? [{ ...sampleLead, id: randomUUID(), confirmed_data: { company: "第二页测试公司" } }]
+          : Array.from({ length: 20 }, () => ({ ...sampleLead, id: randomUUID() }));
+      await route.fulfill({ json: { items, total: 21, next_offset: offset === 20 ? null : 20 } });
+    });
+    await page.reload();
+    await expect(customerList.getByRole("button", { name: "第 2 页" })).toBeVisible();
+    await customerList.getByRole("button", { name: "第 2 页" }).click();
+    await expect(customerList).toContainText("第二页测试公司");
+    await expect(customerList.getByText("共 21 条，第 2 / 2 页")).toBeVisible();
+    await page.unroute("**/api/v1/exhibitions/*/leads?*");
+    await page.reload();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );

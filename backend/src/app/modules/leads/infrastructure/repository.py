@@ -143,16 +143,47 @@ class SqlLeadRepository:
             id=lead_id,
         )
 
-    async def list(self, exhibition_id: UUID, offset: int, limit: int) -> list[dict]:
+    @staticmethod
+    def _lead_search_filter() -> str:
+        """仅查已确认字段；参数化且转义通配符，避免输入 %/_ 改变搜索含义。"""
+        return """(:pattern = '' OR concat_ws(' ',
+                   l.confirmed_data->>'company', l.confirmed_data->>'country',
+                   l.confirmed_data->>'contact_name', l.confirmed_data->>'product',
+                   l.confirmed_data->>'requirements') ILIKE :pattern ESCAPE '\\')"""
+
+    @staticmethod
+    def _lead_pattern(query: str) -> str:
+        if not query:
+            return ""
+        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return f"%{escaped}%"
+
+    async def count(self, exhibition_id: UUID, query: str) -> int:
+        """先校验展会归属，再计数；与列表共用过滤条件。"""
+        await self.exhibition(exhibition_id)
+        row = await self.one(
+            """SELECT count(*) AS total FROM app.leads l
+               WHERE l.owner_id=:owner AND l.exhibition_id=:id AND """
+            + self._lead_search_filter(),
+            id=exhibition_id,
+            pattern=self._lead_pattern(query),
+        )
+        return row["total"]
+
+    async def list(
+        self, exhibition_id: UUID, offset: int, limit: int, query: str = ""
+    ) -> list[dict]:
         await self.exhibition(exhibition_id)
         return await self.rows(
             """SELECT l.*, EXISTS(SELECT 1 FROM app.lead_drafts d
                  WHERE d.owner_id=:owner AND d.lead_id=l.id AND d.status='pending') AS has_draft
-               FROM app.leads l WHERE l.owner_id=:owner AND l.exhibition_id=:id
-               ORDER BY l.updated_at DESC,l.id LIMIT :limit OFFSET :offset""",
+               FROM app.leads l WHERE l.owner_id=:owner AND l.exhibition_id=:id AND """
+            + self._lead_search_filter()
+            + " ORDER BY l.updated_at DESC,l.id LIMIT :limit OFFSET :offset",
             id=exhibition_id,
             limit=limit,
             offset=offset,
+            pattern=self._lead_pattern(query),
         )
 
     async def details(self, lead_id: UUID) -> dict:

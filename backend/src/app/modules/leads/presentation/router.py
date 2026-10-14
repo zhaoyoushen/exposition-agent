@@ -103,8 +103,9 @@ async def list_leads(
     service: Service,
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
+    q: str = Query("", max_length=100),
 ) -> dict:
-    return await service.list(exhibition_id, offset, limit)
+    return await service.list(exhibition_id, offset, limit, q.strip())
 
 
 @router.get("/exhibitions/{exhibition_id}/conversation")

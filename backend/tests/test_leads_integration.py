@@ -20,6 +20,54 @@ from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
 
 
+def test_lead_search_pagination_and_owner_scope(local_users):  # noqa: F811
+    """真实数据库验证总数、跨页、通配符按字面匹配及用户隔离。"""
+    settings, (alice, bob) = local_users
+    app = create_app(settings)
+    with TestClient(app) as client:
+        headers = alice["headers"]
+        exhibition = client.post(
+            "/api/v1/exhibitions", json={"name": "Search test"}, headers=headers
+        ).json()
+        path = f"/api/v1/exhibitions/{exhibition['id']}/leads"
+        ids = []
+        for _ in range(21):
+            response = client.post(path, json={"client_lead_id": str(uuid4())}, headers=headers)
+            assert response.status_code == 201
+            ids.append(response.json()["id"])
+
+        async def confirm_one():
+            unit = SqlLeadUnitOfWork(app.state.session_factory, UUID(alice["id"]))
+            async with unit() as repo:
+                await repo.rows(
+                    """UPDATE app.leads SET confirmed_data=CAST(:data AS jsonb)
+                       WHERE owner_id=:owner AND id=:id RETURNING id""",
+                    id=UUID(ids[0]),
+                    data=(
+                        '{"company":"Acme%","country":"France","contact_name":"Jean",'
+                        '"product":"bags","requirements":"recycled"}'
+                    ),
+                )
+
+        client.portal.call(confirm_one)
+        first_response = client.get(path, headers=headers)
+        second_response = client.get(path + "?offset=20", headers=headers)
+        assert first_response.status_code == 200, first_response.text
+        assert second_response.status_code == 200, second_response.text
+        first = first_response.json()
+        second = second_response.json()
+        assert first["total"] == second["total"] == 21
+        assert len(first["items"]) == 20 and len(second["items"]) == 1
+        assert first["next_offset"] == 20 and second["next_offset"] is None
+        assert len({item["id"] for item in first["items"] + second["items"]}) == 21
+        for search in ("Acme", "France", "Jean", "bags", "recycled", "%"):
+            found = client.get(path, params={"q": search}, headers=headers).json()
+            assert found["total"] == 1 and found["items"][0]["id"] == ids[0]
+        assert client.get(path, params={"q": "_"}, headers=headers).json()["total"] == 0
+        assert client.get(path, params={"q": "Acme"}, headers=bob["headers"]).status_code == 404
+        assert client.get(path, params={"q": "x" * 101}, headers=headers).status_code == 422
+
+
 def test_processing_lease_and_parallel_confirmation(local_users):  # noqa: F811
     settings, (alice, _) = local_users
     app = create_app(settings)
