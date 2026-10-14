@@ -14,14 +14,15 @@ import httpx
 from fastapi import FastAPI, Request, Response
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.modules.capture.infrastructure.inspector import ProcessAudioInspector
 from app.modules.capture.infrastructure.dashscope_ocr import DashScopeOCR
+from app.modules.capture.infrastructure.inspector import ProcessAudioInspector
 from app.modules.capture.infrastructure.storage import SupabaseAudioStorage
 from app.modules.capture.infrastructure.transcriber_factory import create_transcriber
 from app.modules.capture.presentation.router import router as audio_router
 from app.modules.exhibitions.presentation.router import router as workspace_router
 from app.modules.identity.infrastructure.auth import SupabaseTokenVerifier
 from app.modules.leads.infrastructure.model_factory import create_models
+from app.modules.leads.presentation.company_research_router import router as company_research_router
 from app.modules.leads.presentation.router import router as leads_router
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
@@ -48,8 +49,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async_sessionmaker(engine, expire_on_commit=False) if engine else None
         )
         async with httpx.AsyncClient(timeout=10) as client:
+            application.state.http_client = client
             application.state.transcriber = create_transcriber(settings, client)
-            application.state.image_recognizer = DashScopeOCR(client, settings.dashscope_api_key.get_secret_value())
+            application.state.image_recognizer = DashScopeOCR(
+                client, settings.dashscope_api_key.get_secret_value()
+            )
             application.state.audio_storage = SupabaseAudioStorage(
                 client, settings.supabase_url, settings.supabase_storage_key.get_secret_value()
             )
@@ -114,6 +118,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(workspace_router)
     application.include_router(leads_router)
+    application.include_router(company_research_router)
     application.include_router(audio_router)
     return application
 

@@ -15,6 +15,7 @@ import {
 import { useAuth } from "./auth-provider";
 import { AudioRecorder } from "./audio-recorder";
 import { ImageRecognizer } from "./image-recognizer";
+import { CompanyResearch } from "./company-research";
 
 export function LeadDetail({ leadId }: { leadId: string }) {
   const { session, loading } = useAuth();
@@ -357,6 +358,7 @@ function Editor({ leadId }: { leadId: string }) {
               )}
             </section>
           </div>
+          <CompanyResearch leadId={leadId} company={lead.confirmed_data?.company ?? null} />
           <div className="lead-actions">
             {!deleting ? (
               <button className="text-button" disabled={busy} onClick={() => setDeleting(true)}>
