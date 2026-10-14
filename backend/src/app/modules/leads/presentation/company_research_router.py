@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from app.modules.identity.application.ports import Principal
 from app.modules.leads.infrastructure.company_research import (
     MODEL,
-    DashScopeCompanyResearch,
+    DeepSeekCompanyResearch,
     ResearchUnavailable,
 )
 from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
@@ -37,14 +37,16 @@ async def latest(repo, lead_id: UUID) -> dict | None:
     rows = await repo.rows(
         """SELECT id,request_id,company,country,status,summary,sources,model_id,searched_at
         FROM app.company_research WHERE owner_id=:owner AND lead_id=:lead
-        ORDER BY searched_at DESC,id DESC LIMIT 1""", lead=lead_id,
+        ORDER BY searched_at DESC,id DESC LIMIT 1""",
+        lead=lead_id,
     )
     return rows[0] if rows else None
 
 
 @router.get("/{lead_id}/company-research")
 async def get_company_research(
-    lead_id: UUID, request: Request,
+    lead_id: UUID,
+    request: Request,
     principal: Annotated[Principal, Depends(current_user)],
 ) -> dict | None:
     async with unit(request, principal)() as repo:
@@ -53,7 +55,9 @@ async def get_company_research(
 
 @router.post("/{lead_id}/company-research")
 async def create_company_research(
-    lead_id: UUID, body: ResearchRequest, request: Request,
+    lead_id: UUID,
+    body: ResearchRequest,
+    request: Request,
     principal: Annotated[Principal, Depends(current_user)],
 ) -> dict:
     """短事务预留调用，事务外联网，再短事务保存；失败不碰正式客户资料。
@@ -94,12 +98,16 @@ async def create_company_research(
             (id,owner_id,lead_id,request_id,company,country,status,model_id)
             VALUES(:id,:owner,:lead,:request_id,:company,:country,'running',:model)
             RETURNING id""",
-            id=run_id, lead=lead_id, request_id=body.request_id,
-            company=company, country=country, model=MODEL,
+            id=run_id,
+            lead=lead_id,
+            request_id=body.request_id,
+            company=company,
+            country=country,
+            model=MODEL,
         )
-    researcher = DashScopeCompanyResearch(
+    researcher = DeepSeekCompanyResearch(
         request.app.state.http_client,
-        request.app.state.settings.dashscope_api_key.get_secret_value(),
+        request.app.state.settings.deepseek_api_key.get_secret_value(),
     )
     try:
         summary, sources = await researcher.research(company, country)
@@ -112,6 +120,9 @@ async def create_company_research(
             sources=CAST(:sources AS jsonb),searched_at=now()
             WHERE owner_id=:owner AND id=:id AND status='running'
             RETURNING id,request_id,company,country,status,summary,sources,model_id,searched_at""",
-            id=run_id, status=status, summary=summary, sources=json.dumps(sources),
+            id=run_id,
+            status=status,
+            summary=summary,
+            sources=json.dumps(sources),
         )
         return rows[0]
