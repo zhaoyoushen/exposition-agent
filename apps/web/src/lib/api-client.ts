@@ -105,7 +105,10 @@ export async function streamTranscription(
       while (boundary >= 0) {
         const event = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
-        const data = event.split("\n").find((line) => line.startsWith("data: "))?.slice(6);
+        const data = event
+          .split("\n")
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6);
         if (data) {
           const message: unknown = JSON.parse(data);
           if (!isRecord(message)) throw new Error("转写响应无效。");
@@ -113,7 +116,8 @@ export async function streamTranscription(
             onPartial(message.text);
           else if (message.status === "succeeded" && typeof message.original_text === "string")
             result = message.original_text;
-          else if (message.status === "failed") throw new Error("转写未完成，请重新录制或使用文字输入。");
+          else if (message.status === "failed")
+            throw new Error("转写未完成，请重新录制或使用文字输入。");
           else throw new Error("转写响应无效。");
         }
         boundary = buffer.indexOf("\n\n");
