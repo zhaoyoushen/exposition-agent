@@ -238,6 +238,17 @@ python -m pytest -q
 
 真实数据库和账号测试需要已启动的本地 Supabase，以及根目录的 CLI 依赖。运行前在当前终端设置 `$env:TEST_LOCAL_SUPABASE='1'`，再执行 pytest 或下面的浏览器测试；未设置时集成用例会明确跳过。测试仅创建并清理本次临时账号，不应指向云端。
 
+**一条命令跑后端全部测试（含 13 个数据库集成/用户隔离用例）**：Docker 已启动、根目录已 `npm ci`、已安装 uv 后，在仓库根目录执行：
+
+```powershell
+npm run test:integration
+# 额外参数原样传给 pytest，例如：npm run test:integration -- -q -k isolation
+```
+
+脚本 [scripts/test-integration.py](scripts/test-integration.py) 用 `uv run --project backend`（首次会在 `backend/.venv` 安装锁定依赖）启动一个**独立**的一次性 Supabase 测试栈（`project_id=exhibition-leads-test`，端口 553xx），创建无特权 `app_runtime` 角色、执行 Alembic 迁移、创建私有音频 bucket，再以 `TEST_LOCAL_SUPABASE=1` 运行 `backend/tests`；任何集成用例因未开启而被跳过时命令失败。结束后 `supabase stop --no-backup` 只删除测试栈及其数据卷，不影响开发用的 `exhibition-leads` 栈（54321/54322）和 `backend/.env`。加 `--keep` 可保留测试栈排查问题。
+
+CI 定义在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：push 到 main 或开 PR 时运行；web 任务执行 lint、typecheck、format:check、`npm audit --audit-level=critical` 和 build，backend 任务执行 Ruff 与上面的集成命令。只用 `ubuntu-latest` 和免费额度，按路径跳过无关任务，并取消同一分支的过时运行。
+
 前端（先用上面的脚本启用 Node，再进入 `apps/web/`）：
 
 ```powershell
