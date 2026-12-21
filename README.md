@@ -245,9 +245,11 @@ npm run test:integration
 # 额外参数原样传给 pytest，例如：npm run test:integration -- -q -k isolation
 ```
 
-脚本 [scripts/test-integration.py](scripts/test-integration.py) 用 `uv run --project backend`（首次会在 `backend/.venv` 安装锁定依赖）启动一个**独立**的一次性 Supabase 测试栈（`project_id=exhibition-leads-test`，端口 553xx），创建无特权 `app_runtime` 角色、执行 Alembic 迁移、创建私有音频 bucket，再以 `TEST_LOCAL_SUPABASE=1` 运行 `backend/tests`；任何集成用例因未开启而被跳过时命令失败。结束后 `supabase stop --no-backup` 只删除测试栈及其数据卷，不影响开发用的 `exhibition-leads` 栈（54321/54322）和 `backend/.env`。加 `--keep` 可保留测试栈排查问题。
+脚本 [scripts/test-integration.py](scripts/test-integration.py) 用 `uv run --project backend`（首次会在 `backend/.venv` 安装锁定依赖）启动一个**独立**的一次性 Supabase 测试栈（`project_id=exhibition-leads-test-<仓库路径哈希>`，端口段按哈希在 55300–57200 中选择，多个 worktree 可同时运行互不干扰；端口冲突时加 `--port-base 56000` 之类指定），创建无特权 `app_runtime` 角色、执行 Alembic 迁移（不再创建音频 bucket），再以 `TEST_LOCAL_SUPABASE=1` 运行 `backend/tests`。防跳过：任何集成用例因未开启而被跳过，或完整运行时真正执行的数据库测试（使用 `local_users` 夹具）少于 10 个（`--min-db-tests` 可调），命令都会失败。结束后 `supabase stop --no-backup` 只删除测试栈及其数据卷，不影响开发用的 `exhibition-leads` 栈（54321/54322）和 `backend/.env`。加 `--keep` 可保留测试栈排查问题。
 
-CI 定义在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：push 到 main 或开 PR 时运行；web 任务执行 lint、typecheck、format:check、`npm audit --audit-level=critical` 和 build，backend 任务执行 Ruff 与上面的集成命令。只用 `ubuntu-latest` 和免费额度，按路径跳过无关任务，并取消同一分支的过时运行。
+后端依赖漏洞审计：`uv run --no-project python scripts/audit_python_deps.py`（pip-audit 审计 `backend/requirements.lock`，再向 OSV 查询严重级别，有 Critical 时失败；`--fail-on high` 可收紧）。
+
+CI 定义在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：push 到 main 或开 PR 时运行；web 任务执行 lint、typecheck、format:check、`npm audit --audit-level=critical` 和 build，backend 任务执行 Ruff、上面的依赖审计与集成命令。只用 `ubuntu-latest` 和免费额度，按路径跳过无关任务，并取消同一分支的过时运行。因为只改文档的 PR 会跳过这些任务，另有 [.github/workflows/dependency-audit.yml](.github/workflows/dependency-audit.yml) 每周一只读锁文件审计前端、根目录 npm 和后端 Python 依赖（Critical 失败，也可手动触发）。
 
 前端（先用上面的脚本启用 Node，再进入 `apps/web/`）：
 

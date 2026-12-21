@@ -1,8 +1,9 @@
 # CI：保持在 GitHub Actions 免费额度内（只用 ubuntu-latest、依赖缓存、取消过时运行、按路径跳过）。
 # - web：ESLint、TypeScript、Prettier、next build（Playwright 端到端需要浏览器和后端，暂不在 CI 运行）。
-# - backend：Ruff，加上一次性本地 Supabase 中的全部 pytest（含数据库集成与用户隔离测试，
+# - backend：Ruff、pip-audit（Critical 失败），加上一次性本地 Supabase 中的全部 pytest（含数据库集成与用户隔离测试，
 #   scripts/test-integration.py 会在被跳过时让任务失败）。
 # 只在 push 到 main 和 pull_request 时触发，因此较重的数据库任务也只在这两种场景运行。
+# 依赖漏洞另由 dependency-audit.yml 每周检查一次，覆盖被路径过滤跳过的 PR。
 name: CI
 
 on:
@@ -39,8 +40,7 @@ jobs:
             backend:
               - 'backend/**'
               - 'supabase/**'
-              - 'scripts/local_supabase.py'
-              - 'scripts/test-integration.py'
+              - 'scripts/**'
               - 'package.json'
               - 'package-lock.json'
               - '.github/workflows/ci.yml'
@@ -94,5 +94,7 @@ jobs:
         run: |
           uv run ruff check .
           uv run ruff format --check .
+      - name: Dependency audit (pip-audit, fail on Critical)
+        run: uv run --no-project python scripts/audit_python_deps.py
       - name: Pytest with local Supabase (unit + DB integration + isolation)
         run: uv run --project backend python scripts/test-integration.py

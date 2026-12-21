@@ -8,15 +8,20 @@
 
 流程：
 1. 生成 ``.tools/supabase-test/supabase/config.toml``：复制仓库配置，但改用独立
-   ``project_id``（exhibition-leads-test）和 553xx 端口。这样不会复用、停止或清空
-   开发者正在使用的 exhibition-leads 本地栈及其数据卷。
+   ``project_id``（exhibition-leads-test-<仓库路径哈希>）和按哈希选择的端口段
+   （55300–57200 中的一段，原 543xx 端口的末两位不变）。这样既不会复用、停止或清空开发者
+   正在使用的 exhibition-leads 本地栈，也不会与其他 git worktree 同时运行的测试栈互相干扰
+   （名称固定时，另一个 worktree 收尾的 stop 会删掉正在使用的栈）。端口段冲突时
+   ``supabase start`` 会报端口占用，可用 ``--port-base`` 指定。
 2. ``supabase start`` 启动测试栈（与 ``npm run infra:start`` 排除同一批非必要服务）。
-3. 创建无特权 ``app_runtime`` 角色、执行 Alembic 迁移、创建私有音频 bucket。
+3. 创建无特权 ``app_runtime`` 角色、执行 Alembic 迁移（不再创建音频 bucket）。
 4. 以环境变量（覆盖 backend/.env）设置 ``TEST_LOCAL_SUPABASE=1`` 并运行 pytest。
-5. 校验没有任何测试因“未开启本地集成”而被跳过，防止隔离测试静默失效。
+5. 防跳过：没有测试因“未开启本地集成”被跳过；完整运行（不带额外 pytest 参数）时，
+   使用 ``local_users`` 夹具并真正执行的数据库测试不少于 MIN_DB_TESTS 个
+   （由 scripts/pytest_db_counter.py 统计，不依赖跳过原因的文字）。
 6. 默认 ``supabase stop --no-backup`` 停止测试栈并删除其数据卷，下次从空库开始。
 
-副作用：只在 Docker 中创建/删除 ``*_exhibition-leads-test`` 容器和卷；不写 backend/.env。
+副作用：只在 Docker 中创建/删除 ``*_exhibition-leads-test-<哈希>`` 容器和卷；不写 backend/.env。
 退出码：pytest 的退出码；启动、迁移或防跳过校验失败时为非零。
 
 .NET 类比：类似用 Testcontainers 为集成测试启动一次性数据库，但这里由脚本在
@@ -26,6 +31,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import secrets
@@ -46,17 +53,25 @@ from local_supabase import (  # noqa: E402
     supabase_status,
 )
 
-TEST_PROJECT_ID = "exhibition-leads-test"
+# 按仓库路径区分测试栈：同一台机器上多个 worktree 可同时运行而不互相 stop。
+_WORKTREE_HASH = int(hashlib.sha256(str(ROOT).lower().encode()).hexdigest(), 16)
+TEST_PROJECT_ID = f"exhibition-leads-test-{_WORKTREE_HASH % 16**6:06x}"
+DEFAULT_PORT_BASE = (
+    55300 + (_WORKTREE_HASH % 20) * 100
+)  # 55300..57200，避开 543xx 开发栈
 WORKDIR = ROOT / ".tools/supabase-test"
 # 与根 package.json 的 infra:start 保持一致：测试需要 db/auth/rest/storage/kong/mailpit。
 EXCLUDED_SERVICES = (
     "studio,imgproxy,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta"
 )
 OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
+# 完整运行时至少要真实执行的数据库测试数（2026-12 为 10 个；另有 3 个已停用录音接口的
+# 用例被无条件跳过，不计入）。删除或新增 DB 测试时同步调整。
+MIN_DB_TESTS = 10
 
 
-def write_test_config() -> None:
-    """生成独立测试栈配置：只改 project_id 和 543xx→553xx 端口，其余与开发配置相同。"""
+def write_test_config(port_base: int) -> None:
+    """生成独立测试栈配置：只改 project_id 和 543xx 端口（换到 port_base 段），其余相同。"""
     source = (ROOT / "supabase/config.toml").read_text(encoding="utf-8")
     config = re.sub(
         r'^project_id = ".*"$',
@@ -66,7 +81,7 @@ def write_test_config() -> None:
     )
     config = re.sub(
         r"^(\s*#?\s*\w*port\s*=\s*)543(\d\d)\b",
-        r"\g<1>553\2",
+        lambda match: f"{match.group(1)}{port_base + int(match.group(2))}",
         config,
         flags=re.MULTILINE,
     )
@@ -103,9 +118,28 @@ def opt_in_skips(junit_path: Path) -> list[str]:
     return skipped
 
 
+def executed_db_tests(counts_path: Path) -> int:
+    """读取插件统计的已执行数据库测试数；文件缺失（插件未加载）时按 0 处理。"""
+    if not counts_path.exists():
+        return 0
+    return len(json.loads(counts_path.read_text(encoding="utf-8"))["executed"])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--keep", action="store_true", help="结束后不停止测试栈")
+    parser.add_argument(
+        "--min-db-tests",
+        type=int,
+        default=MIN_DB_TESTS,
+        help="完整运行时至少真实执行的数据库测试数",
+    )
+    parser.add_argument(
+        "--port-base",
+        type=int,
+        default=DEFAULT_PORT_BASE,
+        help="测试栈端口段起点（API=起点+21，DB=起点+22）",
+    )
     args, pytest_args = parser.parse_known_args()
 
     if (
@@ -116,8 +150,11 @@ def main() -> int:
             "Docker is not running; start Docker Desktop (or the docker daemon) first."
         )
         return 2
-    write_test_config()
-    print(f"Starting isolated Supabase test stack ({TEST_PROJECT_ID}, ports 553xx)...")
+    write_test_config(args.port_base)
+    print(
+        f"Starting isolated Supabase test stack ({TEST_PROJECT_ID}, "
+        f"API port {args.port_base + 21})..."
+    )
     try:
         run_cli("start", "-x", EXCLUDED_SERVICES, log_name="start.log")
         status = supabase_status(WORKDIR)
@@ -129,6 +166,7 @@ def main() -> int:
 
         with tempfile.TemporaryDirectory() as tmp:
             junit = Path(tmp) / "junit.xml"
+            counts_path = Path(tmp) / "db-tests.json"
             command = [
                 sys.executable,
                 "-m",
@@ -137,6 +175,8 @@ def main() -> int:
                 "no:cacheprovider",
                 "--tb=short",
                 "-rs",
+                "-p",
+                "pytest_db_counter",
                 f"--junitxml={junit}",
                 *(pytest_args or ["-q"]),
             ]
@@ -145,15 +185,26 @@ def main() -> int:
                 **env,
                 "TEST_LOCAL_SUPABASE": "1",
                 "TEST_SUPABASE_WORKDIR": str(WORKDIR),
+                "DB_TEST_COUNT_FILE": str(counts_path),
+                "PYTHONPATH": os.pathsep.join(
+                    [str(ROOT / "scripts"), os.environ.get("PYTHONPATH", "")]
+                ),
             }
             code = subprocess.run(
                 command, cwd=ROOT / "backend", env=test_env, check=False
             ).returncode
             skipped = opt_in_skips(junit)
+            executed = executed_db_tests(counts_path)
         if skipped:
             print("Integration tests were skipped despite TEST_LOCAL_SUPABASE=1:")
             print("\n".join("  " + name for name in skipped))
             return code or 3
+        print(f"Database tests executed: {executed}")
+        if not pytest_args and executed < args.min_db_tests:
+            print(
+                f"FAIL: expected at least {args.min_db_tests} executed database tests"
+            )
+            return code or 4
         return code
     finally:
         if not args.keep:
