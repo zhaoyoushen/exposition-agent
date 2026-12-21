@@ -59,7 +59,7 @@ for (const file of pages) {
 <title>${title} · EA-UX-01 样稿</title>
 <!-- 可选网络字体；离线时回退到系统中文字体，不影响阅读。 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">
 <style>
 ${css}
 </style>

@@ -92,7 +92,7 @@ const shots = [
       await page.waitForTimeout(3200);
       await page.getByRole("region", { name: "录音" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
     }, viewportOnly: true },
-  { name: "11-backend-offline", url: `/exhibitions/${E1}`, offline: true },
+  { name: "11-backend-offline", url: `/exhibitions/${E1}`, offline: true, viewportOnly: true },
 ];
 
 const browser = await chromium.launch({ channel: "msedge", args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
