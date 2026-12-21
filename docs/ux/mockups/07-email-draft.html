@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>07 英文跟进邮件与“我的” · EA-UX-01 样稿</title>
+<!-- 可选网络字体；离线时回退到系统中文字体，不影响阅读。 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* 方向 A「展位信号」设计令牌与组件。仅用于静态样稿，实现时映射到 apps/web/src/app/globals.css 的 @theme。 */
+:root {
+  --ink: #15282a;
+  --ink-2: #3d5150;
+  --muted: #5a6b66;
+  --paper: #eef2ee;
+  --surface: #ffffff;
+  --line: #d6ddd6;
+  --booth: #1d6b52;
+  --booth-deep: #0f4a38;
+  --booth-tint: #e3efe8;
+  --signal: #f2b705;
+  --signal-ink: #6b4e00;
+  --signal-tint: #fff4cc;
+  --flow: #2f6fb0;
+  --flow-tint: #e4eef8;
+  --alert: #c8372d;
+  --alert-tint: #fbe7e4;
+  --alert-ink: #a3271f;
+  --radius-s: 8px;
+  --radius-m: 14px;
+  --radius-l: 22px;
+  --font: "Barlow", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "Barlow Semi Condensed", "Barlow", var(--font);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  color: var(--ink);
+  background: #c9d2cc;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.board { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 32px 16px 64px; }
+.board-title { width: 100%; max-width: 1280px; margin: 0 auto; padding: 28px 16px 0; }
+.board-title h1 { font-size: 22px; margin: 0 0 6px; }
+.board-title p { margin: 0; color: var(--ink-2); max-width: 70ch; }
+.frame-wrap { display: grid; gap: 10px; justify-items: center; }
+.frame-caption { font-size: 14px; color: var(--ink-2); max-width: 390px; text-align: center; }
+.phone {
+  width: 390px; height: 844px; background: var(--paper); border-radius: 36px; overflow: hidden;
+  position: relative; display: flex; flex-direction: column;
+  box-shadow: 0 0 0 10px #15282a, 0 24px 60px rgba(21, 40, 42, 0.35);
+}
+.statusbar { height: 44px; display: flex; justify-content: space-between; align-items: center; padding: 0 26px; font-size: 14px; font-weight: 600; font-family: var(--font-num); }
+.scroll { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
+.scroll::-webkit-scrollbar { display: none; }
+
+/* 顶部上下文条：当前展会 + 同步状态，所有业务页一致 */
+.context-bar { display: flex; align-items: center; gap: 8px; padding: 6px 16px 10px; }
+.show-chip {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 6px 12px; border-radius: var(--radius-m);
+  background: var(--surface); border: 1px solid var(--line); text-align: left; font: inherit; color: inherit;
+}
+.show-chip strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.show-chip span { font-size: 13px; color: var(--muted); }
+.sync-pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600; border: none; font-family: inherit; white-space: nowrap; }
+.sync-pill.ok { background: var(--booth-tint); color: var(--booth-deep); }
+.sync-pill.local { background: var(--signal-tint); color: var(--signal-ink); }
+.sync-pill.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.sync-pill.offline { background: #e2e6e3; color: var(--ink-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+/* 横幅：只用于需要行动的系统状态 */
+.banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius-m); margin: 4px 0 12px; font-size: 15px; }
+.banner p { margin: 0; flex: 1; }
+.banner b { display: block; }
+.banner.warn { background: var(--signal-tint); color: var(--signal-ink); border-left: 5px solid var(--signal); }
+.banner.alert { background: var(--alert-tint); color: #7d1f18; border-left: 5px solid var(--alert); }
+.banner.info { background: var(--flow-tint); color: #1d4874; border-left: 5px solid var(--flow); }
+.banner .act { font-weight: 700; color: inherit; background: none; border: none; font: inherit; font-weight: 700; text-decoration: underline; padding: 10px 0 10px 8px; margin: -10px 0; }
+
+/* 按钮：最小 48px 触控高度 */
+.btn { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; border-radius: var(--radius-m); font: inherit; font-weight: 600; border: none; cursor: pointer; text-decoration: none; }
+.btn.primary { background: var(--booth); color: #fff; }
+.btn.secondary { background: var(--surface); color: var(--booth-deep); border: 1.5px solid var(--booth); }
+.btn.ghost { background: transparent; color: var(--ink-2); }
+.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid #e4a59f; }
+.btn.block { width: 100%; }
+.btn:focus-visible, .tab:focus-visible, .capture:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+
+/* 状态标签：颜色 + 图形 + 文字，三者同时出现，不只靠颜色 */
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.chip.local { background: var(--signal-tint); color: var(--signal-ink); }
+.chip.flow { background: var(--flow-tint); color: #1d4874; }
+.chip.review { background: #fff; color: var(--signal-ink); border: 1.5px solid var(--signal); }
+.chip.done { background: var(--booth-tint); color: var(--booth-deep); }
+.chip.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.chip.muted { background: #e6eae7; color: var(--ink-2); }
+.spin { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+
+/* 列表行 */
+.list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); align-items: center; color: inherit; text-decoration: none; }
+.row:last-child { border-bottom: none; }
+.row .title { font-weight: 650; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .meta { grid-column: 1 / -1; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.row .excerpt { grid-column: 1 / -1; font-size: 15px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.section-h { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 4px 8px; }
+.section-h h2 { font-size: 17px; margin: 0; }
+.section-h span { font-size: 14px; color: var(--muted); }
+
+/* 底部导航：四个固定入口，拇指区 */
+.tabbar { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px 22px; }
+.tab { display: grid; justify-items: center; gap: 2px; padding: 6px 0; font-size: 13px; color: var(--muted); text-decoration: none; position: relative; border-radius: var(--radius-s); }
+.tab svg { width: 24px; height: 24px; }
+.tab[aria-current="page"] { color: var(--booth-deep); font-weight: 700; }
+.tab[aria-current="page"]::before { content: ""; position: absolute; top: -7px; left: 30%; right: 30%; height: 3px; border-radius: 3px; background: var(--booth); }
+.badge { position: absolute; top: 0; left: 54%; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--signal); color: var(--ink); font-size: 12px; font-weight: 700; display: grid; place-items: center; font-family: var(--font-num); }
+
+/* 表单字段 */
+.field { display: grid; gap: 4px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.field:last-child { border-bottom: none; }
+.field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field input, .field textarea { font: inherit; font-size: 16px; border: none; padding: 2px 0; color: var(--ink); background: transparent; width: 100%; }
+.field textarea { resize: none; }
+.card { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.group-h { font-size: 15px; margin: 18px 4px 8px; display: flex; justify-content: space-between; }
+.group-h small { color: var(--muted); font-weight: 400; font-size: 14px; }
+
+/* 底部固定操作区 */
+.actionbar { padding: 10px 16px 26px; background: var(--surface); border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.topbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
+.topbar h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-btn { width: 48px; height: 48px; display: grid; place-items: center; border: none; background: none; border-radius: 50%; color: var(--ink); font: inherit; font-size: 30px; line-height: 1; }
+.icon-btn svg { width: 24px; height: 24px; }
+.sheet-scrim { position: absolute; inset: 0; background: rgba(21, 40, 42, 0.45); display: flex; align-items: flex-end; }
+.sheet { background: var(--surface); width: 100%; border-radius: 24px 24px 0 0; padding: 10px 18px 30px; }
+.sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 14px; }
+.sheet h2 { font-size: 20px; margin: 0 0 8px; }
+.sheet p { margin: 0 0 14px; color: var(--ink-2); }
+.toast { position: absolute; left: 16px; right: 16px; bottom: 100px; background: var(--ink); color: #fff; border-radius: var(--radius-m); padding: 14px 16px; display: flex; gap: 10px; align-items: center; font-size: 15px; box-shadow: 0 10px 30px rgba(21, 40, 42, 0.3); }
+.toast b { color: #9fe0c3; }
+@media (prefers-reduced-motion: no-preference) {
+  .pulse { animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(200, 55, 45, 0.45); } 100% { box-shadow: 0 0 0 22px rgba(200, 55, 45, 0); } }
+  .spin { animation: rot 0.9s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+}
+
+</style>
+</head>
+<body>
+<!-- title: 07 英文跟进邮件与“我的” -->
+<style>
+  .mail { background: #fff; border-radius: var(--radius-l); padding: 16px; font-family: "Barlow", Georgia, sans-serif; font-size: 16px; line-height: 1.6; }
+  .mail .h { font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 12px; }
+  .mail .h b { color: var(--ink); font-weight: 600; }
+  .mail p { margin: 0 0 12px; }
+  .ph { background: var(--signal-tint); color: var(--signal-ink); border: 1.5px dashed var(--signal); border-radius: 6px; padding: 0 5px; font-weight: 700; }
+  .facts { font-size: 14px; color: var(--muted); margin: 10px 4px; }
+  .facts b { color: var(--ink-2); }
+  .menu { list-style: none; margin: 0; padding: 0; background: #fff; border-radius: var(--radius-l); overflow: hidden; }
+  .menu li { display: flex; justify-content: space-between; align-items: center; min-height: 56px; padding: 0 16px; border-bottom: 1px solid var(--line); font-size: 16px; }
+  .menu li:last-child { border-bottom: none; }
+  .menu small { color: var(--muted); font-size: 14px; }
+  .menu .warn { color: var(--signal-ink); font-weight: 600; }
+  .me-h { display: flex; gap: 12px; align-items: center; padding: 8px 4px 14px; }
+  .me-h i { width: 52px; height: 52px; border-radius: 50%; background: var(--booth); color: #fff; font-style: normal; font-size: 22px; display: grid; place-items: center; font-weight: 700; }
+  .link-box { display: flex; align-items: center; gap: 8px; background: var(--paper); border-radius: var(--radius-m); padding: 12px 14px; font-family: var(--font-num); font-size: 15px; margin-bottom: 10px; word-break: break-all; }
+</style>
+<div class="board-title">
+  <h1>07 英文跟进邮件与“我的”</h1>
+  <p>邮件草稿只用已确认的字段（EA-10）。没填的发件人信息用醒目的占位符标出，并直接给出去补资料的入口。系统不代发：只提供“复制”和“用邮箱打开”。</p>
+</div>
+<div class="board">
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        <div class="banner warn"><p><b>还差 2 项发件人资料</b>邮件里用黄色占位符标出了，发送前请替换。</p><button class="act" type="button">去填写</button></div>
+        <article class="mail" aria-label="邮件草稿">
+          <div class="h">To <b>lena.vogt@example.com</b><br>Subject <b>Following up from the Frankfurt home fair</b></div>
+          <p>Dear Ms. Vogt,</p>
+          <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+          <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton, and delivery to Hamburg by the end of June. We will send you our quotation and sample photos by Tuesday, 16 March.</p>
+          <p>Best regards,<br><span class="ph">[Your Name]</span><br>Nordwind Trading<br><span class="ph">[Your Signature]</span></p>
+        </article>
+        <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求、交付要求、下一步、跟进日期</b>。不会写进记录里没有的事实。</p>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block" type="button" style="min-height:44px">用手机邮箱打开</button></div>
+    </div>
+    <p class="frame-caption">占位符用黄色虚线框，一眼能看到还要改哪里。“复制全文”是主按钮，因为很多人用自己的企业邮箱或微信转发。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">Nordwind 外贸 · 成员</span></div></div>
+        <div class="group-h">发件人资料 <small>用于英文邮件</small></div>
+        <ul class="menu">
+          <li>英文姓名<span class="warn">未填写</span></li>
+          <li>邮件签名<span class="warn">未填写</span></li>
+        </ul>
+        <div class="group-h">团队</div>
+        <ul class="menu">
+          <li>成员<small>4 人 ›</small></li>
+          <li>公司英文名<small>Nordwind Trading</small></li>
+          <li>公司背景与术语<small>管理员维护 ›</small></li>
+        </ul>
+        <div class="group-h">展会</div>
+        <ul class="menu">
+          <li>全部展会<small>3 个 ›</small></li>
+          <li>当前展会设置<small>›</small></li>
+        </ul>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>未上传内容<small style="color:var(--signal-ink);font-weight:600">2 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">“我的”：把现在散在展会页里的展会设置、公司背景收进来；发件人资料缺失直接标黄。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>团队成员</h1></div>
+      <div class="scroll">
+        <ul class="menu">
+          <li><span>陈一 <small>管理员</small></span><small>›</small></li>
+          <li><span>王小雨 <small>（你）</small></span><small>成员</small></li>
+          <li><span>李强</span><small>成员 ›</small></li>
+          <li><span>赵敏</span><small>成员 ›</small></li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="dialog" aria-label="邀请链接">
+          <div class="grab"></div>
+          <h2>邀请同事加入</h2>
+          <p>把链接发给同事，对方注册或登录后就会加入“Nordwind 外贸”。</p>
+          <div class="link-box">https://app.example.com/join#t=••••••••</div>
+          <p style="font-size:14px">有效到 <b class="num">03-19</b>，可多人使用。重新生成后，旧链接立刻失效。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">复制链接</button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn secondary" type="button">重新生成</button><button class="btn danger" type="button">作废链接</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">管理员邀请（EA-03、ADR 0014 §8）：一个链接、7 天、可多人用、重新生成即作废旧的——规则写在按钮旁边。</p>
+  </div>
+</div>
+
+</body>
+</html>
