@@ -41,7 +41,6 @@ from local_supabase import (  # noqa: E402
     ROOT,
     apply_migrations,
     backend_env,
-    ensure_audio_bucket,
     ensure_runtime_role,
     supabase_cli,
     supabase_status,
@@ -127,7 +126,6 @@ def main() -> int:
         ensure_runtime_role(status["DB_URL"], password)
         env = backend_env(status, password)
         apply_migrations(env)
-        ensure_audio_bucket(status["API_URL"], status["SERVICE_ROLE_KEY"])
 
         with tempfile.TemporaryDirectory() as tmp:
             junit = Path(tmp) / "junit.xml"

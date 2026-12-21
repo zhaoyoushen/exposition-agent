@@ -95,7 +95,7 @@ docker compose --env-file .tools/compose.env down
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-infra.ps1 -Python python
 ```
 
-脚本启动本地数据库、Auth、网关、邮件、Storage 与 PostgREST，生成被 Git 忽略的环境文件，执行 Alembic 迁移并创建私有 `exhibition-audio` bucket。重复运行保留业务数据和已有本地运行密码；不会覆盖云端数据库配置。默认不启动 Studio 等未用服务。启动后再打开两个 PowerShell 终端运行前后端，用 `Ctrl+C` 停止。
+脚本启动本地数据库、Auth、网关、邮件、Storage 与 PostgREST，生成被 Git 忽略的环境文件，执行 Alembic 迁移。服务端不保存录音，不再创建音频 bucket。重复运行保留业务数据和已有本地运行密码；不会覆盖云端数据库配置。默认不启动 Studio 等未用服务。启动后再打开两个 PowerShell 终端运行前后端，用 `Ctrl+C` 停止。
 
 从旧版升级首次启用 Storage 时，先在项目根目录执行 `npm.cmd run infra:stop`，再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。本轮已完成本机 Storage 初始化。若网关返回 `name resolution failed`，检查旧实例是否仍停用了 `storage-api` 和 `postgrest`。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
 
@@ -188,7 +188,7 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 展会随手记和客户页均可点击“开始录音”；停止后经鉴权把音频一次性发到本地 API，校验格式/时长并调用所选转写适配器。默认是本地 Whisper small CPU INT8；配置百炼后音频会发送给阿里云北京地域处理。API 不创建录音数据库行、Storage 对象或临时音频文件；识别成功或失败后，网页都丢弃本次录音。没有录音回听、下载和刷新恢复，失败需重录或改用文字。开发 `/dev/audio` 只检查麦克风，停止后也立即丢弃。
 
-录音按钮旁有可展开的口述清单，提示新客户的身份、产品、数量、价格、交付和跟进信息。转写成功后在当前页核对文字，点击“保存核对文字到会话”才进入数据库；未保存的转写文字刷新即丢失。客户页保存录音文字后自动发起一次 AI 整理，成功后仍需人工核对确认；整理失败时原文已保存，可点“整理 / 重试”，不会重新调用语音转写。展会随手记需先选择客户或仅留作笔记，不自动整理。公共记录可二次确认删除；已分配到客户的副本独立保留。音频不发送 Groq；即使环境变量选择 `groq`，一次性转写入口也会拒绝请求。旧持久化上传、对象转写和下载 API 返回 410。
+录音按钮旁有可展开的口述清单，提示新客户的身份、产品、数量、价格、交付和跟进信息。转写成功后在当前页核对文字，点击“保存核对文字到会话”才进入数据库；未保存的转写文字刷新即丢失。客户页保存录音文字后自动发起一次 AI 整理，成功后仍需人工核对确认；整理失败时原文已保存，可点“整理 / 重试”，不会重新调用语音转写。展会随手记需先选择客户或仅留作笔记，不自动整理。公共记录可二次确认删除；已分配到客户的副本独立保留。音频不发送 Groq；即使环境变量选择 `groq`，一次性转写入口也会拒绝请求。旧持久化上传、对象转写、清单、下载和删除 API 已从代码中移除（请求返回 404）；`audio_assets`/`audio_transcriptions` 表仍留在历史迁移中，由团队模型新基线（EA-02a）统一重置。
 
 默认 `STT_PROVIDER=local_whisper`。先用 `experiments/faster-whisper-cpu/prepare_model.py` 从 Hugging Face 准备固定修订版模型到 `.tools/models/faster-whisper-small`，本地 Compose 只读挂载到 `/models/faster-whisper-small`；Windows 直接运行后端时设置 `STT_LOCAL_MODEL_PATH` 为本机绝对目录。`STT_LOCAL_THREADS` 默认 4，`STT_LOCAL_LANGUAGE` 默认 `zh`，可设 `en` 或 `auto`。每段最多 3 分钟、10 MB；服务端通过独立 PyAV 子进程验证 WebM/MP4/Ogg 的真实时长，模型子进程从 stdin 读音频字节。
 
@@ -196,9 +196,9 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 2026-10-12 起，网页调用 `POST /api/v1/conversations/{id}/transient-transcription?stream=true`，以 SSE 接收百炼可能逐步更新的文字；本地 Whisper 仍在完成后返回一次。服务端先鉴权和校验音频，`partial` 只用于屏幕预览，只有 `succeeded` 才可核对保存；`failed` 会清除预览。旧 JSON 接口仍可用。该方式仍在停止录音后上传整段音频，目标是缩短首次见到文字的等待，实际样例暂未观察到提前出字，并不等同边录边识别。网页和 API 改动后同时重建：`docker compose --env-file .tools/compose.env up -d --build --wait api web`。见 [ADR 0013](docs/adr/0013-一次性录音的流式转写预览.md)。
 
-升级旧版部署时，先部署已关闭旧上传的 API，再在 `backend/` 执行 `python scripts/purge_legacy_audio.py` 预览计数，确认环境后执行 `python scripts/purge_legacy_audio.py --apply`。默认仅允许本机 Supabase，远程环境还需显式 `--allow-remote`；需要管理数据库 URL 和仅后端可见的 `SUPABASE_STORAGE_KEY`。脚本通过 Storage API 删除旧 bucket 对象，确认对象数为零后封锁旧元数据，保留文字消息和原始转写文本。本机 2026-10-10 执行后对象数为零；其他环境、外部备份和已导出的旧录音需分别检查，不能因本机结果视为已清除。
+旧录音清理定时器、`cleanup_audio.py` 和 `purge_legacy_audio.py` 已移除，`SUPABASE_STORAGE_KEY`、`AUDIO_RETENTION_DAYS` 不再读取（留在旧 `.env` 中会被忽略，可删除）。本机 2026-10-10 执行清除后对象数为零；其他仍有旧 bucket 对象的环境，需要先从 Git 历史（提交 `5d21680` 及更早）取回 `purge_legacy_audio.py` 执行，外部备份和已导出的旧录音需分别检查。
 
-在 `apps/web/` 执行 `npx.cmd playwright test tests/audio-recorder.spec.ts tests/health.spec.ts` 检查设备页。设置 `$env:TEST_LOCAL_SUPABASE='1'` 后执行 `npx.cmd playwright test tests/audio-transient.spec.ts` 检查一次性转写 UI；测试用 Edge 合成设备和 HTTP 转写替身，不代表真实展会噪声或手机真机。后端 `tests/test_transient_transcription.py` 验证鉴权、无 Storage 写入及旧上传关闭。
+在 `apps/web/` 执行 `npx.cmd playwright test tests/audio-recorder.spec.ts tests/health.spec.ts` 检查设备页。设置 `$env:TEST_LOCAL_SUPABASE='1'` 后执行 `npx.cmd playwright test tests/audio-transient.spec.ts` 检查一次性转写 UI；测试用 Edge 合成设备和 HTTP 转写替身，不代表真实展会噪声或手机真机。后端 `tests/test_transient_transcription.py` 验证鉴权、失败语义、转写前后 app/storage 表行数不变、应用不访问 Storage API，以及旧录音接口已不存在。
 
 ### M2 文字录入与模型配置
 
