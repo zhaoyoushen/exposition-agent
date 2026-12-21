@@ -1,4 +1,4 @@
-"""真实 LangChain/Pydantic 与 HTTP 替身验证三家配置隔离、增量和有界失败。
+"""真实 LangChain/Pydantic 与 HTTP 替身验证各供应商配置隔离、增量和有界失败。
 
 不使用真实环境密钥，不联网；供应商事实质量需要另外运行虚构回归样例。
 """
@@ -16,6 +16,7 @@ from app.main import create_app
 from app.modules.leads.application.context import merge_changes
 from app.modules.leads.application.contracts import ExtractionFailed, ExtractionInput, LeadFieldsV1
 from app.modules.leads.application.summaries import SummaryFailed, SummaryInput
+from app.modules.leads.infrastructure.dashscope import DashScopeAdapter
 from app.modules.leads.infrastructure.deepseek import DeepSeekAdapter
 from app.modules.leads.infrastructure.extractor import OpenRouterLeadExtractor
 from app.modules.leads.infrastructure.model_factory import create_models, model_configured
@@ -37,15 +38,17 @@ def source():
 def adapter(provider):
     if provider == "deepseek":
         return DeepSeekAdapter(SecretStr("only-deepseek-key"), "deepseek-flash")
+    if provider == "dashscope":
+        return DashScopeAdapter(SecretStr("only-dashscope-key"), "qwen-flash")
     return OllamaAdapter("http://127.0.0.1:11434", "deepseek-r1:7b")
 
 
 def response(provider, content, *, stop=True):
-    if provider == "deepseek":
+    if provider in {"deepseek", "dashscope"}:
         return httpx.Response(
             200,
             json={
-                "model": "actual-deepseek",
+                "model": f"actual-{provider}",
                 "choices": [
                     {
                         "message": {"content": content},
@@ -68,7 +71,7 @@ def response(provider, content, *, stop=True):
     )
 
 
-@pytest.mark.parametrize("provider", ["deepseek", "ollama"])
+@pytest.mark.parametrize("provider", ["deepseek", "dashscope", "ollama"])
 def test_protocol_incremental_clear_preserve_date_and_credentials(provider):
     captured = []
     baseline = fields(company="已有公司", contact_details="旧电话", quantity="每款 500 个")
@@ -87,6 +90,17 @@ def test_protocol_incremental_clear_preserve_date_and_credentials(provider):
             assert payload["response_format"] == {"type": "json_object"}
             assert payload["thinking"] == {"type": "disabled"}
             assert "changed_fields" in payload["messages"][0]["content"]
+        elif provider == "dashscope":
+            assert (
+                str(request.url)
+                == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+            )
+            assert request.headers["Authorization"] == "Bearer only-dashscope-key"
+            assert payload["response_format"]["type"] == "json_schema"
+            schema = payload["response_format"]["json_schema"]
+            assert schema["strict"] is True and schema["name"] == "LeadPatchV1"
+            assert "changed_fields" in schema["schema"]["required"]
+            assert payload["enable_thinking"] is False
         else:
             assert str(request.url) == "http://127.0.0.1:11434/api/chat"
             assert "Authorization" not in request.headers
@@ -110,7 +124,7 @@ def test_protocol_incremental_clear_preserve_date_and_credentials(provider):
     assert len(captured) == 1
 
 
-@pytest.mark.parametrize("provider", ["deepseek", "ollama"])
+@pytest.mark.parametrize("provider", ["deepseek", "dashscope", "ollama"])
 @pytest.mark.parametrize("bad", ["{}", "not json", '{"private-extra":"secret"}', "truncated"])
 def test_invalid_output_repairs_once_and_rejects_truncation(provider, bad):
     calls = []
@@ -134,7 +148,7 @@ def test_invalid_output_repairs_once_and_rejects_truncation(provider, bad):
     assert "private-extra" not in calls[1]["messages"][1]["content"]
 
 
-@pytest.mark.parametrize("provider", ["deepseek", "ollama"])
+@pytest.mark.parametrize("provider", ["deepseek", "dashscope", "ollama"])
 @pytest.mark.parametrize("status,expected", [(401, 1), (400, 1), (404, 1), (429, 3), (503, 3)])
 def test_http_retry_bound_and_safe_error(provider, status, expected, monkeypatch):
     async def no_sleep(_):
@@ -158,7 +172,7 @@ def test_http_retry_bound_and_safe_error(provider, status, expected, monkeypatch
     assert len(calls) == expected
 
 
-@pytest.mark.parametrize("provider", ["deepseek", "ollama"])
+@pytest.mark.parametrize("provider", ["deepseek", "dashscope", "ollama"])
 def test_summary_success_and_no_retry_on_failure(provider):
     async def run():
         item = adapter(provider)
@@ -196,6 +210,7 @@ def test_factory_selects_only_requested_provider_and_summary_model():
         ("openrouter", OpenRouterLeadExtractor),
         ("deepseek", DeepSeekAdapter),
         ("ollama", OllamaAdapter),
+        ("dashscope", DashScopeAdapter),
     ]:
         settings = Settings(
             _env_file=None,
@@ -204,6 +219,7 @@ def test_factory_selects_only_requested_provider_and_summary_model():
             summary_model="summary",
             openrouter_api_key="router-only",
             deepseek_api_key="deepseek-only",
+            dashscope_api_key="dashscope-only",
         )
         first, second = create_models(settings)
         assert isinstance(first, kind) and second.model_id == "summary"
@@ -243,7 +259,7 @@ def test_invalid_provider_and_ollama_urls_fail_configuration():
             Settings(_env_file=None, ollama_base_url=value)
 
 
-@pytest.mark.parametrize("provider", ["deepseek", "ollama"])
+@pytest.mark.parametrize("provider", ["deepseek", "dashscope", "ollama"])
 def test_repair_success_counts_usage_and_summary_transport_failure(provider):
     calls = []
 
@@ -273,7 +289,7 @@ def test_repair_success_counts_usage_and_summary_transport_failure(provider):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("provider", ["deepseek", "ollama"])
+@pytest.mark.parametrize("provider", ["deepseek", "dashscope", "ollama"])
 def test_cancellation_propagates_without_retry(provider):
     calls = []
 

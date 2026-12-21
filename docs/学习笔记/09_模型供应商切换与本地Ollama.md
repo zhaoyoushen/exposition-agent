@@ -15,6 +15,18 @@ EXTRACTION_MODEL=deepseek-flash
 SUMMARY_MODEL=
 ```
 
+百炼（阿里云 DashScope）OpenAI 兼容模式，2026-12-21 起为开发阶段首选（成本最低）：
+
+```dotenv
+AI_PROVIDER=dashscope
+DASHSCOPE_API_KEY=在本地填写北京地域百炼密钥（与转写共用）
+DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+EXTRACTION_MODEL=qwen-flash
+SUMMARY_MODEL=
+```
+
+`EXTRACTION_MODEL` 留空也会使用 `qwen-flash`。欧洲展会如需新加坡地域，把地址改为 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`，并换成新加坡地域的 Key（两个地域的 Key 不通用）。地址必须是 HTTPS 兼容模式根地址，不要带 `/chat/completions`。
+
 Ollama 使用本机已安装的模型，无需 API Key：
 
 ```dotenv
@@ -57,6 +69,7 @@ docker compose --env-file .tools/compose.env up -d --build --wait api
 python examples/evaluate_extraction.py
 python examples/evaluate_extraction.py --run --provider ollama --model deepseek-r1:7b --limit 1 --output ../.tools/ollama-first.json
 python examples/evaluate_extraction.py --run --provider deepseek --model deepseek-flash --limit 1 --output ../.tools/deepseek-first.json
+python examples/evaluate_extraction.py --run --provider dashscope --limit 1 --output ../.tools/qwen-flash-first.json
 ```
 
 第一条只校验 32 条样例；后两条真实执行，DeepSeek 会消耗官网额度。`.tools` 父目录需存在，每次报告文件名必须不同。`--provider` 和 `--model` 只覆盖此次命令，应用仍按环境配置启动。报告包含供应商、实际模型、字段差异、token、耗时；`passed` 只表示列出的自动断言通过，不等于全部事实或端到端验收通过。
@@ -73,7 +86,9 @@ python examples/evaluate_extraction.py --run --provider deepseek --model deepsee
 4. DeepSeek 使用 `json_object`，完整 schema 写进提示词；这不意味着服务端保证所有字段合法。Ollama 用原生 `/api/chat` 的 schema 格式；本机 0.34.0 无法编译原始字段语法，生成侧去掉长度、日期格式及描述，完整契约仍用于提示词和后端校验。
 5. `structured.invoke_extraction` 统一做 Pydantic 校验、相对日期处理及有限修复。增量结果复用已有 `merge_changes`：未声明字段保持基线，明确声明的 null 才清空。摘要复用单次调用及失败回退规则。
 
-没有为了两种 HTTP 格式新增 SDK 依赖。OpenRouter 保留原来的专用 SDK 和严格结构化输出，只把解析/重试代码抽到公共模块，原有契约测试继续覆盖。
+百炼与 DeepSeek 都是 OpenAI 兼容的 Chat Completions，因此共用 `openai_compatible.OpenAICompatibleAdapter`：父类负责 Bearer 鉴权、POST 和 `choices/usage` 解析，子类只提供 `endpoint` 与 `request_body`。这类似 .NET 抽象基类的模板方法；差异是 Python 没有 `abstract` 关键字强制子类实现，这里用父类 `raise NotImplementedError` 约定并由测试覆盖。百炼使用 `response_format=json_schema`（`strict: true`）把 Pydantic 生成的 schema 交给服务端约束，比 DeepSeek 的 `json_object` 更强，但仍不替代本地校验；json_schema 需要非思考模式，所以请求显式 `enable_thinking=false`。
+
+没有为了这些 HTTP 格式新增 SDK 依赖。OpenRouter 保留原来的专用 SDK 和严格结构化输出，只把解析/重试代码抽到公共模块，原有契约测试继续覆盖。
 
 ## 4. 失败、预算与本机限制
 
