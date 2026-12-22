@@ -48,7 +48,7 @@
 </style>
 <div class="board-title">
   <h1>17 没上传的内容 · 7 天到期（EA-08）</h1>
-  <p>没上传的内容在这台手机上最多保留 7 天（从第一次存到手机起算），到期自动删除。第 5 天起每天提醒一次（黄色横幅），删除前 24 小时一直警告（红色横幅 + “记录”标签红点），删除后告知删了哪些。删除时间一律写具体时间，按这台手机的本地时间。所有画面的“现在”都是 03-12 10:24。被移除出团队的成员没有前两种提醒，只在“无法上传”横幅里写删除时间（05-03），删除后同样告知。规则见 states.md §1.1。</p>
+  <p>没上传的内容在这台手机上最多保留 7 天（从第一次存到手机起算），到期自动删除。第 5 天起每天提醒一次（黄色横幅），删除前 24 小时一直警告（红色横幅 + “记录”标签红点），删除后告知删了哪些；到期时有网络先补传一次（17-09）。删除时间一律写具体时间，按这台手机的本地时间。所有画面的“现在”都是 03-12 10:24。被移除出团队的成员没有前两种提醒，只在“无法上传”横幅里写删除时间（05-03），删除后同样告知。规则见 states.md §1.1。</p>
 </div>
 <div class="board">
 
@@ -70,9 +70,9 @@
         </div>
         <div class="section-h"><h2>还在手机上</h2><span>4 条</span></div>
         <ul class="list">
-          <li class="row"><span class="title">未命名客户</span><span class="chip due">3月14日 16:20 删除</span>
+          <li class="row"><span class="title">未命名客户</span><span class="chip due"><span class="when">3月14日 16:20</span> 删除</span>
             <span class="meta"><span class="num">03-07 16:20</span><span>录音</span></span></li>
-          <li class="row"><span class="title">Hemma AB</span><span class="chip due">3月15日 09:40 删除</span>
+          <li class="row"><span class="title">Hemma AB</span><span class="chip due"><span class="when">3月15日 09:40</span> 删除</span>
             <span class="meta"><span class="num">03-08 09:40</span><span>文字</span></span></li>
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
             <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
@@ -103,7 +103,7 @@
         </div>
         <div class="section-h"><h2>还在手机上</h2><span>3 条</span></div>
         <ul class="list">
-          <li class="row"><span class="title">未命名客户</span><span class="chip fail">今天 16:20 删除</span>
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail"><span class="when">今天 16:20</span> 删除</span>
             <span class="meta"><span class="num">03-05 16:20</span><span>录音</span></span></li>
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
             <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
@@ -134,11 +134,11 @@
         </div>
         <div class="section-h"><h2>还在手机上</h2><span>4 条</span></div>
         <ul class="list">
-          <li class="row"><span class="title">未命名客户</span><span class="chip fail">今天 16:20 删除</span>
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail"><span class="when">今天 16:20</span> 删除</span>
             <span class="meta"><span class="num">03-05 16:20</span><span>录音</span></span></li>
-          <li class="row"><span class="title">未命名客户</span><span class="chip fail">明天 08:45 删除</span>
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail"><span class="when">明天 08:45</span> 删除</span>
             <span class="meta"><span class="num">03-06 08:45</span><span>名片</span></span></li>
-          <li class="row"><span class="title">Hemma AB</span><span class="chip fail">明天 09:10 删除</span>
+          <li class="row"><span class="title">Hemma AB</span><span class="chip fail"><span class="when">明天 09:10</span> 删除</span>
             <span class="meta"><span class="num">03-06 09:10</span><span>文字</span></span></li>
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
             <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
@@ -187,9 +187,9 @@
           <div class="sh"><h2 id="s5-t">还有 <span class="num">4</span> 条在这台手机上</h2><button class="btn ghost" type="button">关闭</button></div>
           <p id="s5-d">上传成功后会自动从手机删除。没上传的最多保留 7 天，到期自动删除。</p>
           <div class="card sync-list" tabindex="0" aria-label="这台手机上的内容，共 4 条" style="background:var(--paper);padding:0 14px;margin-bottom:14px">
-            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">今天 16:20 删除</span><small>首次保存 <span class="num">03-05 16:20</span> · 上传失败 3 次</small></div>
-            <div class="sync-item"><span>Hemma AB · 文字</span><span class="chip fail">明天 09:10 删除</span><small>首次保存 <span class="num">03-06 09:10</span> · 等待网络</small></div>
-            <div class="sync-item"><span>未命名客户 · 名片</span><span class="chip due">3月14日 16:20 删除</span><small>首次保存 <span class="num">03-07 16:20</span> · 等待网络</small></div>
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail"><span class="when">今天 16:20</span> 删除</span><small>首次保存 <span class="num">03-05 16:20</span> · 上传失败 3 次</small></div>
+            <div class="sync-item"><span>Hemma AB · 文字</span><span class="chip fail"><span class="when">明天 09:10</span> 删除</span><small>首次保存 <span class="num">03-06 09:10</span> · 等待网络</small></div>
+            <div class="sync-item"><span>未命名客户 · 名片</span><span class="chip due"><span class="when">3月14日 16:20</span> 删除</span><small>首次保存 <span class="num">03-07 16:20</span> · 等待网络</small></div>
             <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip local"><span class="dot"></span>等待网络</span><small>首次保存 今天 <span class="num">10:21</span> · <span class="num when">3月19日 10:21</span> 删除</small></div>
           </div>
           <button class="btn primary block" type="button">立即同步</button>
@@ -219,7 +219,7 @@
         </div>
       </div>
     </div>
-    <p class="frame-caption">删除后告知：到期删除后，下一次打开应用时出现（删除时应用正开着就马上出现）；只出现一次，要点一下才关掉。每行只有客户名称和记录时间；没有名称的写“未命名客户 · 时间 · 类型”（录音、文字或名片）。没有危险动作，按钮是绿色主按钮。焦点在“关闭”，“关闭”和“知道了”效果相同。关掉后在“我的 › 这台手机 › 已删除的内容”还能再看（17-08）。被移除的成员同样告知。</p>
+    <p class="frame-caption">删除后告知：到了删除时间，应用打开时（或正开着、到点时）有网络就先补传一次（17-09），传上去了就不删、不告知；没有网络、查到没有处理或被明确拒绝才删除，并出现这个面板（PO 2026-12-22：现场不丢数据是第一需求）。只出现一次，要点一下才关掉。每行只有客户名称和记录时间；没有名称的写“未命名客户 · 时间 · 类型”（录音、文字或名片）。没有危险动作，按钮是绿色主按钮。焦点在“关闭”，“关闭”和“知道了”效果相同。关掉后在“我的 › 这台手机 › 已删除的内容”还能再看（17-08）。被移除的成员同样告知。</p>
   </div>
 
   <!-- 07 删除后告知 · 8 条（列表滚动） -->
@@ -256,7 +256,7 @@
       {{STATUS}}
       <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>已删除的内容</h1></div>
       <div class="scroll">
-        <p class="page-intro">这台手机上存满 7 天还没上传、已经自动删除的内容。只记名称和时间，内容不能恢复。</p>
+        <p class="page-intro">这台手机上存满 7 天还没上传、已经自动删除的内容。只记名称和时间，内容不能恢复。最多保留 90 天、200 条，退出登录后清空。</p>
         <div class="group-h">3月12日 10:24 删除<small>3 条</small></div>
         <ul class="page-list">
           <li>Müller GmbH · <span class="num t">03-04 19:20</span></li>
@@ -270,6 +270,40 @@
       </div>
       {{TABBAR:me:5}}
     </div>
-    <p class="frame-caption">我的 › 这台手机 › 已删除的内容：只读列表，按删除时间分组（新的在上），每组写实际删除的时间（已经发生，一律写日期，不写“今天”）；行的格式和告知面板一样。空状态：“没有被删除的内容”。只显示当前登录账号的；保留到用户退出登录为止（待 PO 确认）。</p>
+    <p class="frame-caption">我的 › 这台手机 › 已删除的内容：只读列表，按删除时间分组（新的在上），每组写实际删除的时间（已经发生，一律写日期，不写“今天”）；行的格式和告知面板一样。空状态：“没有被删除的内容”。只显示当前登录账号的；保留到用户主动退出登录为止，最多 200 条或 90 天，先到为准（PO 2026-12-22 决定，上限为架构师补充）；登录过期不清。</p>
+  </div>
+
+  <!-- 09 到期后正在补传 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="context-bar">
+        <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+        <button class="sync-pill flow" type="button"><span class="spin"></span>上传中</button>
+      </div>
+      <div class="scroll">
+        <div class="banner alert" role="status"><p><b>2 条内容已到期，正在试着上传</b>传上去就不会删除；传不上的会被删除。</p></div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong>
+          <span>点一下开始，说完再点一下</span>
+        </button>
+        <div class="alt">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+          <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
+        </div>
+        <div class="section-h"><h2>还在手机上</h2><span>3 条</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail"><span class="spin"></span>已到期，正在上传</span>
+            <span class="meta"><span class="num">03-05 09:50</span><span>录音</span></span></li>
+          <li class="row"><span class="title">Hemma AB</span><span class="chip fail"><span class="spin"></span>已到期，正在上传</span>
+            <span class="meta"><span class="num">03-05 10:05</span><span>文字</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
+        </ul>
+      </div>
+      {{TABBAR:record:5}}
+    </div>
+    <p class="frame-caption">到期后正在补传（PO 2026-12-22 决定、架构师审阅 PR #25）：删除时间已经过了（03-05 09:50 存下的，3月12日 09:50 到期；应用 10:24 打开），有网络、所属账号登录着，先在后台补传一次，结果出来之前不删除。红色横幅换成这一条，没有动作按钮；标签“已到期，正在上传”（红色带转圈）；胶囊“上传中”。补传成功：横幅消失，用现有的上传成功反馈；传不上：删除并弹出删除后告知（17-06）。没有明确结果时先按编号查回执（EA-22）。</p>
   </div>
 </div>

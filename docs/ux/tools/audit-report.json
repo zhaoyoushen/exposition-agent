@@ -1147,6 +1147,17 @@
     "truncated": []
   },
   {
+    "file": "17-expiry-reminders.html",
+    "frame": 9,
+    "viewport": "360x640",
+    "shot": "screenshots/states/17-expiry-reminders-09-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "01-capture-home.html",
     "frame": 1,
     "viewport": "390x844",
@@ -2287,6 +2298,17 @@
     "frame": 8,
     "viewport": "390x844",
     "shot": "screenshots/states/17-expiry-reminders-08-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "17-expiry-reminders.html",
+    "frame": 9,
+    "viewport": "390x844",
+    "shot": "screenshots/states/17-expiry-reminders-09-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],

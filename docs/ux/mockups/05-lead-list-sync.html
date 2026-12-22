@@ -259,6 +259,16 @@ body {
 .scroll .banner ~ .capture strong { line-height: 1.2; }
 .scroll .banner ~ .capture > span:not(.mic) { line-height: 1.3; }
 
+/* 2026-12-22：手机时区和展会时区不一致时，删除时间后面加“（手机时间）”，删除时间标签会变长（states.md 通用规则“删除时间的说法”）。
+   标签放不下时在标签内部折行，不省略；日期时间（.when）不拆开。带删除时间标签的行，标题列至少留 7.5em，避免把客户名称挤成一两个字一行。 */
+.chip.due, .chip.fail { white-space: normal; }
+.chip.due:has(.when), .chip.fail:has(.when) { display: inline-block; line-height: 1.35; padding: 3px 10px; } /* inline-flex 会把每段文字当成独立的一列，不能折行；改成普通行内块 */
+.chip.due:has(.when), .chip.fail:has(.when) { border-radius: 12px; }
+.row:has(> .chip.due, > .chip.fail), .sync-item:has(> .chip.due, > .chip.fail) { grid-template-columns: minmax(7.5em, 1fr) auto; }
+/* 同一行里的客户名称优先在空格处折行（“未命名客户 ·”/“录音”），单个词放不下时仍任意折行。 */
+.row:has(> .chip.due, > .chip.fail) > .title, .sync-item:has(> .chip.due, > .chip.fail) > span:first-child { word-break: keep-all; overflow-wrap: anywhere; }
+.sync-pill.flow { background: var(--flow-tint); color: var(--flow-ink); } /* “上传中”：带转圈（tokens.md §6 SyncPill） */
+
 </style>
 </head>
 <body>
@@ -322,7 +332,7 @@ body {
           <h2>还有 3 条在这台手机上</h2>
           <p>上传成功后会自动从手机删除。没上传的最多保留 7 天，到期自动删除。</p>
           <div class="card" style="background:var(--paper);padding:0 14px;margin-bottom:14px">
-            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">今天 16:20 删除</span><small>首次保存 <span class="num">03-05 16:20</span> · 上传失败 3 次</small></div>
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail"><span class="when">今天 16:20</span> 删除</span><small>首次保存 <span class="num">03-05 16:20</span> · 上传失败 3 次</small></div>
             <div class="sync-item"><span>未命名客户 · 名片</span><span class="chip flow"><span class="spin"></span>上传中</span><small>首次保存 今天 10:19 · <span class="num when">3月19日 10:19</span> 删除</small></div>
             <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip local"><span class="dot"></span>等待网络</span><small>首次保存 今天 10:21 · <span class="num when">3月19日 10:21</span> 删除</small></div>
           </div>
