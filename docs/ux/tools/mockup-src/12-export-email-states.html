@@ -1,0 +1,118 @@
+<!-- title: 12 导出与跟进邮件的补充状态 -->
+<style>
+  .mail { background: #fff; border-radius: var(--radius-l); padding: 16px; font-size: 16px; line-height: 1.6; }
+  .mail .h { font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 12px; }
+  .mail .h b { color: var(--ink); font-weight: 600; }
+  .mail p { margin: 0 0 12px; }
+  .skel-p { display: grid; gap: 8px; margin-bottom: 16px; }
+</style>
+<div class="board-title">
+  <h1>12 导出与跟进邮件的补充状态</h1>
+  <p>补齐导出的确认、导出中、完成、失败和“还没有已确认客户”，以及邮件的生成中、生成失败、客户未确认不能写邮件。邮件正文统一用产品字体，不再回退到衬线体（评审 P1-7）。</p>
+</div>
+<div class="board">
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll" style="filter:saturate(.7)"><div class="card" style="height:600px;margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="dialog" aria-label="导出 Excel">
+          <div class="grab"></div>
+          <h2>导出 Excel</h2>
+          <p>导出只含已确认的 <b class="num">18</b> 位，还有 <b class="num">5</b> 位待确认。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">导出 18 位</button>
+            <button class="btn secondary block" type="button">先去确认 5 位</button>
+          </div>
+          <p style="font-size:14px;margin:10px 0 0;color:var(--muted)">表里包含记录时间（柏林时间）、展会名称和录入人。</p>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">导出前提示（PO：不拦截，只提示）：主按钮写明导出多少位；“去确认”跳到客户列表的“待确认”筛选。没有待确认时不弹面板，直接导出。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll" style="filter:saturate(.7)"><div class="card" style="height:600px;margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="dialog" aria-label="导出 Excel">
+          <div class="grab"></div>
+          <h2>导出 Excel</h2>
+          <p>导出只含已确认的 <b class="num">18</b> 位，还有 <b class="num">5</b> 位待确认。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button" aria-busy="true" disabled style="background:var(--booth);color:#fff;opacity:.85"><span class="spin"></span>正在生成表格…</button>
+            <button class="btn secondary block" type="button" disabled>先去确认 5 位</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">导出中：按钮锁住防止重复下载。成功后浏览器开始下载，面板关闭，底部提示“已导出 18 位”。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="export-row" style="display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:0 16px;background:#fff;border-radius:var(--radius-m);margin:8px 0 10px;font-size:15px;color:var(--disabled-ink)"><span>导出 Excel</span><span style="font-size:14px">还没有已确认的客户</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">Lena Vogt <small style="font-weight:400;color:var(--muted);font-size:14px">Nordlicht</small></span><span class="chip review">待确认</span><span class="meta"><span>王小雨</span><span class="num">03-12 10:14</span></span></li>
+        </ul>
+      </div>
+      <div class="toast fail" role="alert" style="bottom:100px"><span style="font-size:20px;font-weight:700">!</span><span><b>导出没成功</b><br><span style="font-size:14px">网络连接不上，请联网后再试。</span></span><button class="btn text" type="button">重试</button></div>
+      {{TABBAR:leads:1}}
+    </div>
+    <p class="frame-caption">禁用与失败：没有已确认客户时导出行变灰并写明原因（不隐藏）。导出失败用红色提示条加“重试”，停留到用户关掉或重试。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll" aria-busy="true">
+        <p style="margin:4px 4px 12px;color:var(--ink-2);display:flex;gap:8px;align-items:center"><span class="spin" style="color:var(--flow)"></span>正在根据已确认资料写草稿，大约 10 秒</p>
+        <div class="mail">
+          <div class="skel-p"><span class="skel w60"></span><span class="skel w80"></span></div>
+          <div class="skel-p"><span class="skel w40"></span></div>
+          <div class="skel-p"><span class="skel w80"></span><span class="skel w80"></span><span class="skel w60"></span></div>
+          <div class="skel-p"><span class="skel w80"></span><span class="skel w40"></span></div>
+        </div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button" disabled>重新生成</button><button class="btn primary" type="button" disabled>复制全文</button></div></div>
+    </div>
+    <p class="frame-caption">生成中：说明在做什么、大约多久。复制按钮禁用，避免复制到半截。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        <div class="state-block" role="alert" style="margin-top:8px">
+          <div class="state-icon alert">!</div>
+          <h2>草稿没写出来</h2>
+          <p>AI 服务暂时没响应。客户资料没有任何改动。</p>
+          <button class="btn primary block" type="button">再试一次</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">出错 · 生成失败：强调“资料没改动”（EA-10：系统不修改客户资料），只给一个“再试一次”。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>客户资料</h1><span class="chip review">待确认</span></div>
+      <div class="scroll">
+        <div style="padding:4px 4px 10px"><h2 style="font-size:24px;margin:0">Lena Vogt</h2><p style="margin:2px 0 0;color:var(--ink-2)">Nordlicht Haushalt GmbH</p></div>
+        <div class="banner info"><p>资料确认后才能写跟进邮件，因为邮件只用已确认的内容。</p></div>
+      </div>
+      <div class="actionbar"><div class="two" style="grid-template-columns:1fr 1fr"><button class="btn secondary" type="button" disabled>写跟进邮件</button><button class="btn primary" type="button">去确认资料</button></div></div>
+    </div>
+    <p class="frame-caption">禁用 · 客户还没确认：“写跟进邮件”禁用，并在页面上说明原因；主按钮换成能解决问题的“去确认资料”。</p>
+  </div>
+</div>

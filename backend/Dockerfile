@@ -6,7 +6,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     APP_ENV=production
 WORKDIR /app
 COPY requirements.lock ./
-RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.lock \
+# --no-deps：只安装锁文件中列出的包，pip 不会按元数据补装被排除的 orjson（见 pyproject [tool.uv]）。
+RUN pip install --no-cache-dir --require-hashes --only-binary=:all: --no-deps -r requirements.lock \
     && groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --no-create-home app
 COPY src ./src
