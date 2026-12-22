@@ -11,7 +11,7 @@ import { StatusChip, type StatusTone } from "./status-chip";
 
 /*
  * 结构与可访问性测试：检查语义元素、可访问名称、默认属性和回调，不断言具体颜色值
- * （视觉值待 Designer 确认，改色不应让这些测试失败）。
+ * （色值的对比度由 src/app/tokens.test.ts 守护；这里只断言结构和设计约定的工具类）。
  */
 
 afterEach(cleanup);
