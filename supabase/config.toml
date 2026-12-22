@@ -159,7 +159,8 @@ site_url = "http://127.0.0.1:3000"
 # The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
 # external_url = ""
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-additional_redirect_urls = ["http://127.0.0.1:3000/auth/callback", "http://127.0.0.1:3000/reset-password", "http://127.0.0.1:3100/auth/callback", "http://127.0.0.1:3100/reset-password"]
+# LAN HTTPS (scripts/start-lan-https.ps1, fixed port 8443) and optional Cloudflare quick tunnel for device tests.
+additional_redirect_urls = ["http://127.0.0.1:3000/auth/callback", "http://127.0.0.1:3000/reset-password", "http://127.0.0.1:3100/auth/callback", "http://127.0.0.1:3100/reset-password", "https://**:8443/auth/callback", "https://**:8443/reset-password", "https://*.trycloudflare.com/auth/callback", "https://*.trycloudflare.com/reset-password"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to auth.external_url.

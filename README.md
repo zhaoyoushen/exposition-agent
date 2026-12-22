@@ -87,6 +87,16 @@ docker compose --env-file .tools/compose.env down
 
 `.tools/compose.env` 自动从现有本机配置生成，包含数据库连接，已被 Git 忽略，不要分享。容器访问 Supabase 使用 `host.docker.internal`，浏览器继续使用 `127.0.0.1`；脚本拒绝云端配置。这里只将前后端交给项目 Compose，Supabase 容器继续由现有 CLI 管理。公网部署使用独立的 `deploy/compose.yaml`。
 
+### 手机真机：局域网 HTTPS
+
+手机浏览器只在 HTTPS 下开放麦克风。手机和电脑连同一 Wi-Fi 后执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -Python python
+```
+
+脚本自动识别局域网 IP（或传 `-LanIp`），用 Caddy 本地 CA 在 `https://<局域网IP>:8443` 提供网页、API 和同域 Auth，并打印根证书下载地址 `http://<局域网IP>:8081/caddy-root.crt`。它是独立的 `exhibition-leads-lan` Compose 项目，不影响上面的 127.0.0.1 开发栈。手机首次需安装并信任根证书；不便安装证书时可加 `-Tunnel` 使用 Cloudflare 临时隧道（只用虚构数据）。`-Down` 停止。iOS/Android 证书安装与删除、注意事项见[局域网 HTTPS 与证书](docs/真机测试/局域网HTTPS与证书.md)，真机测试项见 [EA-04 真机探测清单](docs/真机测试/EA-04真机探测清单.md)。修改过 `supabase/config.toml` 的跳转白名单后，需用 `start-infra.ps1 -Restart` 重启一次本地 Supabase。
+
 ### 可选：宿主机运行前后端
 
 完成下文依赖安装后，先打开 Docker Desktop，在项目根目录执行基础设施启动：

@@ -1,0 +1,59 @@
+# 局域网 HTTPS 真机测试网关（只用于开发机，不用于公网）。见 docs/真机测试/局域网HTTPS与证书.md。
+# 手机浏览器只在 HTTPS 下开放麦克风；这里用 Caddy 自带的本地 CA（tls internal）给局域网 IP 签证书，
+# 手机安装一次根证书后即可信任，不需要域名或公网服务器。
+{
+	# 只监听下面声明的端口，不自动加 80 端口跳转。
+	auto_https disable_redirects
+	# 容器里无法也不应改宿主机信任库；根证书由启动脚本导出，手动安装。
+	skip_install_trust
+	# 用 IP 访问时浏览器不发送 SNI，用局域网 IP 选择证书。
+	default_sni {$LAN_IP}
+}
+
+(app) {
+	encode zstd gzip
+	request_body {
+		max_size 11MB
+	}
+	# 与 deploy/Caddyfile 相同：保留 /api/v1 前缀直接转给 FastAPI。
+	handle /api/v1/* {
+		reverse_proxy api:8000 {
+			transport http {
+				response_header_timeout 85s
+			}
+		}
+	}
+	# 浏览器构建为 NEXT_PUBLIC_SUPABASE_URL=same-origin，认证请求走同域 /auth/v1，再转到宿主机 Supabase。
+	# 只转发 Auth；本应用浏览器不直接访问 REST/Storage。
+	handle /auth/v1/* {
+		reverse_proxy {$SUPABASE_UPSTREAM}
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# 局域网 HTTPS 入口：https://<局域网IP>:8443
+https://{$LAN_IP}:8443 {
+	tls internal
+	import app
+}
+
+# 仅供可选的 Cloudflare 临时隧道容器在 Compose 内网访问；不发布到宿主机。
+http://:8080 {
+	import app
+}
+
+# 根证书下载（明文 HTTP，因为手机此时还不信任本地 CA）。只暴露公开的 root.crt，私钥不在可访问路径内。
+http://:8081 {
+	handle /caddy-root.crt {
+		rewrite * /root.crt
+		root * /data/caddy/pki/authorities/local
+		header Content-Type application/x-x509-ca-cert
+		header Content-Disposition "attachment; filename=exhibition-dev-caddy-root.crt"
+		file_server
+	}
+	handle {
+		respond "Download /caddy-root.crt" 404
+	}
+}

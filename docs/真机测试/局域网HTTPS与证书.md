@@ -1,0 +1,108 @@
+# 局域网 HTTPS 真机测试（零费用）
+
+适用：EA-04 的本地/局域网部分。手机浏览器只在 HTTPS（安全上下文）下开放麦克风、`navigator.storage.persist()` 等能力，普通 `http://192.168.x.x:3000` 的结果不能代表真机行为。公网 staging 已推迟；这里不需要域名、云服务器或云端 Supabase，也不引入付费服务。
+
+- **主方案**：开发机上的 Caddy 用自带本地 CA（`tls internal`）为局域网 IP 签发证书，手机安装一次根证书后访问 `https://<局域网IP>:8443`。
+- **后备方案**：Cloudflare 临时隧道（无需账号/域名），用于不方便安装证书的设备，只能用虚构数据。
+
+真机探测步骤和结果表见 [EA-04 真机探测清单](./EA-04真机探测清单.md)。
+
+## 1. 结构
+
+```
+手机/PC 浏览器 ──HTTPS──▶ Caddy 网关 (局域网IP:8443, 本地 CA 证书)
+                             ├─ /api/v1/*  → api:8000 (FastAPI)
+                             ├─ /auth/v1/* → 宿主机 Supabase (host.docker.internal:54321)
+                             └─ 其他        → web:3000 (Next.js)
+手机 ──HTTP──▶ 局域网IP:8081/caddy-root.crt   （只提供公开根证书）
+```
+
+- 独立 Compose 项目 `exhibition-leads-lan`（[deploy/compose.lan.yaml](../../deploy/compose.lan.yaml)、[deploy/Caddyfile.lan](../../deploy/Caddyfile.lan)），不替换 `http://127.0.0.1:3000` 的开发栈，两者共用同一本地 Supabase 和数据库。API 不发布宿主机端口。
+- web 镜像用 `NEXT_PUBLIC_SUPABASE_URL=same-origin` 单独构建（`exhibition-leads-web:lan`）：浏览器把当前页面地址当作 Supabase 地址，认证请求走同域 `/auth/v1`，由网关转发（见 `apps/web/src/lib/supabase.ts` 的 `resolveSupabaseUrl`）。原因：手机访问不到开发机的 `127.0.0.1:54321`，而 `NEXT_PUBLIC_*` 在构建时固定，局域网 IP 和隧道域名却每次可能不同。
+- **CORS**：页面、API、Auth 全部同源，不需要额外 CORS 配置。
+- **Cookie**：当前前端把 Supabase 会话存在 `localStorage`，不使用 Cookie，因此没有 Secure/SameSite 设置需要调整；API 用 `Authorization: Bearer` 头。以后若改用 Cookie 会话，HTTPS 入口已满足 `Secure` 要求。
+- **Auth 跳转白名单**：`supabase/config.toml` 的 `additional_redirect_urls` 增加了 `https://**:8443/...` 和 `https://*.trycloudflare.com/...`。修改后需要重启一次本地 Supabase 才生效：`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-infra.ps1 -Python python -Restart`（普通 stop，保留数据）。
+
+## 2. 一条命令启动
+
+前提：已按根目录 README 完成依赖安装和本地 Supabase 初始化，Docker Desktop 已打开，手机和电脑连同一 Wi-Fi。在仓库根目录执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -Python python
+```
+
+脚本会：启动/迁移本地 Supabase（不重置数据）→ 生成 `.tools/compose.env` → 构建并启动 api、web、gateway → 导出根证书到 `.tools/lan-https/caddy-root.crt` → 打印应用地址、证书下载地址和 SHA-256 指纹。
+
+| 参数 | 作用 |
+|---|---|
+| `-LanIp 192.168.1.20` | 指定局域网 IP。默认自动选择“有默认网关、已连接”的网卡的私网 IPv4；有多个时会提示并取第一个。 |
+| `-SkipInfra` | Supabase 已在运行时跳过 `start-infra.ps1`。 |
+| `-Tunnel` | 同时启动 Cloudflare 临时隧道（见第 5 节）。 |
+| `-Down` | 停止此栈。不删除证书卷，手机上的根证书继续有效。 |
+
+常用排查：
+
+```powershell
+$env:LAN_IP = '192.168.1.20'   # 与启动时相同
+docker compose --env-file .tools/compose.env -f deploy/compose.lan.yaml ps
+docker compose --env-file .tools/compose.env -f deploy/compose.lan.yaml logs --tail 100 gateway web api
+```
+
+注意：
+
+- **固定局域网 IP**。浏览器的本地存储（IndexedDB、localStorage 会话）按“协议 + 主机 + 端口”隔离；IP 变了就是另一个网站，未同步内容和登录状态都看不到。测试期间请在路由器上给电脑做 DHCP 保留，或每次用 `-LanIp` 指定同一地址。
+- **防火墙**：第一次启动时 Windows 可能询问是否允许 Docker 访问网络，选“专用网络”。网络类型为“公用”时入站连接可能被拦截。手机打不开时先在电脑浏览器访问 `https://<IP>:8443`，再检查防火墙和路由器的“AP 隔离/访客网络”。
+- 端口 8443、8081 写死，与 Auth 跳转白名单一致。
+- **注册和邮件链接**：本地 Supabase 的验证/重置邮件链接指向 `http://127.0.0.1:54321`，手机打不开。请在电脑上注册并在 http://127.0.0.1:54324 确认测试账号，再在手机上登录。
+- 更新代码后重新运行启动脚本（会重新构建）。不要执行 `down -v`，否则会生成新的根证书，手机需要重新安装。
+
+## 3. 安装根证书
+
+先在电脑上记下脚本打印的 `Root CA SHA-256` 指纹，安装时核对证书名称为 “Caddy Local Authority - ... ECC Root”。
+
+> **安全提示**：这个根证书的私钥保存在开发机 Docker 卷 `exhibition-leads-lan_caddy_lan_data` 中，没有名称限制，理论上能为任何网站签发手机会信任的证书。只装在测试手机上，不要分享私钥或卷；测试结束后按第 4 节删除。
+
+### iOS / iPadOS（Safari）
+
+1. 必须用 **Safari** 打开 `http://<局域网IP>:8081/caddy-root.crt`（其他浏览器无法安装描述文件），提示“此网站正尝试下载一个配置描述文件”时选“允许”。
+2. 打开“设置 → 通用 → VPN 与设备管理”，在“已下载的描述文件”里点该证书 → “安装”，输入锁屏密码确认。可在详情中核对 SHA-256 指纹。
+3. **启用完全信任**（容易漏掉）：“设置 → 通用 → 关于本机 → 证书信任设置”，打开该根证书的开关。
+4. 在 Safari 打开 `https://<局域网IP>:8443`，地址栏不应出现“不安全”警告。
+
+### Android（Chrome）
+
+1. 用 Chrome 打开 `http://<局域网IP>:8081/caddy-root.crt` 下载证书。Android 11 起不能从浏览器直接安装 CA，下载后需在设置里安装。
+2. “设置 → 安全 →（更多安全设置）→ 加密与凭据 → 安装证书 → CA 证书”，确认警告后选择下载的文件。不同厂商菜单名称略有差异，可在设置里搜索“CA 证书”。设备必须设置锁屏密码。
+3. Chrome 信任“用户添加的 CA”（多数其他 App 默认不信任，不影响本测试）；系统会长期显示“网络可能受到监控”的通知，属正常现象。若 Chrome 仍报证书错误，完全关闭 Chrome 后重开。
+4. 用 Chrome 打开 `https://<局域网IP>:8443`。
+
+### 电脑浏览器（可选）
+
+电脑上直接访问时可以接受一次证书警告继续；若要像手机一样完全信任，可用 `certmgr.msc` 把 `.tools/lan-https/caddy-root.crt` 导入“当前用户 → 受信任的根证书颁发机构”，测试后删除。
+
+## 4. 测试后删除证书
+
+- **iOS**：“设置 → 通用 → VPN 与设备管理”，选择该描述文件 → “移除描述文件”。（删除后“证书信任设置”中的条目自动消失。）
+- **Android**：“设置 → 安全 → 加密与凭据 → 用户凭据（或“受信任的凭据 → 用户”）”，选择该证书 → 删除/移除。
+- **Windows**：`certmgr.msc` → 受信任的根证书颁发机构 → 证书，删除对应 Caddy Local Authority。
+- **开发机**：彻底作废这套 CA 时执行 `docker compose --env-file .tools/compose.env -f deploy/compose.lan.yaml down -v`（需先设置 `$env:LAN_IP`），并删除 `.tools/lan-https/`。之后再启动会生成新根证书。
+
+## 5. 后备：Cloudflare 临时隧道
+
+用于不方便安装证书的设备（例如借来的手机）。不需要 Cloudflare 账号、域名或在电脑上安装 cloudflared——隧道作为可选 Compose profile 运行在容器里，只在加 `-Tunnel` 时启动：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -Python python -Tunnel
+```
+
+脚本会打印 `https://<随机词>.trycloudflare.com` 地址，手机直接打开即可（公网可信证书，无需安装 CA，也不要求同一 Wi-Fi）。限制和注意：
+
+- **只用虚构数据**。流量在 Cloudflare 边缘解密再转发到开发机；拿到地址的任何人都能访问登录页。测试结束立即 `-Down`。
+- 地址每次启动都随机变化；按第 2 节所述，换地址就是换了一个网站，手机本地存储不会带过去。跨天/刷新恢复类测试请用局域网方案。
+- 临时隧道没有可用性保证，Cloudflare 文档注明不支持 Server-Sent Events；百炼转写的流式预览（SSE）可能不显示中间结果，以局域网结果为准。
+- 网络速度和延迟受公网影响，不能用于性能指标（EA-05/EA-07 的 P90）。
+- 这是 Cloudflare 免费功能，条款或可用性可能变化；它不是项目依赖，不用时不会拉取镜像。
+
+## 6. 本地已验证 / 待真机验证
+
+2026-12-22 在开发机（Windows 11、Docker Desktop、无真手机）验证的内容和结果写在[开发记录](../开发记录.md)。真机部分（iOS 描述文件安装和信任、Android 用户 CA、真实麦克风、锁屏/后台）尚未执行，按[真机探测清单](./EA-04真机探测清单.md)在真机日完成。

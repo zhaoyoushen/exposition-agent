@@ -1,0 +1,42 @@
+# 0015：局域网 HTTPS 真机测试与同域认证转发
+
+- 日期：2026-12-22
+- 状态：已采纳（开发机本地验证通过；手机真机尚未执行）
+
+## 背景
+
+EA-04 需要 iOS Safari、Android Chrome 真机通过 HTTPS 完成录音和本地存储。owner 决定（2026-12-21）：先本地/局域网，所有选择最便宜，公网 staging、域名、云服务器和云端 Supabase 推迟。手机浏览器只在安全上下文（HTTPS）开放麦克风；开发栈是 `http://127.0.0.1:3000`，浏览器直连 `http://127.0.0.1:54321` 的 Supabase Auth，手机都访问不到。
+
+## 备选方案
+
+1. **Caddy `tls internal` + 局域网 IP**（采纳为主方案）：复用 [ADR 0009](./0009-单机容器与HTTPS入口.md) 已有的 Caddy；零费用、数据不出局域网；代价是每台手机安装并信任一次本地根证书。
+2. **Cloudflare 临时隧道**（采纳为可选后备）：无需账号/域名、手机无需装证书；但地址每次随机、流量在 Cloudflare 解密、无可用性保证、不支持 SSE。只用虚构数据。
+3. mkcert：效果同 1，但需在开发机另装工具，Caddy 已内置 CA，没有额外收益。
+4. ngrok 等需要账号的隧道、自购域名 + Let's Encrypt、公网 staging：有账号/费用或已被 owner 推迟。
+5. Chrome `unsafely-treat-insecure-origin-as-secure` 标志：iOS Safari 不支持，且不代表真实用户环境。
+
+浏览器访问 Supabase 的方式：
+
+- a. 网关再开一个 HTTPS 端口给 Supabase：跨域，且 `NEXT_PUBLIC_SUPABASE_URL` 要随局域网 IP 重新构建。
+- b. **同域转发 `/auth/v1`，构建值 `same-origin` 表示用当前页面地址**（采纳）：同一个镜像适用于任何局域网 IP 和随机隧道域名，无 CORS，只转发 Auth。
+
+## 决定与理由
+
+- 新增独立 Compose 项目 `exhibition-leads-lan`（`deploy/compose.lan.yaml`、`deploy/Caddyfile.lan`）和一条命令的 `scripts/start-lan-https.ps1`。API 通过 `extends` 复用开发栈配置但不发布端口；网关只绑定局域网 IP 的 8443（HTTPS 应用）和 8081（明文下载公开根证书）。不替换 `127.0.0.1:3000` 开发栈。
+- 前端 `getSupabase()` 增加约定：构建时 `NEXT_PUBLIC_SUPABASE_URL=same-origin` → 使用 `window.location.origin`。其他值行为不变，公网部署和开发栈不受影响。
+- `supabase/config.toml` 跳转白名单增加 `https://**:8443/...` 与 `https://*.trycloudflare.com/...`，仅本地 Supabase 使用。
+- 隧道作为 `tunnel` profile 的 cloudflared 容器（固定版本），不加 `--profile tunnel` 不会拉取或运行，不是项目依赖。
+
+## 代价与影响
+
+- 本地根证书无名称限制，私钥在开发机 Docker 卷中；只装在测试手机上，测试后删除（步骤见学习材料）。删除卷会生成新根证书，手机需重装。
+- 浏览器存储按源隔离：局域网 IP 或隧道地址变化即为新网站，本地暂存/登录不可见；真机日需固定 IP。
+- 本地 Supabase 邮件链接仍指向 `127.0.0.1:54321`，手机上无法完成注册确认/重置密码，需在电脑上注册测试账号。
+- 局域网方案依赖 Windows 防火墙与路由器允许设备互访（访客网络/AP 隔离会失败）。
+- 不改变公网部署方案（ADR 0009）、数据模型、API 或权限。
+
+## 实施与关联
+
+- 已实现：上述文件与脚本；开发机上验证了局域网 IP 的 HTTPS 证书链、同域 Auth/API 路由、Edge 安全上下文与麦克风权限提示、隧道路由（结果见[开发记录](../开发记录.md) 2026-12-22）。
+- 未实现/未验证：手机真机安装证书、真机录音与存储（[EA-04 真机探测清单](../真机测试/EA-04真机探测清单.md)）；公网 staging 仍按 ADR 0009 推迟。
+- 使用说明：[局域网 HTTPS 与证书](../真机测试/局域网HTTPS与证书.md)；依据：[Caddy tls internal](https://caddyserver.com/docs/caddyfile/directives/tls)、[Cloudflare Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)。
