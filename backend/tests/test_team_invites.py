@@ -33,7 +33,15 @@ from app.modules.identity.application.service import token_digest
 
 pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
 
-AGREED_WORDING = "请先导出 Excel，再删除团队中的客户后重试"
+# PO 2026-12-22 审定的文案（PR #16）：以“还不能加入 X。”开头，X 取 error.details.team_name。
+HAS_CUSTOMER_DATA_TEXT = (
+    "还不能加入 Nordwind 外贸。你现在的团队里还有客户资料。"
+    "要加入新团队：先在原团队导出 Excel 留底，"
+    "再删除这些客户。只导出不会让你通过。"
+)
+HAS_OTHER_MEMBERS_TEXT = (
+    "还不能加入 Nordwind 外贸。你所在的团队还有其他成员，需要原团队管理员先把你移除。"
+)
 
 
 @pytest.fixture
@@ -206,7 +214,7 @@ def test_switch_team_rejections_carry_team_name_and_agreed_wording(env):
     api.lead(b1, fair["id"])
     blocked = accept(api, b1, token, 409)["error"]
     assert blocked["code"] == "HAS_CUSTOMER_DATA"
-    assert AGREED_WORDING in blocked["message"]
+    assert blocked["message"] == HAS_CUSTOMER_DATA_TEXT
     assert blocked["details"] == {"team_name": "Nordwind 外贸"}
     # 只有随手记、没有客户，也算业务数据。
     lonely = new_user(world, api, "notes-only")
@@ -224,6 +232,7 @@ def test_switch_team_rejections_carry_team_name_and_agreed_wording(env):
     accept(api, b_member, b_token)
     other = accept(api, b_member, token, 409)["error"]
     assert other["code"] == "HAS_OTHER_MEMBERS"
+    assert other["message"] == HAS_OTHER_MEMBERS_TEXT
     assert other["details"] == {"team_name": "Nordwind 外贸"}
     assert set(other) == {"code", "message", "retryable", "details"}
     with as_admin(world.settings) as conn:

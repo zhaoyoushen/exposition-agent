@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-from app.shared.domain.errors import TEAM_SWITCH_MESSAGES, Conflict, Forbidden, NotFound
+from app.shared.domain.errors import Conflict, Forbidden, NotFound, team_switch_message
 
 _CONFLICT_MESSAGES = {
     "TEAM_CHANGED": "团队成员关系刚刚发生变化，请刷新后重试。",
@@ -55,7 +55,7 @@ def translate_db_error(error: BaseException) -> Exception | None:
         return NotFound("INVITE_INVALID" if message == "INVITE_INVALID" else "NOT_FOUND")
     if sqlstate == "EA409" and message.startswith("TEAM_SWITCH_BLOCKED:"):
         reason = message.split(":", 1)[1]
-        return Conflict(TEAM_SWITCH_MESSAGES.get(reason, "暂时不能加入这个团队。"), reason)
+        return Conflict(team_switch_message(reason, None), reason)
     if sqlstate == "EA409":
         return Conflict(_CONFLICT_MESSAGES.get(message, "数据已变化，请重新加载后核对。"), message)
     if sqlstate == "42501":

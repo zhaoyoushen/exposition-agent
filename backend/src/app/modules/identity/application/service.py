@@ -25,7 +25,7 @@ from app.modules.identity.domain.actor import (
     TeamMemberName,
     require_admin,
 )
-from app.shared.domain.errors import TEAM_SWITCH_MESSAGES, Conflict
+from app.shared.domain.errors import Conflict, team_switch_message
 
 
 class IdentityRepository(Protocol):
@@ -221,7 +221,7 @@ class TeamService:
     @staticmethod
     def _switch_blocked(reason: str, team_name: str) -> Conflict:
         return Conflict(
-            TEAM_SWITCH_MESSAGES.get(reason, "暂时不能加入这个团队。"),
+            team_switch_message(reason, team_name),
             reason,
             {"team_name": team_name},
         )

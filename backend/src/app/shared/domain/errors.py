@@ -48,12 +48,18 @@ class Forbidden(Exception):
         self.code = code
 
 
-# 切换团队被拒的两种原因（ADR 0014 第 8 节）。HAS_CUSTOMER_DATA 的核心句“请先导出 Excel，
-# 再删除团队中的客户后重试”是 PO 指定的措辞；界面上的完整说明见 docs/ux/states.md 第 8 节。
+# 切换团队被拒的两种原因（ADR 0014 第 8 节）。文案由 PO 2026-12-22 审定（PR #16）：
+# 两条都以“还不能加入 X。”开头，X 是目标团队名（响应里同时放在 error.details.team_name）。
 # 服务层在调用 accept_invite_commit 之前先判出这两种情况；数据库函数报同样的错误只是第二道防线，
-# 两条路径用同一份文案。
+# 那时拿不到团队名，用“这个团队”代替。
 TEAM_SWITCH_MESSAGES = {
     "HAS_OTHER_MEMBERS": "你所在的团队还有其他成员，需要原团队管理员先把你移除。",
-    "HAS_CUSTOMER_DATA": "你现在的团队里还有客户资料。请先导出 Excel，再删除团队中的客户后重试。"
-    "只导出不会让你通过。",
+    "HAS_CUSTOMER_DATA": "你现在的团队里还有客户资料。要加入新团队：先在原团队导出 Excel 留底，"
+    "再删除这些客户。只导出不会让你通过。",
 }
+
+
+def team_switch_message(reason: str, team_name: str | None) -> str:
+    """切换团队被拒的完整文案：“还不能加入 <团队名>。” + 原因说明。"""
+    prefix = f"还不能加入 {team_name}。" if team_name else "还不能加入这个团队。"
+    return prefix + TEAM_SWITCH_MESSAGES.get(reason, "")
