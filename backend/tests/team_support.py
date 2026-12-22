@@ -7,7 +7,9 @@
 - ``as_user``：在一个事务里设置 ``app.user_id``，与应用的短事务方式相同。
 
 清理顺序：``team_members.user_id → auth.users`` 是 RESTRICT，所以先用迁移角色删除测试账号
-所在的团队（级联删除全部业务数据），再删除账号（ADR 0014 第 11 节）。
+所在的团队（级联删除全部业务数据），再删除账号（ADR 0014 第 11 节）。这一步由
+``delete_test_users`` 完成；后端集成测试（``LocalAuth.cleanup``）和浏览器 e2e
+（``tests/cleanup_test_users.py``，由 apps/web/tests 调用）共用它，不另写一套。
 """
 
 from __future__ import annotations
@@ -57,6 +59,68 @@ def admin_url(settings) -> str:
     )
 
 
+class CleanupRefused(RuntimeError):
+    """清理被安全检查拒绝：目标不是本机，或要删的团队里有不是本次测试创建的成员。什么都没删。"""
+
+
+def require_local(url: str, what: str) -> None:
+    """只允许本机地址。删除整个团队的代码绝不能指向云端或别人的数据库。"""
+    host = urlparse(url).hostname
+    if host not in LOCAL_HOSTS:
+        raise CleanupRefused(f"{what} 不是本机地址（{host!r}），拒绝清理。")
+
+
+def delete_test_users(
+    admin_dsn: str, auth_url: str, admin_headers: dict[str, str], user_ids: list[str]
+) -> None:
+    """删除本次测试创建的账号。
+
+    先删它们所在的团队（级联删除成员关系和业务数据），再经 Auth 管理接口删账号。
+
+    输入：迁移角色的 psycopg 连接串、本机 Auth 地址（``…/auth/v1``）、service role 请求头、
+    本次测试创建的用户 ID（只有这些用户算“测试用户”）。
+
+    两道保险（这段代码会删除整个团队）：
+    1. 数据库和 Auth 地址都必须是 127.0.0.1/localhost，否则在连接之前就拒绝；
+    2. 要删的团队里只要有一个成员（含已移除的成员关系）不在 ``user_ids`` 里，
+       就抛 ``CleanupRefused``，事务回滚，一个团队、一个账号都不删。
+       检查和删除在同一个事务里，团队行先 ``FOR UPDATE`` 锁住，检查之后不会有新成员混进来。
+
+    失败语义：团队已删、但某个账号删除失败时抛 httpx 错误（再次运行可以继续删剩下的账号，
+    404 视为已删除）。
+    """
+    require_local(admin_dsn, "数据库")
+    require_local(auth_url, "Auth")
+    ids = [UUID(user_id) for user_id in user_ids]
+    if not ids:
+        return
+    with psycopg.connect(admin_dsn) as conn, conn.transaction():
+        teams = [
+            row[0]
+            for row in conn.execute(
+                "SELECT id FROM app.teams WHERE id IN (SELECT team_id FROM app.team_members "
+                "WHERE user_id = ANY(%s)) ORDER BY id FOR UPDATE",
+                [ids],
+            )
+        ]
+        outsiders = conn.execute(
+            "SELECT DISTINCT team_id, user_id FROM app.team_members "
+            "WHERE team_id = ANY(%s) AND NOT (user_id = ANY(%s)) ORDER BY team_id, user_id",
+            [teams, ids],
+        ).fetchall()
+        if outsiders:
+            listed = ", ".join(f"团队 {team} 的成员 {user}" for team, user in outsiders)
+            raise CleanupRefused(
+                f"团队里有不是本次测试创建的成员，拒绝清理，未删除任何数据：{listed}"
+            )
+        conn.execute("DELETE FROM app.teams WHERE id = ANY(%s)", [teams])
+    with httpx.Client(base_url=auth_url.rstrip("/"), headers=admin_headers) as client:
+        for user_id in user_ids:
+            response = client.delete("/admin/users/" + user_id)
+            if response.status_code != 404:
+                response.raise_for_status()
+
+
 class LocalAuth:
     """本机 Supabase Auth：创建已确认邮箱的测试账号并登录取 token。"""
 
@@ -96,19 +160,16 @@ class LocalAuth:
         }
 
     def cleanup(self) -> None:
-        """先删测试账号所在的团队（含已移除的成员关系），再删账号。"""
-        if self.created:
-            with psycopg.connect(admin_url(self.settings), autocommit=True) as conn:
-                conn.execute(
-                    "DELETE FROM app.teams WHERE id IN (SELECT team_id FROM app.team_members "
-                    "WHERE user_id = ANY(%s))",
-                    [[UUID(user_id) for user_id in self.created]],
-                )
-        for user_id in self.created:
-            self.client.delete(
-                "/admin/users/" + user_id, headers=self.admin_headers
-            ).raise_for_status()
-        self.client.close()
+        """先删测试账号所在的团队（含已移除的成员关系），再删账号；规则见 delete_test_users。"""
+        try:
+            delete_test_users(
+                admin_url(self.settings),
+                self.settings.supabase_url.rstrip("/") + "/auth/v1",
+                self.admin_headers,
+                self.created,
+            )
+        finally:
+            self.client.close()
 
 
 @contextmanager

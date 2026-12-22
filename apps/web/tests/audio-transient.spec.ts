@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { cleanupTestUsers } from "./support/cleanup-users";
 
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase Auth");
 test.use({
@@ -116,9 +117,7 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await page.reload();
     await expect(entry).toHaveCount(0);
   } finally {
-    const cleaned = await request.delete(`${status.API_URL}/auth/v1/admin/users/${user.id}`, {
-      headers: admin,
-    });
-    expect(cleaned.ok()).toBeTruthy();
+    // 先删团队再删账号（见 support/cleanup-users.ts）；失败会让测试失败。
+    cleanupTestUsers([user.id]);
   }
 });

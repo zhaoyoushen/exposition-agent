@@ -1,6 +1,9 @@
+"use client";
+
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { cx, focusRing } from "../ui/cx";
+import { useStickyScrollPadding } from "./use-sticky-scroll-padding";
 
 export type AppPageProps = {
   /** 页面顶部：带底部导航的页面放顶部上下文条（TopBar），其他页面放返回条（BackBar）。 */
@@ -23,10 +26,13 @@ export type AppPageProps = {
  * 3. 骨架和它的祖先（html、body、根布局）都没有 overflow-hidden，否则 sticky 会失效。
  *
  * 用 dvh 而不是 vh：手机浏览器地址栏伸缩时 vh 不变，会让底部栏被地址栏挡住一截。
+ * 键盘焦点不被贴边栏盖住：按栏的实际高度设置文档的 scroll-padding（useStickyScrollPadding）。
  */
 export function AppPage({ header, children, footer, className }: AppPageProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  useStickyScrollPadding(ref);
   return (
-    <div className="flex min-h-dvh flex-col bg-paper font-sans text-body text-ink">
+    <div ref={ref} className="flex min-h-dvh flex-col bg-paper font-sans text-body text-ink">
       {header}
       <main className={cx("mx-auto w-full max-w-xl flex-1 px-4 pt-3 pb-6", className)}>
         {children}

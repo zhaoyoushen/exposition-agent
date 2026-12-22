@@ -17,7 +17,7 @@ test("网络失败时显示错误，恢复后可重新检查", async ({ page }) 
   await page.route("**/api/v1/health", (route) => route.abort("failed"));
   await page.getByRole("button", { name: "检查连接" }).click();
   await expect(page.getByRole("region", { name: "服务连接" }).getByRole("alert")).toContainText(
-    "暂时无法连接后端",
+    "网络不通",
   );
   await page.unroute("**/api/v1/health");
   await page.getByRole("button", { name: "重新检查" }).click();

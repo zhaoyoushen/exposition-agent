@@ -1,5 +1,3 @@
-import Link from "next/link";
-import { buttonClassName } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
 
 /**
@@ -11,13 +9,8 @@ export function InboxHome() {
     <>
       <h1 className="m-0 mb-3 text-title font-bold">待处理</h1>
       <EmptyState
-        title="待处理列表还没有开放"
+        title="这里会出现需要你处理的记录"
         description="现在录下的内容在“记录”页里选择归属；需要核对的客户在“客户”页里打开确认。"
-        action={
-          <Link href="/record" className={buttonClassName()}>
-            去记录页
-          </Link>
-        }
       />
     </>
   );

@@ -268,7 +268,7 @@ test("已登录打开首页直接到记录页；展期内自动选中当天的�
   await nav.getByRole("link", { name: "待处理" }).click();
   await expect(page).toHaveURL(/\/inbox$/);
   await expect(nav.getByRole("link", { name: "待处理" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("heading", { name: "待处理列表还没有开放" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "这里会出现需要你处理的记录" })).toBeVisible();
   await expectBottomBar(page, nav);
   await shoot(page, "03-inbox");
 
@@ -371,12 +371,90 @@ test("旧链接：/exhibitions/[id] 设为当前展会后跳到客户；/exhibit
   await expect(page.getByRole("heading", { name: "打不开这个展会" })).toBeVisible();
 });
 
-test("没有展会时，记录页提示先建展会", async ({ page }) => {
+test("没有展会时，记录页提示先建展会；顶部条整条可点，去新建展会", async ({ page }) => {
   await stub(page, backend({ exhibitions: [], last: null }));
   await page.goto("/record");
   await expect(page.getByRole("heading", { name: "先建一个展会" })).toBeVisible();
-  await expect(page.getByText("还没有当前展会")).toBeVisible();
+  const top = page.getByRole("button", { name: "还没有当前展会 点这里新建展会" });
+  await expect(top).toBeVisible();
   await shoot(page, "10-no-exhibition");
+  await top.click();
+  await expect(page).toHaveURL(/\/me\/exhibitions\/new$/);
+});
+
+test("有展会但没有当前展会时，顶部条提示选择并打开切换面板", async ({ page }) => {
+  // 上次打开的展会已经读不到（404），又没有展期内的展会：没有当前展会，但列表不空。
+  await stub(page, backend({ last: "e1a0c0de-0000-4000-8000-0000000000ff" }));
+  await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
+  await page.goto("/leads");
+  const top = page.getByRole("button", { name: "还没有当前展会 点这里选择展会" });
+  await expect(top).toBeVisible();
+  await shoot(page, "12-no-current-with-exhibitions");
+  await top.click();
+  await expect(page.getByRole("dialog", { name: "切换展会" })).toBeVisible();
+});
+
+test("读取失败时顶部条说“没有读取到展会”，不可点，页面只显示错误", async ({ page }) => {
+  await stub(page, backend());
+  await page.route("**/api/v1/me", (route) =>
+    route.fulfill({ status: 503, contentType: "application/json", body: "{}" }),
+  );
+  await page.goto("/record");
+  await expect(page.getByRole("banner")).toContainText("没有读取到展会");
+  await expect(page.getByRole("banner")).not.toContainText("还没有当前展会");
+  await expect(page.getByRole("banner").getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "重新读取" })).toBeVisible();
+  await expect(page.getByText("正在读取")).toHaveCount(0);
+  await shoot(page, "13-load-failed");
+});
+
+/**
+ * 用 Tab 走过页面上所有可聚焦控件，每一个都不能被顶部条或底部栏盖住（Designer M3）。
+ * 依据：外壳按栏高在文档上设置了 scroll-padding，浏览器移动焦点时会把控件滚到栏外。
+ */
+async function tabThroughVisible(page: Page, bottomBar: string, last: string) {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator("body").focus();
+  const hidden: string[] = [];
+  for (let step = 0; step < 60; step++) {
+    await page.keyboard.press("Tab");
+    const info = await page.evaluate((barSelector) => {
+      const element = document.activeElement as HTMLElement | null;
+      const bar = document.querySelector(barSelector);
+      const header = document.querySelector("header");
+      if (!element || !bar || !header) return null;
+      const rect = element.getBoundingClientRect();
+      const inBar = bar.contains(element) || header.contains(element);
+      const topLimit = header.getBoundingClientRect().bottom;
+      const bottomLimit = bar.getBoundingClientRect().top;
+      return {
+        name: (
+          element.getAttribute("aria-label") ||
+          element.textContent ||
+          element.getAttribute("name") ||
+          element.tagName
+        ).trim(),
+        covered: !inBar && (rect.top < topLimit - 1 || rect.bottom > bottomLimit + 1),
+      };
+    }, bottomBar);
+    if (!info) continue;
+    if (info.covered) hidden.push(info.name);
+    if (info.name === last) return hidden;
+  }
+  throw new Error(`没有 Tab 到“${last}”`);
+}
+
+test("键盘焦点不被顶部条和底部栏盖住（360×640）", async ({ page }) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  await page.goto("/me");
+  await expect(page.getByLabel("产品与常用术语")).toBeVisible();
+  expect(await tabThroughVisible(page, 'nav[aria-label="主导航"]', "退出登录")).toEqual([]);
+  await page.goto("/me/exhibitions/new");
+  await expect(page.getByLabel("展会名称")).toBeVisible();
+  expect(await tabThroughVisible(page, 'section[aria-label="新建展会操作"]', "创建展会")).toEqual(
+    [],
+  );
 });
 
 test("客户详情：没有姓名公司时标题为“未命名客户”加展会当地时间，不显示底部导航", async ({

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { exhibitionSubtitle } from "@/lib/exhibition-context";
 import { buttonClassName } from "../ui/button";
@@ -15,10 +16,18 @@ import { useShell } from "./shell-provider";
  * 点一下打开切换面板；右边同步胶囊。顶部只放上下文信息，不放主操作（§2.3 拇指区）。
  * V1 不显示展位号（PO 2026-12-21）。
  */
+/** 有展会和没有当前展会时共用的外观：同样的白底卡片和按下态（Designer M1）。 */
+const contextCardClass =
+  "flex min-h-14 min-w-0 flex-1 flex-col items-start justify-center rounded-md border border-line bg-surface px-3.5 py-1.5 text-left";
+
 export function TopBar() {
-  const { status, current, sync } = useShell();
+  const router = useRouter();
+  const { status, current, exhibitions, sync } = useShell();
   const [open, setOpen] = useState(false);
   const now = new Date();
+  // 没有当前展会时整条可点：一个展会都没有 → 去新建；有展会 → 打开切换面板选一个。
+  const noShows = exhibitions.length === 0;
+  const emptyHint = noShows ? "点这里新建展会" : "点这里选择展会";
   return (
     <header className="sticky top-0 z-10 bg-paper pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-2">
       <div className="mx-auto flex w-full max-w-xl items-center gap-2 px-4">
@@ -29,24 +38,29 @@ export function TopBar() {
             aria-haspopup="dialog"
             // 显式名称：把两行文字和“可切换”拼成一句，读屏读出来不会被拆成零碎的片段。
             aria-label={`当前展会：${current.name}，${exhibitionSubtitle(current, now)}，点按切换展会`}
-            className={cx(
-              "flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center rounded-md border border-line bg-surface px-3.5 py-1.5 text-left active:bg-neutral-tint",
-              focusRing,
-            )}
+            className={cx(contextCardClass, "cursor-pointer active:bg-neutral-tint", focusRing)}
           >
             <span className="w-full truncate text-body font-bold text-ink">{current.name}</span>
             <span className="w-full truncate text-meta text-muted">
               {exhibitionSubtitle(current, now)}
             </span>
           </button>
+        ) : status === "ready" ? (
+          <button
+            type="button"
+            onClick={() => (noShows ? router.push("/me/exhibitions/new") : setOpen(true))}
+            aria-haspopup={noShows ? undefined : "dialog"}
+            className={cx(contextCardClass, "cursor-pointer active:bg-neutral-tint", focusRing)}
+          >
+            <span className="w-full truncate text-body font-bold text-ink">还没有当前展会</span>
+            <span className="w-full truncate text-meta text-muted">{emptyHint}</span>
+          </button>
         ) : (
-          <div className="flex min-h-14 min-w-0 flex-1 flex-col justify-center rounded-md border border-line bg-surface px-3.5 py-1.5">
-            <span className="text-body font-bold text-ink">
-              {status === "loading" ? "正在读取展会…" : "还没有当前展会"}
+          // 读取中或读取失败：不可点。失败时不能说“还没有当前展会”——其实是没读到（Designer M2）。
+          <div className={contextCardClass}>
+            <span className="w-full truncate text-body font-bold text-ink">
+              {status === "loading" ? "正在读取展会…" : "没有读取到展会"}
             </span>
-            {status === "ready" ? (
-              <span className="text-meta text-muted">在“我的 › 我的展会”里新建或选择</span>
-            ) : null}
           </div>
         )}
         <SyncPill status={sync} />

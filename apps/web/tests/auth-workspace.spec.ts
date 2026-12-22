@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { cleanupTestUsers } from "./support/cleanup-users";
 
 // 显式 opt-in：这些测试只面向本机服务，不允许对云端用户执行创建/清理。
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase");
@@ -111,14 +112,7 @@ test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏�
     await page.getByRole("button", { name: "登录", exact: true }).click();
     await expect(page).toHaveURL(/\/record$/);
   } finally {
-    if (userId) {
-      const response = await request.delete(`${status.API_URL}/auth/v1/admin/users/${userId}`, {
-        headers: {
-          apikey: status.SERVICE_ROLE_KEY,
-          Authorization: `Bearer ${status.SERVICE_ROLE_KEY}`,
-        },
-      });
-      expect(response.ok()).toBe(true);
-    }
+    // 先删团队再删账号（见 support/cleanup-users.ts）；失败会让测试失败。
+    if (userId) cleanupTestUsers([userId]);
   }
 });

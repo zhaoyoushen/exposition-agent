@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { cleanupTestUsers } from "./support/cleanup-users";
 
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase Auth and AI double");
 test.use({
@@ -69,9 +70,7 @@ test("客户录音保存后自动整理一次，原文与草稿均可刷新恢�
     await expect(page.getByRole("article", { name: "第 1 条记录" })).toContainText("John 来自法国");
     await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John");
   } finally {
-    const cleaned = await request.delete(`${local.API_URL}/auth/v1/admin/users/${user.id}`, {
-      headers: admin,
-    });
-    expect(cleaned.ok()).toBeTruthy();
+    // 先删团队再删账号（见 support/cleanup-users.ts）；失败会让测试失败。
+    cleanupTestUsers([user.id]);
   }
 });

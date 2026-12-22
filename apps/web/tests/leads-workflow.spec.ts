@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { cleanupTestUsers } from "./support/cleanup-users";
 
 // 必须使用 playwright.workflow.config.ts：模型为替身，其他链路是真实本地服务。
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires explicit local Supabase opt-in");
@@ -84,13 +85,15 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     );
     await page.screenshot({ path: "../../artifacts/m2-draft-mobile.png", fullPage: true });
     await page.getByRole("button", { name: "确认保存", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "已确认资料" })).toBeVisible();
+    // 等确认真正完成：草稿视图里也有“已确认资料”标题，只看标题会在确认请求还没返回时就离开页面。
+    // “编辑已确认资料”按钮只在没有草稿的已确认视图里出现。
+    await expect(page.getByRole("button", { name: "编辑已确认资料" })).toBeVisible();
     await page.reload();
     await expect(page.getByRole("definition").filter({ hasText: "600 个" })).toBeVisible();
     await page.getByRole("button", { name: "编辑已确认资料" }).click();
     await page.getByLabel("备注", { exact: true }).fill("回访确认");
     await page.getByRole("button", { name: "确认保存", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "已确认资料" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "编辑已确认资料" })).toBeVisible();
     const leadUrl = page.url();
     await page.getByRole("link", { name: "客户列表" }).click();
     const customerList = page.getByRole("region", { name: "客户记录" });
@@ -125,7 +128,7 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await stale.goto(leadUrl);
     await stale.getByLabel("备注", { exact: true }).fill("旧页面的未保存备注");
     await page.getByRole("button", { name: "确认保存", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "已确认资料" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "编辑已确认资料" })).toBeVisible();
     await stale.getByRole("button", { name: "确认保存", exact: true }).click();
     await expect(stale.getByRole("alert").filter({ hasText: "草稿已变化" })).toBeVisible();
     await expect(stale.getByLabel("备注", { exact: true })).toHaveValue("旧页面的未保存备注");
@@ -168,9 +171,7 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
       .click();
     await expect(records).toHaveCount(1);
   } finally {
-    const cleaned = await request.delete(`${status.API_URL}/auth/v1/admin/users/${user.id}`, {
-      headers: admin,
-    });
-    expect(cleaned.ok()).toBeTruthy();
+    // 先删团队再删账号（见 support/cleanup-users.ts）；失败会让测试失败。
+    cleanupTestUsers([user.id]);
   }
 });
