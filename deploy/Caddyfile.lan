@@ -24,9 +24,16 @@
 		}
 	}
 	# 浏览器构建为 NEXT_PUBLIC_SUPABASE_URL=same-origin，认证请求走同域 /auth/v1，再转到宿主机 Supabase。
-	# 只转发 Auth；本应用浏览器不直接访问 REST/Storage。
-	handle /auth/v1/* {
+	# 安全：本地 Supabase 的 secret/service_role key 是 CLI 公开的默认值，持有它就能调用 /auth/v1/admin/*
+	# （列出用户、改密码、生成登录链接）。所以这里是“允许清单”而不是拦截 admin：只放行前端
+	# supabase-js（implicit flow）实际请求的精确路径，其余 /auth/v1/* 一律 404。
+	# 前端新增认证功能（如 OTP、MFA）时必须先在此加入对应路径并复核。
+	@auth_allowed path /auth/v1/token /auth/v1/signup /auth/v1/user /auth/v1/logout /auth/v1/recover /auth/v1/verify /auth/v1/resend /auth/v1/settings /auth/v1/health
+	handle @auth_allowed {
 		reverse_proxy {$SUPABASE_UPSTREAM}
+	}
+	handle /auth/v1/* {
+		respond 404
 	}
 	handle {
 		reverse_proxy web:3000

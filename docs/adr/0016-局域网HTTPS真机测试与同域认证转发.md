@@ -24,6 +24,8 @@ EA-04 需要 iOS Safari、Android Chrome 真机通过 HTTPS 完成录音和本�
 
 - 新增独立 Compose 项目 `exhibition-leads-lan`（`deploy/compose.lan.yaml`、`deploy/Caddyfile.lan`）和一条命令的 `scripts/start-lan-https.ps1`。API 通过 `extends` 复用开发栈配置但不发布端口；网关只绑定局域网 IP 的 8443（HTTPS 应用）和 8081（明文下载公开根证书）。不替换 `127.0.0.1:3000` 开发栈。
 - 前端 `getSupabase()` 增加约定：构建时 `NEXT_PUBLIC_SUPABASE_URL=same-origin` → 使用 `window.location.origin`。其他值行为不变，公网部署和开发栈不受影响。
+- 网关对 `/auth/v1` 使用**允许清单**：只转发前端 supabase-js 实际请求的 token、signup、user、logout、recover、verify、resend、settings、health，其余（含 `/auth/v1/admin/*`）返回 404。原因：本地 secret/service_role key 是 CLI 公开默认值，转发全部 `/auth/v1/*` 等于把用户管理接口开放给局域网和隧道（QA/架构评审 2026-12-22 实测：修复前默认 key 访问 `/auth/v1/admin/users` 返回 200，修复后经局域网和隧道均为 404）。选允许清单而非拦截 admin，是因为新增的管理类端点不会被漏掉。**规则：允许清单生效前不得开启隧道**；前端新增认证功能时先更新清单。
+- Supabase CLI 不支持只绑定本机地址，其端口默认监听所有网卡。启动脚本在启动前自检：端口暴露且没有覆盖它们的全部网络类型入站阻止规则时拒绝启动（`-SkipExposureCheck` 默认关闭）。整机层面的收回办法（Docker 默认绑定 127.0.0.1 或防火墙阻止规则）需 owner 同意，选定结果记录在开发记录。真机日和 M1 的进入条件：允许清单生效、端口收回、手机同 Wi-Fi 访问 54321/54323/54324 失败（54322 由另一台设备验证）、只在可信 Wi-Fi 使用。
 - 不修改 Auth 跳转白名单：手机用密码登录不需要它；通配主机（`https://**:8443`、`https://*.trycloudflare.com`）会把攻击者可控的主机放进白名单，若配置被推到云端是严重风险（架构评审 2026-12-22 要求删除）。生产项目白名单只含精确地址，不从仓库 config.toml 推送。
 - 根证书安装前必须核对 SHA-256 指纹，只装在测试专用手机上，测试后必须删除。隧道把整个应用公开（可注册、可调用付费接口、暂无限流），只在测试期间开启，测完立即停止。
 - 隧道作为 `tunnel` profile 的 cloudflared 容器（固定版本），不加 `--profile tunnel` 不会拉取或运行，不是项目依赖。
@@ -33,7 +35,8 @@ EA-04 需要 iOS Safari、Android Chrome 真机通过 HTTPS 完成录音和本�
 - 本地根证书无名称限制，私钥在开发机 Docker 卷中；只装在测试手机上，测试后删除（步骤见学习材料）。删除卷会生成新根证书，手机需重装。
 - 浏览器存储按源隔离：局域网 IP 或隧道地址变化即为新网站，本地暂存/登录不可见；真机日需固定 IP。
 - 本地 Supabase 邮件链接仍指向 `127.0.0.1:54321`，手机上无法完成注册确认/重置密码，需在电脑上注册测试账号。
-- 局域网方案依赖 Windows 防火墙与路由器允许设备互访（访客网络/AP 隔离会失败）。
+- 局域网方案依赖路由器允许设备互访（访客网络/AP 隔离会失败）；Docker Desktop 的入站允许规则通常对公用网络也生效，不能指望防火墙默认挡住开发端口。
+- 只能在可信 Wi-Fi 上使用，不能在展会现场或公共网络上使用。
 - 不改变公网部署方案（ADR 0009）、数据模型、API 或权限。
 
 ## 实施与关联

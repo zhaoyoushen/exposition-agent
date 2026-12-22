@@ -89,13 +89,13 @@ docker compose --env-file .tools/compose.env down
 
 ### 手机真机：局域网 HTTPS
 
-手机浏览器只在 HTTPS 下开放麦克风。手机和电脑连同一 Wi-Fi 后执行：
+手机浏览器只在 HTTPS 下开放麦克风。**只在可信 Wi-Fi 上使用，绝不在展会现场或公共网络上使用**：本地 Supabase 使用公开的默认密码和密钥。手机和电脑连同一可信 Wi-Fi 后执行：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -Python python
 ```
 
-脚本自动识别局域网 IP（或传 `-LanIp`），用 Caddy 本地 CA 在 `https://<局域网IP>:8443` 提供网页、API 和同域 Auth，并打印根证书下载地址 `http://<局域网IP>:8081/caddy-root.crt`。它是独立的 `exhibition-leads-lan` Compose 项目，不影响上面的 127.0.0.1 开发栈。手机首次需安装并信任根证书；不便安装证书时可加 `-Tunnel` 使用 Cloudflare 临时隧道（只用虚构数据）。隧道会把整个应用公开到互联网，只在测试期间开启，用完立即 `-Down`。iOS/Android 证书安装与删除（必须核对指纹，测试后删除）、注意事项见[局域网 HTTPS 与证书](docs/真机测试/局域网HTTPS与证书.md)，真机测试项见 [EA-04 真机探测清单](docs/真机测试/EA-04真机探测清单.md)。手机上用密码登录，不需要修改 Supabase 跳转白名单。
+脚本自动识别局域网 IP（或传 `-LanIp`），用 Caddy 本地 CA 在 `https://<局域网IP>:8443` 提供网页、API 和同域 Auth，并打印根证书下载地址 `http://<局域网IP>:8081/caddy-root.crt`。它是独立的 `exhibition-leads-lan` Compose 项目，不影响上面的 127.0.0.1 开发栈。手机首次需安装并信任根证书；不便安装证书时可加 `-Tunnel` 使用 Cloudflare 临时隧道（只用虚构数据）。启动前脚本检查本地 Supabase 端口是否暴露在局域网上，暴露且没有防火墙阻止规则时拒绝启动（处理办法见文档 2.1 节）；网关只放行登录需要的 `/auth/v1` 路径。隧道没有任何访问控制，会把整个应用公开到互联网，只在测试期间开启，用完立即 `-Down`。iOS/Android 证书安装与删除（必须核对指纹，测试后删除）、注意事项见[局域网 HTTPS 与证书](docs/真机测试/局域网HTTPS与证书.md)，真机测试项见 [EA-04 真机探测清单](docs/真机测试/EA-04真机探测清单.md)。手机上用密码登录，不需要修改 Supabase 跳转白名单。
 
 ### 可选：宿主机运行前后端
 

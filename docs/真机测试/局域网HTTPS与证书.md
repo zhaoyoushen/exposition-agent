@@ -7,18 +7,23 @@
 
 真机探测步骤和结果表见 [EA-04 真机探测清单](./EA-04真机探测清单.md)。
 
+> **⚠ 只在可信 Wi-Fi 上使用局域网模式（自家/办公室、知道有哪些设备）。绝不在展会现场、酒店、咖啡店或任何公共/访客网络上使用。**
+> 本地开发栈使用 Supabase CLI 公开的默认数据库密码和密钥。只要同一 Wi-Fi 上能连到开发机，别人就可能读数据库、看测试邮件并接管账号。启动脚本会做端口自检（第 2.1 节），但自检和网关限制都不能替代“只在可信网络使用”。真机日开始前必须通过[探测清单](./EA-04真机探测清单.md)的三条进入条件。
+
 ## 1. 结构
 
 ```
 手机/PC 浏览器 ──HTTPS──▶ Caddy 网关 (局域网IP:8443, 本地 CA 证书)
                              ├─ /api/v1/*  → api:8000 (FastAPI)
-                             ├─ /auth/v1/* → 宿主机 Supabase (host.docker.internal:54321)
+                             ├─ /auth/v1/{token,signup,user,logout,recover,verify,resend,settings,health}
+                             │             → 宿主机 Supabase (host.docker.internal:54321)；其他 /auth/v1/* 一律 404
                              └─ 其他        → web:3000 (Next.js)
 手机 ──HTTP──▶ 局域网IP:8081/caddy-root.crt   （只提供公开根证书）
 ```
 
 - 独立 Compose 项目 `exhibition-leads-lan`（[deploy/compose.lan.yaml](../../deploy/compose.lan.yaml)、[deploy/Caddyfile.lan](../../deploy/Caddyfile.lan)），不替换 `http://127.0.0.1:3000` 的开发栈，两者共用同一本地 Supabase 和数据库。API 不发布宿主机端口。
 - web 镜像用 `NEXT_PUBLIC_SUPABASE_URL=same-origin` 单独构建（`exhibition-leads-web:lan`）：浏览器把当前页面地址当作 Supabase 地址，认证请求走同域 `/auth/v1`，由网关转发（见 `apps/web/src/lib/supabase.ts` 的 `resolveSupabaseUrl`）。原因：手机访问不到开发机的 `127.0.0.1:54321`，而 `NEXT_PUBLIC_*` 在构建时固定，局域网 IP 和隧道域名却每次可能不同。
+- **认证路径允许清单**：网关只转发前端 supabase-js 实际使用的认证路径（见上图，按 `apps/web` 中的 `signInWithPassword`、`signUp`、`resetPasswordForEmail`、`updateUser`、`signOut`、`getSession` 及 implicit flow 推出），其他 `/auth/v1/*`（包括 `/auth/v1/admin/*`）一律 404。原因：本地 Supabase 的 secret/service_role key 是 CLI 公开的默认值，若网关转发全部 `/auth/v1/*`，任何能访问 8443 或隧道的人都能用它列出用户、改密码、生成登录链接。前端新增认证功能（OTP、MFA 等）时必须先更新 `deploy/Caddyfile.lan` 的清单并复核。**允许清单生效前不得开启隧道。**
 - **CORS**：页面、API、Auth 全部同源，不需要额外 CORS 配置。
 - **Cookie**：当前前端把 Supabase 会话存在 `localStorage`，不使用 Cookie，因此没有 Secure/SameSite 设置需要调整；API 用 `Authorization: Bearer` 头。以后若改用 Cookie 会话，HTTPS 入口已满足 `Secure` 要求。
 - **Auth 跳转白名单不变**：手机上用邮箱+密码登录，密码登录不经过跳转白名单。`supabase/config.toml` 刻意**不**加入通配主机（如 `https://**:8443`、`https://*.trycloudflare.com`）：通配会让攻击者可控的主机进入跳转白名单，若该配置被推到云端项目就是开放跳转/令牌泄露风险。邮件链接流程（注册确认、重置密码）在手机上本来也走不通（见下文“注册和邮件链接”）。
@@ -38,7 +43,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
 | `-LanIp 192.168.1.20` | 指定局域网 IP。默认自动选择“有默认网关、已连接”的网卡的私网 IPv4；有多个时会提示并取第一个。 |
 | `-SkipInfra` | Supabase 已在运行时跳过 `start-infra.ps1`。 |
 | `-Tunnel` | 同时启动 Cloudflare 临时隧道（见第 5 节）。 |
-| `-Down` | 停止此栈。不删除证书卷，手机上的根证书继续有效。 |
+| `-Down` | 停止此栈。不删除证书卷，手机上的根证书继续有效。启动失败后（例如端口被占用）先执行一次 `-Down` 清理残留容器再重试。 |
+| `-SkipExposureCheck` | 跳过 Supabase 端口自检（默认关闭）。只在确知网络可信且隔离时使用，真机日进入条件不允许跳过。 |
 
 常用排查：
 
@@ -51,14 +57,30 @@ docker compose --env-file .tools/compose.env -f deploy/compose.lan.yaml logs --t
 注意：
 
 - **固定局域网 IP**。浏览器的本地存储（IndexedDB、localStorage 会话）按“协议 + 主机 + 端口”隔离；IP 变了就是另一个网站，未同步内容和登录状态都看不到。测试期间请在路由器上给电脑做 DHCP 保留，或每次用 `-LanIp` 指定同一地址。
-- **防火墙**：第一次启动时 Windows 可能询问是否允许 Docker 访问网络，选“专用网络”。网络类型为“公用”时入站连接可能被拦截。手机打不开时先在电脑浏览器访问 `https://<IP>:8443`，再检查防火墙和路由器的“AP 隔离/访客网络”。
-- 端口 8443、8081 写死。
+- **防火墙**：Docker Desktop 安装时通常已添加入站允许规则（本机实测“Docker Desktop Backend”对公用网络也是允许），所以**不要指望 Windows 防火墙默认挡住任何东西**。手机打不开 8443 时先在电脑浏览器访问 `https://<IP>:8443`，再检查路由器的“AP 隔离/访客网络”。
+- 端口 8443、8081 写死，只绑定在局域网 IP 上。
+
+### 2.1 Supabase 端口与启动自检
+
+Supabase CLI（本仓库 2.117.0）没有“只绑定本机”的配置项或启动参数，它发布的端口（54321 Auth/REST 网关、54322 数据库、54324 邮件收件箱，启用时 54323 Studio）默认监听**所有网卡**，同一 Wi-Fi 上可以直接访问。因此 `start-lan-https.ps1` 在启动网关前检查：
+
+- 当前 Supabase 项目（`SUPABASE_PROJECT_ID` 或 `supabase/config.toml` 的 `project_id`）的容器是否把端口发布在 `0.0.0.0`/`[::]`；
+- 如果是，是否存在覆盖这些端口、对域/专用/公用全部网络类型生效的 Windows 防火墙**入站阻止**规则。
+
+两者都不满足时脚本拒绝启动并说明原因；`-SkipExposureCheck` 可以跳过（默认关闭）。自检只能证明“端口只在本机监听”或“阻止规则存在”，**不能证明防火墙真的挡住了**：开发机访问自己的局域网 IP 不经过入站规则，必须按清单进入条件 EC2 用另一台设备验证。
+
+让自检通过的办法（都是整机设置，需要 owner 同意后再改，选定方案见开发记录）：
+
+1. Docker Desktop 的默认端口绑定地址改为 `127.0.0.1`（Settings → Docker Engine 中加入 `"ip": "127.0.0.1"`，Apply & restart）。会影响本机所有未显式指定地址的容器端口；`deploy/compose.lan.yaml` 显式绑定局域网 IP，不受影响。实测：绑定在 127.0.0.1 的端口从局域网 IP 连接被拒绝，而容器经 `host.docker.internal` 仍能访问（网关、API 访问 Supabase 的方式不变）。
+2. 管理员添加 Windows 防火墙入站阻止规则，覆盖 54320–54329、全部网络类型（阻止规则优先于 Docker 的允许规则）。只对本机有效，端口改动时要同步。
 - **注册和邮件链接**：本地 Supabase 的验证/重置邮件链接指向 `http://127.0.0.1:54321`，手机打不开。请在电脑上注册并在 http://127.0.0.1:54324 确认测试账号，再在手机上登录。
 - 更新代码后重新运行启动脚本（会重新构建）。不要执行 `down -v`，否则会生成新的根证书，手机需要重新安装。
 
 ## 3. 安装根证书
 
-**必做：核对指纹。** 先在电脑上记下脚本打印的 `Root CA SHA-256` 指纹；在手机上安装/信任前，打开证书详情核对 SHA-256 指纹与电脑上完全一致、名称为 “Caddy Local Authority - ... ECC Root”。不一致（例如下载被同一 Wi-Fi 上的他人篡改）就不要安装，删除文件后重新下载。iOS：描述文件 →“更多详细信息”→ 证书 → SHA-256 指纹；Android：安装后在“用户凭据/受信任的凭据 → 用户”点开证书查看（部分机型只显示 SHA-1，此时在电脑上用 `certutil -hashfile .tools\lan-https\caddy-root.crt SHA1` 对照）。
+**必做：核对指纹。** 先在电脑上记下脚本打印的 `Root CA SHA-256` 指纹；在手机上安装/信任前，打开证书详情核对 SHA-256 指纹与电脑上完全一致、名称为 “Caddy Local Authority - ... ECC Root”。不一致（例如下载被同一 Wi-Fi 上的他人篡改）就不要安装，删除文件后重新下载。iOS：描述文件 →“更多详细信息”→ 证书 → SHA-256 指纹；Android：安装后在“用户凭据/受信任的凭据 → 用户”点开证书，详情中显示 SHA-256 指纹（部分机型只显示 SHA-1，此时对照脚本同时打印的 `Root CA SHA-1`）。
+
+指纹是**证书内容**的哈希，不是 `.crt` 文件的哈希。需要在电脑上自行复算时用 `certutil -dump .tools\lan-https\caddy-root.crt`（看 `Cert Hash(sha256)` / `Cert Hash(sha1)`）或 `openssl x509 -in .tools/lan-https/caddy-root.crt -noout -fingerprint -sha256`；**不要用 `certutil -hashfile`**，它算的是 PEM 文本文件的哈希，永远与手机上显示的不一致。
 
 > **安全提示**：这个根证书的私钥保存在开发机 Docker 卷 `exhibition-leads-lan_caddy_lan_data` 中，没有名称限制，理论上能为任何网站签发手机会信任的证书。只装在专门的测试手机上，**不要装在测试人员日常使用的手机上**；不要分享私钥或卷；测试结束后**必须**按第 4 节删除。
 
@@ -97,7 +119,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
 
 脚本会打印 `https://<随机词>.trycloudflare.com` 地址，手机直接打开即可（公网可信证书，无需安装 CA，也不要求同一 Wi-Fi）。限制和注意：
 
-- **隧道把整个应用公开到互联网**：拿到地址的任何人都能注册账号、登录并调用会产生费用的接口（模型整理、转写）；当前没有按账号限流或调用限额。只在测试进行时开启，测完立刻 `-Down`，并保持百炼控制台的每月消费提醒开启。
+- **前提：认证路径允许清单已生效**（清单进入条件 EC1：默认 secret key 访问 `<隧道地址>/auth/v1/admin/users` 返回 404）。否则不得开启隧道。
+- **隧道把整个应用公开到互联网，完全没有访问控制：任何知道地址的人都能访问**，可以注册账号、登录并调用会产生费用的接口（模型整理、转写）；当前没有按账号限流或调用限额。只在测试进行时开启，测完立刻 `-Down`，并保持百炼控制台的每月消费提醒开启。启动时脚本也会打印这条警告。
 - **只用虚构数据**。流量在 Cloudflare 边缘解密再转发到开发机。
 - 地址每次启动都随机变化；按第 2 节所述，换地址就是换了一个网站，手机本地存储不会带过去。跨天/刷新恢复类测试请用局域网方案。
 - 临时隧道没有可用性保证，Cloudflare 文档注明不支持 Server-Sent Events；百炼转写的流式预览（SSE）可能不显示中间结果，以局域网结果为准。

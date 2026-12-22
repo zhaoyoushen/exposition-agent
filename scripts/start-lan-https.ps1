@@ -8,6 +8,11 @@
   3. 启动 deploy/compose.lan.yaml（api + 同域认证构建的 web + Caddy 本地 CA 网关）；
   4. 导出 Caddy 根证书到 .tools/lan-https/，打印手机访问地址和证书指纹。
   -Tunnel 额外启动 Cloudflare 临时隧道（可选后备，只用虚构数据）。-Down 停止此栈（保留证书卷）。
+  启动前自检：本地 Supabase 的端口（数据库、Auth/REST 网关、邮件收件箱）若监听在所有地址上，
+  且没有覆盖这些端口、对全部网络类型生效的 Windows 防火墙入站阻止规则，则拒绝启动——
+  同一 Wi-Fi 上的人可以用 CLI 公开的默认密码/密钥读库、看邮件接管账号。
+  -SkipExposureCheck 跳过自检（默认关闭，只在确知网络可信时使用）。
+  只能在可信 Wi-Fi 上使用，不能在展会现场或公共网络上使用。
   详见 docs/真机测试/局域网HTTPS与证书.md。
 #>
 param(
@@ -16,7 +21,8 @@ param(
     [string]$LanIp,
     [switch]$Tunnel,
     [switch]$SkipInfra,
-    [switch]$Down
+    [switch]$Down,
+    [switch]$SkipExposureCheck
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -42,10 +48,74 @@ function Find-LanIp {
     return $first
 }
 
+function Get-SupabaseProjectId {
+    # 与 Supabase CLI 相同：环境变量 SUPABASE_PROJECT_ID 优先，否则读 supabase/config.toml。
+    if ($env:SUPABASE_PROJECT_ID) { return $env:SUPABASE_PROJECT_ID }
+    $line = Get-Content (Join-Path $root 'supabase/config.toml') | Where-Object { $_ -match '^\s*project_id\s*=' } | Select-Object -First 1
+    if ($line -match '"([^"]+)"') { return $Matches[1] }
+    throw 'Cannot read project_id from supabase/config.toml.'
+}
+
+function Get-ExposedSupabasePorts([string]$ProjectId) {
+    # Supabase CLI 不提供绑定地址选项，发布端口默认监听 0.0.0.0/[::]（所有网卡）。
+    $ports = @()
+    foreach ($line in (& docker ps --filter 'name=supabase_' --format '{{.Names}}|{{.Ports}}')) {
+        $name, $published = $line -split '\|', 2
+        if (-not $name.EndsWith("_$ProjectId")) { continue }
+        foreach ($m in [regex]::Matches($published, '(?:0\.0\.0\.0|\[::\]):(\d+)->')) { $ports += [int]$m.Groups[1].Value }
+    }
+    return @($ports | Sort-Object -Unique)
+}
+
+function Test-PortCoveredByBlockRule([int]$Port, $Rules) {
+    # 只接受对 Domain/Private/Public 全部生效、TCP（或任意协议）、端口范围覆盖的入站阻止规则。
+    # 注意：这只证明规则存在。本机访问自己的局域网 IP 不经过入站规则，无法在本机证明真的挡住了，
+    # 需要用另一台设备验证（见真机探测清单的进入条件）。
+    foreach ($rule in $Rules) {
+        $ruleProfile = [string]$rule.Profile
+        if ($ruleProfile -ne 'Any' -and -not ($ruleProfile -match 'Domain' -and $ruleProfile -match 'Private' -and $ruleProfile -match 'Public')) { continue }
+        $filter = $rule | Get-NetFirewallPortFilter
+        if ($filter.Protocol -notin @('TCP', 'Any')) { continue }
+        foreach ($entry in @($filter.LocalPort)) {
+            if ($entry -eq 'Any') { return $true }
+            if ($entry -match '^(\d+)-(\d+)$') {
+                if ($Port -ge [int]$Matches[1] -and $Port -le [int]$Matches[2]) { return $true }
+            } elseif ($entry -match '^\d+$' -and [int]$entry -eq $Port) { return $true }
+        }
+    }
+    return $false
+}
+
+function Assert-SupabaseNotExposed {
+    $projectId = Get-SupabaseProjectId
+    $exposed = Get-ExposedSupabasePorts $projectId
+    if ($exposed.Count -eq 0) {
+        Write-Host "Exposure check: Supabase ($projectId) ports are not published on all interfaces."
+        return
+    }
+    $rules = @(Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True -ErrorAction SilentlyContinue)
+    $uncovered = @($exposed | Where-Object { -not (Test-PortCoveredByBlockRule $_ $rules) })
+    if ($uncovered.Count -eq 0) {
+        Write-Warning "Supabase ports $($exposed -join ', ') listen on all interfaces but are covered by inbound firewall BLOCK rules. This PC cannot prove the rules work; verify from another device on the same Wi-Fi (see the device checklist)."
+        return
+    }
+    throw @"
+Refusing to start: local Supabase ($projectId) ports $($uncovered -join ', ') listen on ALL network interfaces
+and no Windows Firewall inbound block rule covers them. Anyone on the same Wi-Fi could use the Supabase CLI's
+public default database password / secret key to read the database or open the mail inbox and take over accounts.
+Fix first (needs the owner's OK; see docs/真机测试/局域网HTTPS与证书.md, section "Supabase 端口"):
+  - bind Docker's default published-port address to 127.0.0.1, or
+  - add an admin inbound BLOCK rule for these ports on all profiles.
+Only if you are certain the network is trusted and isolated, re-run with -SkipExposureCheck.
+"@
+}
+
 Push-Location $root
 try {
     if (-not $LanIp) { $LanIp = Find-LanIp }
     if (-not (Test-PrivateIPv4 $LanIp)) { throw "LAN IP must be a private IPv4 address: $LanIp" }
+    $localIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddress })
+    if ($localIps -notcontains $LanIp) { throw "LAN IP $LanIp is not assigned to this PC (local: $($localIps -join ', '))." }
     # Compose 读取进程环境变量做插值（优先于 env 文件）。
     $env:LAN_IP = $LanIp
 
@@ -56,9 +126,17 @@ try {
         return
     }
 
+    & docker info --format '{{.ServerVersion}}' *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'Docker is not running. Start Docker Desktop first.' }
+
     if (-not $SkipInfra) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'start-infra.ps1') -Python $Python
         if ($LASTEXITCODE -ne 0) { throw 'Infrastructure initialization failed.' }
+    }
+    if ($SkipExposureCheck) {
+        Write-Warning 'Exposure check skipped (-SkipExposureCheck). Use only on a trusted, isolated network.'
+    } else {
+        Assert-SupabaseNotExposed
     }
     & $Python scripts/configure-compose.py
     if ($LASTEXITCODE -ne 0) { throw 'Compose configuration failed.' }
@@ -66,7 +144,9 @@ try {
     $profileArgs = @()
     if ($Tunnel) { $profileArgs = @('--profile', 'tunnel') }
     & docker @composeArgs @profileArgs up -d --build --wait
-    if ($LASTEXITCODE -ne 0) { throw 'LAN compose startup failed. Check container logs and that port 8443/8081 is free.' }
+    if ($LASTEXITCODE -ne 0) {
+        throw "LAN compose startup failed. Check container logs and that ${LanIp}:8443/8081 are free. Partly started containers may remain: run this script with -Down first, then retry."
+    }
 
     # 导出公开根证书（不导出私钥），并打印 SHA-256 指纹供手机上核对。
     $caDir = Join-Path $root '.tools/lan-https'
@@ -76,15 +156,21 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Root certificate export failed.' }
     $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($caFile)
     # 手动计算，兼容 Windows PowerShell 5.1（.NET Framework）。
+    # 指纹是证书 DER 内容的哈希（与手机、openssl x509 -fingerprint、certutil -dump 的 Cert Hash 一致），
+    # 不是 .crt 文件（PEM 文本）的哈希。
     $sha = [System.Security.Cryptography.SHA256]::Create()
     $fingerprint = ($sha.ComputeHash($cert.RawData) | ForEach-Object { $_.ToString('X2') }) -join ':'
+    $sha1 = [System.Security.Cryptography.SHA1]::Create()
+    $fingerprint1 = ($sha1.ComputeHash($cert.RawData) | ForEach-Object { $_.ToString('X2') }) -join ':'
 
     Write-Host ''
     Write-Host "App (HTTPS):        https://${LanIp}:8443"
     Write-Host "Root CA download:   http://${LanIp}:8081/caddy-root.crt  (also saved to $caFile)"
     Write-Host "Root CA subject:    $($cert.Subject)"
     Write-Host "Root CA SHA-256:    $fingerprint"
-    Write-Host 'Phone and PC must be on the same Wi-Fi; see docs/真机测试/局域网HTTPS与证书.md'
+    Write-Host "Root CA SHA-1:      $fingerprint1  (only if the phone shows SHA-1)"
+    Write-Host 'Verify the fingerprint on the phone BEFORE trusting the certificate.'
+    Write-Host 'Trusted Wi-Fi only - never at a trade show or on a public network. See docs/真机测试/局域网HTTPS与证书.md'
 
     if ($Tunnel) {
         # 临时隧道地址只出现在 cloudflared 日志里，每次启动都不同。
@@ -94,6 +180,7 @@ try {
             $logs = (& docker @composeArgs logs tunnel 2>&1) -join "`n"
             if ($logs -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $url = $Matches[0] }
         }
+        Write-Warning 'TUNNEL IS PUBLIC: there is no access control at all; anyone who knows the address can open the app, sign up and call paid endpoints (no rate limiting). Fictional data only; run -Down as soon as testing ends.'
         if ($url) {
             Write-Host "Quick tunnel (FICTIONAL DATA ONLY): $url"
         } else {
