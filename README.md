@@ -171,7 +171,7 @@ npm.cmd ci
 
 M1 必须先运行上面的 `start-infra.ps1`。前端只持有 `NEXT_PUBLIC_SUPABASE_URL` 和可公开的 publishable key；后端 `DATABASE_URL` 使用受限 `app_runtime` 角色和 `postgresql+asyncpg` 驱动，`MIGRATION_DATABASE_URL` 使用独立迁移凭证和 `postgresql+psycopg`。环境示例列出具体变量，真实秘密不提交。Auth/数据库连接失败时业务请求报错，健康检查只表示 API 进程存活。
 
-修改表结构后，在 `backend/` 执行 `python -m alembic upgrade head`。本地 Auth 地址为 54321，数据库为 54322；它们属于开发环境。根目录执行 `npm.cmd run infra:stop` 停止本地基础设施，正常停止保留数据；不要为日常启动执行数据库 reset 或删除 Docker 卷。若找不到 Docker 命令，使用 Docker Desktop 自带 CLI 或先将其目录加入当前终端 PATH。
+修改表结构后，在 `backend/` 执行 `python -m alembic upgrade head`。**EA-02a 团队化重置了迁移链**（旧 0001–0009 换成团队基线 t0001–t0003，见 [ADR 0014](docs/adr/0014-团队数据空间与成员权限.md)）：本机开发库若还停在旧 revision，`alembic upgrade head` 会报找不到 revision，先在仓库根目录执行 `uv run --project backend python scripts/reset-app-schema.py --yes`（只接受 127.0.0.1:54322，删除 app schema 后重新迁移，账号保留；下次打开应用时 `GET /api/v1/me` 自动建个人团队）。本地 Auth 地址为 54321，数据库为 54322；它们属于开发环境。根目录执行 `npm.cmd run infra:stop` 停止本地基础设施，正常停止保留数据；不要为日常启动执行数据库 reset 或删除 Docker 卷。若找不到 Docker 命令，使用 Docker Desktop 自带 CLI 或先将其目录加入当前终端 PATH。
 
 M0 有可运行的默认值，不创建环境文件也能启动。需要修改时，在文件不存在的情况下复制示例：
 
@@ -202,7 +202,7 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 ### M2 文字录入与模型配置
 
-已有用户先按上方锁文件步骤安装新增 PyAV 18.1.0，再在 `backend/` 执行 `python -m alembic upgrade head`（也可以重跑基础设施脚本），当前增量迁移到 0007；不会清空旧数据。PyAV 二进制包自带 FFmpeg，无需额外安装 ffmpeg 命令。本机 Anaconda 中 zstandard 二进制被其他程序占用，暂固定兼容版本 0.24.0；不要为升级依赖删除环境目录。
+已有用户先按上方锁文件步骤安装新增 PyAV 18.1.0，再在 `backend/` 执行 `python -m alembic upgrade head`（也可以重跑基础设施脚本）。（历史说明：此处原为增量迁移到 0007；EA-02a 起迁移链已重置为团队基线，见上方“可选配置”。）PyAV 二进制包自带 FFmpeg，无需额外安装 ffmpeg 命令。本机 Anaconda 中 zstandard 二进制被其他程序占用，暂固定兼容版本 0.24.0；不要为升级依赖删除环境目录。
 
 进入展会 → 新建客户 → 输入一段交流 → 保存原文并整理。当前缺 OpenRouter 配置会显示“原文已保存”；稍后填写 `backend/.env` 的 `OPENROUTER_API_KEY` 和 `EXTRACTION_MODEL`，重启后端，再打开同一客户重试。密钥仅放后端，模型需支持 JSON Schema。
 
