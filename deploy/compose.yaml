@@ -48,7 +48,7 @@ services:
       start_period: 30s
 
   gateway:
-    image: caddy:2
+    image: caddy:2.11.9  # 固定版本；升级后重新运行 scripts/test-lan-gateway.py 和容器冒烟
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?Set public hostname}
     ports:
