@@ -10,10 +10,15 @@
   .join p { margin: 0; color: var(--ink-2); }
   .sheet .banner p { color: inherit; margin: 0; } /* 面板里的横幅保持横幅自己的文字色（同 EA-15 Banner），不被 .sheet p 覆盖 */
   .ro { background: #fff; border-radius: var(--radius-l); padding: 14px 16px; font-size: 15px; color: var(--ink-2); }
+  /* 二次确认（EA-03b 补充，14-11 至 14-13）：和 15-12、15-13 同一套写法：标题 + 右上“关闭”，面板最高 85dvh。 */
+  .sheet.tall { max-height: 85dvh; overflow-y: auto; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
 </style>
 <div class="board-title">
   <h1>14 团队与权限的补充状态（EA-03、ADR 0014）</h1>
-  <p>补齐邀请链接的“刚生成 / 已有链接”两种状态（按 PO 决定：明文只显示一次），/join 落地页的成功与四种失败，移除成员前的提醒和移除失败、最后一个管理员，以及成员看团队设置时的只读。</p>
+  <p>补齐邀请链接的“刚生成 / 已有链接”两种状态（按 PO 决定：明文只显示一次），/join 落地页的成功与四种失败，移除成员前的提醒和移除失败、最后一个管理员，以及成员看团队设置时的只读。第 11–13 屏是 EA-03b 补充的三个二次确认：作废链接、已有有效链接时生成新链接、管理员把自己降为成员（PO 2026-12-22）。</p>
 </div>
 <div class="board">
 
@@ -197,5 +202,67 @@
       </div>
     </div>
     <p class="frame-caption">移除结果不明确、刷新成员列表也失败：不说“没移除成功”，主按钮“重新确认”只再刷新一次，不显示“再移除一次”。</p>
+  </div>
+  <!-- 11 作废链接前确认（EA-03b 补充） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>团队成员</h1></div>
+      <div class="scroll" style="filter:saturate(.7)"><ul class="menu"><li>陈一 <small>管理员</small></li><li>王小雨</li><li>李强</li></ul></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="s11-t" aria-describedby="s11-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s11-t">作废现在的邀请链接？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s11-d">作废后，这个链接立刻不能用。正在用它加入的同事会失败，需要你重新发一个。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">作废链接</button>
+            <button class="btn ghost block" type="button">先不作废</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">作废前确认：在 14-02 点“作废现有链接”后，同一个面板换成确认内容，不另开一层。打开时焦点在右上“关闭”。“先不作废”回到 14-02 的内容；“关闭”关掉整个面板。进行中：主按钮转圈 +“正在作废”，面板不能关闭，其他按钮禁用。失败横幅出现在这一屏（标题下、按钮上，同一屏只一条）。</p>
+  </div>
+
+  <!-- 12 已有有效链接时生成新链接前确认（EA-03b 补充） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>团队成员</h1></div>
+      <div class="scroll" style="filter:saturate(.7)"><ul class="menu"><li>陈一 <small>管理员</small></li><li>王小雨</li><li>李强</li></ul></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="s12-t" aria-describedby="s12-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s12-t">生成新的邀请链接？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s12-d">现在的链接有效到 <b class="num">03-19</b>。生成新链接后，它立刻失效；已经发出去、还没用过的，要重新发。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">生成新链接</button>
+            <button class="btn ghost block" type="button">先不生成</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">生成新链接前确认：只在已有有效链接时出现（14-02 点“生成新链接”后）；第一次生成、旧链接已过期或已作废时直接生成，不确认。日期是现有链接的实际有效期。主操作用实心主按钮，不用红色。成功后面板换成 14-01（刚生成）。进行中：“正在生成”，面板不能关闭。</p>
+  </div>
+
+  <!-- 13 管理员把自己降为成员前确认（EA-03b 补充） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>陈一</h1></div>
+      <div class="scroll" style="filter:saturate(.7)"><ul class="menu"><li>角色<small>管理员</small></li><li>录入的客户<small>31 位</small></li></ul></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="s13-t" aria-describedby="s13-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s13-t">把自己降为成员？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s13-d">降级后，你不能再邀请同事、移除成员或修改角色，也不能自己改回来，需要别的管理员帮你升回去。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">降为成员</button>
+            <button class="btn ghost block" type="button">先不降级</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">管理员把自己降为成员前确认：在自己的成员详情面板点“降为成员”后出现。给别人升为管理员、把别人降为成员不确认（随时可以改回来）。自己是唯一的管理员时“降为成员”禁用并写明原因，不会走到这一步。进行中：“正在修改”，面板不能关闭。成功后关闭面板，成员列表按新角色显示（自己不再看到管理员操作）。</p>
   </div>
 </div>
