@@ -14,7 +14,7 @@
    （名称固定时，另一个 worktree 收尾的 stop 会删掉正在使用的栈）。端口段冲突时
    ``supabase start`` 会报端口占用，可用 ``--port-base`` 指定。
 2. ``supabase start`` 启动测试栈（与 ``npm run infra:start`` 排除同一批非必要服务）。
-3. 创建无特权 ``app_runtime`` 角色、执行 Alembic 迁移、创建私有音频 bucket。
+3. 创建无特权 ``app_runtime`` 角色、执行 Alembic 迁移（不再创建音频 bucket）。
 4. 以环境变量（覆盖 backend/.env）设置 ``TEST_LOCAL_SUPABASE=1`` 并运行 pytest。
 5. 防跳过：没有测试因“未开启本地集成”被跳过；完整运行（额外 pytest 参数不缩小测试集合，
    例如只有 ``-v``/``-x``）时，使用 ``local_users`` 夹具并真正执行的数据库测试不少于 MIN_DB_TESTS 个
@@ -48,7 +48,6 @@ from local_supabase import (  # noqa: E402
     ROOT,
     apply_migrations,
     backend_env,
-    ensure_audio_bucket,
     ensure_runtime_role,
     supabase_cli,
     supabase_status,
@@ -181,7 +180,6 @@ def main() -> int:
         ensure_runtime_role(status["DB_URL"], password)
         env = backend_env(status, password)
         apply_migrations(env)
-        ensure_audio_bucket(status["API_URL"], status["SERVICE_ROLE_KEY"])
 
         with tempfile.TemporaryDirectory() as tmp:
             junit = Path(tmp) / "junit.xml"

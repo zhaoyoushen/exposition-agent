@@ -71,9 +71,6 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
         });
       },
     );
-    await page.route("**/api/v1/conversations/*/audio/*", () => {
-      throw new Error("旧录音存储接口不应被调用");
-    });
     await panel.getByRole("button", { name: "开始录音" }).click();
     await expect(panel.getByRole("status")).toContainText("正在录音 00:01");
     await panel.getByRole("button", { name: "停止录音" }).click();
@@ -110,10 +107,6 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await page.reload();
     await expect(entry).toHaveCount(0);
   } finally {
-    execFileSync("python", ["tests/cleanup_browser_audio.py", user.id], {
-      cwd: path.join(root, "backend"),
-      stdio: "pipe",
-    });
     const cleaned = await request.delete(`${status.API_URL}/auth/v1/admin/users/${user.id}`, {
       headers: admin,
     });
