@@ -84,7 +84,9 @@ def test_transient_transcription_never_stores_audio(
         app.state.audio_inspector = Inspector()
         app.state.transcriber = transcriber
         fair = client.post(
-            "/api/v1/exhibitions", headers=alice["headers"], json={"name": "即用即弃录音"}
+            "/api/v1/exhibitions",
+            headers=alice["headers"],
+            json={"name": "即用即弃录音", "id": str(uuid4())},
         ).json()
         conversation = client.get(
             f"/api/v1/exhibitions/{fair['id']}/conversation", headers=alice["headers"]

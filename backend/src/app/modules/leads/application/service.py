@@ -33,6 +33,8 @@ from app.modules.leads.application.summaries import (
     update_summary,
 )
 from app.modules.leads.domain.entities import Conflict, LeadVersion
+from app.shared.domain.errors import NotFound
+from app.shared.domain.receipts import ReceiptKind
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -186,8 +188,13 @@ class LeadService:
 
         同 attempt_id 重放返回原运行。显式重试需新 attempt_id；成功消息不会再次收费。
         进程崩溃遗留的运行在 120 秒后允许新尝试，晚到的旧响应不能写入草稿。
+
+        提交回执（EA-22）：attempt_id 同时是回执 ID，在第一段事务的第一条业务语句占用。
+        重放（同一个 attempt_id 已提交过）只读取当前结果，不再启动运行、不再调用模型。
         """
         async with self.unit() as repo:
+            if not await repo.claim(attempt_id, ReceiptKind.PROCESS):
+                return await self._replayed_process(repo, message_id, attempt_id)
             message = await repo.message(message_id)
             if message["lead_id"] is None:
                 raise Conflict("请先为这条展会记录选择客户，再进入客户页面整理。")
@@ -313,6 +320,21 @@ class LeadService:
                 )
             return await repo.finish_run(run["id"], values)
 
+    @staticmethod
+    async def _replayed_process(repo, message_id: UUID, attempt_id: UUID) -> dict:
+        """整理的重放结果：这个 attempt_id 建的运行；没建运行时（第一次请求直接返回了
+        已成功或仍在租约内的运行）返回这条记录最近的运行。记录已删除或不可见 → 404。"""
+        await repo.message(message_id)
+        if existing := await repo.attempt(attempt_id):
+            if existing["message_id"] != message_id:
+                raise Conflict("处理标识已用于另一条消息。")
+            return existing
+        runs = await repo.runs(message_id)
+        succeeded = [run for run in runs if run["status"] == "succeeded"]
+        if succeeded or runs:
+            return (succeeded or runs)[0]
+        raise NotFound()
+
     async def manual_draft(self, lead_id: UUID, base_version: int) -> dict:
         """修改已确认资料（手工草稿）：只有客户创建人或管理员能发起（Q2），确认人是发起人。"""
         async with self.unit() as repo:
@@ -326,9 +348,17 @@ class LeadService:
                 raise Conflict("尚无已确认记录，请先完成原文整理。")
             return draft_view(repo.actor, await repo.new_draft(lead, lead["confirmed_data"]), names)
 
-    async def edit(self, draft_id: UUID, revision: int, fields: LeadFieldsV1) -> dict:
-        """编辑草稿：草稿的确认人或管理员（Q2）；其他成员要更正就补记。"""
+    async def edit(
+        self, draft_id: UUID, revision: int, fields: LeadFieldsV1, request_id: UUID
+    ) -> dict:
+        """编辑草稿：草稿的确认人或管理员（Q2）；其他成员要更正就补记。
+
+        ``request_id`` 是提交回执 ID（EA-22）：重放时返回草稿当前状态，不再检查 revision、
+        不再递增 revision；草稿已删除或不可见 → 404。
+        """
         async with self.unit() as repo:
+            if not await repo.claim(request_id, ReceiptKind.DRAFT_EDIT):
+                return draft_view(repo.actor, await repo.draft(draft_id), await repo.member_names())
             draft = await repo.draft(draft_id)
             await repo.lead(draft["lead_id"], lock=True)
             draft = await repo.draft(draft_id)
@@ -338,9 +368,22 @@ class LeadService:
             saved = await repo.edit_draft(draft_id, fields.model_dump(mode="json"))
             return draft_view(repo.actor, saved, await repo.member_names())
 
-    async def confirm(self, draft_id: UUID, revision: int, base_version: int) -> dict:
-        """确认草稿：草稿的确认人（触发记录的录入人）或管理员（Q1）。"""
+    async def confirm(
+        self, draft_id: UUID, revision: int, base_version: int, request_id: UUID
+    ) -> dict:
+        """确认草稿：草稿的确认人（触发记录的录入人）或管理员（Q1）。
+
+        ``request_id`` 是提交回执 ID（EA-22）。回执检查必须在任何版本检查之前：第一次确认
+        成功后客户版本已经 +1，重放如果先比版本就会误报 409。重放返回客户当前状态，
+        不递增版本；草稿或客户已删除/不可见 → 404。
+
+        不是重放、草稿却已确认（别人或我用另一个 ID 确认过）：返回 409，而不是成功——
+        网络重试已经由回执处理，这里返回成功会让“别人确认的”被当成“我确认的”，并给我写下回执。
+        """
         async with self.unit() as repo:
+            if not await repo.claim(request_id, ReceiptKind.DRAFT_CONFIRM):
+                draft = await repo.draft(draft_id)
+                return lead_view(repo.actor, await repo.lead(draft["lead_id"]))
             draft = await repo.draft(draft_id)
             lead = await repo.lead(draft["lead_id"], lock=True)
             draft = await repo.draft(draft_id)
@@ -348,8 +391,7 @@ class LeadService:
             if draft["revision"] != revision or draft["base_version"] != base_version:
                 raise Conflict("草稿版本已变化，请重新加载核对。")
             if draft["status"] == "confirmed":
-                # 网络重试同一确认，不重复递增版本，也不覆盖后来的版本。
-                return lead_view(repo.actor, lead)
+                raise Conflict("草稿已被确认或替代，请重新加载最新草稿。", "DRAFT_STATE_CHANGED")
             if draft["status"] != "pending":
                 raise Conflict("此草稿已被后续记录替代，请重新加载最新草稿。")
             LeadVersion(lead["id"], lead["version"]).require_version(base_version)

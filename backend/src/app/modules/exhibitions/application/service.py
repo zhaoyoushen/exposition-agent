@@ -11,7 +11,7 @@
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from typing import Protocol
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from app.modules.exhibitions.domain.entities import Exhibition
 from app.modules.identity.domain.actor import (
@@ -20,14 +20,19 @@ from app.modules.identity.domain.actor import (
     require_creator_or_admin,
     require_epoch,
 )
-from app.shared.domain.errors import NotFound
+from app.shared.domain.errors import Conflict, NotFound
+from app.shared.domain.receipts import ReceiptKind
+
+# 新展会的 id 已被占用（自己团队或别的团队）：统一文案，不说明是谁的，不泄露别的团队的展会是否存在。
+ID_TAKEN_MESSAGE = "这个提交标识已用于另一个操作，原操作保持不变。请重新操作。"
 
 
 class WorkspaceRepository(Protocol):
     async def list(self, offset: int, limit: int) -> list[Exhibition]: ...
     async def get(self, exhibition_id: UUID) -> Exhibition | None: ...
     async def get_for_update(self, exhibition_id: UUID) -> Exhibition | None: ...
-    async def insert(self, exhibition: Exhibition) -> None: ...
+    async def claim(self, client_id: UUID, kind: ReceiptKind) -> bool: ...
+    async def insert(self, exhibition: Exhibition) -> bool: ...
     async def update(self, exhibition: Exhibition) -> None: ...
     async def last_exhibition_id(self) -> UUID | None: ...
     async def save_last_exhibition(self, exhibition_id: UUID | None) -> None: ...
@@ -64,21 +69,38 @@ class WorkspaceService:
     async def list(self, offset: int, limit: int) -> list[Exhibition]:
         return await self.repository.list(offset, limit)
 
-    async def create(self, values: dict, epoch: UUID | None = None) -> Exhibition:
+    async def create(
+        self, exhibition_id: UUID, values: dict, epoch: UUID | None = None
+    ) -> Exhibition:
+        """新建展会；``exhibition_id`` 由前端生成，同时作为提交回执的 ID（EA-22）。
+
+        第一条业务语句占用回执：重放（同一个 id 已成功提交过）时直接返回展会的当前状态，
+        不再插入、也不再检查 epoch；展会已不可见（例如本人换了团队）时 404。
+        """
+        if not await self.repository.claim(exhibition_id, ReceiptKind.EXHIBITION):
+            return await self.get(exhibition_id)
         require_epoch(self.actor, epoch)
         now = datetime.now(UTC)
         exhibition = Exhibition(
-            id=uuid4(),
+            id=exhibition_id,
             team_id=self.actor.team_id,
             created_by=self.actor.user_id,
             created_at=now,
             updated_at=now,
             **values,
         )
-        await self.repository.insert(exhibition)
+        if not await self.repository.insert(exhibition):
+            # 抛异常让整个事务回滚，刚占用的回执一起消失。
+            raise Conflict(ID_TAKEN_MESSAGE)
         return exhibition
 
-    async def update(self, exhibition_id: UUID, values: dict) -> Exhibition:
+    async def update(self, exhibition_id: UUID, values: dict, request_id: UUID) -> Exhibition:
+        """修改展会：创建人或管理员。
+
+        ``request_id`` 是提交回执的 ID（EA-22）：重放时只读当前状态，不再修改；展会不可见 → 404。
+        """
+        if not await self.repository.claim(request_id, ReceiptKind.EXHIBITION_UPDATE):
+            return await self.get(exhibition_id)
         current = await self.get(exhibition_id)
         require_creator_or_admin(self.actor, current.created_by)
         current = await self.repository.get_for_update(exhibition_id)

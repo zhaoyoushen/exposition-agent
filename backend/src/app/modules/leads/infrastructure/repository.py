@@ -29,7 +29,9 @@ from app.modules.leads.application.contracts import stored_fields
 from app.modules.leads.domain.capture_time import resolve_captured_at
 from app.modules.leads.domain.entities import Conflict
 from app.shared.domain.errors import NotFound
+from app.shared.domain.receipts import ReceiptKind
 from app.shared.infrastructure.db_errors import translate_db_error
+from app.shared.infrastructure.receipts import claim_receipt
 
 MAX_RECEIPT_IDS = 200
 
@@ -188,18 +190,26 @@ class SqlLeadRepository:
                 lead=lead_id,
                 exhibition=exhibition_id,
             )
-            await self.receipt(lead_id, "lead")
+            await self.receipt(lead_id, ReceiptKind.LEAD)
         lead = await self.lead(lead_id)
         if lead["exhibition_id"] != exhibition_id:
             raise Conflict("新建标识已用于其他展会，请重新开始录入。")
         return lead
 
-    async def receipt(self, client_id: UUID, kind: str) -> None:
+    async def claim(self, client_id: UUID, kind: ReceiptKind) -> bool:
+        """占用本人的提交回执（同一事务）；True = 第一次提交，False = 重放（EA-22）。
+
+        与下面的 ``receipt`` 不同：这里在用例的第一条业务语句执行，用来决定是否重放；
+        ``receipt`` 是新建客户/提交记录在业务行写好后补写回执，重放靠业务表自己的唯一键。
+        """
+        return await claim_receipt(self.session, self.actor.user_id, client_id, kind)
+
+    async def receipt(self, client_id: UUID, kind: ReceiptKind) -> None:
         await self.rows(
             """INSERT INTO app.sync_receipts(user_id,client_id,kind) VALUES(:me,:client,:kind)
                ON CONFLICT(user_id,client_id) DO NOTHING RETURNING client_id""",
             client=client_id,
-            kind=kind,
+            kind=kind.value,
         )
 
     async def lead(self, lead_id: UUID, *, lock: bool = False) -> dict:
@@ -379,7 +389,7 @@ class SqlLeadRepository:
             **times,
         )
         if copy_from is None:
-            await self.receipt(client_id, "message")
+            await self.receipt(client_id, ReceiptKind.MESSAGE)
         return message
 
     async def resolve_message(

@@ -89,6 +89,9 @@ class ResolveMessage(RequestBody):
 
 
 class EditDraft(RequestBody):
+    """``request_id``：提交回执 ID（EA-22），重试同一次保存时复用，新的保存用新的。"""
+
+    request_id: UUID
     revision: int = Field(ge=1)
     fields: LeadFieldsV1
 
@@ -98,6 +101,9 @@ class BaseVersion(RequestBody):
 
 
 class ConfirmDraft(BaseVersion):
+    """``request_id``：提交回执 ID（EA-22），重试同一次确认时复用。"""
+
+    request_id: UUID
     revision: int = Field(ge=1)
 
 
@@ -221,12 +227,12 @@ async def manual_draft(lead_id: UUID, body: BaseVersion, service: Service) -> di
 
 @router.patch("/lead-drafts/{draft_id}")
 async def edit_draft(draft_id: UUID, body: EditDraft, service: Service) -> dict:
-    return await service.edit(draft_id, body.revision, body.fields)
+    return await service.edit(draft_id, body.revision, body.fields, body.request_id)
 
 
 @router.post("/lead-drafts/{draft_id}/confirm")
 async def confirm_draft(draft_id: UUID, body: ConfirmDraft, service: Service) -> dict:
-    return await service.confirm(draft_id, body.revision, body.base_version)
+    return await service.confirm(draft_id, body.revision, body.base_version, body.request_id)
 
 
 @router.get("/exhibitions/{exhibition_id}/export.xlsx")

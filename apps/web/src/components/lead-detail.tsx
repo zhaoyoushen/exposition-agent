@@ -392,14 +392,19 @@ function DraftForm({
     setBusy(true);
     setError("");
     try {
+      // 提交编号（EA-22）：存草稿和确认各一个；按编号查询的交互在 EA-20 接入（src/lib/submission.ts）。
       const saved = (await apiRequest(`/lead-drafts/${draft.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ revision: draft.revision, fields }),
+        body: JSON.stringify({ request_id: crypto.randomUUID(), revision: draft.revision, fields }),
       })) as Draft;
       if (confirm)
         await apiRequest(`/lead-drafts/${draft.id}/confirm`, {
           method: "POST",
-          body: JSON.stringify({ revision: saved.revision, base_version: saved.base_version }),
+          body: JSON.stringify({
+            request_id: crypto.randomUUID(),
+            revision: saved.revision,
+            base_version: saved.base_version,
+          }),
         });
       await onSaved();
     } catch (err) {

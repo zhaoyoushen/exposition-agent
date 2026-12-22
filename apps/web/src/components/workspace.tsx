@@ -104,9 +104,14 @@ export function Workspace({
           data.get(key) || null,
         ]),
       );
+      // 提交编号（EA-22）：新建时是展会 id，修改时是 request_id。结果不明确时按编号查询的
+      // 交互（src/lib/submission.ts）在 EA-20 接入；这里每次保存用一个新编号。
+      const submissionId = crypto.randomUUID();
       const row = (await apiRequest(current ? `/exhibitions/${current.id}` : "/exhibitions", {
         method: current ? "PATCH" : "POST",
-        body: JSON.stringify(values),
+        body: JSON.stringify(
+          current ? { ...values, request_id: submissionId } : { ...values, id: submissionId },
+        ),
       })) as Exhibition;
       if (current) {
         setCurrent(row);

@@ -25,6 +25,7 @@ from uuid import UUID, uuid4
 import httpx
 import psycopg
 from psycopg.rows import dict_row
+from submission_ids import with_ids
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
@@ -206,6 +207,7 @@ class Api:
         self.client = client
 
     def __call__(self, method: str, path: str, user: dict, json=None, status: int = 200):
+        json = with_ids(method, path, json)
         response = self.client.request(method, "/api/v1" + path, headers=user["headers"], json=json)
         assert response.status_code == status, (method, path, response.text)
         if response.status_code == 204 or not response.content:

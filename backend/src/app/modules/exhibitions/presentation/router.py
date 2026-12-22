@@ -19,7 +19,7 @@ Service = Annotated[WorkspaceService, Depends(workspace_service, scope="function
 ProfileWriter = Annotated[ProfileUpdate, Depends(profile_update_service, scope="function")]
 
 
-class CreateExhibition(BaseModel):
+class ExhibitionFields(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=120)
     timezone: str = Field(default="Europe/Paris", min_length=1, max_length=100)
@@ -28,8 +28,17 @@ class CreateExhibition(BaseModel):
     default_owner_name: str | None = Field(default=None, max_length=120)
 
 
+class CreateExhibition(ExhibitionFields):
+    """``id`` 由前端生成（EA-22）：直接作为展会 id，也是提交回执的 ID；重试同一次新建时复用。"""
+
+    id: UUID
+
+
 class UpdateExhibition(BaseModel):
+    """``request_id``：这次修改的提交回执 ID（EA-22），重试同一次保存时复用，新的保存用新的。"""
+
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    request_id: UUID
     name: str | None = Field(default=None, min_length=1, max_length=120)
     timezone: str | None = Field(default=None, min_length=1, max_length=100)
     start_date: date | None = None
@@ -68,7 +77,7 @@ class ProfileResponse(BaseModel):
     can_edit_team_settings: bool
 
 
-class ExhibitionResponse(CreateExhibition):
+class ExhibitionResponse(ExhibitionFields):
     id: UUID
     team_id: UUID
     created_by: UUID
@@ -99,7 +108,8 @@ async def create_exhibition(
     service: Service,
     membership_epoch: Annotated[UUID, Header(alias="X-Membership-Epoch")],
 ) -> dict:
-    return service.view(await service.create(body.model_dump(), membership_epoch))
+    values = body.model_dump(exclude={"id"})
+    return service.view(await service.create(body.id, values, membership_epoch))
 
 
 @router.get("/exhibitions/{exhibition_id}", response_model=ExhibitionResponse)
@@ -109,7 +119,8 @@ async def get_exhibition(exhibition_id: UUID, service: Service) -> dict:
 
 @router.patch("/exhibitions/{exhibition_id}", response_model=ExhibitionResponse)
 async def update_exhibition(exhibition_id: UUID, body: UpdateExhibition, service: Service) -> dict:
-    return service.view(await service.update(exhibition_id, body.model_dump(exclude_unset=True)))
+    values = body.model_dump(exclude_unset=True, exclude={"request_id"})
+    return service.view(await service.update(exhibition_id, values, body.request_id))
 
 
 @router.get("/profile", response_model=ProfileResponse)
