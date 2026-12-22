@@ -6,7 +6,7 @@
 
 ## 结构与配置
 
-Caddy 暴露 80/443，`/api/v1/*` 保留原路径转发 FastAPI，其他请求转给 Next.js。API/web 不发布宿主机端口。生产 Compose 等待 API 数据库就绪、web 登录页健康后再启动网关；运行中的 unhealthy 不会自动重启，restart 策略处理的是进程退出，不代替监控。
+Caddy 暴露 80/443，镜像固定为 `caddy:2.11.9`（升级时同步修改 `compose.yaml`、`compose.smoke.yaml`、`compose.lan.yaml`，并重新运行容器冒烟和 `scripts/test-lan-gateway.py`），`/api/v1/*` 保留原路径转发 FastAPI，其他请求转给 Next.js。API/web 不发布宿主机端口。生产 Compose 等待 API 数据库就绪、web 登录页健康后再启动网关；运行中的 unhealthy 不会自动重启，restart 策略处理的是进程退出，不代替监控。
 
 API 使用非 root 用户和只读根文件系统，/tmp 为临时盘；web 使用 node 用户。迁移使用单独 maintenance profile，管理数据库凭证不进入 API/web。镜像不复制 .env、开发凭证或测试数据。基础镜像目前固定大版本，正式发布前记录实际 digest 和应用 IMAGE_TAG，以便追溯，而非每次覆盖唯一镜像。
 

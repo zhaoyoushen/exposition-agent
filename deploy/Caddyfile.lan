@@ -25,12 +25,23 @@
 	}
 	# 浏览器构建为 NEXT_PUBLIC_SUPABASE_URL=same-origin，认证请求走同域 /auth/v1，再转到宿主机 Supabase。
 	# 安全：本地 Supabase 的 secret/service_role key 是 CLI 公开的默认值，持有它就能调用 /auth/v1/admin/*
-	# （列出用户、改密码、生成登录链接）。所以这里是“允许清单”而不是拦截 admin：只放行前端
-	# supabase-js（implicit flow）实际请求的精确路径，其余 /auth/v1/* 一律 404。
-	# 前端新增认证功能（如 OTP、MFA）时必须先在此加入对应路径并复核。
-	@auth_allowed path /auth/v1/token /auth/v1/signup /auth/v1/user /auth/v1/logout /auth/v1/recover /auth/v1/verify /auth/v1/resend /auth/v1/settings /auth/v1/health
+	# （列出用户、改密码、生成登录链接）。所以这里是“允许清单”：只转发前端 supabase-js（implicit flow）
+	# 实际请求的 9 个路径，其余 /auth/v1/* 一律由网关返回 404。
+	# 判定用**原始**请求 URI（{http.request.orig_uri}，未解码、未清理），要求问号前的部分逐字等于
+	# 9 个路径之一。不能用 path 匹配器：它按解码+清理后的路径判断，而转发的是原始路径，
+	# /auth/v1/admin/users/..%2f..%2ftoken 会被当成 /auth/v1/token 放行，GoTrue 却把它解析成 admin 路由。
+	# 问号后的查询串不限制（redirect_to 等参数本来就含 %2F 等编码）。
+	# 前端新增认证功能、或升级 Caddy 镜像版本时，必须重新运行 scripts/test-lan-gateway.py。
+	@auth_allowed expression `{http.request.orig_uri}.matches("^/auth/v1/(token|signup|user|logout|recover|verify|resend|settings|health)([?].*)?$")`
 	handle @auth_allowed {
 		reverse_proxy {$SUPABASE_UPSTREAM}
+	}
+	# 其余认证请求一律 404：既按规范化路径（/auth/v1/*），也按原始 URI 前缀（不分大小写，
+	# 覆盖 /auth/v1/%2e%2e/...、/AUTH/v1/... 这类规范化后不再落在 /auth/v1/ 下的写法）。
+	# 不影响前端页面 /auth/callback。
+	@auth_rest expression `{http.request.orig_uri}.matches("(?i)^/auth/v1")`
+	handle @auth_rest {
+		respond 404
 	}
 	handle /auth/v1/* {
 		respond 404

@@ -2,6 +2,8 @@
 # - web：ESLint、TypeScript、Prettier、Vitest 组件单元测试、next build（Playwright 端到端需要浏览器和后端，暂不在 CI 运行）。
 # - backend：Ruff、pip-audit（Critical 失败），加上一次性本地 Supabase 中的全部 pytest（含数据库集成与用户隔离测试，
 #   scripts/test-integration.py 会在被跳过时让任务失败）。
+# - lan-gateway：用真实 deploy/Caddyfile.lan 和回显桩检查 /auth/v1 允许清单不能被路径编码绕过
+#   （scripts/test-lan-gateway.py，HTTP/1.1、HTTP/2、局域网与隧道入口；只需 Docker）。
 # 只在 push 到 main 和 pull_request 时触发，因此较重的数据库任务也只在这两种场景运行。
 # 依赖漏洞另由 dependency-audit.yml 每周检查一次，覆盖被路径过滤跳过的 PR。
 name: CI
@@ -28,6 +30,7 @@ jobs:
     outputs:
       web: ${{ steps.filter.outputs.web }}
       backend: ${{ steps.filter.outputs.backend }}
+      gateway: ${{ steps.filter.outputs.gateway }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -36,6 +39,10 @@ jobs:
           filters: |
             web:
               - 'apps/web/**'
+              - '.github/workflows/ci.yml'
+            gateway:
+              - 'deploy/**'
+              - 'scripts/test-lan-gateway.py'
               - '.github/workflows/ci.yml'
             backend:
               - 'backend/**'
@@ -67,6 +74,18 @@ jobs:
       - run: npm run test:unit
       - run: npm audit --audit-level=critical
       - run: npm run build
+
+  lan-gateway:
+    needs: changes
+    if: needs.changes.outputs.gateway == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python scripts/test-lan-gateway.py
 
   backend:
     needs: changes
