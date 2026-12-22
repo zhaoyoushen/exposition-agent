@@ -1,0 +1,127 @@
+<!-- title: 11 客户列表与客户详情的补充状态 -->
+<style>
+  .search { margin: 4px 0 8px; }
+  .filters { display: flex; gap: 8px; padding: 2px 0 6px; }
+  .filters button { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line-strong); background: #fff; font: inherit; font-size: 15px; white-space: nowrap; color: var(--ink); }
+  .filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+  .count { display: flex; justify-content: space-between; align-items: center; margin: 8px 4px; font-size: 14px; color: var(--muted); }
+  .export-row { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 6px 0 16px; background: #fff; border-radius: var(--radius-m); margin: 4px 0 10px; font-size: 15px; }
+  .export-row small { color: var(--muted); font-size: 14px; }
+  .lead-h { padding: 4px 4px 10px; }
+  .lead-h h2 { font-size: 24px; margin: 0; line-height: 1.25; overflow-wrap: anywhere; }
+  .lead-h p { margin: 2px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
+  .detail-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+</style>
+<div class="board-title">
+  <h1>11 客户列表与客户详情的补充状态</h1>
+  <p>补齐 05 没画的状态：首次加载、本展会还没有客户、搜索无结果、读取失败，以及原样稿缺的“客户详情（已确认）”和它的权限只读。修订：“导出 Excel”从搜索框旁移到列表上方的独立一行（评审 P1-1）。</p>
+</div>
+<div class="board">
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="search"><input class="input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <div class="list" aria-busy="true">
+          <div class="skel-row"><span class="skel w60 h20"></span><span class="skel w40"></span><span class="skel w40"></span></div>
+          <div class="skel-row"><span class="skel w60 h20"></span><span class="skel w40"></span><span class="skel w40"></span></div>
+          <div class="skel-row"><span class="skel w60 h20"></span><span class="skel w40"></span><span class="skel w40"></span></div>
+        </div>
+      </div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">加载中（含修订后的顶部）：搜索占满一行；筛选只在“待确认”上带数字，四个按钮 360px 宽也能并排；导出单独一行。删除后重新读取时保留旧列表，不闪空（EA-14）。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="empty-state" style="padding-top:56px">
+          <h2>这个展会还没有客户</h2>
+          <p>在“记录”里说一位客户，整理确认后会出现在这里。</p>
+          <button class="btn primary" type="button">去记录</button>
+        </div>
+      </div>
+      {{TABBAR:leads:0}}
+    </div>
+    <p class="frame-caption">空状态 · 本展会没有客户：不显示搜索、筛选和导出，因为都用不上。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="search"><input class="input" value="Nordwnd" aria-label="搜索客户"></div>
+        <div class="filters" role="group" aria-label="筛选"><button aria-pressed="false">全部</button><button aria-pressed="true">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="empty-state">
+          <h2>“待确认”里没有找到 “Nordwnd”</h2>
+          <p>只按公司名和联系人搜索。可以换个写法，或在全部客户里找。</p>
+          <button class="btn secondary" type="button">在全部客户里搜</button>
+        </div>
+      </div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">空状态 · 搜索或筛选无结果：复述用户输入和当前筛选，说明搜索范围（PO：不搜产品），给一个放宽条件的出口。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:offline:离线}}
+      <div class="scroll">
+        <div class="state-block" role="alert" style="margin-top:8px">
+          <div class="state-icon alert">!</div>
+          <h2>读取不到客户列表</h2>
+          <p>网络连接不上。联网后会自动重试，也可以现在手动重试。</p>
+          <button class="btn primary block" type="button">重新读取</button>
+        </div>
+      </div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">出错 · 读取失败：一个状态块代替整页，不同时显示“加载中”。服务器 5xx 时文案改为“服务器暂时出错，请稍后重试”，不出现技术词。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>客户资料</h1><span class="chip done">✓ 已确认</span></div>
+      <div class="scroll">
+        <div class="lead-h"><h2>Marco Ruiz</h2><p>Casa Brisa · Spain, Valencia</p></div>
+        <div class="group-h" style="align-items:center;margin-top:4px">资料<button class="btn text" type="button">修改</button></div>
+        <div class="card"><dl class="kv"><dt>产品</dt><dd>竹制砧板，3 种尺寸</dd><dt>数量</dt><dd>约 1 个货柜</dd><dt>下一步</dt><dd>发目录和报价</dd><dt>跟进日期</dt><dd class="num">2027-03-18（周四）</dd></dl></div>
+        <div class="group-h">记录 <small>2 条</small></div>
+        <ul class="timeline">
+          <li><div class="t-h"><span>李强 · <span class="num">03-12 09:58 柏林</span></span><span class="chip done">已整理</span></div><p class="clamp2">西班牙瓦伦西亚 Casa Brisa，联系人 Marco，做厨房用品进口……</p></li>
+          <li><div class="t-h"><span>王小雨 · <span class="num">03-12 15:40 柏林</span></span><span class="chip fail">整理失败</span></div><p>Marco 说价格可以接受，要求先寄 3 个样品。</p><button class="btn secondary" type="button" style="justify-self:start;min-height:44px">重新整理</button></li>
+        </ul>
+      </div>
+      <div class="actionbar"><div class="detail-acts"><button class="btn secondary" type="button">补充一条</button><button class="btn primary" type="button">写跟进邮件</button></div></div>
+    </div>
+    <p class="frame-caption">客户详情 · 已确认（原样稿缺）：资料用只读的“标签 + 值”，点“修改”进入核对页。整理失败的那条留在时间线上并可重试（EA-06）。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>客户资料</h1><span class="chip done">✓ 已确认</span></div>
+      <div class="scroll">
+        <div class="lead-h"><h2>Aiko Tanaka</h2><p>Kurashi Store · Japan</p></div>
+        <div class="lock-note">这位客户由 陈一 录入。你可以补充记录和写邮件；修改资料或删除需要录入人或管理员。</div>
+        <div class="card"><dl class="kv"><dt>产品</dt><dd>不锈钢保温杯</dd><dt>下一步</dt><dd>寄样品</dd></dl></div>
+        <div class="group-h">更多操作</div>
+        <ul class="menu" style="list-style:none;margin:0;padding:0;background:#fff;border-radius:var(--radius-l)">
+          <li style="display:flex;justify-content:space-between;align-items:center;min-height:56px;padding:0 16px;color:var(--disabled-ink)">删除这位客户<small>只有录入人或管理员</small></li>
+        </ul>
+      </div>
+      <div class="actionbar"><div class="detail-acts"><button class="btn secondary" type="button">补充一条</button><button class="btn primary" type="button">写跟进邮件</button></div></div>
+    </div>
+    <p class="frame-caption">权限只读：按接口返回的权限显示（PO：前端不自己推算）。不能做的操作不隐藏而是禁用并写明谁能做，避免用户以为功能不存在。</p>
+  </div>
+</div>
