@@ -29,7 +29,7 @@
   <h2 style="font-size:20px;margin:28px 0 6px">补充状态（EA-UX-02）</h2>
   <p style="color:var(--ink-2);margin:0 0 14px">加载、出错、空、长文本、权限只读、保存中、成功、禁用。说明见 docs/ux/states.md。</p>
   <ol class="toc" start="8">
-    <li><a href="08-capture-states.html"><span class="n">8</span><strong>记录与录音</strong><span>无展会、权限被拒、没声音、到上限、写入失败、存储快满</span></a></li>
+    <li><a href="08-capture-states.html"><span class="n">8</span><strong>记录与录音</strong><span>无展会、权限被拒、没声音、到上限、写入失败、存储快满、有展会但没有当前展会</span></a></li>
     <li><a href="09-inbox-states.html"><span class="n">9</span><strong>待处理与核对文字</strong><span>加载、离线、全部处理完、整理失败、长文本、提交中、提交失败和重新读取也失败</span></a></li>
     <li><a href="10-draft-states.html"><span class="n">10</span><strong>核对并确认资料</strong><span>读取中、长文本、超长、确认中、成功、版本冲突、未保存离开、确认失败、重新读取也失败</span></a></li>
     <li><a href="11-leads-detail-states.html"><span class="n">11</span><strong>客户列表与客户详情</strong><span>加载、无客户、无结果、读取失败、详情、权限只读</span></a></li>
@@ -38,6 +38,7 @@
     <li><a href="14-team-states.html"><span class="n">14</span><strong>团队与权限</strong><span>邀请链接两种状态、/join 成功和失败、移除成员、只读；作废链接、生成新链接、自己降级的二次确认</span></a></li>
     <li><a href="15-join-confirm.html"><span class="n">15</span><strong>接受邀请前的确认（EA-03b）</strong><span>核对中、确认页两个版本、长团队名、加入中、核对失败、结果不明确、已是成员、不加入、本机有没上传的内容、未登录打开链接、注册后等待确认邮箱、没有找到邀请链接；当前账号一行和换账号面板</span></a></li>
     <li><a href="16-logout-unsynced.html"><span class="n">16</span><strong>退出登录时本机有没上传的内容（EA-08）</strong><span>选择面板（有网络、没有网络）、放弃前二次确认、放弃失败、被移除成员退出</span></a></li>
+    <li><a href="17-expiry-reminders.html"><span class="n">17</span><strong>没上传的内容 · 7 天到期（EA-08）</strong><span>第 5 天起的提醒、删除前 24 小时的警告（一条 / 多条且没有网络）、“记录”标签红点、同步面板排序、删除后告知（3 条 / 8 条滚动）、已删除的内容</span></a></li>
   </ol>
   <div class="swatches" aria-label="色板">
     <div class="sw"><i style="background:#1d6b52"></i>展位绿 #1D6B52<br>主操作、已确认</div>

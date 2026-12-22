@@ -241,6 +241,14 @@ body {
 .acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
 .acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
 
+/* 2026-12-22：没上传的内容 · 7 天到期（EA-08，states.md §1.1，样稿 17）。
+   .chip.due：第 5 天起，标签写具体删除时间（warn 语气，和“在手机上”同色但不带实心点）；最后 24 小时用 .chip.fail。
+   .tab-dot：底部导航“记录”标签的红点，不带数字。放在图标右上，顶边离项顶 3px，
+   和当前项指示条（项顶 −7 到 −4px）至少隔 7px，不重叠（tokens.md §6 BottomNav）。 */
+.chip.due { background: var(--signal-tint); color: var(--signal-ink); }
+.tab-dot { position: absolute; top: 3px; left: calc(50% + 7px); width: 10px; height: 10px; border-radius: 50%; background: var(--alert); box-shadow: 0 0 0 2px var(--surface); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
 </style>
 </head>
 <body>
@@ -313,7 +321,7 @@ body {
   <button class="sync-pill offline" type="button"><span class="dot"></span>离线</button>
 </div>
       <div class="scroll">
-        <div class="banner alert" role="alert"><p><b>1 条记录明天 16:20 会被删除</b>它在手机上已经存了 6 天，还没上传。</p><button class="act" type="button">立即同步</button></div>
+        <div class="banner alert" role="alert"><p><b>1 条内容今天 <span class="num">16:20</span> 删除</b>它在手机上存了快 7 天，还没上传。现在没有网络，请尽快连上。</p><button class="act" type="button">立即同步</button></div>
         <button class="capture" type="button">
           <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
           <strong>说一位客户</strong>
@@ -325,8 +333,8 @@ body {
         </div>
         <div class="section-h"><h2>还在手机上</h2><span>3 条</span></div>
         <ul class="list">
-          <li class="row"><span class="title">未命名客户</span><span class="chip fail">明天删除</span>
-            <span class="meta"><span class="num">03-07 16:20 布展日</span><span>录音</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail">今天 16:20 删除</span>
+            <span class="meta"><span class="num">03-05 16:20</span><span>录音</span></span></li>
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
             <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
@@ -336,7 +344,7 @@ body {
       </div>
       <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
     </div>
-    <p class="frame-caption">断网与到期前 24 小时（EA-08）：同一屏只显示一条横幅，“即将删除”优先；离线只由顶部胶囊和大按钮副文案“离线也能录”表达（EA-UX-02 P0-2）。录音入口不受影响。</p>
+    <p class="frame-caption">断网与删除前 24 小时（EA-08，规则见 states.md §1.1，更多画面见 17）：删除时间写具体时间（手机本地时间），不单写“明天删除”；同一屏只显示一条横幅，删除前 24 小时的警告优先；离线只由顶部胶囊和大按钮副文案“离线也能录”表达（EA-UX-02 P0-2）。录音入口不受影响。</p>
   </div>
 </div>
 

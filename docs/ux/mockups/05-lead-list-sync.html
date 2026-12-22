@@ -241,6 +241,14 @@ body {
 .acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
 .acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
 
+/* 2026-12-22：没上传的内容 · 7 天到期（EA-08，states.md §1.1，样稿 17）。
+   .chip.due：第 5 天起，标签写具体删除时间（warn 语气，和“在手机上”同色但不带实心点）；最后 24 小时用 .chip.fail。
+   .tab-dot：底部导航“记录”标签的红点，不带数字。放在图标右上，顶边离项顶 3px，
+   和当前项指示条（项顶 −7 到 −4px）至少隔 7px，不重叠（tokens.md §6 BottomNav）。 */
+.chip.due { background: var(--signal-tint); color: var(--signal-ink); }
+.tab-dot { position: absolute; top: 3px; left: calc(50% + 7px); width: 10px; height: 10px; border-radius: 50%; background: var(--alert); box-shadow: 0 0 0 2px var(--surface); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
 </style>
 </head>
 <body>
@@ -302,17 +310,17 @@ body {
         <div class="sheet" role="dialog" aria-label="手机上的内容">
           <div class="grab"></div>
           <h2>还有 3 条在这台手机上</h2>
-          <p>上传成功后会自动从手机删除。没上传的最多保留 7 天。</p>
+          <p>上传成功后会自动从手机删除。没上传的最多保留 7 天，到期自动删除。</p>
           <div class="card" style="background:var(--paper);padding:0 14px;margin-bottom:14px">
-            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">明天删除</span><small>首次保存 03-07 16:20 布展日 · 上传失败 3 次</small></div>
-            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip local"><span class="dot"></span>等待网络</span><small>首次保存 今天 10:21</small></div>
-            <div class="sync-item"><span>未命名客户 · 名片</span><span class="chip flow"><span class="spin"></span>上传中</span><small>首次保存 今天 10:19</small></div>
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">今天 16:20 删除</span><small>首次保存 03-05 16:20 · 上传失败 3 次</small></div>
+            <div class="sync-item"><span>未命名客户 · 名片</span><span class="chip flow"><span class="spin"></span>上传中</span><small>首次保存 今天 10:19 · 3月19日 10:19 删除</small></div>
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip local"><span class="dot"></span>等待网络</span><small>首次保存 今天 10:21 · 3月19日 10:21 删除</small></div>
           </div>
           <button class="btn primary block" type="button">立即同步</button>
         </div>
       </div>
     </div>
-    <p class="frame-caption">点顶部同步状态打开：逐条说明在哪一步、还剩几天（EA-08）。只显示客户名称、时间和类型，不显示内容。</p>
+    <p class="frame-caption">点顶部同步状态打开：逐条说明在哪一步、什么时候删除（EA-08）。按删除时间从早到晚排，最后 24 小时的排在最前，标签写“今天 16:20 删除”（规则见 states.md §1.1，第 5 天起的写法见 17-05）。只显示客户名称、时间和类型，不显示内容。</p>
   </div>
 
   <div class="frame-wrap">
@@ -323,16 +331,16 @@ body {
   <button class="sync-pill fail" type="button"><span class="dot"></span>2 条无法上传</button>
 </div>
       <div class="scroll">
-        <div class="banner alert"><p><b>有 2 条内容无法上传</b>你已不在“Nordwind 外贸”团队里，这些内容不能再进入该团队。它们会在 03-19 自动删除。</p></div>
+        <div class="banner alert"><p><b>有 2 条内容无法上传</b>你已不在“Nordwind 外贸”团队里，这些内容不能再进入该团队。最早的一条 3月19日 10:18 删除。</p></div>
         <div class="card" style="padding:0 14px">
-          <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">无法上传</span><small>首次保存 03-12 10:21 · 03-19 删除</small></div>
-          <div class="sync-item"><span>Giulia · 打字</span><span class="chip fail">无法上传</span><small>首次保存 03-12 10:18 · 03-19 删除</small></div>
+          <div class="sync-item"><span>Giulia · 打字</span><span class="chip fail">无法上传</span><small>首次保存 03-12 10:18 · 3月19日 10:18 删除</small></div>
+          <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">无法上传</span><small>首次保存 03-12 10:21 · 3月19日 10:21 删除</small></div>
         </div>
         <p style="font-size:14px;color:var(--muted);margin:10px 4px">如有疑问，请联系原团队管理员。</p>
         <button class="btn danger-v2 block" type="button">放弃这 2 条</button>
       </div>
     </div>
-    <p class="frame-caption">被移除成员 · 无法上传（EA-08，规则见 states.md §8）：首页和同步面板显示“有 N 条内容无法上传”，写明到期删除的日期；不提供导出。“放弃这 2 条”先二次确认（标题“放弃这 N 条内容？”，只写规则不画）。原来叠在这一屏上的退出登录面板已移到 16（被移除成员退出见 16-05，有网络的成员见 16-01 至 16-04）。</p>
+    <p class="frame-caption">被移除成员 · 无法上传（EA-08，规则见 states.md §8）：首页和同步面板显示“有 N 条内容无法上传”，写明最早一条的删除时间（具体到分钟，手机本地时间）；没有“第 5 天起的提醒”和“删除前 24 小时的警告”，到期删除后照常告知（17-06）；不提供导出。“放弃这 2 条”先二次确认（标题“放弃这 N 条内容？”，只写规则不画）。原来叠在这一屏上的退出登录面板已移到 16（被移除成员退出见 16-05，有网络的成员见 16-01 至 16-04）。</p>
   </div>
 </div>
 

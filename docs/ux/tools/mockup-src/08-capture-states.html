@@ -50,7 +50,7 @@
       </div>
       {{TABBAR:record:0}}
     </div>
-    <p class="frame-caption">空状态 · 一个展会都没有（PO 2026-12-22：不能录，要先新建展会）：客户必须属于某个展会。只有一个出口“新建展会”；顶部条整条可点，同样进入新建展会页。只要有展会，外壳会自动选中一个（EA-16），所以这里不放“选择已有展会”的第二个按钮。</p>
+    <p class="frame-caption">空状态 · 一个展会都没有（PO 2026-12-22：不能录，要先新建展会）：客户必须属于某个展会。只有一个出口“新建展会”；顶部条整条可点，同样进入新建展会页。这一屏只用于一个展会都没有（§0 规则 ⑥），所以不放“选择展会”；有展会但没有当前展会时用 08-07 那一组文案。</p>
   </div>
 
   <div class="frame-wrap">
@@ -161,5 +161,22 @@
       {{TABBAR:record:5}}
     </div>
     <p class="frame-caption">警告 · 存储空间不足（PO 2026-12-22：提前提醒，阈值待 EA-04 真机确认后再定）：录音入口不关，只提示快满了和“立即同步”。能否给出剩余时长的估算，要等 EA-04 真机确认。同一时间首页只显示一条横幅（评审 P0-2）。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="context-bar"><button class="show-chip" type="button" aria-label="还没有当前展会，点这里选择展会"><strong>还没有当前展会</strong><span>点这里选择展会</span></button></div>
+      <div class="scroll">
+        <div class="empty-state">
+          <h2>先选一个展会</h2>
+          <p>记下的客户都会归到当前展会里。</p>
+          <button class="btn primary block" type="button">选择展会</button>
+          <button class="btn secondary block" type="button">新建展会</button>
+        </div>
+      </div>
+      {{TABBAR:record:0}}
+    </div>
+    <p class="frame-caption">空状态 · 有展会但没有当前展会（PO 2026-12-22 选择规则 ③、⑤，见 states.md §0）：今天有几个展会同时进行，或者从没打开过任何展会，不自动选。主按钮“选择展会”打开选择展会面板（标题“选择展会”）；次按钮“新建展会”。这是常见状态（多个展馆同期开展、刚加入团队的成员第一次登录）。</p>
   </div>
 </div>

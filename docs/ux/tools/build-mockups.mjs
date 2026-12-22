@@ -1,6 +1,6 @@
 // 把 mockup-src/ 下的片段和 shared.css 拼成自包含 HTML（内联 CSS，可离线打开）。
 // 用法：node docs/ux/tools/build-mockups.mjs
-// 片段占位符：{{TABBAR:<record|inbox|leads|me>:<待处理数>}}、{{CTX:<ok|local|fail|offline>:<文字>}}、{{STATUS}}
+// 片段占位符：{{TABBAR:<record|inbox|leads|me>:<待处理数>[:dot]}}（:dot = “记录”标签带红点，EA-08 删除前 24 小时）、{{CTX:<ok|local|fail|offline>:<文字>}}、{{STATUS}}
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,12 +23,14 @@ const tabs = [
   ["me", "我的"],
 ];
 
-function tabbar(active, count) {
+function tabbar(active, count, flag) {
   const items = tabs
     .map(([key, label]) => {
       const badge = key === "inbox" && Number(count) > 0 ? `<span class="badge">${count}</span>` : "";
+      // 红点不带数字；当前就在“记录”页时不显示（横幅已经在页面上）。读屏靠隐藏文字说明。
+      const dot = key === "record" && flag === "dot" && active !== "record" ? '<span class="tab-dot" aria-hidden="true"></span><span class="sr-only">，有内容 24 小时内删除</span>' : "";
       const current = key === active ? ' aria-current="page"' : "";
-      return `<a class="tab" href="#"${current}>${icons[key]}${badge}<span>${label}</span></a>`;
+      return `<a class="tab" href="#"${current}>${icons[key]}${badge}${dot}<span>${label}</span></a>`;
     })
     .join("");
   return `<nav class="tabbar" aria-label="主导航">${items}</nav>`;
@@ -48,7 +50,7 @@ for (const file of pages) {
   const raw = fs.readFileSync(path.join(src, file), "utf8");
   const [, title = file] = raw.match(/<!--\s*title:\s*(.+?)\s*-->/) ?? [];
   const body = raw
-    .replace(/\{\{TABBAR:(\w+):(\d+)\}\}/g, (_, a, c) => tabbar(a, c))
+    .replace(/\{\{TABBAR:(\w+):(\d+)(?::(\w+))?\}\}/g, (_, a, c, f) => tabbar(a, c, f))
     .replace(/\{\{CTX:(\w+):([^}]+)\}\}/g, (_, k, t) => ctx(k, t))
     .replace(/\{\{STATUS\}\}/g, status);
   const html = `<!doctype html>

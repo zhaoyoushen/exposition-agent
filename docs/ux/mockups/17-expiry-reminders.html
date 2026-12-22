@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>17 没上传的内容 · 7 天到期 · 展位信号样稿</title>
+<!-- 可选网络字体；离线时回退到系统中文字体，不影响阅读。 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+/* 方向 A「展位信号」设计令牌与组件。仅用于静态样稿，实现时映射到 apps/web/src/app/globals.css 的 @theme。 */
+:root {
+  --ink: #15282a;
+  --ink-2: #3d5150;
+  --muted: #5a6b66;
+  --paper: #eef2ee;
+  --surface: #ffffff;
+  --line: #d6ddd6;
+  --booth: #1d6b52;
+  --booth-deep: #0f4a38;
+  --booth-tint: #e3efe8;
+  --signal: #f2b705;
+  --signal-ink: #6b4e00;
+  --signal-tint: #fff4cc;
+  --flow: #2f6fb0;
+  --flow-tint: #e4eef8;
+  --alert: #c8372d;
+  --alert-tint: #fbe7e4;
+  --alert-ink: #a3271f;
+  --radius-s: 8px;
+  --radius-m: 14px;
+  --radius-l: 22px;
+  --font: "Barlow", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "Barlow Semi Condensed", "Barlow", var(--font);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  color: var(--ink);
+  background: #c9d2cc;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.board { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 32px 16px 64px; }
+.board-title { width: 100%; max-width: 1280px; margin: 0 auto; padding: 28px 16px 0; }
+.board-title h1 { font-size: 22px; margin: 0 0 6px; }
+.board-title p { margin: 0; color: var(--ink-2); max-width: 70ch; }
+.frame-wrap { display: grid; gap: 10px; justify-items: center; }
+.frame-caption { font-size: 14px; color: var(--ink-2); max-width: 390px; text-align: center; }
+.phone {
+  width: 390px; height: 844px; background: var(--paper); border-radius: 36px; overflow: hidden;
+  position: relative; display: flex; flex-direction: column;
+  box-shadow: 0 0 0 10px #15282a, 0 24px 60px rgba(21, 40, 42, 0.35);
+}
+.statusbar { height: 44px; display: flex; justify-content: space-between; align-items: center; padding: 0 26px; font-size: 14px; font-weight: 600; font-family: var(--font-num); }
+.scroll { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
+.scroll::-webkit-scrollbar { display: none; }
+
+/* 顶部上下文条：当前展会 + 同步状态，所有业务页一致 */
+.context-bar { display: flex; align-items: center; gap: 8px; padding: 6px 16px 10px; }
+.show-chip {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 6px 12px; border-radius: var(--radius-m);
+  background: var(--surface); border: 1px solid var(--line); text-align: left; font: inherit; color: inherit;
+}
+.show-chip strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.show-chip span { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sync-pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600; border: none; font-family: inherit; white-space: nowrap; }
+.sync-pill.ok { background: var(--booth-tint); color: var(--booth-deep); }
+.sync-pill.local { background: var(--signal-tint); color: var(--signal-ink); }
+.sync-pill.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.sync-pill.offline { background: #e2e6e3; color: var(--ink-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+/* 横幅：只用于需要行动的系统状态 */
+.banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius-m); margin: 4px 0 12px; font-size: 15px; }
+.banner p { margin: 0; flex: 1; }
+.banner b { display: block; }
+.banner.warn { background: var(--signal-tint); color: var(--signal-ink); border-left: 5px solid var(--signal); }
+.banner.alert { background: var(--alert-tint); color: #7d1f18; border-left: 5px solid var(--alert); }
+.banner.info { background: var(--flow-tint); color: #1d4874; border-left: 5px solid var(--flow); }
+.banner .act { font-weight: 700; color: inherit; background: none; border: none; font: inherit; font-weight: 700; text-decoration: underline; padding: 10px 0 10px 8px; margin: -10px 0; }
+
+/* 按钮：最小 48px 触控高度 */
+.btn { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; border-radius: var(--radius-m); font: inherit; font-weight: 600; border: none; cursor: pointer; text-decoration: none; }
+.btn.primary { background: var(--booth); color: #fff; }
+.btn.secondary { background: var(--surface); color: var(--booth-deep); border: 1.5px solid var(--booth); }
+.btn.ghost { background: transparent; color: var(--ink-2); }
+.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); } /* EA-UX-02 P1-5：原 #e4a59f 对白 2.06:1 */
+.btn.block { width: 100%; }
+.btn:focus-visible, .tab:focus-visible, .capture:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+
+/* 状态标签：颜色 + 图形 + 文字，三者同时出现，不只靠颜色 */
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.chip.local { background: var(--signal-tint); color: var(--signal-ink); }
+.chip.flow { background: var(--flow-tint); color: #1d4874; }
+.chip.review { background: #fff; color: var(--signal-ink); border: 1.5px solid var(--signal); }
+.chip.done { background: var(--booth-tint); color: var(--booth-deep); }
+.chip.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.chip.muted { background: #e6eae7; color: var(--ink-2); }
+.spin { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+
+/* 列表行 */
+.list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); align-items: center; color: inherit; text-decoration: none; }
+.row:last-child { border-bottom: none; }
+.row .title { font-weight: 700; font-size: 16px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* 列表行客户名最多两行（states.md 通用规则） */
+.row .meta { grid-column: 1 / -1; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.row .excerpt { grid-column: 1 / -1; font-size: 15px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.section-h { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 4px 8px; }
+.section-h h2 { font-size: 17px; margin: 0; }
+.section-h span { font-size: 14px; color: var(--muted); }
+
+/* 底部导航：四个固定入口，拇指区 */
+.tabbar { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px 22px; }
+.tab { display: grid; justify-items: center; gap: 2px; padding: 6px 0; font-size: 13px; color: var(--muted); text-decoration: none; position: relative; border-radius: var(--radius-s); }
+.tab svg { width: 24px; height: 24px; }
+.tab[aria-current="page"] { color: var(--booth-deep); font-weight: 700; }
+.tab[aria-current="page"]::before { content: ""; position: absolute; top: -7px; left: 30%; right: 30%; height: 3px; border-radius: 3px; background: var(--booth); }
+.badge { position: absolute; top: 0; left: 54%; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--signal); color: var(--ink); font-size: 12px; font-weight: 700; display: grid; place-items: center; font-family: var(--font-num); }
+
+/* 表单字段 */
+/* EA-UX-02 P1-4：字段整行可点（label 包住输入），行高 ≥ 56px */
+.field { display: grid; gap: 2px; padding: 8px 14px; min-height: 60px; border-bottom: 1px solid var(--line); cursor: text; }
+.field:last-child { border-bottom: none; }
+.field > span:first-child, .field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
+.field .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
+.field input, .field textarea { font: inherit; font-size: 16px; border: none; padding: 2px 0; color: var(--ink); background: transparent; width: 100%; }
+.field textarea { resize: none; }
+.card { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.group-h { font-size: 16px; font-weight: 600; margin: 18px 4px 8px; display: flex; justify-content: space-between; align-items: center; } /* EA-UX-02：原 15px 常规体像正文 */
+.group-h small { color: var(--muted); font-weight: 400; font-size: 14px; }
+
+/* 底部固定操作区 */
+.actionbar { padding: 10px 16px 26px; background: var(--surface); border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; align-items: center; }
+/* EA-UX-02 P1-10：底部操作栏和面板里的主操作 56px，次操作保持 48px */
+.actionbar .btn.primary, .sheet .btn.primary, .sheet .btn.danger-solid { min-height: 56px; }
+
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.topbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
+.topbar h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-btn { width: 48px; height: 48px; display: grid; place-items: center; border: none; background: none; border-radius: 50%; color: var(--ink); font: inherit; font-size: 30px; line-height: 1; }
+.icon-btn svg { width: 24px; height: 24px; }
+.sheet-scrim { position: absolute; inset: 0; background: rgba(21, 40, 42, 0.45); display: flex; align-items: flex-end; }
+.sheet { background: var(--surface); width: 100%; border-radius: var(--radius-l) var(--radius-l) 0 0; padding: 10px 18px 30px; }
+.sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 14px; }
+.sheet h2 { font-size: 20px; margin: 0 0 8px; }
+.sheet p { margin: 0 0 14px; color: var(--ink-2); }
+.toast { position: absolute; left: 16px; right: 16px; bottom: 100px; background: var(--ink); color: #fff; border-radius: var(--radius-m); padding: 14px 16px; display: flex; gap: 10px; align-items: center; font-size: 15px; box-shadow: 0 10px 30px rgba(21, 40, 42, 0.3); }
+.toast b { color: #9fe0c3; }
+@media (prefers-reduced-motion: no-preference) {
+  .pulse { animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(200, 55, 45, 0.45); } 100% { box-shadow: 0 0 0 22px rgba(200, 55, 45, 0); } }
+  .spin { animation: rot 0.9s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+}
+
+/* ---- EA-UX-02 新增：状态样式与修订后的令牌（只新增，不改上面已批准的值） ---- */
+:root {
+  --line-strong: #7c8c86;   /* 输入框边框：对白 3.53:1，满足 WCAG 1.4.11 非文字 3:1 */
+  --flow-ink: #1d4874;      /* 浅蓝底上的文字：对 flow-tint 8.01:1 */
+  --disabled-bg: #e6eae7;
+  --disabled-ink: #5a6b66;  /* 对 disabled-bg 4.64:1，禁用文字仍可读 */
+  --on-dark-2: #b9c6c2;     /* 深色录音屏次要文字：对 ink 8.71:1 */
+}
+.input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 10px 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.input.error { border: 2px solid var(--alert); }
+.err-text { display: flex; gap: 6px; align-items: flex-start; color: var(--alert-ink); font-size: 14px; margin: 6px 2px 0; }
+.err-text::before { content: "!"; flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%; background: var(--alert); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
+.btn.danger-solid { background: var(--alert); color: #fff; }
+.btn.danger-v2 { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); }
+.btn:disabled, .btn[aria-disabled="true"] { background: var(--disabled-bg); color: var(--disabled-ink); border-color: var(--disabled-bg); cursor: not-allowed; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"] .spin { width: 16px; height: 16px; border-width: 2.5px; }
+.btn.text { min-height: 44px; min-width: 44px; padding: 0 8px; background: none; color: var(--booth-deep); font-weight: 600; }
+.skel { background: #dfe5e0; border-radius: 6px; height: 14px; }
+.skel.w40 { width: 40%; } .skel.w60 { width: 60%; } .skel.w80 { width: 80%; } .skel.h20 { height: 20px; }
+.skel-row { display: grid; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line); }
+@media (prefers-reduced-motion: no-preference) {
+  .skel { animation: skel 1.4s ease-in-out infinite; }
+  @keyframes skel { 50% { opacity: 0.55; } }
+}
+.empty-state { text-align: center; padding: 36px 20px 20px; display: grid; gap: 10px; justify-items: center; }
+.empty-state h2 { font-size: 18px; margin: 0; }
+.empty-state p { margin: 0; color: var(--ink-2); font-size: 15px; max-width: 30ch; }
+.empty-state .btn { margin-top: 6px; }
+.state-block { background: var(--surface); border-radius: var(--radius-l); padding: 20px 18px; display: grid; gap: 10px; }
+.state-block h2 { font-size: 18px; margin: 0; }
+.state-block p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.state-icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 20px; }
+.state-icon.alert { background: var(--alert-tint); color: var(--alert-ink); }
+.state-icon.done { background: var(--booth-tint); color: var(--booth-deep); }
+.state-icon.flow { background: var(--flow-tint); color: var(--flow-ink); }
+.state-icon.local { background: var(--signal-tint); color: var(--signal-ink); }
+.toast.ok b { color: #9fe0c3; }
+.toast.fail { background: var(--alert-ink); }
+.toast.fail b { color: #fff; }
+.toast .btn.text { color: #fff; text-decoration: underline; margin-left: auto; }
+.lock-note { display: flex; gap: 8px; align-items: flex-start; background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
+.lock-note::before { content: ""; flex-shrink: 0; width: 14px; height: 16px; margin-top: 3px; border: 2px solid var(--ink-2); border-radius: 3px; border-top-width: 6px; }
+.long { overflow-wrap: anywhere; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin-bottom: 8px; display: grid; gap: 4px; }
+.timeline .t-h { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
+.timeline p { margin: 0; font-size: 15px; color: var(--ink-2); }
+.kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; padding: 14px 16px; font-size: 15px; }
+.kv dt { color: var(--muted); font-size: 14px; }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.steps { display: flex; gap: 6px; margin: 4px 0 14px; }
+.steps i { flex: 1; height: 4px; border-radius: 2px; background: #d6ddd6; }
+.steps i.on { background: var(--booth); }
+.meter { display: flex; gap: 4px; align-items: center; justify-content: center; height: 48px; }
+.meter i { width: 6px; border-radius: 3px; background: var(--booth); }
+.meter.dead i { background: #c3ccc6; height: 6px !important; }
+.banner .act { min-height: 44px; min-width: 44px; } /* 修订：原 43px，补足 44px 触控高度 */
+
+/* EA-UX-02 修订（PO 2026-12-22 同意改原样稿）：计时字号、录音屏、提示条图形、输入框边框 */
+:root { --text-timer: clamp(48px, 9dvh, 72px); } /* 行高 1；用 dvh 是因为手机浏览器地址栏会占高度 */
+.timer-v2 { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: var(--text-timer); line-height: 1; font-weight: 700; text-align: center; margin: 14px 0 10px; }
+@media (max-height: 699px) { .hide-short { display: none !important; } } /* P0-1：矮屏隐藏口述标签 */
+.toast .ok-ic { width: 22px; height: 22px; flex-shrink: 0; color: #9fe0c3; }
+.search-input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 0 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.export-row { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 6px 0 16px; background: #fff; border-radius: var(--radius-m); margin: 4px 0 10px; font-size: 15px; }
+.export-row small { color: var(--muted); font-size: 14px; }
+.chip-filters { display: flex; gap: 8px; padding: 2px 0 6px; }
+.chip-filters button { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line-strong); background: #fff; font: inherit; font-size: 15px; white-space: nowrap; color: var(--ink); }
+.chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
+
+/* 2026-12-22：邀请流程已登录页面最上面的“当前账号”一行（states.md §8.1“当前账号”）。
+   像一行页面抬头，不套卡片；14px（text-meta）。“换一个账号”是 text-current + 下划线的 ghost 文字按钮：
+   可点区域 44px 高，用上下 -12px 的负外边距抵掉，行本身只占一行字的高度（20px），不撑高首屏。 */
+.acct { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 4px; padding: 12px 8px 0; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.acct .who { flex: 1 1 auto; min-width: 0; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.acct .who b { color: var(--ink-2); font-weight: 600; }
+.acct .switch { margin: -12px -8px -12px auto; min-height: 44px; min-width: 44px; padding: 0 8px; border: none; background: none; font: inherit; font-weight: 600; color: currentColor; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+.acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
+.acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+
+/* 2026-12-22：没上传的内容 · 7 天到期（EA-08，states.md §1.1，样稿 17）。
+   .chip.due：第 5 天起，标签写具体删除时间（warn 语气，和“在手机上”同色但不带实心点）；最后 24 小时用 .chip.fail。
+   .tab-dot：底部导航“记录”标签的红点，不带数字。放在图标右上，顶边离项顶 3px，
+   和当前项指示条（项顶 −7 到 −4px）至少隔 7px，不重叠（tokens.md §6 BottomNav）。 */
+.chip.due { background: var(--signal-tint); color: var(--signal-ink); }
+.tab-dot { position: absolute; top: 3px; left: calc(50% + 7px); width: 10px; height: 10px; border-radius: 50%; background: var(--alert); box-shadow: 0 0 0 2px var(--surface); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+</style>
+</head>
+<body>
+<!-- title: 17 没上传的内容 · 7 天到期 -->
+<style>
+  /* 记录首页（同 01）。所有画面统一设定“现在”是 03-12 10:24（手机本地时间，展会第 2 天）。 */
+  .capture {
+    position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%;
+    height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; cursor: pointer;
+    box-shadow: inset 0 -6px 0 var(--booth-deep);
+  }
+  .capture::before { content: ""; position: absolute; top: 14px; width: 56px; height: 10px; border-radius: 6px; background: var(--paper); opacity: 0.9; }
+  .capture .mic { width: 76px; height: 76px; border-radius: 50%; background: #fff; color: var(--booth); display: grid; place-items: center; margin-top: 8px; }
+  .capture .mic svg { width: 36px; height: 36px; }
+  .capture strong { font-size: 24px; }
+  .capture > span:not(.mic) { font-size: 15px; color: #e3efe8; }
+  .alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 4px; }
+  .alt .btn { min-height: 64px; flex-direction: column; gap: 2px; font-size: 16px; }
+  .alt .btn small { font-weight: 400; font-size: 13px; color: var(--muted); }
+  /* 客户列表（同 05-01） */
+  .search { margin: 4px 0 8px; }
+  .lead-row .title small { font-weight: 400; color: var(--muted); font-size: 14px; }
+  .who { display: inline-flex; align-items: center; gap: 4px; }
+  .who i { width: 18px; height: 18px; border-radius: 50%; background: var(--booth-tint); color: var(--booth-deep); font-style: normal; font-size: 11px; display: grid; place-items: center; font-weight: 700; }
+  .count { display: flex; justify-content: space-between; align-items: center; margin: 12px 4px 8px; font-size: 14px; color: var(--muted); }
+  /* 同步面板（同 05-02） */
+  .sync-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .sync-item:last-child { border-bottom: none; }
+  .sync-item small { color: var(--muted); font-size: 14px; grid-column: 1 / -1; }
+  /* 面板：标题 + 右上“关闭”（同 16），最高 85dvh。删除后告知的列表在面板里滚动，标题和“知道了”不动。 */
+  .sheet.tall { max-height: 85dvh; display: flex; flex-direction: column; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; flex-shrink: 0; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  .sheet .grab, .sheet > p, .sheet > .btn { flex-shrink: 0; }
+  /* 已删除的清单：纯文字行，不套卡片；行间细线。超过 5 条时列表区域滚动（上下边线提示边界）。 */
+  .gone { list-style: none; margin: 0 0 16px; padding: 0; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .gone li { padding: 10px 2px; border-bottom: 1px solid var(--line); font-size: 15px; color: var(--ink); overflow-wrap: anywhere; }
+  .gone li:last-child { border-bottom: none; }
+  .gone .t { color: var(--ink-2); }
+  .gone:focus-visible { outline: 3px solid var(--flow); outline-offset: 2px; }
+  /* “已删除的内容”页 */
+  .page-intro { font-size: 15px; color: var(--ink-2); margin: 0 4px 6px; }
+  .page-list { list-style: none; margin: 0; padding: 0 16px; background: var(--surface); border-radius: var(--radius-l); }
+  .page-list li { padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 15px; overflow-wrap: anywhere; }
+  .page-list li:last-child { border-bottom: none; }
+  .page-list .t { color: var(--ink-2); }
+</style>
+<div class="board-title">
+  <h1>17 没上传的内容 · 7 天到期（EA-08）</h1>
+  <p>没上传的内容在这台手机上最多保留 7 天（从第一次存到手机起算），到期自动删除。第 5 天起每天提醒一次（黄色横幅），删除前 24 小时一直警告（红色横幅 + “记录”标签红点），删除后告知删了哪些。删除时间一律写具体时间，按这台手机的本地时间。所有画面的“现在”都是 03-12 10:24。被移除出团队的成员没有前两种提醒，只在“无法上传”横幅里写删除时间（05-03），删除后同样告知。规则见 states.md §1.1。</p>
+</div>
+<div class="board">
+
+  <!-- 01 第 5 天起的提醒（有网络） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill local" type="button"><span class="dot"></span>4 条未上传</button>
+</div>
+      <div class="scroll">
+        <div class="banner warn" role="status"><p><b>2 条内容还没上传</b>最早的一条 <span class="num">3月14日 16:20</span> 删除。连上网络后会自动上传。</p><button class="act" type="button">立即同步</button></div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong>
+          <span>点一下开始，说完再点一下</span>
+        </button>
+        <div class="alt">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+          <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
+        </div>
+        <div class="section-h"><h2>还在手机上</h2><span>4 条</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户</span><span class="chip due">3月14日 16:20 删除</span>
+            <span class="meta"><span class="num">03-07 16:20</span><span>录音</span></span></li>
+          <li class="row"><span class="title">Hemma AB</span><span class="chip due">3月15日 09:40 删除</span>
+            <span class="meta"><span class="num">03-08 09:40</span><span>文字</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:19</span><span>名片</span></span></li>
+        </ul>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">第 5 天起的提醒：有内容在手机上存满 4 天、还没进入最后 24 小时。每天第一次打开应用或回到前台时出现在记录首页；点了“立即同步”或离开记录首页后，当天不再出现。不带关闭按钮。N 是存满 4 天的条数；顶部胶囊照常显示全部未上传的条数。列表里这些条目的标签写删除时间（黄色），刚存的照常写“在手机上”。没有网络时正文第二句换成“现在没有网络，请尽快连上。”</p>
+  </div>
+
+  <!-- 02 删除前 24 小时 · 只有一条 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill local" type="button"><span class="dot"></span>3 条未上传</button>
+</div>
+      <div class="scroll">
+        <div class="banner alert" role="alert"><p><b>1 条内容今天 <span class="num">16:20</span> 删除</b>它在手机上存了快 7 天，还没上传。</p><button class="act" type="button">立即同步</button></div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong>
+          <span>点一下开始，说完再点一下</span>
+        </button>
+        <div class="alt">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+          <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
+        </div>
+        <div class="section-h"><h2>还在手机上</h2><span>3 条</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail">今天 16:20 删除</span>
+            <span class="meta"><span class="num">03-05 16:20</span><span>录音</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:19</span><span>名片</span></span></li>
+        </ul>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">删除前 24 小时 · 只有一条：红色横幅，一直显示到这条传完或被删除，不能关闭，每次打开都在。删除时间不到 24 小时，按手机的日历日写“今天 16:20”或“明天 09:10”。只有一条时正文用“它”。</p>
+  </div>
+
+  <!-- 03 删除前 24 小时 · 多条 · 没有网络 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill offline" type="button"><span class="dot"></span>离线</button>
+</div>
+      <div class="scroll">
+        <div class="banner alert" role="alert"><p><b>3 条内容 24 小时内删除，最早的今天 <span class="num">16:20</span></b>它们在手机上存了快 7 天，还没上传。现在没有网络，请尽快连上。</p><button class="act" type="button">立即同步</button></div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong>
+          <span>离线也能录，先存在手机上</span>
+        </button>
+        <div class="alt">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+          <button class="btn secondary" type="button">拍名片<small>联网后识别</small></button>
+        </div>
+        <div class="section-h"><h2>还在手机上</h2><span>4 条</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail">今天 16:20 删除</span>
+            <span class="meta"><span class="num">03-05 16:20</span><span>录音</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail">明天 08:45 删除</span>
+            <span class="meta"><span class="num">03-06 08:45</span><span>名片</span></span></li>
+          <li class="row"><span class="title">Hemma AB</span><span class="chip fail">明天 09:10 删除</span>
+            <span class="meta"><span class="num">03-06 09:10</span><span>文字</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
+        </ul>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">删除前 24 小时 · 多条，没有网络：标题写条数和最早的删除时间；没有网络时正文加“现在没有网络，请尽快连上。”离线只由胶囊和大按钮副文案表达，不再加第二条横幅（同一屏只一条）。</p>
+  </div>
+
+  <!-- 04 其他标签页：“记录”标签带红点 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill local" type="button"><span class="dot"></span>3 条未上传</button>
+</div>
+      <div class="scroll">
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <div class="count"><span>共 23 位 · 按最近记录排序</span></div>
+        <ul class="list">
+          <li class="row lead-row"><span class="title">Lena Vogt <small>Nordlicht Haushalt</small></span><span class="chip review">待确认</span>
+            <span class="meta"><span>Germany · 硅胶收纳盒</span></span><span class="meta"><span class="who"><i>王</i>王小雨</span><span class="num">03-12 10:14</span></span></li>
+          <li class="row lead-row"><span class="title">Marco Ruiz <small>Casa Brisa</small></span><span class="chip done">✓ 已确认</span>
+            <span class="meta"><span>Spain · 竹制砧板</span></span><span class="meta"><span class="who"><i>李</i>李强</span><span class="num">03-12 09:58</span></span></li>
+          <li class="row lead-row"><span class="title">Jonas Berg <small>Hemma AB</small></span><span class="chip review">待确认</span>
+            <span class="meta"><span>Sweden · 藤编收纳篮</span></span><span class="meta"><span class="who"><i>李</i>李强</span><span class="num">03-12 09:12</span></span></li>
+          <li class="row lead-row"><span class="title">Aiko Tanaka <small>Kurashi Store</small></span><span class="chip done">✓ 已确认</span>
+            <span class="meta"><span>Japan · 不锈钢保温杯</span></span><span class="meta"><span class="who"><i>陈</i>陈一</span><span class="num">03-11 16:30</span></span></li>
+        </ul>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="tab-dot" aria-hidden="true"></span><span class="sr-only">，有内容 24 小时内删除</span><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">其他标签页（待处理、客户、我的）不重复放横幅，只在底部导航“记录”标签上加一个红点（不带数字），提示那里有要紧的事。红点在图标右上，和当前项的指示条不重叠（tokens.md §6 BottomNav）。读屏读作“记录，有内容 24 小时内删除”。第 5 天起的提醒不加红点。</p>
+  </div>
+
+  <!-- 05 同步面板：将被删除的排在最前 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill local" type="button"><span class="dot"></span>4 条未上传</button>
+</div>
+      <div class="scroll" style="filter:saturate(.7)"><div class="card" style="height:600px;margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="s5-t" aria-describedby="s5-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s5-t">还有 <span class="num">4</span> 条在这台手机上</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s5-d">上传成功后会自动从手机删除。没上传的最多保留 7 天，到期自动删除。</p>
+          <div class="card" style="background:var(--paper);padding:0 14px;margin-bottom:14px;flex-shrink:0">
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">今天 16:20 删除</span><small>首次保存 <span class="num">03-05 16:20</span> · 上传失败 3 次</small></div>
+            <div class="sync-item"><span>Hemma AB · 文字</span><span class="chip fail">明天 09:10 删除</span><small>首次保存 <span class="num">03-06 09:10</span> · 等待网络</small></div>
+            <div class="sync-item"><span>未命名客户 · 名片</span><span class="chip due">3月14日 16:20 删除</span><small>首次保存 <span class="num">03-07 16:20</span> · 等待网络</small></div>
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip local"><span class="dot"></span>等待网络</span><small>首次保存 今天 <span class="num">10:21</span> · <span class="num">3月19日 10:21</span> 删除</small></div>
+          </div>
+          <button class="btn primary block" type="button">立即同步</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">同步面板：按删除时间从早到晚排，最后 24 小时的排在最前，标签用红色写“今天 16:20 删除”；第 5 天起的标签用黄色写“3月14日 16:20 删除”；其余照常显示上传状态，删除时间写在小字里。每一行都写一次删除时间。</p>
+  </div>
+
+  <!-- 06 删除后告知 · 3 条 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
+</div>
+      <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="s6-t" aria-describedby="s6-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s6-t"><span class="num">3</span> 条内容已到期删除</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s6-d">它们在这台手机上存满 7 天还没上传，已经删除，不能恢复。</p>
+          <ul class="gone" aria-label="已删除的内容">
+            <li>Müller GmbH · <span class="num t">03-04 19:20</span></li>
+            <li>未命名客户 · <span class="num t">03-04 21:42</span> · 录音</li>
+            <li>Hemma AB · <span class="num t">03-05 08:05</span></li>
+          </ul>
+          <button class="btn primary block" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">删除后告知：到期删除后，下一次打开应用时出现（删除时应用正开着就马上出现）；只出现一次，要点一下才关掉。每行只有客户名称和记录时间；没有名称的写“未命名客户 · 时间 · 类型”（录音、文字或名片）。没有危险动作，按钮是绿色主按钮。焦点在“关闭”，“关闭”和“知道了”效果相同。关掉后在“我的 › 这台手机 › 已删除的内容”还能再看（17-08）。被移除的成员同样告知。</p>
+  </div>
+
+  <!-- 07 删除后告知 · 8 条（列表滚动） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
+</div>
+      <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="s7-t" aria-describedby="s7-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s7-t"><span class="num">8</span> 条内容已到期删除</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s7-d">它们在这台手机上存满 7 天还没上传，已经删除，不能恢复。</p>
+          <ul class="gone" tabindex="0" aria-label="已删除的内容，共 8 条">
+            <li>Müller GmbH · <span class="num t">03-04 19:20</span></li>
+            <li>未命名客户 · <span class="num t">03-04 19:48</span> · 录音</li>
+            <li>Casa Brisa · <span class="num t">03-04 20:15</span></li>
+            <li>未命名客户 · <span class="num t">03-04 21:42</span> · 名片</li>
+            <li>Kurashi Store · <span class="num t">03-04 22:10</span></li>
+            <li>未命名客户 · <span class="num t">03-05 07:55</span> · 文字</li>
+            <li>Hemma AB · <span class="num t">03-05 08:05</span></li>
+            <li>未命名客户 · <span class="num t">03-05 09:30</span> · 录音</li>
+          </ul>
+          <button class="btn primary block" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">超过 5 条：只有列表在面板里滚动，标题、说明和“知道了”不动，面板不超过 85dvh。列表可以用键盘聚焦后滚动。按记录时间从早到晚排。</p>
+  </div>
+
+  <!-- 08 “已删除的内容”页 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>已删除的内容</h1></div>
+      <div class="scroll">
+        <p class="page-intro">这台手机上存满 7 天还没上传、已经自动删除的内容。只记名称和时间，内容不能恢复。</p>
+        <div class="group-h">3月12日 10:24 删除<small>3 条</small></div>
+        <ul class="page-list">
+          <li>Müller GmbH · <span class="num t">03-04 19:20</span></li>
+          <li>未命名客户 · <span class="num t">03-04 21:42</span> · 录音</li>
+          <li>Hemma AB · <span class="num t">03-05 08:05</span></li>
+        </ul>
+        <div class="group-h">3月9日 18:30 删除<small>1 条</small></div>
+        <ul class="page-list">
+          <li>未命名客户 · <span class="num t">03-02 11:15</span> · 名片</li>
+        </ul>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">我的 › 这台手机 › 已删除的内容：只读列表，按删除时间分组（新的在上），每组写实际删除的时间（已经发生，一律写日期，不写“今天”）；行的格式和告知面板一样。空状态：“没有被删除的内容”。只显示当前登录账号的；保留到用户退出登录为止（待 PO 确认）。</p>
+  </div>
+</div>
+
+</body>
+</html>

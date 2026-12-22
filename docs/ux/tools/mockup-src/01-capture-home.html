@@ -61,7 +61,7 @@
       {{STATUS}}
       {{CTX:offline:离线}}
       <div class="scroll">
-        <div class="banner alert" role="alert"><p><b>1 条记录明天 16:20 会被删除</b>它在手机上已经存了 6 天，还没上传。</p><button class="act" type="button">立即同步</button></div>
+        <div class="banner alert" role="alert"><p><b>1 条内容今天 <span class="num">16:20</span> 删除</b>它在手机上存了快 7 天，还没上传。现在没有网络，请尽快连上。</p><button class="act" type="button">立即同步</button></div>
         <button class="capture" type="button">
           <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
           <strong>说一位客户</strong>
@@ -73,8 +73,8 @@
         </div>
         <div class="section-h"><h2>还在手机上</h2><span>3 条</span></div>
         <ul class="list">
-          <li class="row"><span class="title">未命名客户</span><span class="chip fail">明天删除</span>
-            <span class="meta"><span class="num">03-07 16:20 布展日</span><span>录音</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail">今天 16:20 删除</span>
+            <span class="meta"><span class="num">03-05 16:20</span><span>录音</span></span></li>
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
             <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
@@ -84,6 +84,6 @@
       </div>
       {{TABBAR:record:5}}
     </div>
-    <p class="frame-caption">断网与到期前 24 小时（EA-08）：同一屏只显示一条横幅，“即将删除”优先；离线只由顶部胶囊和大按钮副文案“离线也能录”表达（EA-UX-02 P0-2）。录音入口不受影响。</p>
+    <p class="frame-caption">断网与删除前 24 小时（EA-08，规则见 states.md §1.1，更多画面见 17）：删除时间写具体时间（手机本地时间），不单写“明天删除”；同一屏只显示一条横幅，删除前 24 小时的警告优先；离线只由顶部胶囊和大按钮副文案“离线也能录”表达（EA-UX-02 P0-2）。录音入口不受影响。</p>
   </div>
 </div>
