@@ -65,7 +65,7 @@ body {
   background: var(--surface); border: 1px solid var(--line); text-align: left; font: inherit; color: inherit;
 }
 .show-chip strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.show-chip span { font-size: 13px; color: var(--muted); }
+.show-chip span { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sync-pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600; border: none; font-family: inherit; white-space: nowrap; }
 .sync-pill.ok { background: var(--booth-tint); color: var(--booth-deep); }
 .sync-pill.local { background: var(--signal-tint); color: var(--signal-ink); }
@@ -257,7 +257,7 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="context-bar">
-  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 柏林时间</span></button>
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
   <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
 </div>
       <div class="scroll">

@@ -165,7 +165,17 @@
 | Skeleton | `#DFE5E0` 圆角 6px 条（样稿取值，实现时可用 `neutral-tint`），高 14/20px，宽 40/60/80% | — | — | — | 呼吸动画，减少动态时静止 | 超过 10 秒转为出错块 |
 | SyncPill | StatusChip 大号版，高 44；四种状态 | 打开同步面板 | 焦点环 | — | “上传中”带旋转圈 | “N 条无法上传”红色 |
 | FieldGroup | 分组标题 `text-body` 600；字段行 ≥56px，**整行可点**（`label` 包住输入）；字段名 `text-label` 600 `muted`；值 `text-body`；只标“你改过”（`booth-deep` 600），**不逐个标“AI 填写”**（评审 P1-3） | 点行进入编辑 | 输入框 `line-strong` 边框 + 焦点环 | 只读：去掉输入框，纯文本 | — | 行底 `alert-tint`，输入框 2px `alert` 边框，下方 `alert-ink` 说明（上限和超出字数以接口契约为准） |
-| Input / Textarea | `surface` 底、1.5px `line-strong` 边框、`rounded-md`、`min-h-12`、`text-body`（16px） | — | 2px `booth` 边框 + 焦点环 | `neutral-tint` 底、`ink-2` 字 | — | 2px `alert` 边框 + 下方说明 |
+| Input / Textarea | `surface` 底、1.5px `line-strong` 边框、`rounded-md`、`min-h-12`、`text-body`（16px） | — | 2px `booth` 边框 + 焦点环 | `neutral-tint` 底、`ink-2` 字 | 保存中锁住输入，内容保持原对比度（§2.2） | 2px `alert` 边框 + 下方一行 `alert-ink` 说明；`aria-invalid` + `aria-describedby`。规则见下方“表单校验” |
+| BottomNav（底部导航） | 四个固定入口，`surface` 底、上边线 `line`；当前项 `booth-deep` 字 700 + 顶部 3px `booth` 指示条；“待处理”角标 `signal` 底 `ink` 字，高 20 | — | 整项焦点环 | — | — | **角标不能和当前项的指示条重叠**：角标顶边在指示条下沿之下至少 2px（样稿：指示条在项顶 −7 到 −4px，角标顶边在 0，间隔 4px）。EA-16 验收 L6 |
+
+**表单校验（Input 出错，EA-16 验收 L1、D4，UI/UX Designer 2026-12-22 决定）**：
+
+- **不用浏览器原生的校验气泡**：表单加 `noValidate`，由前端校验。原生气泡的样式和语言跟随浏览器（验收时这台机器显示英文），不受控。
+- **统一用字段级出错样式**：输入框 2px `alert` 边框；输入框下方一行 `alert-ink` 说明；输入框加 `aria-invalid="true"`，`aria-describedby` 指向这行说明。
+- **时机**：第一次提交时校验全部字段，焦点落到第一个出错的字段；之后在字段失去焦点（blur）时重新校验那个字段，改对了就去掉出错样式。不在用户还没提交、正在输入时就报错。
+- **文案**：说清要填什么，例如必填项写“请填写展会名称”“请选择开始日期”，不写“必填项不能为空”这类笼统说法。
+- **跨字段校验**：说明放在后一个字段下面，出错样式也加在后一个字段上。例如结束日期早于开始日期时，在结束日期下面写“结束日期不能早于开始日期”。
+- **保存中**：锁住输入框（例如 `fieldset disabled`），内容保持原来的对比度，见 §2.2，不降低不透明度。
 
 **Sheet 的焦点（以 PR #8 的实现为准，UI/UX Designer 2026-12-22 决定）**：
 
@@ -291,6 +301,7 @@
   1. 已登录页的页面容器是 `flex min-h-dvh flex-col`，内容区 `flex-1`，ActionBar 是这个容器的最后一个子元素。这样内容少时栏在视口底部，内容多时贴底滚动。
   2. 有 ActionBar 的页面（核对、邮件、引导）不显示底部导航和旧页脚，避免两条底栏叠在一起。
   3. ActionBar 不放在 Card 或其他有 `overflow-hidden` 的容器里（`sticky` 会失效）。
+  4. 外壳给滚动容器设置 `scroll-padding`：顶部等于顶部条的高度加 `env(safe-area-inset-top)`，底部等于底部导航或 ActionBar 的高度加 `env(safe-area-inset-bottom)`。目的是用键盘 Tab 聚焦到视口下沿（或上沿）的控件时，浏览器滚动后控件不被 sticky 的底栏或顶部条挡住（WCAG 2.2 的 2.4.11“焦点不被遮挡”）。（EA-16 验收 M3、D5，2026-12-22 补）
 - 为什么不要求 `fixed`：`fixed` 要给内容加和栏等高的底部留白，栏高度随安全区和按钮行数变化，容易算错而盖住最后一项；`sticky` 没有这个问题。
 
 ### 7.4 第 4 条：字重、中英混排和数字
@@ -317,6 +328,7 @@
 5. **内容不满一屏**：ActionBar 在视口最底部，不悬在中间（§7.3 条件 1）。
 6. **Sheet 与键盘**：Sheet 里有输入框时（如粘贴邀请链接），键盘弹出后 Sheet 的主按钮仍能点到（最高 85dvh 内可滚动）。
 7. **横屏**：转成横屏时 ActionBar 不占超过屏幕高度的三分之一。
+8. **焦点不被遮挡**：接外接键盘（或用读屏的下一项）逐个 Tab 到页面最下面和最上面的控件，聚焦的控件完整露出，不被底部导航、ActionBar 或顶部条挡住（§7.3 条件 4 的 `scroll-padding`）。
 
 ### 7.7 没能验证的事项
 
