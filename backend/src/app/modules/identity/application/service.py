@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from dataclasses import replace
 from typing import Protocol
 from uuid import UUID
 
@@ -168,9 +169,16 @@ class TeamService:
     # ---- 角色和移除（Q9） ----
 
     async def set_role(self, user_id: UUID, role: str) -> dict:
-        """升级或降级；“至少保留一位管理员”由数据库函数在团队行锁下判断（LAST_ADMIN）。"""
-        require_admin(self._actor())
+        """升级或降级；“至少保留一位管理员”由数据库函数在团队行锁下判断（LAST_ADMIN）。
+
+        管理员给自己降级时，本事务开头加载的 Actor 仍是 admin；不更新的话，响应里的
+        can_manage/can_* 会按旧角色计算（架构复核）。所以改的是本人时，用新角色替换 Actor。
+        """
+        actor = self._actor()
+        require_admin(actor)
         await self.repository.set_member_role(user_id, role)
+        if user_id == actor.user_id:
+            self.actor = replace(actor, role=role)
         return await self.members()
 
     async def remove_member(self, user_id: UUID) -> dict:

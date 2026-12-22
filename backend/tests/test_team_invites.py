@@ -376,6 +376,11 @@ def test_roles_multiple_admins_and_last_admin(env):
     promoted = api("PATCH", f"/team/members/{a2['id']}", a1, {"role": "admin"})
     assert promoted["admin_count"] == 2
     assert all(m["can_demote"] for m in promoted["items"] if m["role"] == "admin")
+    # 管理员给自己降级：响应按新角色计算，不再显示管理操作（架构复核第 1 项）。
+    api("PATCH", f"/team/members/{a3['id']}", a1, {"role": "admin"})
+    demoted = api("PATCH", f"/team/members/{a3['id']}", a3, {"role": "member"})
+    assert demoted["can_manage"] is False and demoted["admin_count"] == 2
+    assert not any(m["can_promote"] or m["can_demote"] or m["can_remove"] for m in demoted["items"])
     # 第二位管理员可以把第一位降级，然后自己成为最后一位管理员。
     api("PATCH", f"/team/members/{a1['id']}", a2, {"role": "member"})
     assert api("GET", "/me", a1)["role"] == "member"
@@ -419,6 +424,11 @@ def test_remove_member_transfers_notes_and_blocks_later_uploads(env):
     assert [m["sequence"] for m in after] == [1, 2, 3]
     assert {m["id"] for m in after[1:]} == {m["id"] for m in open_notes}
     assert all(m["created_by"] == a3["id"] for m in after[1:])
+    # 随手记没有整理运行：只能先分配给客户再整理（processing_runs 只能指向客户记录）。
+    blocked = api(
+        "POST", f"/messages/{after[1]['id']}/process", a1, {"attempt_id": str(uuid4())}, 409
+    )
+    assert blocked["error"]["code"] == "CONFLICT"
     # 历史客户和录入人留在团队里；成员列表不再有 a3。
     assert api("GET", f"/leads/{lead['id']}", a2)["created_by"] == a3["id"]
     assert a3["id"] not in {m["user_id"] for m in api("GET", "/team/members", a1)["items"]}
