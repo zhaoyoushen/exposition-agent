@@ -231,11 +231,15 @@ async def confirm_draft(draft_id: UUID, body: ConfirmDraft, service: Service) ->
 
 @router.get("/exhibitions/{exhibition_id}/export.xlsx")
 async def export_leads(exhibition_id: UUID, service: Service) -> Response:
-    rows = await service.export_rows(exhibition_id)
+    rows, skipped = await service.export_rows(exhibition_id)
     # 文件生成是同步 CPU/内存工作，转入线程避免阻塞 API 的事件循环。
     content = await run_in_threadpool(export_workbook, rows)
     return Response(
         content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="confirmed-leads.xlsx"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="confirmed-leads.xlsx"',
+            # 格式不合规而跳过的客户数；界面提示在 EA-19 实现。
+            "X-Export-Skipped-Rows": str(skipped),
+        },
     )

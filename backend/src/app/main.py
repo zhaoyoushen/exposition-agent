@@ -26,7 +26,7 @@ from app.modules.leads.presentation.router import router as leads_router
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
 from app.shared.infrastructure.config import Settings
-from app.shared.infrastructure.role_check import assert_runtime_role
+from app.shared.infrastructure.role_check import assert_runtime_role, install_role_guard
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -35,7 +35,8 @@ async def check_database_role(engine: AsyncEngine) -> None:
     """启动自检：运行角色能绕过 RLS 时拒绝启动（抛 UnsafeDatabaseRole）。
 
     数据库暂时连不上时只记日志并继续启动：/ready 会返回 503，恢复后自动就绪；
-    但一旦连上并发现角色不安全，就直接失败，不带病提供服务。
+    但一旦连上并发现角色不安全，就直接失败，不带病提供服务。启动之后新建的每个连接
+    还会由 install_role_guard 再检查一次（不安全时业务接口返回 503）。
     """
     try:
         async with engine.connect() as connection:
@@ -59,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else None
         )
         if engine is not None:
+            install_role_guard(engine)
             await check_database_role(engine)
         application.state.session_factory = (
             async_sessionmaker(engine, expire_on_commit=False) if engine else None

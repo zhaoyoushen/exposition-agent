@@ -73,7 +73,9 @@ def upgrade() -> None:
             {TEAM_FK},
             created_by uuid NOT NULL,
             exhibition_id uuid NOT NULL,
-            confirmed_data jsonb,
+            -- 只检查“是 JSON 对象”；字段清单只在 LeadFieldsV1 里维护，读取方对坏数据要容错。
+            confirmed_data jsonb
+                CHECK (confirmed_data IS NULL OR jsonb_typeof(confirmed_data) = 'object'),
             version integer NOT NULL DEFAULT 0 CHECK (version >= 0),
             confirmed_by uuid,
             confirmed_at timestamptz,
@@ -106,6 +108,7 @@ def upgrade() -> None:
             UNIQUE (team_id, id, kind),
             UNIQUE (team_id, id, notes_holder_id),
             UNIQUE (team_id, lead_id),
+            UNIQUE (team_id, lead_id, id),
             {MEMBER_FK},
             FOREIGN KEY (team_id, notes_holder_id)
                 REFERENCES app.team_members(team_id, user_id),
@@ -141,7 +144,7 @@ def upgrade() -> None:
             UNIQUE (team_id, id),
             UNIQUE (team_id, client_message_id),
             UNIQUE (team_id, id, conversation_kind),
-            UNIQUE (team_id, id, created_by, conversation_kind),
+            UNIQUE (team_id, id, conversation_id, created_by, conversation_kind),
             CONSTRAINT message_sequence_unique UNIQUE (team_id, conversation_id, sequence),
             {MEMBER_FK},
             FOREIGN KEY (team_id, conversation_id, conversation_kind)
@@ -152,16 +155,19 @@ def upgrade() -> None:
                 REFERENCES app.messages(team_id, id) ON DELETE SET NULL (routed_message_id)
         )
     """)
-    # confirmer_id：AI 草稿等于触发记录的录入人（四列外键强制），手工草稿等于发起人（策略强制）。
+    # confirmer_id：AI 草稿等于触发记录的录入人（五列外键强制），手工草稿等于发起人（策略强制）。
+    # conversation_id 是该客户的会话（外键 A 保证与 lead_id 对应），外键 B 让触发记录必须在
+    # 同一个会话里：草稿不能借别的客户里的记录来获得确认权（QA EA-QA-06 D1）。
     op.execute(f"""
         CREATE TABLE app.lead_drafts (
             id uuid PRIMARY KEY,
             {TEAM_FK},
             created_by uuid NOT NULL,
             lead_id uuid NOT NULL,
+            conversation_id uuid NOT NULL,
             base_version integer NOT NULL,
             revision integer NOT NULL DEFAULT 1,
-            candidate_data jsonb NOT NULL,
+            candidate_data jsonb NOT NULL CHECK (jsonb_typeof(candidate_data) = 'object'),
             changed_fields jsonb NOT NULL DEFAULT '[]'::jsonb,
             status text NOT NULL DEFAULT 'pending'
                 CHECK (status IN ('pending', 'confirmed', 'superseded')),
@@ -175,8 +181,12 @@ def upgrade() -> None:
             {MEMBER_FK},
             FOREIGN KEY (team_id, confirmer_id) REFERENCES app.team_members(team_id, user_id),
             FOREIGN KEY (team_id, lead_id) REFERENCES app.leads(team_id, id) ON DELETE CASCADE,
-            FOREIGN KEY (team_id, trigger_message_id, confirmer_id, trigger_message_kind)
-                REFERENCES app.messages(team_id, id, created_by, conversation_kind)
+            FOREIGN KEY (team_id, lead_id, conversation_id)
+                REFERENCES app.conversations(team_id, lead_id, id) ON DELETE CASCADE,
+            FOREIGN KEY (
+                team_id, trigger_message_id, conversation_id, confirmer_id, trigger_message_kind
+            )
+                REFERENCES app.messages(team_id, id, conversation_id, created_by, conversation_kind)
                 ON DELETE SET NULL (trigger_message_id, trigger_message_kind)
         )
     """)

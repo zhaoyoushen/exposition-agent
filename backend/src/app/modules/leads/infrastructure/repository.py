@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.modules.identity.domain.actor import Actor
 from app.modules.identity.infrastructure.repository import begin_actor, set_identity
-from app.modules.leads.application.contracts import LeadFieldsV1
+from app.modules.leads.application.contracts import stored_fields
 from app.modules.leads.domain.capture_time import resolve_captured_at
 from app.modules.leads.domain.entities import Conflict
 from app.shared.domain.errors import NotFound
@@ -35,8 +35,11 @@ MAX_RECEIPT_IDS = 200
 
 
 def normalized(fields: dict) -> dict:
-    """草稿写入时就存规范化的 JSON，确认时客户资料与草稿逐字一致（ADR 0014 第 6 节）。"""
-    return LeadFieldsV1.model_validate(fields).model_dump(mode="json")
+    """草稿写入时就存规范化的 JSON，确认时客户资料与草稿逐字一致（ADR 0014 第 6 节）。
+
+    输入可能来自已存的确认资料（手工草稿），不合规时返回 409 而不是 500。
+    """
+    return stored_fields(fields)
 
 
 class SqlLeadRepository:
@@ -472,13 +475,15 @@ class SqlLeadRepository:
         fields = normalized(fields)
         return await self.one(
             """INSERT INTO app.lead_drafts
-               (id,team_id,created_by,lead_id,base_version,candidate_data,changed_fields,
-                trigger_message_id,trigger_message_kind,confirmer_id)
-               VALUES(:id,:team,:me,:lead,:version,CAST(:fields AS jsonb),
+               (id,team_id,created_by,lead_id,conversation_id,base_version,candidate_data,
+                changed_fields,trigger_message_id,trigger_message_kind,confirmer_id)
+               VALUES(:id,:team,:me,:lead,:conversation,:version,CAST(:fields AS jsonb),
                       CAST(:changes AS jsonb),:trigger,:trigger_kind,:confirmer)
                RETURNING *""",
             id=uuid4(),
             lead=lead["id"],
+            # 客户自己的会话：外键要求触发记录也在这个会话里（ADR 0014 第 3 节）。
+            conversation=lead["conversation_id"],
             version=lead["version"],
             fields=json.dumps(fields),
             changes=json.dumps(

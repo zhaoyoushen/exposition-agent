@@ -7,6 +7,7 @@ from starlette.exceptions import HTTPException
 
 from app.modules.capture.application.contracts import InspectionUnavailable
 from app.shared.domain.errors import Conflict, Forbidden, InvalidInput, NotFound
+from app.shared.infrastructure.role_check import UnsafeDatabaseRole
 
 
 def error_response(
@@ -51,6 +52,17 @@ def register_error_handlers(app: FastAPI) -> None:
             code=exc.code,
             message=str(exc),
             retryable=exc.code in ("RETRY", "TEAM_CHANGED"),
+        )
+
+    @app.exception_handler(UnsafeDatabaseRole)
+    async def handle_unsafe_role(request: Request, exc: UnsafeDatabaseRole) -> JSONResponse:
+        # 连接建立时发现运行角色能绕过 RLS：拒绝服务，不执行任何业务语句（ADR 0014 第 1 节）。
+        return error_response(
+            request,
+            status_code=503,
+            code="SERVICE_UNAVAILABLE",
+            message="认证或数据库服务尚未就绪，请稍后重试。",
+            retryable=True,
         )
 
     @app.exception_handler(Forbidden)

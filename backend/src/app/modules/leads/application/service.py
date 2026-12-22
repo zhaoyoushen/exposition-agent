@@ -11,10 +11,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
 from time import perf_counter
 from uuid import UUID, uuid4
+
+from pydantic import ValidationError
 
 from app.modules.identity.domain.actor import Actor, require_creator_or_admin, require_epoch
 from app.modules.leads.application.context import ContextBuilder, merge_changes
@@ -30,6 +33,8 @@ from app.modules.leads.application.summaries import (
     update_summary,
 )
 from app.modules.leads.domain.entities import Conflict, LeadVersion
+
+logger = logging.getLogger("uvicorn.error")
 
 
 class LeadService:
@@ -357,13 +362,31 @@ class LeadService:
             require_creator_or_admin(repo.actor, lead["created_by"])
             await repo.delete(lead_id)
 
-    async def export_rows(self, exhibition_id: UUID) -> list[dict]:
+    async def export_rows(self, exhibition_id: UUID) -> tuple[list[dict], int]:
+        """返回 (可导出的已确认资料, 因格式不合规被跳过的条数)。
+
+        数据库只保证 confirmed_data 是 JSON 对象；单条不合规时跳过并记录日志（只记客户 ID
+        和错误类型，不记内容），跳过数通过响应头告诉调用方，不静默丢弃，也不让整个导出 500。
+        """
         async with self.unit() as repo:
             # MVP 限制单次导出规模，避免意外耗尽内存；上限后明确报错，绝不静默截断。
             rows = await repo.list(exhibition_id, 0, 10001)
             if len(rows) > 10000:
                 raise Conflict("单次导出最多支持 10000 条客户，请联系管理员分批导出。")
-            return [row["confirmed_data"] for row in rows if row["confirmed_data"] is not None]
+        exported, skipped = [], 0
+        for row in rows:
+            if row["confirmed_data"] is None:
+                continue
+            try:
+                exported.append(
+                    LeadFieldsV1.model_validate(row["confirmed_data"]).model_dump(mode="json")
+                )
+            except ValidationError as exc:
+                skipped += 1
+                logger.warning(
+                    "export_row_skipped lead_id=%s error_type=%s", row["id"], type(exc).__name__
+                )
+        return exported, skipped
 
 
 def lead_view(actor: Actor, lead: dict) -> dict:

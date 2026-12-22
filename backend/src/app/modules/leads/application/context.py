@@ -7,7 +7,7 @@
 ``total_previous`` 是此前实际存在的记录条数；删除记录会留空号，不能用 ``sequence - 1``。
 """
 
-from app.modules.leads.application.contracts import ExtractionInput, LeadFieldsV1
+from app.modules.leads.application.contracts import ExtractionInput, LeadFieldsV1, stored_fields
 
 
 class ContextBuilder:
@@ -38,7 +38,8 @@ class ContextBuilder:
             remaining -= len(item["content"])
         baseline = draft["candidate_data"] if draft else lead["confirmed_data"]
         if baseline is not None:
-            baseline = LeadFieldsV1.model_validate(baseline).model_dump(mode="json")
+            # 已存资料不合规时给出明确的 409，而不是在模型调用前抛 500。
+            baseline = stored_fields(baseline)
         return ExtractionInput(
             content=message["content"],
             recorded_at=message["recorded_at"],
