@@ -48,6 +48,9 @@ function Find-LanIp {
     return $first
 }
 
+# 文档（docs/真机测试/局域网HTTPS与证书.md 2.1 节）给出的防火墙规则名，自检按此名称识别。
+$FirewallRuleName = 'EA-04 block local Supabase ports from LAN'
+
 function Get-SupabaseProjectId {
     # 与 Supabase CLI 相同：环境变量 SUPABASE_PROJECT_ID 优先，否则读 supabase/config.toml。
     if ($env:SUPABASE_PROJECT_ID) { return $env:SUPABASE_PROJECT_ID }
@@ -67,21 +70,19 @@ function Get-ExposedSupabasePorts([string]$ProjectId) {
     return @($ports | Sort-Object -Unique)
 }
 
-function Test-PortCoveredByBlockRule([int]$Port, $Rules) {
-    # 只接受对 Domain/Private/Public 全部生效、TCP（或任意协议）、端口范围覆盖的入站阻止规则。
-    # 注意：这只证明规则存在。本机访问自己的局域网 IP 不经过入站规则，无法在本机证明真的挡住了，
-    # 需要用另一台设备验证（见真机探测清单的进入条件）。
-    foreach ($rule in $Rules) {
-        $ruleProfile = [string]$rule.Profile
-        if ($ruleProfile -ne 'Any' -and -not ($ruleProfile -match 'Domain' -and $ruleProfile -match 'Private' -and $ruleProfile -match 'Public')) { continue }
-        $filter = $rule | Get-NetFirewallPortFilter
-        if ($filter.Protocol -notin @('TCP', 'Any')) { continue }
-        foreach ($entry in @($filter.LocalPort)) {
-            if ($entry -eq 'Any') { return $true }
-            if ($entry -match '^(\d+)-(\d+)$') {
-                if ($Port -ge [int]$Matches[1] -and $Port -le [int]$Matches[2]) { return $true }
-            } elseif ($entry -match '^\d+$' -and [int]$entry -eq $Port) { return $true }
-        }
+function Test-FirewallRuleValid($Rule) {
+    # 方案 3 的通过条件（架构师定）：规则启用、入站、阻止、对 Domain/Private/Public 全部生效，
+    # 且 TCP（或任意协议）端口范围覆盖完整的 54320-54329。
+    # 注意：这只证明规则存在且配置正确。本机访问自己的局域网 IP 不经过入站规则，
+    # 无法在本机证明真的挡住了，需要用手机验证（真机探测清单进入条件 EC2）。
+    if ([string]$Rule.Enabled -ne 'True' -or [string]$Rule.Direction -ne 'Inbound' -or [string]$Rule.Action -ne 'Block') { return $false }
+    $ruleProfile = [string]$Rule.Profile
+    if ($ruleProfile -ne 'Any' -and -not ($ruleProfile -match 'Domain' -and $ruleProfile -match 'Private' -and $ruleProfile -match 'Public')) { return $false }
+    $filter = $Rule | Get-NetFirewallPortFilter
+    if ($filter.Protocol -notin @('TCP', 'Any')) { return $false }
+    foreach ($entry in @($filter.LocalPort)) {
+        if ($entry -eq 'Any') { return $true }
+        if ($entry -match '^(\d+)-(\d+)$' -and [int]$Matches[1] -le 54320 -and [int]$Matches[2] -ge 54329) { return $true }
     }
     return $false
 }
@@ -93,19 +94,23 @@ function Assert-SupabaseNotExposed {
         Write-Host "Exposure check: Supabase ($projectId) ports are not published on all interfaces."
         return
     }
-    $rules = @(Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True -ErrorAction SilentlyContinue)
-    $uncovered = @($exposed | Where-Object { -not (Test-PortCoveredByBlockRule $_ $rules) })
-    if ($uncovered.Count -eq 0) {
-        Write-Warning "Supabase ports $($exposed -join ', ') listen on all interfaces but are covered by inbound firewall BLOCK rules. This PC cannot prove the rules work; verify from another device on the same Wi-Fi (see the device checklist)."
+    $rules = @(Get-NetFirewallRule -DisplayName $FirewallRuleName -ErrorAction SilentlyContinue)
+    $valid = @($rules | Where-Object { Test-FirewallRuleValid $_ })
+    $outside = @($exposed | Where-Object { $_ -lt 54320 -or $_ -gt 54329 })
+    if ($valid.Count -gt 0 -and $outside.Count -eq 0) {
+        Write-Warning "Supabase ports $($exposed -join ', ') listen on all interfaces; firewall rule '$FirewallRuleName' is present and valid. This PC cannot prove it blocks LAN access; verify from a phone on the same Wi-Fi (device checklist entry condition EC2)."
         return
     }
+    $reason = if ($rules.Count -eq 0) { "no firewall rule named '$FirewallRuleName' exists" }
+        elseif ($valid.Count -eq 0) { "firewall rule '$FirewallRuleName' exists but is not enabled / inbound / block / all profiles / TCP 54320-54329" }
+        else { "ports $($outside -join ', ') are outside 54320-54329 covered by the firewall rule" }
     throw @"
-Refusing to start: local Supabase ($projectId) ports $($uncovered -join ', ') listen on ALL network interfaces
-and no Windows Firewall inbound block rule covers them. Anyone on the same Wi-Fi could use the Supabase CLI's
-public default database password / secret key to read the database or open the mail inbox and take over accounts.
-Fix first (needs the owner's OK; see docs/真机测试/局域网HTTPS与证书.md, section "Supabase 端口"):
-  - bind Docker's default published-port address to 127.0.0.1, or
-  - add an admin inbound BLOCK rule for these ports on all profiles.
+Refusing to start: local Supabase ($projectId) ports $($exposed -join ', ') listen on ALL network interfaces and $reason.
+Anyone on the same Wi-Fi could use the Supabase CLI's public default database password / secret key
+to read the database or open the mail inbox and take over accounts.
+Fix first (needs the owner's OK; exact commands in docs/真机测试/局域网HTTPS与证书.md section 2.1):
+  - option 3: add the firewall rule '$FirewallRuleName' (elevated PowerShell), or
+  - option 2: set Docker Desktop's default published-port address to 127.0.0.1 ("ip": "127.0.0.1" in Docker Engine settings).
 Only if you are certain the network is trusted and isolated, re-run with -SkipExposureCheck.
 "@
 }

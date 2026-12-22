@@ -69,12 +69,29 @@ Supabase CLI（本仓库 2.117.0）没有“只绑定本机”的配置项或启
 
 两者都不满足时脚本拒绝启动并说明原因；`-SkipExposureCheck` 可以跳过（默认关闭）。自检只能证明“端口只在本机监听”或“阻止规则存在”，**不能证明防火墙真的挡住了**：开发机访问自己的局域网 IP 不经过入站规则，必须按清单进入条件 EC2 用另一台设备验证。
 
-让自检通过的办法（都是整机设置，需要 owner 同意后再改，选定方案见开发记录）：
+**必做前置步骤（每台用于局域网模式的开发机各做一次）：添加防火墙阻止规则。** owner 2026-12-22 决定采用此方案（方案 3）。需要**管理员权限**；只影响本机 TCP 54320–54329 的**入站**连接（来自局域网/其他设备），本机自己访问 `127.0.0.1:5432x`、开发栈 `http://127.0.0.1:3000` 和容器经 `host.docker.internal` 访问 Supabase 不受影响。换一台开发机使用局域网模式前，必须在那台机器上执行同样的命令。
 
-1. Docker Desktop 的默认端口绑定地址改为 `127.0.0.1`（Settings → Docker Engine 中加入 `"ip": "127.0.0.1"`，Apply & restart）。会影响本机所有未显式指定地址的容器端口；`deploy/compose.lan.yaml` 显式绑定局域网 IP，不受影响。实测：绑定在 127.0.0.1 的端口从局域网 IP 连接被拒绝，而容器经 `host.docker.internal` 仍能访问（网关、API 访问 Supabase 的方式不变）。
-2. 管理员添加 Windows 防火墙入站阻止规则，覆盖 54320–54329、全部网络类型（阻止规则优先于 Docker 的允许规则）。只对本机有效，端口改动时要同步。
-- **注册和邮件链接**：本地 Supabase 的验证/重置邮件链接指向 `http://127.0.0.1:54321`，手机打不开。请在电脑上注册并在 http://127.0.0.1:54324 确认测试账号，再在手机上登录。
-- 更新代码后重新运行启动脚本（会重新构建）。不要执行 `down -v`，否则会生成新的根证书，手机需要重新安装。
+以管理员身份打开 PowerShell（开始菜单右键“终端(管理员)”），原样复制执行：
+
+```powershell
+# 添加（管理员）
+New-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN' -Group 'exposition-agent LAN test' -Direction Inbound -Action Block -Protocol TCP -LocalPort 54320-54329 -Profile Any
+```
+
+```powershell
+# 检查（只读，普通 PowerShell 即可）：应看到 Enabled True、Direction Inbound、Action Block、Profile Any、Protocol TCP、LocalPort 54320-54329
+Get-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN' | Format-List DisplayName,Group,Enabled,Direction,Action,Profile
+Get-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN' | Get-NetFirewallPortFilter | Format-List Protocol,LocalPort
+```
+
+```powershell
+# 删除（管理员）：不再使用局域网模式时
+Remove-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN'
+```
+
+启动脚本按这个 DisplayName 识别规则，通过条件：规则存在、启用、入站、阻止、对全部网络类型生效、TCP 端口范围覆盖完整的 54320–54329，且 Supabase 实际发布的端口都在这个范围内；否则拒绝启动。阻止规则优先于 Docker Desktop 的允许规则。规则是否真的挡住了，**只能用手机验证**（清单进入条件 EC2：同一 Wi-Fi 的手机打开 `http://<局域网IP>:54321`、`:54323`、`:54324` 必须失败；54322 用另一台设备检查）。
+
+备选（方案 2，未采用）：Docker Desktop → Settings → Docker Engine，在 JSON 中加入 `"ip": "127.0.0.1"`，Apply & restart。之后所有未指定地址的容器端口都只监听本机（影响本机所有 Docker 项目，重启会停掉正在运行的容器）；`deploy/compose.lan.yaml` 显式绑定局域网 IP，不受影响。单容器实测：绑定 127.0.0.1 的端口从局域网 IP 连接被拒绝，容器经 `host.docker.internal` 仍可访问。采用方案 2 时自检会看到端口不再监听所有地址而直接通过。
 
 ## 3. 安装根证书
 
