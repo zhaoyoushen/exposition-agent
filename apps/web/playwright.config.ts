@@ -4,6 +4,8 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./tests",
   testIgnore: ["leads-workflow.spec.ts", "audio-auto-process.spec.ts", "app-shell.spec.ts"],
+  // 开发服务器会改写 next-env.d.ts 和 AGENTS.md；跑完后恢复，防止误提交（scripts/restore-generated.mjs）。
+  globalTeardown: "./scripts/restore-generated.mjs",
   fullyParallel: false,
   workers: 1,
   timeout: 60_000,
