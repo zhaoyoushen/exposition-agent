@@ -119,12 +119,30 @@ class FakeOrig(Exception):
         self.sqlstate = sqlstate
 
 
+def test_team_switch_messages_start_with_the_team_name():
+    """PO 审定（PR #16）：两种切换被拒的文案都以“还不能加入 X。”开头。"""
+    from app.shared.domain.errors import team_switch_message
+
+    assert team_switch_message("HAS_CUSTOMER_DATA", "Nordwind 外贸") == (
+        "还不能加入“Nordwind 外贸”。你现在的团队里还有客户资料或记录。一个账号只能在一个团队里。"
+        "要加入新团队：先在原团队导出 Excel 留底，"
+        "再删除这些客户和记录。只导出不会让你通过。"
+    )
+    assert team_switch_message("HAS_OTHER_MEMBERS", "Nordwind 外贸") == (
+        "还不能加入“Nordwind 外贸”。你所在的团队还有其他成员，需要原团队管理员先把你移除。"
+    )
+    assert team_switch_message("HAS_OTHER_MEMBERS", None).startswith("还不能加入这个团队。")
+
+
 @pytest.mark.parametrize(
     "state,message,kind,code",
     [
         ("EA401", "FORBIDDEN_NOT_ADMIN", Forbidden, "FORBIDDEN_NOT_ADMIN"),
         ("EA402", "FORBIDDEN_NOT_CREATOR", Forbidden, "FORBIDDEN_NOT_CREATOR"),
-        ("EA404", "INVITE_INVALID", NotFound, None),
+        ("EA404", "INVITE_INVALID", NotFound, "INVITE_INVALID"),
+        ("EA404", "MEMBER_NOT_FOUND", NotFound, "NOT_FOUND"),
+        ("EA409", "TEAM_SWITCH_BLOCKED:HAS_CUSTOMER_DATA", Conflict, "HAS_CUSTOMER_DATA"),
+        ("EA409", "TEAM_SWITCH_BLOCKED:HAS_OTHER_MEMBERS", Conflict, "HAS_OTHER_MEMBERS"),
         ("EA409", "LAST_ADMIN", Conflict, "LAST_ADMIN"),
         ("42501", "new row violates row-level security policy", Forbidden, "FORBIDDEN"),
         ("23505", "duplicate key", Conflict, "CONFLICT"),

@@ -134,3 +134,82 @@ class SqlIdentityRepository:
     async def member_names(self) -> list[TeamMemberName]:
         rows = (await self.session.execute(text("SELECT * FROM app.team_member_names()"))).all()
         return [TeamMemberName(*row) for row in rows]
+
+    # ---- EA-03：成员、邀请、角色、移除（经 definer 函数；调用方已用 begin_team_change 加锁） ----
+
+    async def active_members(self) -> list[TeamMemberName]:
+        """当前团队的有效成员（不含已移除的），按加入顺序；读 ``team_member_names()``。"""
+        return [member for member in await self.member_names() if member.removed_at is None]
+
+    async def open_invite(self) -> dict | None:
+        """当前团队仍可用的邀请链接（未撤销、未过期）的有效期；只返回时间，不返回令牌哈希。
+
+        ``team_invites`` 的 SELECT 策略只对管理员放行，成员调用时读到 0 行。
+        """
+        rows = (
+            (
+                await self.session.execute(
+                    text(
+                        "SELECT created_at, expires_at FROM app.team_invites "
+                        "WHERE team_id = app.current_team_id() AND revoked_at IS NULL "
+                        "AND expires_at > now()"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        return dict(rows[0]) if rows else None
+
+    async def create_invite(self, token_sha256: bytes) -> dict:
+        """生成新链接；函数在同一事务里先撤销本团队现有链接（每团队只有一条有效链接）。"""
+        row = (
+            (
+                await self.session.execute(
+                    text("SELECT * FROM app.create_invite(:digest)"), {"digest": token_sha256}
+                )
+            )
+            .mappings()
+            .one()
+        )
+        return dict(row)
+
+    async def revoke_invite(self) -> bool:
+        """撤销本团队现有链接；没有有效链接时返回 False（幂等，不报错）。"""
+        return bool((await self.session.execute(text("SELECT app.revoke_invite()"))).scalar_one())
+
+    async def accept_invite_prepare(self, token_sha256: bytes) -> dict:
+        """校验令牌并按“团队行 → 本人成员行”加锁；返回 team_name 和两个维度（第 8 节）。
+
+        失败语义：令牌无效（含等锁期间被撤销）→ EA404 → ``NotFound("INVITE_INVALID")``；
+        没有身份 → EA403。由 presentation 层的 ``transaction`` 统一翻译。
+        """
+        row = (
+            (
+                await self.session.execute(
+                    text("SELECT * FROM app.accept_invite_prepare(:digest)"),
+                    {"digest": token_sha256},
+                )
+            )
+            .mappings()
+            .one()
+        )
+        return dict(row)
+
+    async def accept_invite_commit(self, token_sha256: bytes, no_business_data: bool) -> UUID:
+        """删除可丢弃的空团队（如有）并加入或重新激活目标团队的成员行。"""
+        return (
+            await self.session.execute(
+                text("SELECT app.accept_invite_commit(:digest, :empty)"),
+                {"digest": token_sha256, "empty": no_business_data},
+            )
+        ).scalar_one()
+
+    async def set_member_role(self, user_id: UUID, role: str) -> None:
+        await self.session.execute(
+            text("SELECT app.set_member_role(:user_id, :role)"), {"user_id": user_id, "role": role}
+        )
+
+    async def remove_member(self, user_id: UUID) -> None:
+        """软删除成员行并累加 removal_count；随手记转交由服务层随后在同一事务里完成。"""
+        await self.session.execute(text("SELECT app.remove_member(:user_id)"), {"user_id": user_id})

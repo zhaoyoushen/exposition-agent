@@ -6,6 +6,10 @@ export class ApiError extends Error {
     message: string,
     public readonly status: number,
     public readonly requestId?: string,
+    /** 后端错误信封里的稳定错误码（如 INVITE_INVALID、HAS_CUSTOMER_DATA），页面按它分支。 */
+    public readonly code?: string,
+    /** 给界面显示的附加字段（如切换团队被拒时的 team_name）；没有时为 undefined。 */
+    public readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -107,6 +111,8 @@ export async function apiRequest(
         message,
         response.status,
         response.headers.get("X-Request-ID") ?? undefined,
+        typeof error?.code === "string" ? error.code : undefined,
+        isRecord(error?.details) ? error.details : undefined,
       );
     }
     return body;

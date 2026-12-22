@@ -54,6 +54,8 @@ export function MePage() {
           {current ? (
             <MenuLink href={`/me/exhibitions/${current.id}`}>当前展会设置</MenuLink>
           ) : null}
+          {/* EA-03 团队成员与邀请链接：入口在“我的”下面（EA-16 外壳）。 */}
+          <MenuLink href="/team">团队成员</MenuLink>
         </ul>
       </nav>
 

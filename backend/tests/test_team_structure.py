@@ -375,9 +375,9 @@ def test_role_guard_after_database_recovers(local_users, unsafe):  # noqa: F811
 BACKEND = Path(__file__).resolve().parents[1]
 
 
-def alembic_upgrade() -> subprocess.CompletedProcess:
+def alembic_upgrade(target: str = "head") -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        [sys.executable, "-m", "alembic", "upgrade", target],
         cwd=BACKEND,
         capture_output=True,
         text=True,
@@ -661,27 +661,32 @@ def reopen_like_before_tb0004(settings, reopen_alembic_version: bool) -> None:
 
 @pytest.mark.parametrize("built_from", ["de6c8f7", "aa21f42"])
 def test_databases_built_at_earlier_tb0003_get_locked_by_upgrade(local_users, built_from):  # noqa: F811
-    """QA r4 第 1、2 项：停在旧 tb0003 的库执行 upgrade head 会跑 tb0004，之后 Data API 读写和
-    rpc 调用对三种身份都被拒绝。"""
+    """QA r4 第 1、2 项：停在旧 tb0003 的库升级到 tb0004 后，Data API 读写和 rpc 调用对三种身份
+    都被拒绝。
+
+    只升级到 tb0004（架构复核）：本测试验证的是 tb0004 本身；升级到 head 会连带重跑之后的
+    revision（例如 tb0005），把“后续迁移能否重跑”混进这个测试。结束时把 revision 恢复为 head。"""
     settings, (alice, _) = local_users
     try:
         reopen_like_before_tb0004(settings, reopen_alembic_version=built_from == "de6c8f7")
         if built_from == "de6c8f7":
             assert rest_alembic_version_failures(settings, alice) != []  # 前提：确实暴露
-        result = alembic_upgrade()
+        result = alembic_upgrade("tb0004")
         assert result.returncode == 0, result.stderr[-2000:]
         with as_admin(settings) as conn:
             revision = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
-        assert revision["version_num"] == EXPECTED_SCHEMA_REVISION == "tb0004"
+        assert revision["version_num"] == "tb0004"
         assert rest_alembic_version_failures(settings, alice) == []
         assert rpc_probe_failures(settings, alice) == []
     finally:
         # 失败路径（例如 upgrade 失败或断言中途失败）也要重新撤销上面打开的授权：只把版本号改回
         # head 会留下一个“标记为最新、权限却是打开的”库，后续测试和开发都看不出来。
-        # 所以退回 tb0003 再真正跑一次 tb0004（其中的 REVOKE 对已撤销的权限是空操作，成功路径
-        # 重跑也无害）。重跑失败时库停在 tb0003，/ready 会拒绝它，而不是假装是最新版本。
+        # 所以退回 tb0003，只重跑 tb0004（其中的 REVOKE 对已撤销的权限是空操作，成功路径重跑也无害；
+        # 不升级到 head，避免连带重跑 tb0005 等之后的 revision）。重跑成功才把版本号恢复为 head；
+        # 失败时库停在 tb0003，/ready 会拒绝它，而不是假装是最新版本。
         stamp(settings, "tb0003")
-        alembic_upgrade()
+        if alembic_upgrade("tb0004").returncode == 0:
+            stamp(settings, EXPECTED_SCHEMA_REVISION)
 
 
 def test_multiple_revision_rows_are_not_ready(local_users):  # noqa: F811

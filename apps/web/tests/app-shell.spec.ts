@@ -165,6 +165,34 @@ async function answer(route: Route, state: ReturnType<typeof backend>) {
   if (/^\/exhibitions\/[^/]+\/conversation$/.test(p))
     return json(route, { id: "c0000000-0000-4000-8000-000000000001", messages: [] });
   if (p === `/leads/${LEAD_ID}`) return json(route, lead());
+  if (p === "/team/members")
+    return json(route, {
+      can_manage: true,
+      admin_count: 1,
+      items: [
+        {
+          user_id: USER_ID,
+          display_name: "Lena",
+          role: "admin",
+          is_me: true,
+          customer_count: 3,
+          can_promote: false,
+          can_demote: false,
+          can_remove: false,
+        },
+        {
+          user_id: "7d1c0e4a-1111-4a2b-8c3d-000000000002",
+          display_name: "Marco",
+          role: "member",
+          is_me: false,
+          customer_count: 1,
+          can_promote: true,
+          can_demote: false,
+          can_remove: true,
+        },
+      ],
+    });
+  if (p === "/team/invite") return json(route, { active: false, expires_at: null });
   return json(route, { error: { code: "NOT_STUBBED", message: `未替身：${method} ${p}` } }, 500);
 }
 
@@ -596,4 +624,37 @@ test("键盘焦点：每个外壳页面的每个控件，在四种视口下都�
     }
   }
   expect(failures).toEqual([]);
+});
+
+test("团队成员（EA-03）在已登录外壳里：从“我的”进入，返回条回到我的，不显示底部导航", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  await page.goto("/me");
+  await page.getByRole("link", { name: "团队成员" }).click();
+  await expect(page).toHaveURL(/\/team$/);
+  await expect(page.getByRole("heading", { name: "团队成员", level: 1 })).toBeVisible();
+  await expect(page.getByText("Marco")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "主导航" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "我的" })).toHaveAttribute("href", "/me");
+  await noHorizontalOverflow(page);
+  await shoot(page, "17-team-in-shell");
+});
+
+test("未登录打开 /join：不进外壳，登录、注册链接带 next=/join", async ({ page }) => {
+  await stub(page, backend(), false);
+  await page.goto("/join");
+  await expect(page.getByRole("link", { name: /登录/ }).first()).toBeVisible();
+  await expect(page.locator('a[href="/login?next=/join"]')).toHaveCount(1);
+  await expect(page.locator('a[href="/register?next=/join"]')).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "主导航" })).toHaveCount(0);
+  await noHorizontalOverflow(page);
+  await shoot(page, "18-join-signed-out");
+});
+
+test("已登录打开 /join 但没有邀请令牌：显示粘贴邀请链接入口", async ({ page }) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  await page.goto("/join");
+  await expect(page.getByRole("textbox")).toBeVisible();
+  await shoot(page, "19-join-signed-in-no-token");
 });

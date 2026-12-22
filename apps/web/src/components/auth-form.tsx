@@ -19,9 +19,10 @@ const titles = {
  * 登录后回到哪里：只接受已知的站内已登录路径（白名单正则），避免登录链接形成开放跳转；
  * 其他情况进入记录首页（backlog EA-16：已登录用户直接到记录首页）。
  * 旧的 /exhibitions/... 仍接受：它们会设好当前展会再跳到新地址，旧书签登录后也能用。
+ * /join（接受邀请，EA-03）和 /team（团队成员）也在白名单里：邀请链接登录或注册后要回到 /join 继续加入。
  */
 const NEXT_PATH =
-  /^\/(?:record|inbox|leads(?:\/[0-9a-f-]+)?|me(?:\/exhibitions(?:\/(?:new|[0-9a-f-]+))?)?|exhibitions(?:\/[0-9a-f-]+(?:\/notes)?)?)$/;
+  /^\/(?:record|inbox|leads(?:\/[0-9a-f-]+)?|me(?:\/exhibitions(?:\/(?:new|[0-9a-f-]+))?)?|exhibitions(?:\/[0-9a-f-]+(?:\/notes)?)?|join|team)$/;
 
 export function safeNext(next: string | null): string {
   return next && NEXT_PATH.test(next) ? next : "/record";
@@ -55,13 +56,16 @@ export function AuthForm({ mode }: { mode: Mode }) {
         const result = await auth.signInWithPassword({ email, password });
         if (result.error) throw result.error;
       } else if (mode === "register") {
+        // 从邀请页来注册时，确认邮件回到 /join 继续加入（令牌在本标签页的 sessionStorage 里）。
+        const next = safeNext(new URLSearchParams(window.location.search).get("next"));
+        const callback = next === "/record" ? "" : `?next=${encodeURIComponent(next)}`;
         const result = await auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+          options: { emailRedirectTo: `${window.location.origin}/auth/callback${callback}` },
         });
         if (result.error) throw result.error;
-        if (result.data.session) router.replace("/record");
+        if (result.data.session) router.replace(next);
         else setMessage("验证邮件已发送，请打开邮件中的链接完成注册。");
       } else if (mode === "forgot") {
         const result = await auth.resetPasswordForEmail(email, {
