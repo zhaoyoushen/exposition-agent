@@ -202,7 +202,7 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 ### M2 文字录入与模型配置
 
-已有用户先按上方锁文件步骤安装新增 PyAV（当前 18.1.1；18.1.0 因 double-free 被上游撤回），再在 `backend/` 执行 `python -m alembic upgrade head`（也可以重跑基础设施脚本），当前增量迁移到 0007；不会清空旧数据。PyAV 二进制包自带 FFmpeg，无需额外安装 ffmpeg 命令。本机 Anaconda 中 zstandard 二进制被其他程序占用，暂固定兼容版本 0.24.0；不要为升级依赖删除环境目录。
+已有用户先按上方锁文件步骤安装新增 PyAV（当前 18.1.1；18.1.0 因 double-free 被上游撤回），再在 `backend/` 执行 `python -m alembic upgrade head`（也可以重跑基础设施脚本），当前增量迁移到 0007；不会清空旧数据。PyAV 二进制包自带 FFmpeg，无需额外安装 ffmpeg 命令。本机 Anaconda 中 zstandard 二进制被其他程序占用，暂固定兼容版本 0.24.0；不要为升级依赖删除环境目录。拉取排除 orjson 的变更（EA-SEC-01）后，已有开发环境须在 `backend/` 执行一次 `uv sync --frozen`，否则旧虚拟环境里仍有 orjson，`tests/test_no_orjson.py` 会失败。
 
 进入展会 → 新建客户 → 输入一段交流 → 保存原文并整理。当前缺 OpenRouter 配置会显示“原文已保存”；稍后填写 `backend/.env` 的 `OPENROUTER_API_KEY` 和 `EXTRACTION_MODEL`，重启后端，再打开同一客户重试。密钥仅放后端，模型需支持 JSON Schema。
 
