@@ -1,0 +1,65 @@
+import type { ReactNode } from "react";
+import { cx } from "./cx";
+import { AlertIcon, CheckIcon, DotIcon, RingIcon, SpinnerIcon } from "./icons";
+
+/**
+ * 状态标签的六种“语气”，对应 docs/ux/ia-and-flows.md §4 统一状态表：
+ * - local：在手机上 / 等待网络（信号黄 + 实心点）；
+ * - processing：上传中 · 转写中 · 识别中 · 整理中（流程蓝 + 旋转圈）；
+ * - review：待核对文字 / 待确认（白底黄框 + 空心圈）；
+ * - confirmed：已确认（展位绿 + 对勾）；
+ * - failed：转写失败 · 整理失败 · 明天删除 · 无法上传（警示红 + 感叹号）；
+ * - note：时间已校正等只提示、不需要操作的灰色标签（无图形）。
+ *
+ * 后端状态到这组语气和用词的映射不在这里做，留给 lib/record-status.ts（visual-direction §4.5），
+ * 这样组件只关心“怎么显示”，文案集中在一处。
+ */
+export type StatusTone = "local" | "processing" | "review" | "confirmed" | "failed" | "note";
+
+// 【待 Designer 确认】各语气的底色、边框和文字色。文字色一律用对应的 *-ink 令牌保证对比度。
+const toneClass: Record<StatusTone, string> = {
+  local: "bg-signal-tint text-signal-ink",
+  processing: "bg-flow-tint text-flow-ink",
+  review: "border-[1.5px] border-signal bg-surface text-signal-ink",
+  confirmed: "bg-booth-tint text-booth-deep",
+  failed: "bg-alert-tint text-alert-ink",
+  note: "bg-neutral-tint text-ink-2",
+};
+
+const toneIcon: Record<StatusTone, ReactNode> = {
+  local: <DotIcon />,
+  processing: <SpinnerIcon />,
+  review: <RingIcon />,
+  confirmed: <CheckIcon />,
+  failed: <AlertIcon />,
+  note: null,
+};
+
+export type StatusChipProps = {
+  tone: StatusTone;
+  /** 用户看到的状态文字，必须有：颜色和图形只是辅助。 */
+  children: ReactNode;
+  className?: string;
+};
+
+/**
+ * 状态标签：颜色 + 图形 + 文字三者同时出现，不只靠颜色表达状态。
+ *
+ * 纯展示组件，没有交互，也不带 live region：状态变化需要朗读时，由页面在外层放 role="status"。
+ * 13px 是方案允许的最小字号，只用于标签。
+ */
+export function StatusChip({ tone, children, className }: StatusChipProps) {
+  return (
+    <span
+      data-tone={tone}
+      className={cx(
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-label font-semibold whitespace-nowrap",
+        toneClass[tone],
+        className,
+      )}
+    >
+      {toneIcon[tone]}
+      <span>{children}</span>
+    </span>
+  );
+}

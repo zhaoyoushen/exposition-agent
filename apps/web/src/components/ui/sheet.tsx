@@ -1,0 +1,94 @@
+"use client";
+
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { Button } from "./button";
+import { cx } from "./cx";
+
+export type SheetProps = {
+  /** 是否打开。受控组件：打开/关闭的状态由调用方持有。 */
+  open: boolean;
+  /** 用户要求关闭时调用（Esc、点遮罩、点“关闭”按钮）。调用方把 open 改成 false 才真正关闭。 */
+  onClose: () => void;
+  /** 面板标题，同时作为对话框的可访问名称（aria-labelledby）。 */
+  title: ReactNode;
+  children: ReactNode;
+  /** “关闭”按钮文字，默认“关闭”。 */
+  closeLabel?: string;
+  className?: string;
+};
+
+/**
+ * 底部面板：多位客户提示、同步详情、退出拦截、邀请链接等（visual-direction §2.4）。
+ *
+ * 基于原生 `<dialog>` + `showModal()`，而不是自己写遮罩和焦点陷阱：
+ * - 浏览器负责把焦点移进面板、让背后页面不可交互（inert）、关闭后把焦点还给触发按钮；
+ * - Esc 触发 `cancel` 事件，我们拦下来交给 onClose，让 React 状态保持唯一的真实来源。
+ * .NET 类比：像 WPF 的 ShowDialog()，模态和焦点由平台管理；区别是这里的“开关”仍由 React 的
+ * open 属性驱动，组件只在 effect 里把属性同步到 DOM（showModal/close 是命令式 API）。
+ *
+ * 失败语义：不支持 showModal 的旧浏览器（iOS 15.4 之前）会退化成内联显示，没有模态遮罩。
+ * 【待 Designer 确认】面板圆角、遮罩深浅、最大高度和抓手样式。
+ */
+export function Sheet({
+  open,
+  onClose,
+  title,
+  children,
+  closeLabel = "关闭",
+  className,
+}: SheetProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  // 把受控的 open 同步到原生对话框。open 已经一致时不重复调用，否则 showModal 会抛 InvalidStateError。
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      // Esc：阻止浏览器自行关闭，改为通知调用方，保证 DOM 状态和 React 状态不分叉。
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      // 面板被其他方式关闭（例如内部 <form method="dialog"> 提交）时也通知调用方；
+      // 我们自己在 effect 里 close() 时 open 已是 false，不会重复通知。
+      onClose={() => {
+        if (open) onClose();
+      }}
+      // 点击遮罩：showModal 打开时，点在 ::backdrop 上的事件 target 是 dialog 本身。
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      className={cx(
+        "m-0 mt-auto w-full max-w-none bg-transparent p-0 text-ink",
+        "backdrop:bg-ink/45 md:mx-auto md:max-w-lg",
+        className,
+      )}
+    >
+      {/* 内层容器承载内容：点在这里不会命中上面的遮罩判断。 */}
+      <div className="max-h-[85dvh] overflow-y-auto rounded-t-lg bg-surface px-4.5 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
+        <div aria-hidden="true" className="mx-auto mb-3.5 h-1.5 w-10 rounded-full bg-line" />
+        <div className="mb-2 flex items-start justify-between gap-2">
+          <h2 id={titleId} className="m-0 pt-2.5 text-title font-bold">
+            {title}
+          </h2>
+          <Button variant="ghost" onClick={onClose} className="-mr-2 shrink-0">
+            {closeLabel}
+          </Button>
+        </div>
+        <div className="text-body text-ink-2">{children}</div>
+      </div>
+    </dialog>
+  );
+}

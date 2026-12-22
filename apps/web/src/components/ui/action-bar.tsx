@@ -1,0 +1,37 @@
+import type { ReactNode } from "react";
+import { cx } from "./cx";
+
+export type ActionBarProps = {
+  /** 给读屏软件的区域名，例如“确认操作”。ActionBar 是一个 region 地标，必须有名字。 */
+  label: string;
+  children: ReactNode;
+  className?: string;
+};
+
+/**
+ * 底部固定操作栏：主操作放在拇指区（visual-direction §2.3）。
+ *
+ * - 用 sticky 而不是 fixed：栏位留在文档流里，滚动时贴住视口底部，内容短时紧跟在内容后面，
+ *   页面不需要再猜它的高度去补 padding-bottom，也就不会遮住最后一个输入框。
+ *   要求：放在页面主内容的最后一个子元素位置（祖先元素不能 overflow:hidden）。
+ * - 底部内边距加上 env(safe-area-inset-bottom)：iPhone 的 Home 指示条区域不放按钮。
+ *   只有 viewport 设置 viewport-fit=cover 时这个值才非 0，否则等于 0，不影响其他设备。
+ * - 多个按钮时由调用方决定排列（例如 grid grid-cols-[1fr_2fr]），组件只负责定位和留白。
+ *
+ * 键盘弹出时不被遮挡的效果要在 EA-04 真机上验证（iOS Safari、Android Chrome），这里没有测过。
+ * 【待 Designer 确认】背景、分隔线和留白数值。
+ */
+export function ActionBar({ label, children, className }: ActionBarProps) {
+  return (
+    <section
+      aria-label={label}
+      className={cx(
+        "sticky bottom-0 z-10 border-t border-line bg-surface px-4 pt-2.5",
+        "pb-[calc(env(safe-area-inset-bottom)+0.75rem)]",
+        className,
+      )}
+    >
+      <div className="mx-auto grid w-full max-w-xl gap-2">{children}</div>
+    </section>
+  );
+}

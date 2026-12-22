@@ -1,0 +1,178 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { ActionBar } from "./action-bar";
+import { Banner } from "./banner";
+import { Button, buttonClassName } from "./button";
+import { Card } from "./card";
+import { EmptyState } from "./empty-state";
+import { Sheet } from "./sheet";
+import { StatusChip, type StatusTone } from "./status-chip";
+
+/*
+ * 结构与可访问性测试：检查语义元素、可访问名称、默认属性和回调，不断言具体颜色值
+ * （视觉值待 Designer 确认，改色不应让这些测试失败）。
+ */
+
+afterEach(cleanup);
+
+describe("Button", () => {
+  it("默认 type=button，避免在表单里意外提交", () => {
+    render(<Button>存下来</Button>);
+    expect(screen.getByRole("button", { name: "存下来" }).getAttribute("type")).toBe("button");
+  });
+
+  it("显式 submit 时保留，并透传 disabled 和点击", async () => {
+    const onClick = vi.fn();
+    render(
+      <>
+        <Button type="submit">提交</Button>
+        <Button onClick={onClick}>可点</Button>
+        <Button disabled onClick={onClick}>
+          不可点
+        </Button>
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "提交" }).getAttribute("type")).toBe("submit");
+    await userEvent.click(screen.getByRole("button", { name: "可点" }));
+    await userEvent.click(screen.getByRole("button", { name: "不可点" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("所有变体都有 48px 触控高度和键盘焦点环", () => {
+    for (const variant of ["primary", "secondary", "ghost", "danger"] as const) {
+      const cls = buttonClassName({ variant }).split(" ");
+      expect(cls).toContain("min-h-12");
+      expect(cls).toContain("focus-visible:outline-3");
+    }
+    expect(buttonClassName({ block: true }).split(" ")).toContain("w-full");
+  });
+});
+
+describe("StatusChip", () => {
+  const tones: StatusTone[] = ["local", "processing", "review", "confirmed", "failed", "note"];
+
+  it("每种语气都显示文字；除 note 外都带一个对读屏隐藏的图形", () => {
+    for (const tone of tones) {
+      const { container, unmount } = render(<StatusChip tone={tone}>状态{tone}</StatusChip>);
+      const chip = container.firstElementChild!;
+      expect(chip.textContent).toBe(`状态${tone}`);
+      expect(chip.getAttribute("data-tone")).toBe(tone);
+      const icons = chip.querySelectorAll('[aria-hidden="true"]');
+      expect(icons.length).toBe(tone === "note" ? 0 : 1);
+      unmount();
+    }
+  });
+
+  it("旋转圈只在未开启“减少动态效果”时转动", () => {
+    const { container } = render(<StatusChip tone="processing">整理中</StatusChip>);
+    const spinner = container.querySelector('[aria-hidden="true"]')!;
+    expect(spinner.className).toContain("motion-safe:animate-spin");
+    expect(spinner.className).not.toMatch(/(^|\s)animate-spin/);
+  });
+});
+
+describe("Card", () => {
+  it("按 as 渲染语义元素，padded=false 时不加内边距", () => {
+    const { container } = render(
+      <Card as="article" padded={false} aria-label="客户">
+        内容
+      </Card>,
+    );
+    const el = container.firstElementChild!;
+    expect(el.tagName).toBe("ARTICLE");
+    expect(el.className.split(" ")).not.toContain("p-4");
+  });
+});
+
+describe("ActionBar", () => {
+  it("是带名字的 region 地标，并为 iOS 安全区留出底部空间", () => {
+    render(
+      <ActionBar label="确认操作">
+        <Button>确认客户资料</Button>
+      </ActionBar>,
+    );
+    const region = screen.getByRole("region", { name: "确认操作" });
+    expect(within(region).getByRole("button", { name: "确认客户资料" })).toBeTruthy();
+    expect(region.className).toContain("env(safe-area-inset-bottom)");
+    expect(region.className.split(" ")).toContain("bottom-0");
+  });
+});
+
+describe("Banner", () => {
+  it("alert 用 role=alert，warn/info 用 role=status", () => {
+    render(
+      <>
+        <Banner tone="alert" title="1 条明天删除" />
+        <Banner tone="warn" title="3 条还在手机上" action={<Button>立即同步</Button>}>
+          连上网络后会自动上传。
+        </Banner>
+        <Banner tone="info" title="正在整理" />
+      </>,
+    );
+    expect(screen.getByRole("alert").textContent).toContain("1 条明天删除");
+    const statuses = screen.getAllByRole("status");
+    expect(statuses).toHaveLength(2);
+    expect(within(statuses[0]).getByRole("button", { name: "立即同步" })).toBeTruthy();
+    expect(statuses[0].textContent).toContain("连上网络后会自动上传。");
+  });
+});
+
+describe("EmptyState", () => {
+  it("一句话标题 + 行动按钮，标题级别可调", () => {
+    render(<EmptyState title="还没有客户" action={<Button>说一位客户</Button>} headingLevel={3} />);
+    expect(screen.getByRole("heading", { level: 3, name: "还没有客户" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "说一位客户" })).toBeTruthy();
+  });
+});
+
+describe("Sheet", () => {
+  // jsdom 没有实现 <dialog> 的 showModal/close；这里补最小替身，只验证组件如何驱动它们。
+  // 真实的模态、焦点和 Esc 行为由 tests/ui-preview.spec.ts 在真实浏览器里验证。
+  beforeAll(() => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    });
+  });
+
+  it("open 驱动 showModal/close，标题即对话框名称", () => {
+    const { rerender } = render(
+      <Sheet open={false} onClose={() => {}} title="同步详情">
+        正文
+      </Sheet>,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    rerender(
+      <Sheet open onClose={() => {}} title="同步详情">
+        正文
+      </Sheet>,
+    );
+    expect(screen.getByRole("dialog", { name: "同步详情" })).toBeTruthy();
+    rerender(
+      <Sheet open={false} onClose={() => {}} title="同步详情">
+        正文
+      </Sheet>,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("关闭按钮、Esc（cancel 事件）都只通知调用方，不自行关闭", async () => {
+    const onClose = vi.fn();
+    render(
+      <Sheet open onClose={onClose} title="同步详情" closeLabel="收起">
+        正文
+      </Sheet>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "同步详情" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "收起" }));
+    const cancel = new Event("cancel", { cancelable: true });
+    dialog.dispatchEvent(cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(dialog.hasAttribute("open")).toBe(true);
+  });
+});

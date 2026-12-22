@@ -249,7 +249,7 @@ npm run test:integration
 
 后端依赖漏洞审计：`uv run --no-project python scripts/audit_python_deps.py`（pip-audit 审计 `backend/requirements.lock`，再向 OSV 查询严重级别，有 Critical 时失败；`--fail-on high` 可收紧）。
 
-CI 定义在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：push 到 main 或开 PR 时运行；web 任务执行 lint、typecheck、format:check、`npm audit --audit-level=critical` 和 build，backend 任务执行 Ruff、上面的依赖审计与集成命令。只用 `ubuntu-latest` 和免费额度，按路径跳过无关任务，并取消同一分支的过时运行。因为只改文档的 PR 会跳过这些任务，另有 [.github/workflows/dependency-audit.yml](.github/workflows/dependency-audit.yml) 每周一只读锁文件审计前端、根目录 npm 和后端 Python 依赖（Critical 失败，也可手动触发）。
+CI 定义在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：push 到 main 或开 PR 时运行；web 任务执行 lint、typecheck、format:check、Vitest 组件单元测试（`test:unit`）、`npm audit --audit-level=critical` 和 build，backend 任务执行 Ruff、上面的依赖审计与集成命令。只用 `ubuntu-latest` 和免费额度，按路径跳过无关任务，并取消同一分支的过时运行。因为只改文档的 PR 会跳过这些任务，另有 [.github/workflows/dependency-audit.yml](.github/workflows/dependency-audit.yml) 每周一只读锁文件审计前端、根目录 npm 和后端 Python 依赖（Critical 失败，也可手动触发）。
 
 前端（先用上面的脚本启用 Node，再进入 `apps/web/`）：
 
@@ -257,9 +257,12 @@ CI 定义在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：push 到 mai
 npm.cmd run lint
 npm.cmd run format:check
 npm.cmd run typecheck
+npm.cmd run test:unit
 npm.cmd run build
 npm.cmd run test:e2e
 ```
+
+`test:unit` 用 Vitest + jsdom 运行 `src/**/*.test.ts(x)`：基础组件（`src/components/ui/`）的结构和可访问性，以及设计令牌的对比度守护，不需要后端。基础组件预览页在开发服务器的 `/dev/ui`（`npm.cmd run dev` 后打开 http://127.0.0.1:3000/dev/ui，生产构建返回 404）；`tests/ui-preview.spec.ts` 在 Edge 里检查它的模态焦点、Esc、焦点环和 axe 扫描。
 
 M2 页面全流程测试另外执行 `npx.cmd playwright test --config=playwright.workflow.config.ts`（同样要求 `TEST_LOCAL_SUPABASE=1`）。它在独立测试进程中替换 AI 端口，账号、数据库、确认和 Excel 仍使用实际实现；正式 `app.main` 不包含测试 AI 开关。请勿同时运行两个浏览器测试命令，它们使用相同独立端口。
 
