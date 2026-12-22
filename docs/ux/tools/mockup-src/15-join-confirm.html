@@ -169,13 +169,13 @@
     <p class="frame-caption">核对失败（核对阶段没有回应、超时或服务器 5xx）：EmptyState 的出错样式，不显示团队名。服务器出错时标题换成“服务器暂时出错，没能核对邀请链接”，画面相同。“再试一次”重新核对，不需要重新打开链接。</p>
   </div>
 
-  <!-- 07 加入 · 结果不明确 -->
+  <!-- 07 加入 · 重新核对也失败 -->
   <div class="frame-wrap">
     <div class="phone">
       {{STATUS}}
       <div class="scroll">
         <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
-        <div class="banner alert" role="alert" style="margin-top:12px"><p><b>没能确认是否加入成功</b>请再试一次。</p><button class="act" type="button">再试一次</button></div>
+        <div class="banner alert" role="alert" style="margin-top:12px"><p><b>没能确认是否加入成功</b>连接不上，请检查网络后再试一次。</p></div>
         <div class="confirm" style="padding-top:12px">
           <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
@@ -188,11 +188,11 @@
       <section class="actionbar" aria-label="是否加入团队">
         <div class="pair">
           <button class="btn secondary" type="button">不加入</button>
-          <button class="btn primary" type="button">加入</button>
+          <button class="btn primary" type="button">重新确认</button>
         </div>
       </section>
     </div>
-    <p class="frame-caption">结果不明确（点“加入”后没有回应、超时或服务器 5xx）：请求可能已经成功，所以不说“没加入”“资料没有变化”。点“再试一次”或“不加入”都先重新核对：已经是成员 → 14-03；可以加入 → “再试一次”重新提交、“不加入”回到展会列表并显示提示条；核对也失败 → 留在本页，横幅不变。</p>
+    <p class="frame-caption">加入 · 重新核对也失败：点“加入”后没有回应、超时或服务器 5xx 时，先自动重新核对（主按钮“正在确认…”，页面不可操作）：已经是成员 → 14-03；可以加入 → 留在确认页，红色横幅“没加入成功，请再试一次。”，主按钮仍是“加入”；核对也失败才是这一屏。不说“没加入”“资料没有变化”；横幅正文按核对失败的原因选通用文案（这里画的是没有回应），横幅里不放动作。主按钮“重新确认”只再核对一次；点“不加入”也先核对：可以加入 → 回到展会列表并显示提示条，已经是成员 → 14-03。</p>
   </div>
 
   <!-- 08 已经是成员 -->
@@ -327,7 +327,7 @@
         </div>
       </div>
     </div>
-    <p class="frame-caption">二次确认（同一个面板）：正文后半句只在会删除现有团队时显示。“先不放弃”回到 15-12。进行中：主按钮“正在加入”，面板不能关闭，其他按钮禁用。先放弃本机内容（EA-08 提供）再加入；放弃成功而加入结果不明确时按 15-07 的规则先重新核对。</p>
+    <p class="frame-caption">二次确认（同一个面板）：正文后半句只在会删除现有团队时显示。“先不放弃”回到 15-12。进行中：主按钮“正在加入”，面板不能关闭，其他按钮禁用。先放弃本机内容（EA-08 提供）再加入；放弃成功而加入没有明确结果时，关闭面板，回到确认页先自动重新核对，核对也失败才显示 15-07。</p>
   </div>
   <!-- 14 未登录打开邀请链接（EA-03b 补充） -->
   <div class="frame-wrap">
