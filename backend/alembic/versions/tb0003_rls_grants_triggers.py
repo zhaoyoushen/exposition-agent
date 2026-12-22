@@ -205,46 +205,17 @@ def create_policies() -> None:
             )
 
 
-def revoke_api_roles(object_sql: str) -> None:
-    """对存在的 Supabase API 角色撤销权限（与 tb0001 的同名函数相同；迁移文件之间不互相导入）。"""
-    roles = ",".join(f"'{role}'" for role in SUPABASE_API_ROLES)
-    op.execute(f"""
-        DO $$ DECLARE r text; BEGIN
-            FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ({roles}) LOOP
-                EXECUTE format('REVOKE ALL ON {object_sql} FROM %I', r);
-            END LOOP;
-        END $$
-    """)
-
-
-def lock_public_default_privileges() -> None:
-    """以后由迁移角色在 public 中新建的表、序列、函数，不再自动授予 Supabase API 角色。
-
-    Supabase 给 ``FOR ROLE postgres IN SCHEMA public`` 预置了默认权限：anon、authenticated、
-    service_role 对新表 arwdDxtm、对新序列 rwU、对新函数 EXECUTE，于是经 Data API 直接可用。
-    这里撤销本迁移角色（当前用户）的这些默认权限；函数另撤销 PUBLIC 的 EXECUTE。
-    只影响此后新建的对象，已有对象由上面的显式 REVOKE 处理。
-    """
-    roles = ",".join(f"'{role}'" for role in SUPABASE_API_ROLES)
-    op.execute(f"""
-        DO $$ DECLARE r text; BEGIN
-            FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ({roles}) LOOP
-                EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public
-                                REVOKE ALL ON TABLES FROM %I', r);
-                EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public
-                                REVOKE ALL ON SEQUENCES FROM %I', r);
-                EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public
-                                REVOKE ALL ON FUNCTIONS FROM %I', r);
-            END LOOP;
-        END $$
-    """)
-    op.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC")
-
-
 def grant_tables() -> None:
+    roles = ",".join(f"'{role}'" for role in SUPABASE_API_ROLES)
     for table in BUSINESS_TABLES:
         op.execute(f"REVOKE ALL ON app.{table} FROM PUBLIC")
-        revoke_api_roles(f"app.{table}")
+        op.execute(f"""
+            DO $$ DECLARE r text; BEGIN
+                FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ({roles}) LOOP
+                    EXECUTE format('REVOKE ALL ON app.{table} FROM %I', r);
+                END LOOP;
+            END $$
+        """)
         commands, update_columns = GRANT_MATRIX[table]
         op.execute(f"GRANT {', '.join(commands)} ON app.{table} TO app_runtime")
         if update_columns:
@@ -355,14 +326,7 @@ def upgrade() -> None:
     create_triggers()
     # API 的启动自检和 /ready 要核对数据库 revision 等于代码期望的 head（防止旧结构看起来健康）。
     # alembic 在执行第一个迁移前已建好 public.alembic_version；只读权限，不含任何业务数据。
-    # 这是 app_runtime 在 app schema 之外唯一的授权（结构元测试断言）。
     op.execute("GRANT SELECT ON public.alembic_version TO app_runtime")
-    # Supabase 对 public schema 的默认权限让 anon/authenticated 经 Data API（/rest/v1）可读可写
-    # 这张表（实测 GET、PATCH 都是 200）。改写它会让每个新连接的 revision 检查失败、全部业务
-    # 接口 503，所以撤销 PUBLIC 和全部 API 角色的权限。
-    op.execute("REVOKE ALL ON public.alembic_version FROM PUBLIC")
-    revoke_api_roles("public.alembic_version")
-    lock_public_default_privileges()
 
 
 def downgrade() -> None:
