@@ -340,6 +340,11 @@ test("从没打开过展会、也没有展会在展期内：显示选择展会�
     .getByRole("navigation", { name: "主导航" })
     .getByRole("link", { name: "客户" })
     .click();
+  // 记录页和客户页标题相同：等“客户”成为当前导航项再截图，避免截到还没切换的记录页。
+  await expect(
+    page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "客户" }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveURL(/\/leads$/);
   await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
   await shoot(page, "16-rule5-never-opened-leads");
   expect(state.profilePatches).toEqual([]);
@@ -649,7 +654,16 @@ test("未登录打开 /join：不进外壳，登录、注册链接带 next=/join
   await expect(page.locator('a[href="/register?next=/join"]')).toHaveCount(1);
   await expect(page.getByRole("navigation", { name: "主导航" })).toHaveCount(0);
   await noHorizontalOverflow(page);
+  // 内容短时整页不超过一屏：没有滚动条，页脚在第一屏内（Designer R1）。
+  await page.setViewportSize({ width: 360, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(
+    true,
+  );
+  await expect(page.locator("footer.site-footer")).toBeInViewport();
   await shoot(page, "18-join-signed-out");
+  await shoot(page, "18-join-signed-out-bottom", async () => {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  });
 });
 
 test("已登录打开 /join 但没有邀请令牌：显示粘贴邀请链接入口", async ({ page }) => {

@@ -176,7 +176,9 @@ function Shell({
 }) {
   const [tone, glyph] = iconStyle[icon];
   return (
-    <div className="min-h-dvh bg-paper font-sans text-body text-ink">
+    // 不再自带整屏高度和背景：/join 在未登录路由组里，页面框架（页眉、背景、页脚）由路由组负责，
+    // 和 /login、/register 一样；否则两层框架叠加，页面比屏幕高、出现两种背景色（Designer R1）。
+    <div className="font-sans text-body text-ink">
       <main className="mx-auto grid w-full max-w-xl gap-4 px-6 pt-8 pb-10 text-ink-2">
         <span
           aria-hidden="true"
