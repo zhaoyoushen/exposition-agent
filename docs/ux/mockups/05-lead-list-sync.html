@@ -329,21 +329,10 @@ body {
           <div class="sync-item"><span>Giulia · 打字</span><span class="chip fail">无法上传</span><small>首次保存 03-12 10:18 · 03-19 删除</small></div>
         </div>
         <p style="font-size:14px;color:var(--muted);margin:10px 4px">如有疑问，请联系原团队管理员。</p>
-      </div>
-      <div class="sheet-scrim" style="background:rgba(21,40,42,.25)">
-        <div class="sheet" role="dialog" aria-label="退出登录">
-          <div class="grab"></div>
-          <h2>手机上还有 3 条没上传</h2>
-          <p>退出后这些内容会从这台手机删除，无法找回。</p>
-          <div style="display:grid;gap:8px">
-            <button class="btn primary block" type="button">先同步，再退出</button>
-            <button class="btn danger block" type="button">放弃这 3 条并退出</button>
-            <button class="btn ghost block" type="button">取消</button>
-          </div>
-        </div>
+        <button class="btn danger-v2 block" type="button">放弃这 2 条</button>
       </div>
     </div>
-    <p class="frame-caption">背景：被移除成员看到“无法上传”（EA-03）。前景：有未同步内容时退出登录，必须选“同步”或明确放弃（EA-08）。按 PO 决定，选“放弃”时本地内容立即删除。</p>
+    <p class="frame-caption">被移除成员 · 无法上传（EA-08，规则见 states.md §8）：首页和同步面板显示“有 N 条内容无法上传”，写明到期删除的日期；不提供导出。“放弃这 2 条”先二次确认（标题“放弃这 N 条内容？”，只写规则不画）。原来叠在这一屏上的退出登录面板已移到 16（被移除成员退出见 16-05，有网络的成员见 16-01 至 16-04）。</p>
   </div>
 </div>
 

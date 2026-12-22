@@ -1,0 +1,179 @@
+<!-- title: 16 退出登录时本机有没上传的内容 -->
+<style>
+  /* 背景：“我的”页（同 07 第 2 部手机），面板打开时降低饱和度。 */
+  .menu { list-style: none; margin: 0; padding: 0; background: #fff; border-radius: var(--radius-l); overflow: hidden; }
+  .menu li { display: flex; justify-content: space-between; align-items: center; min-height: 56px; padding: 0 16px; border-bottom: 1px solid var(--line); font-size: 16px; }
+  .menu li:last-child { border-bottom: none; }
+  .menu small { color: var(--muted); font-size: 14px; }
+  .me-h { display: flex; gap: 12px; align-items: center; padding: 8px 4px 14px; }
+  .me-h i { width: 52px; height: 52px; border-radius: 50%; background: var(--booth); color: #fff; font-style: normal; font-size: 22px; display: grid; place-items: center; font-weight: 700; }
+  /* 面板：标题 + 右上“关闭”（同 15-12、15-18），最高 85dvh；这几块内容都不需要在面板内滚动。 */
+  .sheet.tall { max-height: 85dvh; overflow-y: auto; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  /* 选项：按钮和它的说明靠间距成组，组与组之间留大间距，不套卡片（同 15-12）。 */
+  .opts { display: grid; gap: 22px; margin-top: 6px; }
+  .opt { display: grid; gap: 8px; }
+  .opt p { margin: 0; font-size: 14px; color: var(--ink-2); line-height: 1.6; }
+  .sheet .banner { margin: 0 0 14px; }
+  .sheet .banner p { margin: 0; color: inherit; }
+</style>
+<div class="board-title">
+  <h1>16 退出登录时本机有没上传的内容（EA-08）</h1>
+  <p>这台手机上没上传的内容数量大于 0 时，点“我的”里的“退出登录”（或换账号面板 15-18 里的“退出并换账号”），先打开这个面板，由用户选“去同步”或明确放弃。数量为 0 时直接退出，不加确认。被移除出团队的成员内容已经传不进团队，只有一步：提示会被删除。规则见 states.md §8.2。</p>
+</div>
+<div class="board">
+  <!-- 01 选择面板（有网络） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">Nordwind 外贸 · 成员</span></div></div>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>未上传内容<small style="color:var(--signal-ink);font-weight:600">3 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="l1-t" aria-describedby="l1-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l1-t">这台手机上还有 <span class="num">3</span> 条没上传的内容</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="l1-d">退出登录前要先处理它们。</p>
+          <div class="opts">
+            <div class="opt">
+              <button class="btn primary block" type="button">去同步，先不退出</button>
+              <p>上传完成后再退出，内容不会丢。</p>
+            </div>
+            <div class="opt">
+              <button class="btn danger-v2 block" type="button">放弃这 3 条并退出</button>
+              <p>这 <span class="num">3</span> 条录音和记录会从这台手机上立即删除，不能恢复。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">选择面板：打开时焦点在右上“关闭”，危险按钮不是第一个可聚焦元素。“去同步”是推荐的做法，所以是主按钮（和 15-12 不同：那里两条出路没有推荐，都不是主按钮）。点“去同步，先不退出”：关闭这个面板，打开现有的同步面板（05-02），不自动退出，上传完后由用户自己再点一次“退出登录”。正在上传时点退出也是这个面板，N 用当时还没传完的条数。</p>
+  </div>
+
+  <!-- 02 选择面板（没有网络） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">Nordwind 外贸 · 成员</span></div></div>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>未上传内容<small style="color:var(--signal-ink);font-weight:600">3 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="l2-t" aria-describedby="l2-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l2-t">这台手机上还有 <span class="num">3</span> 条没上传的内容</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="l2-d">退出登录前要先处理它们。</p>
+          <div class="opts">
+            <div class="opt">
+              <button class="btn primary block" type="button">去同步，先不退出</button>
+              <p>现在没有网络，连上后会自动上传。</p>
+            </div>
+            <div class="opt">
+              <button class="btn danger-v2 block" type="button">放弃这 3 条并退出</button>
+              <p>这 <span class="num">3</span> 条录音和记录会从这台手机上立即删除，不能恢复。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">没有网络时：只换“去同步”下面的说明，按钮不变。点了以后同样关闭面板、打开同步面板（离线状态），不退出。</p>
+  </div>
+
+  <!-- 03 二次确认 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">Nordwind 外贸 · 成员</span></div></div>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>未上传内容<small style="color:var(--signal-ink);font-weight:600">3 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="l3-t" aria-describedby="l3-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l3-t">放弃这 <span class="num">3</span> 条内容并退出？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="l3-d">这 <span class="num">3</span> 条录音和记录会从这台手机上立即删除，不能恢复。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">放弃这 3 条并退出</button>
+            <button class="btn ghost block" type="button">先不放弃</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">二次确认（同一个面板换内容）：焦点在“关闭”。“先不放弃”回到第一步，焦点回到“放弃这 3 条并退出”。进行中：主按钮转圈 +“正在退出”，面板不能关闭，其他按钮禁用。成功后回到未登录的首页；从“换一个账号”进来的，回到未登录的邀请页 15-14。</p>
+  </div>
+
+  <!-- 04 放弃失败 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">Nordwind 外贸 · 成员</span></div></div>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>未上传内容<small style="color:var(--signal-ink);font-weight:600">2 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="l4-t" aria-describedby="l4-e l4-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l4-t">放弃这 <span class="num">2</span> 条内容并退出？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <div class="banner alert" role="alert" id="l4-e"><p>没能放弃这 <span class="num">2</span> 条内容，还没有退出。请再试一次。</p></div>
+          <p id="l4-d">这 <span class="num">2</span> 条录音和记录会从这台手机上立即删除，不能恢复。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">再试一次</button>
+            <button class="btn ghost block" type="button">先不放弃</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">放弃这一步失败（手机上没删干净）：不退出，留在面板上，红色横幅；N 用当时剩余的条数（这里删掉了 1 条，剩 2 条，标题和正文一起更新）。主按钮“再试一次”；“先不放弃”可用，面板恢复可以关闭。同 states.md §8.1“本机内容 · 放弃失败”。</p>
+  </div>
+
+  <!-- 05 被移除成员退出 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">name@example.com</span></div></div>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>无法上传的内容<small style="color:var(--alert);font-weight:600">2 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="l5-t" aria-describedby="l5-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l5-t">退出后，这 <span class="num">2</span> 条内容会被删除</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="l5-d">你已经不在团队里，这 <span class="num">2</span> 条内容无法上传。退出登录后，它们会从这台手机上立即删除，不能恢复。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">删除这 2 条并退出</button>
+            <button class="btn ghost block" type="button">先不退出</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">被移除出团队的成员：内容已经传不进团队，只有一步，没有“去同步”，不提供导出。焦点在“关闭”。进行中“正在退出”，面板不能关闭。删除失败同 16-04 的写法（横幅“没能删除这 N 条内容，还没有退出。请再试一次。”）。</p>
+  </div>
+</div>
