@@ -36,7 +36,7 @@ function tabbar(active, count) {
 
 function ctx(kind, text) {
   return `<div class="context-bar">
-  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 展位 H4.1-C07 · 柏林时间</span></button>
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 柏林时间</span></button>
   <button class="sync-pill ${kind}" type="button"><span class="dot"></span>${text}</button>
 </div>`;
 }
@@ -56,7 +56,7 @@ for (const file of pages) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title} · EA-UX-01 样稿</title>
+<title>${title} · 展位信号样稿</title>
 <!-- 可选网络字体；离线时回退到系统中文字体，不影响阅读。 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">

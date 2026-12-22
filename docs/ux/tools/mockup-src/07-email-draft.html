@@ -1,6 +1,6 @@
 <!-- title: 07 英文跟进邮件与“我的” -->
 <style>
-  .mail { background: #fff; border-radius: var(--radius-l); padding: 16px; font-family: "Barlow", Georgia, sans-serif; font-size: 16px; line-height: 1.6; }
+  .mail { background: #fff; border-radius: var(--radius-l); padding: 16px; font-family: var(--font); font-size: 16px; line-height: 1.6; }
   .mail .h { font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 12px; }
   .mail .h b { color: var(--ink); font-weight: 600; }
   .mail p { margin: 0 0 12px; }
@@ -87,19 +87,47 @@
         </ul>
       </div>
       <div class="sheet-scrim">
-        <div class="sheet" role="dialog" aria-label="邀请链接">
+        <div class="sheet" role="dialog" aria-label="邀请链接已生成">
           <div class="grab"></div>
-          <h2>邀请同事加入</h2>
-          <p>把链接发给同事，对方注册或登录后就会加入“Nordwind 外贸”。</p>
-          <div class="link-box">https://app.example.com/join#t=••••••••</div>
-          <p style="font-size:14px">有效到 <b class="num">03-19</b>，可多人使用。重新生成后，旧链接立刻失效。</p>
+          <h2>邀请链接已生成</h2>
+          <p><b>请现在复制，之后无法再查看。</b>需要再发时只能重新生成，旧链接会失效。</p>
+          <div class="link-box" style="border:1.5px solid var(--line-strong)">https://app.example.com/join#t=Q2x4bF9yZWFsX3Rva2VuX2V4YW1wbGVfb25seQ</div>
+          <p style="font-size:14px">有效到 <b class="num">03-19</b>，可多人使用。</p>
           <div style="display:grid;gap:8px">
             <button class="btn primary block" type="button">复制链接</button>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn secondary" type="button">重新生成</button><button class="btn danger" type="button">作废链接</button></div>
+            <button class="btn secondary block" type="button">用微信等发送…</button>
           </div>
         </div>
       </div>
     </div>
-    <p class="frame-caption">管理员邀请（EA-03、ADR 0014 §8）：一个链接、7 天、可多人用、重新生成即作废旧的——规则写在按钮旁边。</p>
+    <p class="frame-caption">邀请 · 刚生成（EA-03、ADR 0014 §8；PO 2026-12-22 同意改稿）：完整链接只在这一次显示，并写明“请现在复制，之后无法再查看”。链接为虚构示例。与样稿 14 第 1 屏一致。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>团队成员</h1></div>
+      <div class="scroll">
+        <ul class="menu">
+          <li><span>陈一 <small>管理员</small></span><small>›</small></li>
+          <li><span>王小雨 <small>（你）</small></span><small>成员</small></li>
+          <li><span>李强</span><small>成员 ›</small></li>
+          <li><span>赵敏</span><small>成员 ›</small></li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="dialog" aria-label="邀请同事">
+          <div class="grab"></div>
+          <h2>邀请同事加入</h2>
+          <p>现在有一个有效链接，有效到 <b class="num">03-19</b>。为了安全，链接生成后不能再查看。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">生成新链接</button>
+            <button class="btn danger block" type="button">作废现有链接</button>
+          </div>
+          <p style="font-size:14px;margin:10px 0 0;color:var(--muted)">生成新链接后，已经发出去、还没用过的旧链接会立刻失效。</p>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">邀请 · 已有链接：只显示有效期，没有“复制”，只能生成新链接或作废。危险按钮用警示红实线边框。与样稿 14 第 2 屏一致。</p>
   </div>
 </div>

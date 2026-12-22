@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>02 录音、打字与“已暂存” · EA-UX-01 样稿</title>
+<title>02 录音、打字与“已暂存” · 展位信号样稿</title>
 <!-- 可选网络字体；离线时回退到系统中文字体，不影响阅读。 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">
@@ -87,7 +87,7 @@ body {
 .btn.primary { background: var(--booth); color: #fff; }
 .btn.secondary { background: var(--surface); color: var(--booth-deep); border: 1.5px solid var(--booth); }
 .btn.ghost { background: transparent; color: var(--ink-2); }
-.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid #e4a59f; }
+.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); } /* EA-UX-02 P1-5：原 #e4a59f 对白 2.06:1 */
 .btn.block { width: 100%; }
 .btn:focus-visible, .tab:focus-visible, .capture:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
 
@@ -105,7 +105,7 @@ body {
 .list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
 .row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); align-items: center; color: inherit; text-decoration: none; }
 .row:last-child { border-bottom: none; }
-.row .title { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .title { font-weight: 700; font-size: 16px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* 列表行客户名最多两行（states.md 通用规则） */
 .row .meta { grid-column: 1 / -1; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .row .excerpt { grid-column: 1 / -1; font-size: 15px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .section-h { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 4px 8px; }
@@ -121,18 +121,23 @@ body {
 .badge { position: absolute; top: 0; left: 54%; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--signal); color: var(--ink); font-size: 12px; font-weight: 700; display: grid; place-items: center; font-family: var(--font-num); }
 
 /* 表单字段 */
-.field { display: grid; gap: 4px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+/* EA-UX-02 P1-4：字段整行可点（label 包住输入），行高 ≥ 56px */
+.field { display: grid; gap: 2px; padding: 8px 14px; min-height: 60px; border-bottom: 1px solid var(--line); cursor: text; }
 .field:last-child { border-bottom: none; }
-.field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field > span:first-child, .field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
+.field .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
 .field input, .field textarea { font: inherit; font-size: 16px; border: none; padding: 2px 0; color: var(--ink); background: transparent; width: 100%; }
 .field textarea { resize: none; }
 .card { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
-.group-h { font-size: 15px; margin: 18px 4px 8px; display: flex; justify-content: space-between; }
+.group-h { font-size: 16px; font-weight: 600; margin: 18px 4px 8px; display: flex; justify-content: space-between; align-items: center; } /* EA-UX-02：原 15px 常规体像正文 */
 .group-h small { color: var(--muted); font-weight: 400; font-size: 14px; }
 
 /* 底部固定操作区 */
 .actionbar { padding: 10px 16px 26px; background: var(--surface); border-top: 1px solid var(--line); display: grid; gap: 8px; }
-.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; align-items: center; }
+/* EA-UX-02 P1-10：底部操作栏和面板里的主操作 56px，次操作保持 48px */
+.actionbar .btn.primary, .sheet .btn.primary, .sheet .btn.danger-solid { min-height: 56px; }
 
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
 .topbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
@@ -153,31 +158,105 @@ body {
   @keyframes rot { to { transform: rotate(360deg); } }
 }
 
+/* ---- EA-UX-02 新增：状态样式与修订后的令牌（只新增，不改上面已批准的值） ---- */
+:root {
+  --line-strong: #7c8c86;   /* 输入框边框：对白 3.53:1，满足 WCAG 1.4.11 非文字 3:1 */
+  --flow-ink: #1d4874;      /* 浅蓝底上的文字：对 flow-tint 8.01:1 */
+  --disabled-bg: #e6eae7;
+  --disabled-ink: #5a6b66;  /* 对 disabled-bg 4.64:1，禁用文字仍可读 */
+  --on-dark-2: #b9c6c2;     /* 深色录音屏次要文字：对 ink 8.71:1 */
+}
+.input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 10px 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.input.error { border: 2px solid var(--alert); }
+.err-text { display: flex; gap: 6px; align-items: flex-start; color: var(--alert-ink); font-size: 14px; margin: 6px 2px 0; }
+.err-text::before { content: "!"; flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%; background: var(--alert); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
+.btn.danger-solid { background: var(--alert); color: #fff; }
+.btn.danger-v2 { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); }
+.btn:disabled, .btn[aria-disabled="true"] { background: var(--disabled-bg); color: var(--disabled-ink); border-color: var(--disabled-bg); cursor: not-allowed; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"] .spin { width: 16px; height: 16px; border-width: 2.5px; }
+.btn.text { min-height: 44px; min-width: 44px; padding: 0 8px; background: none; color: var(--booth-deep); font-weight: 600; }
+.skel { background: #dfe5e0; border-radius: 6px; height: 14px; }
+.skel.w40 { width: 40%; } .skel.w60 { width: 60%; } .skel.w80 { width: 80%; } .skel.h20 { height: 20px; }
+.skel-row { display: grid; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line); }
+@media (prefers-reduced-motion: no-preference) {
+  .skel { animation: skel 1.4s ease-in-out infinite; }
+  @keyframes skel { 50% { opacity: 0.55; } }
+}
+.empty-state { text-align: center; padding: 36px 20px 20px; display: grid; gap: 10px; justify-items: center; }
+.empty-state h2 { font-size: 18px; margin: 0; }
+.empty-state p { margin: 0; color: var(--ink-2); font-size: 15px; max-width: 30ch; }
+.empty-state .btn { margin-top: 6px; }
+.state-block { background: var(--surface); border-radius: var(--radius-l); padding: 20px 18px; display: grid; gap: 10px; }
+.state-block h2 { font-size: 18px; margin: 0; }
+.state-block p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.state-icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 20px; }
+.state-icon.alert { background: var(--alert-tint); color: var(--alert-ink); }
+.state-icon.done { background: var(--booth-tint); color: var(--booth-deep); }
+.state-icon.flow { background: var(--flow-tint); color: var(--flow-ink); }
+.state-icon.local { background: var(--signal-tint); color: var(--signal-ink); }
+.toast.ok b { color: #9fe0c3; }
+.toast.fail { background: var(--alert-ink); }
+.toast.fail b { color: #fff; }
+.toast .btn.text { color: #fff; text-decoration: underline; margin-left: auto; }
+.lock-note { display: flex; gap: 8px; align-items: flex-start; background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
+.lock-note::before { content: ""; flex-shrink: 0; width: 14px; height: 16px; margin-top: 3px; border: 2px solid var(--ink-2); border-radius: 3px; border-top-width: 6px; }
+.long { overflow-wrap: anywhere; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin-bottom: 8px; display: grid; gap: 4px; }
+.timeline .t-h { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
+.timeline p { margin: 0; font-size: 15px; color: var(--ink-2); }
+.kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; padding: 14px 16px; font-size: 15px; }
+.kv dt { color: var(--muted); font-size: 14px; }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.steps { display: flex; gap: 6px; margin: 4px 0 14px; }
+.steps i { flex: 1; height: 4px; border-radius: 2px; background: #d6ddd6; }
+.steps i.on { background: var(--booth); }
+.meter { display: flex; gap: 4px; align-items: center; justify-content: center; height: 48px; }
+.meter i { width: 6px; border-radius: 3px; background: var(--booth); }
+.meter.dead i { background: #c3ccc6; height: 6px !important; }
+.banner .act { min-height: 44px; min-width: 44px; } /* 修订：原 43px，补足 44px 触控高度 */
+
+/* EA-UX-02 修订（PO 2026-12-22 同意改原样稿）：计时字号、录音屏、提示条图形、输入框边框 */
+:root { --text-timer: clamp(48px, 9dvh, 72px); } /* 行高 1；用 dvh 是因为手机浏览器地址栏会占高度 */
+.timer-v2 { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: var(--text-timer); line-height: 1; font-weight: 700; text-align: center; margin: 14px 0 10px; }
+@media (max-height: 699px) { .hide-short { display: none !important; } } /* P0-1：矮屏隐藏口述标签 */
+.toast .ok-ic { width: 22px; height: 22px; flex-shrink: 0; color: #9fe0c3; }
+.search-input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 0 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.export-row { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 6px 0 16px; background: #fff; border-radius: var(--radius-m); margin: 4px 0 10px; font-size: 15px; }
+.export-row small { color: var(--muted); font-size: 14px; }
+.chip-filters { display: flex; gap: 8px; padding: 2px 0 6px; }
+.chip-filters button { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line-strong); background: #fff; font: inherit; font-size: 15px; white-space: nowrap; color: var(--ink); }
+.chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
+
 </style>
 </head>
 <body>
 <!-- title: 02 录音、打字与“已暂存” -->
 <style>
-  .rec { flex: 1; display: grid; grid-template-rows: auto 1fr auto; padding: 8px 20px 0; background: var(--ink); color: #fff; }
+  /* EA-UX-02 P0-1：中间内容可压缩，停止区固定在底部；矮屏（高 < 700）隐藏口述标签 */
+  .rec { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--ink); color: #fff; }
+  .rec-body { flex: 1; min-height: 0; overflow: hidden; padding: 8px 20px 0; }
   .rec-top { display: flex; justify-content: space-between; align-items: center; font-size: 15px; color: #b9c6c2; }
   .rec-top .live { color: #ff8a80; font-weight: 700; display: inline-flex; gap: 6px; align-items: center; }
-  .timer { font-family: var(--font-num); font-size: 72px; font-weight: 700; text-align: center; margin: 28px 0 4px; letter-spacing: 0.02em; }
   .limit { text-align: center; color: #b9c6c2; font-size: 14px; }
-  .wave { display: flex; gap: 4px; align-items: center; justify-content: center; height: 70px; margin: 18px 0; }
+  .wave { display: flex; gap: 4px; align-items: center; justify-content: center; height: 56px; margin: 12px 0; }
   .wave i { width: 5px; border-radius: 3px; background: #9fe0c3; }
   .hint { color: #d6e0dd; font-size: 15px; text-align: center; }
   .hint-tags { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 10px; }
   .hint-tags span { border: 1px solid #4b6260; border-radius: 999px; padding: 4px 12px; font-size: 14px; color: #d6e0dd; }
-  .target { margin: 18px auto 0; font-size: 14px; color: #b9c6c2; text-align: center; }
+  .target { margin: 14px auto 0; font-size: 14px; color: #b9c6c2; text-align: center; }
   .target b { color: #fff; }
-  .stop-zone { display: grid; justify-items: center; gap: 12px; padding: 16px 0 34px; }
-  .stop { width: 112px; height: 112px; border-radius: 50%; border: 6px solid #fff; background: var(--alert); display: grid; place-items: center; }
-  .stop i { width: 34px; height: 34px; border-radius: 6px; background: #fff; }
+  .stop-zone { flex-shrink: 0; display: grid; justify-items: center; gap: 4px; padding: 10px 0 24px; }
+  .stop { width: 96px; height: 96px; border-radius: 50%; border: 6px solid #fff; background: var(--alert); display: grid; place-items: center; }
+  .stop i { width: 30px; height: 30px; border-radius: 6px; background: #fff; }
   .stop-label { font-size: 18px; font-weight: 700; }
   .rec .btn.ghost { color: #b9c6c2; min-height: 44px; }
   .typing textarea { width: 100%; min-height: 230px; border: 2px solid var(--booth); border-radius: var(--radius-m); padding: 14px; font: inherit; font-size: 17px; line-height: 1.6; background: #fff; resize: none; }
   .counter { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); margin: 6px 2px 12px; }
-  .kbd { height: 250px; background: #d1d6d3; display: grid; place-items: center; color: #7a8783; font-size: 14px; }
+  .kbd { height: 250px; background: #d1d6d3; display: grid; place-items: center; color: var(--ink-2); font-size: 14px; }
   .mini-home { opacity: 0.55; pointer-events: none; }
 </style>
 <div class="board-title">
@@ -189,18 +268,17 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="rec">
-        <div>
+        <div class="rec-body">
           <div class="rec-top"><span class="live"><span class="dot pulse" style="width:10px;height:10px"></span>正在录音</span><span>法兰克福春季家居展</span></div>
-          <div class="timer">00:27</div>
+          <div class="timer-v2">00:27</div>
           <div class="limit">最长 3 分钟，到时自动停止并保存</div>
           <div class="wave" aria-hidden="true">
             <i style="height:18px"></i><i style="height:34px"></i><i style="height:52px"></i><i style="height:28px"></i><i style="height:60px"></i><i style="height:44px"></i><i style="height:22px"></i><i style="height:38px"></i><i style="height:64px"></i><i style="height:30px"></i><i style="height:48px"></i><i style="height:20px"></i><i style="height:36px"></i><i style="height:14px"></i><i style="height:26px"></i>
           </div>
           <p class="hint">知道多少说多少，没问到的不用编</p>
-          <div class="hint-tags"><span>公司和人</span><span>国家城市</span><span>要什么产品</span><span>数量价格</span><span>交期</span><span>下一步</span></div>
-          <p class="target">记到：<b>新客户</b>　核对时可以改成已有客户</p>
+          <div class="hint-tags hide-short"><span>公司和人</span><span>国家城市</span><span>要什么产品</span><span>数量价格</span><span>交期</span><span>下一步</span></div>
+          <p class="target">记到：<b>新客户</b></p>
         </div>
-        <div></div>
         <div class="stop-zone">
           <button class="stop pulse" type="button" aria-label="说完了，停止并保存"><i></i></button>
           <span class="stop-label">说完了</span>
@@ -208,21 +286,21 @@ body {
         </div>
       </div>
     </div>
-    <p class="frame-caption">录音中：深色整屏，计时数字大到一臂外也能看清；停止键在拇指区。“放弃”是次要文字按钮，需要二次确认。</p>
+    <p class="frame-caption">录音中：深色整屏，计时 clamp(48px, 9dvh, 72px)；停止区固定在底部，停止键 96px，矮屏隐藏口述标签（EA-UX-02 P0-1）。“放弃”是次要文字按钮，需要二次确认。</p>
   </div>
 
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="context-bar">
-  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 展位 H4.1-C07 · 柏林时间</span></button>
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 柏林时间</span></button>
   <button class="sync-pill local" type="button"><span class="dot"></span>1 条未上传</button>
 </div>
       <div class="scroll mini-home">
-        <div style="height:220px;border-radius:22px;background:var(--booth);margin-top:56px"></div>
+        <div style="height:200px;border-radius:22px;background:var(--booth);margin-top:56px"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px"><div style="height:64px;border-radius:14px;background:#fff"></div><div style="height:64px;border-radius:14px;background:#fff"></div></div>
       </div>
-      <div class="toast" role="status"><span style="font-size:22px">✓</span><span><b>已存到手机</b>　可以接待下一位了。<br><span style="color:#b9c6c2;font-size:14px">联网后自动上传和转写，结果在“待处理”里。</span></span></div>
+      <div class="toast" role="status"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>已存到手机</b>　可以接待下一位了。<br><span style="color:#b9c6c2;font-size:14px">联网后自动上传和转写，结果在“待处理”里。</span></span></div>
       <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">6</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
     </div>
     <p class="frame-caption">停止后回到首页：确认提示只说两件事——存好了、可以接下一位。不要求此刻核对文字。</p>
@@ -231,14 +309,14 @@ body {
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
-      <div class="topbar"><button class="icon-btn" aria-label="返回">✕</button><h1>打字记录</h1><button class="btn primary" type="button" style="min-height:44px">存下来</button></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">✕</button><h1>打字记录</h1><button class="btn primary" type="button">存下来</button></div>
       <div class="scroll typing">
         <textarea aria-label="刚才聊了什么">意大利米兰 Casa Verde 的 Giulia，做家居连锁。想要竹纤维餐盘，先要 5 个样品，月底前寄到米兰办公室。价格还没谈，</textarea>
-        <div class="counter"><span>记到：<b style="color:var(--ink)">新客户</b></span><span class="num">74 / 12000 字</span></div>
+        <div class="counter"><span>记到：<b style="color:var(--ink)">新客户</b></span><span class="num">74 字</span></div>
       </div>
       <div class="kbd">系统键盘</div>
     </div>
-    <p class="frame-caption">打字：只有一个输入框和一个“存下来”。字数一直可见，超出上限时明确说超了多少（EA-14 D-05）。</p>
+    <p class="frame-caption">打字：只有一个输入框和一个“存下来”。字数一直可见，超出上限时明确说超了多少（EA-14 D-05）；上限以接口契约为准，样稿不写具体数字。</p>
   </div>
 </div>
 
