@@ -679,7 +679,12 @@ def test_databases_built_at_earlier_tb0003_get_locked_by_upgrade(local_users, bu
         assert rest_alembic_version_failures(settings, alice) == []
         assert rpc_probe_failures(settings, alice) == []
     finally:
-        stamp(settings, EXPECTED_SCHEMA_REVISION)
+        # 失败路径（例如 upgrade 失败或断言中途失败）也要重新撤销上面打开的授权：只把版本号改回
+        # head 会留下一个“标记为最新、权限却是打开的”库，后续测试和开发都看不出来。
+        # 所以退回 tb0003 再真正跑一次 tb0004（其中的 REVOKE 对已撤销的权限是空操作，成功路径
+        # 重跑也无害）。重跑失败时库停在 tb0003，/ready 会拒绝它，而不是假装是最新版本。
+        stamp(settings, "tb0003")
+        alembic_upgrade()
 
 
 def test_multiple_revision_rows_are_not_ready(local_users):  # noqa: F811

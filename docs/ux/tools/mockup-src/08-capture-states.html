@@ -40,18 +40,17 @@
   <div class="frame-wrap">
     <div class="phone">
       {{STATUS}}
-      <div class="context-bar"><button class="show-chip" type="button"><strong>还没有进行中的展会</strong><span>点这里选择或新建</span></button></div>
+      <div class="context-bar"><button class="show-chip" type="button" aria-label="还没有当前展会，点这里新建展会"><strong>还没有当前展会</strong><span>点这里新建展会</span></button></div>
       <div class="scroll">
         <div class="empty-state">
-          <h2>先选一个展会</h2>
+          <h2>先建一个展会</h2>
           <p>记下的客户都会归到当前展会里，导出 Excel 也按展会分。</p>
           <button class="btn primary block" type="button">新建展会</button>
-          <button class="btn secondary block" type="button">从已有展会里选</button>
         </div>
       </div>
       {{TABBAR:record:0}}
     </div>
-    <p class="frame-caption">空状态 · 没有当前展会（PO 2026-12-22：不能录，要先选或新建展会）：客户必须属于某个展会。两个出口：新建、从已有里选。</p>
+    <p class="frame-caption">空状态 · 一个展会都没有（PO 2026-12-22：不能录，要先新建展会）：客户必须属于某个展会。只有一个出口“新建展会”；顶部条整条可点，同样进入新建展会页。只要有展会，外壳会自动选中一个（EA-16），所以这里不放“选择已有展会”的第二个按钮。</p>
   </div>
 
   <div class="frame-wrap">

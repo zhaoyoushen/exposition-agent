@@ -36,7 +36,7 @@ function tabbar(active, count) {
 
 function ctx(kind, text) {
   return `<div class="context-bar">
-  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 柏林时间</span></button>
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
   <button class="sync-pill ${kind}" type="button"><span class="dot"></span>${text}</button>
 </div>`;
 }
