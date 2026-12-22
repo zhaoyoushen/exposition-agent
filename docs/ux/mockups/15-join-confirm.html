@@ -65,7 +65,7 @@ body {
   background: var(--surface); border: 1px solid var(--line); text-align: left; font: inherit; color: inherit;
 }
 .show-chip strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.show-chip span { font-size: 13px; color: var(--muted); }
+.show-chip span { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sync-pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600; border: none; font-family: inherit; white-space: nowrap; }
 .sync-pill.ok { background: var(--booth-tint); color: var(--booth-deep); }
 .sync-pill.local { background: var(--signal-tint); color: var(--signal-ink); }
@@ -443,7 +443,7 @@ body {
       <div class="scroll">
         <ul class="list">
           <li class="row"><span class="title">法兰克福春季家居展</span><span class="chip done"><span class="dot"></span>进行中</span>
-            <span class="meta"><span class="num">03-12 – 03-15</span><span>柏林时间</span></span></li>
+            <span class="meta"><span>3月12日–15日 · 中欧时间</span></span></li>
         </ul>
         <button class="btn secondary block" type="button" style="margin-top:12px">新建展会</button>
       </div>
