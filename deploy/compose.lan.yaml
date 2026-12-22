@@ -29,13 +29,13 @@ services:
       timeout: 6s
       retries: 12
   gateway:
-    image: caddy:2
+    image: caddy:2.11.9
     environment:
       LAN_IP: ${LAN_IP:?Run scripts/start-lan-https.ps1 or set LAN_IP}
       # 与 API 容器相同的宿主机 Supabase 地址（http://host.docker.internal:54321）。
       SUPABASE_UPSTREAM: ${COMPOSE_SUPABASE_URL:?Run scripts/start-lan-https.ps1}
     extra_hosts: ["host.docker.internal:host-gateway"]
-    # 只绑定局域网 IP：8443 为 HTTPS 应用入口，8081 为根证书下载。端口写死，与 supabase/config.toml 的跳转白名单一致。
+    # 只绑定局域网 IP：8443 为 HTTPS 应用入口，8081 为根证书下载。端口写死，文档按此编写。
     ports:
       - "${LAN_IP}:8443:8443"
       - "${LAN_IP}:8081:8081"

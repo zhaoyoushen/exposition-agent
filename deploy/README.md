@@ -34,7 +34,7 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 
-新录音只走一次性本地转写，不需要音频 bucket。旧部署如曾创建私有 `exhibition-audio` bucket，应保留管理访问直到历史对象清理完毕，不为浏览器角色增加公开对象策略。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址，配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
+新录音只走一次性本地转写，不需要音频 bucket。旧部署如曾创建私有 `exhibition-audio` bucket，应保留管理访问直到历史对象清理完毕，不为浏览器角色增加公开对象策略。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址；生产项目的跳转白名单只含精确 URL（不用 `*`/`**` 通配主机），在控制台单独维护，绝不从仓库的 `supabase/config.toml`（仅本地开发用）推送到云端项目。配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
 
 ## 构建、迁移、启动
 

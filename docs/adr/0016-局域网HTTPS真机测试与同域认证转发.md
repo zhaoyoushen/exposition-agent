@@ -24,7 +24,8 @@ EA-04 需要 iOS Safari、Android Chrome 真机通过 HTTPS 完成录音和本�
 
 - 新增独立 Compose 项目 `exhibition-leads-lan`（`deploy/compose.lan.yaml`、`deploy/Caddyfile.lan`）和一条命令的 `scripts/start-lan-https.ps1`。API 通过 `extends` 复用开发栈配置但不发布端口；网关只绑定局域网 IP 的 8443（HTTPS 应用）和 8081（明文下载公开根证书）。不替换 `127.0.0.1:3000` 开发栈。
 - 前端 `getSupabase()` 增加约定：构建时 `NEXT_PUBLIC_SUPABASE_URL=same-origin` → 使用 `window.location.origin`。其他值行为不变，公网部署和开发栈不受影响。
-- `supabase/config.toml` 跳转白名单增加 `https://**:8443/...` 与 `https://*.trycloudflare.com/...`，仅本地 Supabase 使用。
+- 不修改 Auth 跳转白名单：手机用密码登录不需要它；通配主机（`https://**:8443`、`https://*.trycloudflare.com`）会把攻击者可控的主机放进白名单，若配置被推到云端是严重风险（架构评审 2026-12-22 要求删除）。生产项目白名单只含精确地址，不从仓库 config.toml 推送。
+- 根证书安装前必须核对 SHA-256 指纹，只装在测试专用手机上，测试后必须删除。隧道把整个应用公开（可注册、可调用付费接口、暂无限流），只在测试期间开启，测完立即停止。
 - 隧道作为 `tunnel` profile 的 cloudflared 容器（固定版本），不加 `--profile tunnel` 不会拉取或运行，不是项目依赖。
 
 ## 代价与影响

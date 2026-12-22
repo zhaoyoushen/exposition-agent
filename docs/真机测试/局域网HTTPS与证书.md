@@ -21,7 +21,7 @@
 - web 镜像用 `NEXT_PUBLIC_SUPABASE_URL=same-origin` 单独构建（`exhibition-leads-web:lan`）：浏览器把当前页面地址当作 Supabase 地址，认证请求走同域 `/auth/v1`，由网关转发（见 `apps/web/src/lib/supabase.ts` 的 `resolveSupabaseUrl`）。原因：手机访问不到开发机的 `127.0.0.1:54321`，而 `NEXT_PUBLIC_*` 在构建时固定，局域网 IP 和隧道域名却每次可能不同。
 - **CORS**：页面、API、Auth 全部同源，不需要额外 CORS 配置。
 - **Cookie**：当前前端把 Supabase 会话存在 `localStorage`，不使用 Cookie，因此没有 Secure/SameSite 设置需要调整；API 用 `Authorization: Bearer` 头。以后若改用 Cookie 会话，HTTPS 入口已满足 `Secure` 要求。
-- **Auth 跳转白名单**：`supabase/config.toml` 的 `additional_redirect_urls` 增加了 `https://**:8443/...` 和 `https://*.trycloudflare.com/...`。修改后需要重启一次本地 Supabase 才生效：`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-infra.ps1 -Python python -Restart`（普通 stop，保留数据）。
+- **Auth 跳转白名单不变**：手机上用邮箱+密码登录，密码登录不经过跳转白名单。`supabase/config.toml` 刻意**不**加入通配主机（如 `https://**:8443`、`https://*.trycloudflare.com`）：通配会让攻击者可控的主机进入跳转白名单，若该配置被推到云端项目就是开放跳转/令牌泄露风险。邮件链接流程（注册确认、重置密码）在手机上本来也走不通（见下文“注册和邮件链接”）。
 
 ## 2. 一条命令启动
 
@@ -52,15 +52,15 @@ docker compose --env-file .tools/compose.env -f deploy/compose.lan.yaml logs --t
 
 - **固定局域网 IP**。浏览器的本地存储（IndexedDB、localStorage 会话）按“协议 + 主机 + 端口”隔离；IP 变了就是另一个网站，未同步内容和登录状态都看不到。测试期间请在路由器上给电脑做 DHCP 保留，或每次用 `-LanIp` 指定同一地址。
 - **防火墙**：第一次启动时 Windows 可能询问是否允许 Docker 访问网络，选“专用网络”。网络类型为“公用”时入站连接可能被拦截。手机打不开时先在电脑浏览器访问 `https://<IP>:8443`，再检查防火墙和路由器的“AP 隔离/访客网络”。
-- 端口 8443、8081 写死，与 Auth 跳转白名单一致。
+- 端口 8443、8081 写死。
 - **注册和邮件链接**：本地 Supabase 的验证/重置邮件链接指向 `http://127.0.0.1:54321`，手机打不开。请在电脑上注册并在 http://127.0.0.1:54324 确认测试账号，再在手机上登录。
 - 更新代码后重新运行启动脚本（会重新构建）。不要执行 `down -v`，否则会生成新的根证书，手机需要重新安装。
 
 ## 3. 安装根证书
 
-先在电脑上记下脚本打印的 `Root CA SHA-256` 指纹，安装时核对证书名称为 “Caddy Local Authority - ... ECC Root”。
+**必做：核对指纹。** 先在电脑上记下脚本打印的 `Root CA SHA-256` 指纹；在手机上安装/信任前，打开证书详情核对 SHA-256 指纹与电脑上完全一致、名称为 “Caddy Local Authority - ... ECC Root”。不一致（例如下载被同一 Wi-Fi 上的他人篡改）就不要安装，删除文件后重新下载。iOS：描述文件 →“更多详细信息”→ 证书 → SHA-256 指纹；Android：安装后在“用户凭据/受信任的凭据 → 用户”点开证书查看（部分机型只显示 SHA-1，此时在电脑上用 `certutil -hashfile .tools\lan-https\caddy-root.crt SHA1` 对照）。
 
-> **安全提示**：这个根证书的私钥保存在开发机 Docker 卷 `exhibition-leads-lan_caddy_lan_data` 中，没有名称限制，理论上能为任何网站签发手机会信任的证书。只装在测试手机上，不要分享私钥或卷；测试结束后按第 4 节删除。
+> **安全提示**：这个根证书的私钥保存在开发机 Docker 卷 `exhibition-leads-lan_caddy_lan_data` 中，没有名称限制，理论上能为任何网站签发手机会信任的证书。只装在专门的测试手机上，**不要装在测试人员日常使用的手机上**；不要分享私钥或卷；测试结束后**必须**按第 4 节删除。
 
 ### iOS / iPadOS（Safari）
 
@@ -97,7 +97,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
 
 脚本会打印 `https://<随机词>.trycloudflare.com` 地址，手机直接打开即可（公网可信证书，无需安装 CA，也不要求同一 Wi-Fi）。限制和注意：
 
-- **只用虚构数据**。流量在 Cloudflare 边缘解密再转发到开发机；拿到地址的任何人都能访问登录页。测试结束立即 `-Down`。
+- **隧道把整个应用公开到互联网**：拿到地址的任何人都能注册账号、登录并调用会产生费用的接口（模型整理、转写）；当前没有按账号限流或调用限额。只在测试进行时开启，测完立刻 `-Down`，并保持百炼控制台的每月消费提醒开启。
+- **只用虚构数据**。流量在 Cloudflare 边缘解密再转发到开发机。
 - 地址每次启动都随机变化；按第 2 节所述，换地址就是换了一个网站，手机本地存储不会带过去。跨天/刷新恢复类测试请用局域网方案。
 - 临时隧道没有可用性保证，Cloudflare 文档注明不支持 Server-Sent Events；百炼转写的流式预览（SSE）可能不显示中间结果，以局域网结果为准。
 - 网络速度和延迟受公网影响，不能用于性能指标（EA-05/EA-07 的 P90）。
