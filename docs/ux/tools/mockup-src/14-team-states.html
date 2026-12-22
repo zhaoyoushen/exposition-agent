@@ -1,0 +1,145 @@
+<!-- title: 14 团队与权限的补充状态 -->
+<style>
+  .menu { list-style: none; margin: 0; padding: 0; background: #fff; border-radius: var(--radius-l); overflow: hidden; }
+  .menu li { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 56px; padding: 0 16px; border-bottom: 1px solid var(--line); font-size: 16px; }
+  .menu li:last-child { border-bottom: none; }
+  .menu small { color: var(--muted); font-size: 14px; }
+  .link-box { background: var(--paper); border-radius: var(--radius-m); padding: 12px 14px; font-family: var(--font-num); font-size: 15px; margin-bottom: 10px; word-break: break-all; border: 1.5px solid var(--line-strong); }
+  .join { padding: 24px 8px 0; display: grid; gap: 12px; }
+  .join h1 { font-size: 22px; margin: 0; }
+  .join p { margin: 0; color: var(--ink-2); }
+  .ro { background: #fff; border-radius: var(--radius-l); padding: 14px 16px; font-size: 15px; color: var(--ink-2); }
+</style>
+<div class="board-title">
+  <h1>14 团队与权限的补充状态（EA-03、ADR 0014）</h1>
+  <p>补齐邀请链接的“刚生成 / 已有链接”两种状态（按 PO 决定：明文只显示一次），/join 落地页的成功与三种失败，移除成员前的提醒、最后一个管理员，以及成员看团队设置时的只读。</p>
+</div>
+<div class="board">
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>团队成员</h1></div>
+      <div class="scroll" style="filter:saturate(.7)"><ul class="menu"><li>陈一 <small>管理员</small></li><li>王小雨</li><li>李强</li></ul></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="dialog" aria-label="邀请链接已生成">
+          <div class="grab"></div>
+          <h2>邀请链接已生成</h2>
+          <p><b>请现在复制，之后无法再查看。</b>需要再发时只能重新生成，旧链接会失效。</p>
+          <div class="link-box">https://app.example.com/join#t=Q2x4bF9yZWFsX3Rva2VuX2V4YW1wbGVfb25seQ</div>
+          <p style="font-size:14px">有效到 <b class="num">03-19</b>，可多人使用。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">复制链接</button>
+            <button class="btn secondary block" type="button">用微信等发送…</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">刚生成：唯一一次显示完整链接（修订 07 的打码链接，评审 P0-5）。“发送”调用系统分享面板。链接为虚构示例。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>团队成员</h1></div>
+      <div class="scroll" style="filter:saturate(.7)"><ul class="menu"><li>陈一 <small>管理员</small></li><li>王小雨</li><li>李强</li></ul></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="dialog" aria-label="邀请同事">
+          <div class="grab"></div>
+          <h2>邀请同事加入</h2>
+          <p>现在有一个有效链接，有效到 <b class="num">03-19</b>。为了安全，链接生成后不能再查看。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">生成新链接</button>
+            <button class="btn danger-v2 block" type="button">作废现有链接</button>
+          </div>
+          <p style="font-size:14px;margin:10px 0 0;color:var(--muted)">生成新链接后，已经发出去、还没用过的旧链接会立刻失效。</p>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">已有链接：没有“复制”，只有生成新链接和作废。危险按钮用修订后的实线红边（白底对比 5.20:1）。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon done">✓</div>
+          <h1>已加入“Nordwind 外贸”</h1>
+          <p>你现在能看到团队的全部展会和客户。当前展会：法兰克福春季家居展。</p>
+          <button class="btn primary block" type="button">开始记录</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">/join 成功：说清楚加入了哪个团队、能看到什么，然后进入记录首页。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon alert">!</div>
+          <h1>这个邀请链接用不了</h1>
+          <p>它可能已经过期，或者管理员生成了新链接。请向邀请你的人要一个新链接。</p>
+          <label style="display:grid;gap:6px;font-weight:600;font-size:15px;margin-top:8px">拿到新链接后粘贴到这里<input class="input" placeholder="https://…/join#t=…"></label>
+          <button class="btn primary block" type="button">加入</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">/join 失败 · 链接无效（404 不区分原因，ADR 0014 §8）：不猜原因；提供“重新粘贴链接”入口，覆盖确认邮件在另一个浏览器打开的情况。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon local">!</div>
+          <h1>还不能加入“Nordwind 外贸”</h1>
+          <p>你现在的团队里还有客户资料。一个账号只能在一个团队里。</p>
+          <div class="ro">要加入新团队：先在原团队导出 Excel 留底，再删除这些客户。<b>只导出不会让你通过。</b></div>
+          <button class="btn primary block" type="button">回到我的团队</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">/join 失败 · 有客户数据（409 HAS_CUSTOMER_DATA）：文案已由 PO 于 2026-12-22 采用（ADR 0014 §8 要求 PO 过目）。另一种原因“团队里还有其他成员”换成“需要原团队管理员先把你移除”，布局相同。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>李强</h1></div>
+      <div class="scroll" style="filter:saturate(.7)"><ul class="menu"><li>角色<small>成员</small></li><li>录入的客户<small>23 位</small></li></ul></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-label="移除成员">
+          <div class="grab"></div>
+          <h2>移除 李强？</h2>
+          <p>他录入的 23 位客户会留在团队里，并保留他的名字。</p>
+          <div class="banner warn" style="margin:0 0 14px"><p><b>他手机上可能还有没同步的内容</b>移除后这些内容不能再传进团队。建议先让他打开应用同步一次。</p></div>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">仍然移除</button>
+            <button class="btn ghost block" type="button">先不移除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">移除前提醒（EA-03 验收）：先说不会丢什么，再说可能丢什么。确定的危险动作用实心红按钮，取消放在下面。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>公司背景与术语</h1></div>
+      <div class="scroll">
+        <div class="lock-note">只有管理员能修改。AI 整理时会参考这里的内容。</div>
+        <div class="ro long"><b style="color:var(--ink)">公司英文名</b><br>Nordwind Trading Co., Ltd.<br><br><b style="color:var(--ink)">公司背景</b><br>宁波家居用品出口，主营硅胶厨具、竹制品、收纳。主要市场 EU、Nordics、Japan。</div>
+        <div class="group-h">管理员</div>
+        <ul class="menu"><li>陈一<small>管理员</small></li></ul>
+        <p style="font-size:14px;color:var(--muted);margin:10px 4px">需要修改时，请联系管理员。</p>
+      </div>
+      {{TABBAR:me:5}}
+    </div>
+    <p class="frame-caption">权限只读（成员视角）：不显示输入框和保存按钮，只读文本加一行“只有管理员能修改”。管理员视角下，最后一个管理员的“降级”按钮禁用并写明原因。V1 没有自己退出团队的功能，只能被管理员移除。</p>
+  </div>
+</div>

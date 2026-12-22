@@ -4,17 +4,15 @@
   .lead-h h2 { font-size: 24px; margin: 0; line-height: 1.25; }
   .lead-h p { margin: 2px 0 0; color: var(--ink-2); }
   .src { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin: 8px 0; border-left: 4px solid var(--line); }
-  .src summary { cursor: pointer; font-weight: 600; font-size: 15px; display: flex; justify-content: space-between; min-height: 32px; align-items: center; }
+  .src summary { cursor: pointer; font-weight: 600; font-size: 15px; display: flex; justify-content: space-between; min-height: 44px; align-items: center; }
   .src p { margin: 8px 0 0; font-size: 15px; color: var(--ink-2); }
-  .field.ai label::after { content: "AI 填写"; margin-left: 6px; font-weight: 400; color: var(--flow); }
-  .field.edited label::after { content: "你改过"; margin-left: 6px; font-weight: 400; color: var(--booth); }
   .conflict { background: var(--signal-tint); border-radius: var(--radius-m); padding: 12px 14px; margin: 10px 0; }
   .conflict h3 { margin: 0 0 6px; font-size: 15px; color: var(--signal-ink); }
   .conflict .opt { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; background: #fff; border-radius: 10px; margin-top: 6px; border: 1.5px solid transparent; }
   .conflict .opt[aria-checked="true"] { border-color: var(--booth); font-weight: 600; }
   .conflict .opt small { color: var(--muted); font-weight: 400; margin-left: auto; }
   .empty { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 14px; font-size: 15px; color: var(--muted); }
-  .empty button { border: none; background: none; color: var(--booth-deep); font: inherit; font-weight: 600; min-height: 44px; }
+  .empty button { border: none; background: none; color: var(--booth-deep); font: inherit; font-weight: 600; min-height: 44px; min-width: 44px; }
   .raw { font-size: 13px; color: var(--muted); }
   .readonly { background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
 </style>
@@ -29,6 +27,7 @@
       <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
       <div class="scroll">
         <div class="lead-h"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
+        <p class="ai-note">以下由 AI 从录音整理，请逐项看一遍。</p>
         <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span>▾</span></summary><p>德国汉堡的 Nordlicht 公司，Lena，做进口批发……</p></details>
         <div class="conflict" role="group" aria-label="城市冲突">
           <h3>城市：名片和口述不一致</h3>
@@ -37,24 +36,24 @@
         </div>
         <div class="group-h">客户是谁</div>
         <div class="card">
-          <div class="field ai"><label>公司</label><input value="Nordlicht Haushalt GmbH"></div>
-          <div class="field ai"><label>联系人</label><input value="Lena Vogt"></div>
-          <div class="field ai"><label>国家 / 城市</label><input value="Germany · Bremen"></div>
-          <div class="field ai"><label>联系方式</label><input value="lena.vogt@example.com · +49 421 000 0000"></div>
-          <div class="field ai"><label>业务类型</label><input value="进口批发商"></div>
+          <label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label>
+          <label class="field"><span>联系人</span><input value="Lena Vogt"></label>
+          <label class="field"><span>国家 / 城市</span><input value="Germany · Bremen"></label>
+          <label class="field"><span>联系方式</span><input value="lena.vogt@example.com · +49 421 000 0000"></label>
+          <label class="field"><span>业务类型</span><input value="进口批发商"></label>
         </div>
         <div class="group-h">要什么</div>
         <div class="card">
-          <div class="field ai"><label>产品</label><input value="硅胶折叠收纳盒"></div>
-          <div class="field edited"><label>需求</label><input value="3 种颜色，外箱印客户 logo"></div>
-          <div class="field ai"><label>数量</label><input value="每色 2000 个"></div>
-          <div class="field ai"><label>目标价格</label><input value="EUR 1.80 / 个"></div>
-          <div class="field ai"><label>交付要求</label><input value="6 月底前到汉堡港"></div>
+          <label class="field"><span>产品</span><input value="硅胶折叠收纳盒"></label>
+          <label class="field edited"><span>需求</span><input value="3 种颜色，外箱印客户 logo"></label>
+          <label class="field"><span>数量</span><input value="每色 2000 个"></label>
+          <label class="field"><span>目标价格</span><input value="EUR 1.80 / 个"></label>
+          <label class="field"><span>交付要求</span><input value="6 月底前到汉堡港"></label>
         </div>
         <div class="group-h">下一步</div>
         <div class="card">
-          <div class="field ai"><label>下一步</label><input value="发报价和样品照片"></div>
-          <div class="field ai"><label>跟进日期</label><input value="2027-03-16（周二）"><span class="raw">原话：“下周二”</span></div>
+          <label class="field"><span>下一步</span><input value="发报价和样品照片"></label>
+          <label class="field"><span>跟进日期</span><input value="2027-03-16（周二）"><span class="raw">原话：“下周二”</span></label>
         </div>
         <div class="group-h">没提到的 <small>留空不会导出猜测值</small></div>
         <div class="card"><div class="empty"><span>起订量、负责人、备注</span><button type="button">填写</button></div></div>
@@ -62,7 +61,7 @@
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
-    <p class="frame-caption">首屏就能看到客户是谁、哪里有冲突；确认按钮始终在拇指区。字段标出“AI 填写 / 你改过”，方便判断哪些需要看。</p>
+    <p class="frame-caption">首屏就能看到客户是谁、哪里有冲突；确认按钮始终在拇指区。不再逐个标“AI 填写”，页头一句说明，字段只标“你改过”（PO 2026-12-22 同意）；冲突项保持黄底。字段整行可点，行高 ≥ 56px。</p>
   </div>
 
   <div class="frame-wrap">
@@ -90,7 +89,7 @@
         </div>
       </div>
     </div>
-    <p class="frame-caption">多位客户（EA-12）：系统只提示、不自动拆；确认前必须做出选择。拆分界面的具体交互需 PO 确认（见问题清单）。</p>
+    <p class="frame-caption">多位客户（EA-12）：系统只提示、不自动拆；确认前必须做出选择。拆分方式按 PO 决定：复制成 2 条，各自预填原文，由用户删掉不属于该客户的部分。</p>
   </div>
 
   <div class="frame-wrap">
@@ -102,8 +101,8 @@
         <div class="readonly">这份草稿由 <b>李强</b> 整理，只有他或管理员可以确认。发现错误时，点下面的“补充一条”来更正。</div>
         <div class="group-h">客户是谁</div>
         <div class="card">
-          <div class="field"><label>公司</label><input value="Hemma AB" readonly></div>
-          <div class="field"><label>联系人</label><input value="Jonas Berg" readonly></div>
+          <div class="field"><span>公司</span><span class="v">Hemma AB</span></div>
+          <div class="field"><span>联系人</span><span class="v">Jonas Berg</span></div>
         </div>
         <div class="group-h">记录 <small>2 条</small></div>
         <ul class="list">
