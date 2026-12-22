@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>16 退出登录时本机有没上传的内容 · 展位信号样稿</title>
+<!-- 可选网络字体；离线时回退到系统中文字体，不影响阅读。 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+/* 方向 A「展位信号」设计令牌与组件。仅用于静态样稿，实现时映射到 apps/web/src/app/globals.css 的 @theme。 */
+:root {
+  --ink: #15282a;
+  --ink-2: #3d5150;
+  --muted: #5a6b66;
+  --paper: #eef2ee;
+  --surface: #ffffff;
+  --line: #d6ddd6;
+  --booth: #1d6b52;
+  --booth-deep: #0f4a38;
+  --booth-tint: #e3efe8;
+  --signal: #f2b705;
+  --signal-ink: #6b4e00;
+  --signal-tint: #fff4cc;
+  --flow: #2f6fb0;
+  --flow-tint: #e4eef8;
+  --alert: #c8372d;
+  --alert-tint: #fbe7e4;
+  --alert-ink: #a3271f;
+  --radius-s: 8px;
+  --radius-m: 14px;
+  --radius-l: 22px;
+  --font: "Barlow", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "Barlow Semi Condensed", "Barlow", var(--font);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  color: var(--ink);
+  background: #c9d2cc;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.board { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 32px 16px 64px; }
+.board-title { width: 100%; max-width: 1280px; margin: 0 auto; padding: 28px 16px 0; }
+.board-title h1 { font-size: 22px; margin: 0 0 6px; }
+.board-title p { margin: 0; color: var(--ink-2); max-width: 70ch; }
+.frame-wrap { display: grid; gap: 10px; justify-items: center; }
+.frame-caption { font-size: 14px; color: var(--ink-2); max-width: 390px; text-align: center; }
+.phone {
+  width: 390px; height: 844px; background: var(--paper); border-radius: 36px; overflow: hidden;
+  position: relative; display: flex; flex-direction: column;
+  box-shadow: 0 0 0 10px #15282a, 0 24px 60px rgba(21, 40, 42, 0.35);
+}
+.statusbar { height: 44px; display: flex; justify-content: space-between; align-items: center; padding: 0 26px; font-size: 14px; font-weight: 600; font-family: var(--font-num); }
+.scroll { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
+.scroll::-webkit-scrollbar { display: none; }
+
+/* 顶部上下文条：当前展会 + 同步状态，所有业务页一致 */
+.context-bar { display: flex; align-items: center; gap: 8px; padding: 6px 16px 10px; }
+.show-chip {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 6px 12px; border-radius: var(--radius-m);
+  background: var(--surface); border: 1px solid var(--line); text-align: left; font: inherit; color: inherit;
+}
+.show-chip strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.show-chip span { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sync-pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600; border: none; font-family: inherit; white-space: nowrap; }
+.sync-pill.ok { background: var(--booth-tint); color: var(--booth-deep); }
+.sync-pill.local { background: var(--signal-tint); color: var(--signal-ink); }
+.sync-pill.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.sync-pill.offline { background: #e2e6e3; color: var(--ink-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+/* 横幅：只用于需要行动的系统状态 */
+.banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius-m); margin: 4px 0 12px; font-size: 15px; }
+.banner p { margin: 0; flex: 1; }
+.banner b { display: block; }
+.banner.warn { background: var(--signal-tint); color: var(--signal-ink); border-left: 5px solid var(--signal); }
+.banner.alert { background: var(--alert-tint); color: #7d1f18; border-left: 5px solid var(--alert); }
+.banner.info { background: var(--flow-tint); color: #1d4874; border-left: 5px solid var(--flow); }
+.banner .act { font-weight: 700; color: inherit; background: none; border: none; font: inherit; font-weight: 700; text-decoration: underline; padding: 10px 0 10px 8px; margin: -10px 0; }
+
+/* 按钮：最小 48px 触控高度 */
+.btn { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; border-radius: var(--radius-m); font: inherit; font-weight: 600; border: none; cursor: pointer; text-decoration: none; }
+.btn.primary { background: var(--booth); color: #fff; }
+.btn.secondary { background: var(--surface); color: var(--booth-deep); border: 1.5px solid var(--booth); }
+.btn.ghost { background: transparent; color: var(--ink-2); }
+.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); } /* EA-UX-02 P1-5：原 #e4a59f 对白 2.06:1 */
+.btn.block { width: 100%; }
+.btn:focus-visible, .tab:focus-visible, .capture:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+
+/* 状态标签：颜色 + 图形 + 文字，三者同时出现，不只靠颜色 */
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.chip.local { background: var(--signal-tint); color: var(--signal-ink); }
+.chip.flow { background: var(--flow-tint); color: #1d4874; }
+.chip.review { background: #fff; color: var(--signal-ink); border: 1.5px solid var(--signal); }
+.chip.done { background: var(--booth-tint); color: var(--booth-deep); }
+.chip.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.chip.muted { background: #e6eae7; color: var(--ink-2); }
+.spin { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+
+/* 列表行 */
+.list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); align-items: center; color: inherit; text-decoration: none; }
+.row:last-child { border-bottom: none; }
+.row .title { font-weight: 700; font-size: 16px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* 列表行客户名最多两行（states.md 通用规则） */
+.row .meta { grid-column: 1 / -1; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.row .excerpt { grid-column: 1 / -1; font-size: 15px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.section-h { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 4px 8px; }
+.section-h h2 { font-size: 17px; margin: 0; }
+.section-h span { font-size: 14px; color: var(--muted); }
+
+/* 底部导航：四个固定入口，拇指区 */
+.tabbar { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px 22px; }
+.tab { display: grid; justify-items: center; gap: 2px; padding: 6px 0; font-size: 13px; color: var(--muted); text-decoration: none; position: relative; border-radius: var(--radius-s); }
+.tab svg { width: 24px; height: 24px; }
+.tab[aria-current="page"] { color: var(--booth-deep); font-weight: 700; }
+.tab[aria-current="page"]::before { content: ""; position: absolute; top: -7px; left: 30%; right: 30%; height: 3px; border-radius: 3px; background: var(--booth); }
+.badge { position: absolute; top: 0; left: 54%; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--signal); color: var(--ink); font-size: 12px; font-weight: 700; display: grid; place-items: center; font-family: var(--font-num); }
+
+/* 表单字段 */
+/* EA-UX-02 P1-4：字段整行可点（label 包住输入），行高 ≥ 56px */
+.field { display: grid; gap: 2px; padding: 8px 14px; min-height: 60px; border-bottom: 1px solid var(--line); cursor: text; }
+.field:last-child { border-bottom: none; }
+.field > span:first-child, .field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
+.field .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
+.field input, .field textarea { font: inherit; font-size: 16px; border: none; padding: 2px 0; color: var(--ink); background: transparent; width: 100%; }
+.field textarea { resize: none; }
+.card { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.group-h { font-size: 16px; font-weight: 600; margin: 18px 4px 8px; display: flex; justify-content: space-between; align-items: center; } /* EA-UX-02：原 15px 常规体像正文 */
+.group-h small { color: var(--muted); font-weight: 400; font-size: 14px; }
+
+/* 底部固定操作区 */
+.actionbar { padding: 10px 16px 26px; background: var(--surface); border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; align-items: center; }
+/* EA-UX-02 P1-10：底部操作栏和面板里的主操作 56px，次操作保持 48px */
+.actionbar .btn.primary, .sheet .btn.primary, .sheet .btn.danger-solid { min-height: 56px; }
+
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.topbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
+.topbar h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-btn { width: 48px; height: 48px; display: grid; place-items: center; border: none; background: none; border-radius: 50%; color: var(--ink); font: inherit; font-size: 30px; line-height: 1; }
+.icon-btn svg { width: 24px; height: 24px; }
+.sheet-scrim { position: absolute; inset: 0; background: rgba(21, 40, 42, 0.45); display: flex; align-items: flex-end; }
+.sheet { background: var(--surface); width: 100%; border-radius: var(--radius-l) var(--radius-l) 0 0; padding: 10px 18px 30px; }
+.sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 14px; }
+.sheet h2 { font-size: 20px; margin: 0 0 8px; }
+.sheet p { margin: 0 0 14px; color: var(--ink-2); }
+.toast { position: absolute; left: 16px; right: 16px; bottom: 100px; background: var(--ink); color: #fff; border-radius: var(--radius-m); padding: 14px 16px; display: flex; gap: 10px; align-items: center; font-size: 15px; box-shadow: 0 10px 30px rgba(21, 40, 42, 0.3); }
+.toast b { color: #9fe0c3; }
+@media (prefers-reduced-motion: no-preference) {
+  .pulse { animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(200, 55, 45, 0.45); } 100% { box-shadow: 0 0 0 22px rgba(200, 55, 45, 0); } }
+  .spin { animation: rot 0.9s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+}
+
+/* ---- EA-UX-02 新增：状态样式与修订后的令牌（只新增，不改上面已批准的值） ---- */
+:root {
+  --line-strong: #7c8c86;   /* 输入框边框：对白 3.53:1，满足 WCAG 1.4.11 非文字 3:1 */
+  --flow-ink: #1d4874;      /* 浅蓝底上的文字：对 flow-tint 8.01:1 */
+  --disabled-bg: #e6eae7;
+  --disabled-ink: #5a6b66;  /* 对 disabled-bg 4.64:1，禁用文字仍可读 */
+  --on-dark-2: #b9c6c2;     /* 深色录音屏次要文字：对 ink 8.71:1 */
+}
+.input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 10px 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.input.error { border: 2px solid var(--alert); }
+.err-text { display: flex; gap: 6px; align-items: flex-start; color: var(--alert-ink); font-size: 14px; margin: 6px 2px 0; }
+.err-text::before { content: "!"; flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%; background: var(--alert); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
+.btn.danger-solid { background: var(--alert); color: #fff; }
+.btn.danger-v2 { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); }
+.btn:disabled, .btn[aria-disabled="true"] { background: var(--disabled-bg); color: var(--disabled-ink); border-color: var(--disabled-bg); cursor: not-allowed; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"] .spin { width: 16px; height: 16px; border-width: 2.5px; }
+.btn.text { min-height: 44px; min-width: 44px; padding: 0 8px; background: none; color: var(--booth-deep); font-weight: 600; }
+.skel { background: #dfe5e0; border-radius: 6px; height: 14px; }
+.skel.w40 { width: 40%; } .skel.w60 { width: 60%; } .skel.w80 { width: 80%; } .skel.h20 { height: 20px; }
+.skel-row { display: grid; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line); }
+@media (prefers-reduced-motion: no-preference) {
+  .skel { animation: skel 1.4s ease-in-out infinite; }
+  @keyframes skel { 50% { opacity: 0.55; } }
+}
+.empty-state { text-align: center; padding: 36px 20px 20px; display: grid; gap: 10px; justify-items: center; }
+.empty-state h2 { font-size: 18px; margin: 0; }
+.empty-state p { margin: 0; color: var(--ink-2); font-size: 15px; max-width: 30ch; }
+.empty-state .btn { margin-top: 6px; }
+.state-block { background: var(--surface); border-radius: var(--radius-l); padding: 20px 18px; display: grid; gap: 10px; }
+.state-block h2 { font-size: 18px; margin: 0; }
+.state-block p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.state-icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 20px; }
+.state-icon.alert { background: var(--alert-tint); color: var(--alert-ink); }
+.state-icon.done { background: var(--booth-tint); color: var(--booth-deep); }
+.state-icon.flow { background: var(--flow-tint); color: var(--flow-ink); }
+.state-icon.local { background: var(--signal-tint); color: var(--signal-ink); }
+.toast.ok b { color: #9fe0c3; }
+.toast.fail { background: var(--alert-ink); }
+.toast.fail b { color: #fff; }
+.toast .btn.text { color: #fff; text-decoration: underline; margin-left: auto; }
+.lock-note { display: flex; gap: 8px; align-items: flex-start; background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
+.lock-note::before { content: ""; flex-shrink: 0; width: 14px; height: 16px; margin-top: 3px; border: 2px solid var(--ink-2); border-radius: 3px; border-top-width: 6px; }
+.long { overflow-wrap: anywhere; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin-bottom: 8px; display: grid; gap: 4px; }
+.timeline .t-h { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
+.timeline p { margin: 0; font-size: 15px; color: var(--ink-2); }
+.kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; padding: 14px 16px; font-size: 15px; }
+.kv dt { color: var(--muted); font-size: 14px; }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.steps { display: flex; gap: 6px; margin: 4px 0 14px; }
+.steps i { flex: 1; height: 4px; border-radius: 2px; background: #d6ddd6; }
+.steps i.on { background: var(--booth); }
+.meter { display: flex; gap: 4px; align-items: center; justify-content: center; height: 48px; }
+.meter i { width: 6px; border-radius: 3px; background: var(--booth); }
+.meter.dead i { background: #c3ccc6; height: 6px !important; }
+.banner .act { min-height: 44px; min-width: 44px; } /* 修订：原 43px，补足 44px 触控高度 */
+
+/* EA-UX-02 修订（PO 2026-12-22 同意改原样稿）：计时字号、录音屏、提示条图形、输入框边框 */
+:root { --text-timer: clamp(48px, 9dvh, 72px); } /* 行高 1；用 dvh 是因为手机浏览器地址栏会占高度 */
+.timer-v2 { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: var(--text-timer); line-height: 1; font-weight: 700; text-align: center; margin: 14px 0 10px; }
+@media (max-height: 699px) { .hide-short { display: none !important; } } /* P0-1：矮屏隐藏口述标签 */
+.toast .ok-ic { width: 22px; height: 22px; flex-shrink: 0; color: #9fe0c3; }
+.search-input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 0 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.export-row { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 6px 0 16px; background: #fff; border-radius: var(--radius-m); margin: 4px 0 10px; font-size: 15px; }
+.export-row small { color: var(--muted); font-size: 14px; }
+.chip-filters { display: flex; gap: 8px; padding: 2px 0 6px; }
+.chip-filters button { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line-strong); background: #fff; font: inherit; font-size: 15px; white-space: nowrap; color: var(--ink); }
+.chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
+
+/* 2026-12-22：邀请流程已登录页面最上面的“当前账号”一行（states.md §8.1“当前账号”）。
+   像一行页面抬头，不套卡片；14px（text-meta）。“换一个账号”是 text-current + 下划线的 ghost 文字按钮：
+   可点区域 44px 高，用上下 -12px 的负外边距抵掉，行本身只占一行字的高度（20px），不撑高首屏。 */
+.acct { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 4px; padding: 12px 8px 0; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.acct .who { flex: 1 1 auto; min-width: 0; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.acct .who b { color: var(--ink-2); font-weight: 600; }
+.acct .switch { margin: -12px -8px -12px auto; min-height: 44px; min-width: 44px; padding: 0 8px; border: none; background: none; font: inherit; font-weight: 600; color: currentColor; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+.acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
+.acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+
+</style>
+</head>
+<body>
+<!-- title: 16 退出登录时本机有没上传的内容 -->
+<style>
+  /* 背景：“我的”页（同 07 第 2 部手机），面板打开时降低饱和度。 */
+  .menu { list-style: none; margin: 0; padding: 0; background: #fff; border-radius: var(--radius-l); overflow: hidden; }
+  .menu li { display: flex; justify-content: space-between; align-items: center; min-height: 56px; padding: 0 16px; border-bottom: 1px solid var(--line); font-size: 16px; }
+  .menu li:last-child { border-bottom: none; }
+  .menu small { color: var(--muted); font-size: 14px; }
+  .me-h { display: flex; gap: 12px; align-items: center; padding: 8px 4px 14px; }
+  .me-h i { width: 52px; height: 52px; border-radius: 50%; background: var(--booth); color: #fff; font-style: normal; font-size: 22px; display: grid; place-items: center; font-weight: 700; }
+  /* 面板：标题 + 右上“关闭”（同 15-12、15-18），最高 85dvh；这几块内容都不需要在面板内滚动。 */
+  .sheet.tall { max-height: 85dvh; overflow-y: auto; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  /* 选项：按钮和它的说明靠间距成组，组与组之间留大间距，不套卡片（同 15-12）。 */
+  .opts { display: grid; gap: 22px; margin-top: 6px; }
+  .opt { display: grid; gap: 8px; }
+  .opt p { margin: 0; font-size: 14px; color: var(--ink-2); line-height: 1.6; }
+  .sheet .banner { margin: 0 0 14px; }
+  .sheet .banner p { margin: 0; color: inherit; }
+</style>
+<div class="board-title">
+  <h1>16 退出登录时本机有没上传的内容（EA-08）</h1>
+  <p>这台手机上没上传的内容数量大于 0 时，点“我的”里的“退出登录”（或换账号面板 15-18 里的“退出并换账号”），先打开这个面板，由用户选“去同步”或明确放弃。数量为 0 时直接退出，不加确认。被移除出团队的成员内容已经传不进团队，只有一步：提示会被删除。规则见 states.md §8.2。</p>
+</div>
+<div class="board">
+  <!-- 01 选择面板（有网络） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">Nordwind 外贸 · 成员</span></div></div>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>未上传内容<small style="color:var(--signal-ink);font-weight:600">3 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="l1-t" aria-describedby="l1-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l1-t">这台手机上还有 <span class="num">3</span> 条没上传的内容</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="l1-d">退出登录前要先处理它们。</p>
+          <div class="opts">
+            <div class="opt">
+              <button class="btn primary block" type="button">去同步，先不退出</button>
+              <p>上传完成后再退出，内容不会丢。</p>
+            </div>
+            <div class="opt">
+              <button class="btn danger-v2 block" type="button">放弃这 3 条并退出</button>
+              <p>这 <span class="num">3</span> 条录音和记录会从这台手机上立即删除，不能恢复。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">选择面板：打开时焦点在右上“关闭”，危险按钮不是第一个可聚焦元素。“去同步”是推荐的做法，所以是主按钮（和 15-12 不同：那里两条出路没有推荐，都不是主按钮）。点“去同步，先不退出”：关闭这个面板，打开现有的同步面板（05-02），不自动退出，上传完后由用户自己再点一次“退出登录”。正在上传时点退出也是这个面板，N 用当时还没传完的条数。</p>
+  </div>
+
+  <!-- 02 选择面板（没有网络） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">Nordwind 外贸 · 成员</span></div></div>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>未上传内容<small style="color:var(--signal-ink);font-weight:600">3 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="l2-t" aria-describedby="l2-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l2-t">这台手机上还有 <span class="num">3</span> 条没上传的内容</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="l2-d">退出登录前要先处理它们。</p>
+          <div class="opts">
+            <div class="opt">
+              <button class="btn primary block" type="button">去同步，先不退出</button>
+              <p>现在没有网络，连上后会自动上传。</p>
+            </div>
+            <div class="opt">
+              <button class="btn danger-v2 block" type="button">放弃这 3 条并退出</button>
+              <p>这 <span class="num">3</span> 条录音和记录会从这台手机上立即删除，不能恢复。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">没有网络时：只换“去同步”下面的说明，按钮不变。点了以后同样关闭面板、打开同步面板（离线状态），不退出。</p>
+  </div>
+
+  <!-- 03 二次确认 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">Nordwind 外贸 · 成员</span></div></div>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>未上传内容<small style="color:var(--signal-ink);font-weight:600">3 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="l3-t" aria-describedby="l3-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l3-t">放弃这 <span class="num">3</span> 条内容并退出？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="l3-d">这 <span class="num">3</span> 条录音和记录会从这台手机上立即删除，不能恢复。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">放弃这 3 条并退出</button>
+            <button class="btn ghost block" type="button">先不放弃</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">二次确认（同一个面板换内容）：焦点在“关闭”。“先不放弃”回到第一步，焦点回到“放弃这 3 条并退出”。进行中：主按钮转圈 +“正在退出”，面板不能关闭，其他按钮禁用。成功后回到未登录的首页；从“换一个账号”进来的，回到未登录的邀请页 15-14。</p>
+  </div>
+
+  <!-- 04 放弃失败 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">Nordwind 外贸 · 成员</span></div></div>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>未上传内容<small style="color:var(--signal-ink);font-weight:600">2 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="l4-t" aria-describedby="l4-e l4-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l4-t">放弃这 <span class="num">2</span> 条内容并退出？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <div class="banner alert" role="alert" id="l4-e"><p>没能放弃这 <span class="num">2</span> 条内容，还没有退出。请再试一次。</p></div>
+          <p id="l4-d">这 <span class="num">2</span> 条录音和记录会从这台手机上立即删除，不能恢复。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">再试一次</button>
+            <button class="btn ghost block" type="button">先不放弃</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">放弃这一步失败（手机上没删干净）：不退出，留在面板上，红色横幅；N 用当时剩余的条数（这里删掉了 1 条，剩 2 条，标题和正文一起更新）。主按钮“再试一次”；“先不放弃”可用，面板恢复可以关闭。同 states.md §8.1“本机内容 · 放弃失败”。</p>
+  </div>
+
+  <!-- 05 被移除成员退出 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">name@example.com</span></div></div>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>无法上传的内容<small style="color:var(--alert);font-weight:600">2 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="l5-t" aria-describedby="l5-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l5-t">退出后，这 <span class="num">2</span> 条内容会被删除</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="l5-d">你已经不在“Nordwind 外贸”团队里，这 <span class="num">2</span> 条内容无法上传。退出登录后，它们会从这台手机上立即删除，不能恢复。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">删除这 2 条并退出</button>
+            <button class="btn ghost block" type="button">先不退出</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">被移除出团队的成员：内容已经传不进团队，只有一步，没有“去同步”，不提供导出。“Nordwind 外贸”是存内容时记下的团队名（后来改名也仍显示这个名字）。背景是被移除后自动得到的新个人团队，不显示原团队的名字和角色。这里画的是“现在不在那个团队里”的写法；被移除后又重新加入的，正文换成“这 N 条内容是你上次离开“X”团队之前存的，无法上传。退出登录后，它们会从这台手机上立即删除，不能恢复。”。焦点在“关闭”。进行中“正在退出”，面板不能关闭。删除失败同 16-04 的写法（横幅“没能删除这 N 条内容，还没有退出。请再试一次。”）。</p>
+  </div>
+</div>
+
+</body>
+</html>

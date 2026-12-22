@@ -231,6 +231,16 @@ body {
 .chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
 
+/* 2026-12-22：邀请流程已登录页面最上面的“当前账号”一行（states.md §8.1“当前账号”）。
+   像一行页面抬头，不套卡片；14px（text-meta）。“换一个账号”是 text-current + 下划线的 ghost 文字按钮：
+   可点区域 44px 高，用上下 -12px 的负外边距抵掉，行本身只占一行字的高度（20px），不撑高首屏。 */
+.acct { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 4px; padding: 12px 8px 0; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.acct .who { flex: 1 1 auto; min-width: 0; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.acct .who b { color: var(--ink-2); font-weight: 600; }
+.acct .switch { margin: -12px -8px -12px auto; min-height: 44px; min-width: 44px; padding: 0 8px; border: none; background: none; font: inherit; font-weight: 600; color: currentColor; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+.acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
+.acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+
 </style>
 </head>
 <body>
@@ -308,10 +318,7 @@ body {
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
-      <div class="context-bar">
-  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
-  <button class="sync-pill fail" type="button"><span class="dot"></span>2 条无法上传</button>
-</div>
+      <div class="context-bar"><button class="show-chip" type="button" aria-label="还没有当前展会，点这里新建展会"><strong>还没有当前展会</strong><span>点这里新建展会</span></button><button class="sync-pill fail" type="button"><span class="dot"></span>2 条无法上传</button></div>
       <div class="scroll">
         <div class="banner alert"><p><b>有 2 条内容无法上传</b>你已不在“Nordwind 外贸”团队里，这些内容不能再进入该团队。它们会在 03-19 自动删除。</p></div>
         <div class="card" style="padding:0 14px">
@@ -319,21 +326,10 @@ body {
           <div class="sync-item"><span>Giulia · 打字</span><span class="chip fail">无法上传</span><small>首次保存 03-12 10:18 · 03-19 删除</small></div>
         </div>
         <p style="font-size:14px;color:var(--muted);margin:10px 4px">如有疑问，请联系原团队管理员。</p>
-      </div>
-      <div class="sheet-scrim" style="background:rgba(21,40,42,.25)">
-        <div class="sheet" role="dialog" aria-label="退出登录">
-          <div class="grab"></div>
-          <h2>手机上还有 3 条没上传</h2>
-          <p>退出后这些内容会从这台手机删除，无法找回。</p>
-          <div style="display:grid;gap:8px">
-            <button class="btn primary block" type="button">先同步，再退出</button>
-            <button class="btn danger block" type="button">放弃这 3 条并退出</button>
-            <button class="btn ghost block" type="button">取消</button>
-          </div>
-        </div>
+        <button class="btn danger-v2 block" type="button">放弃这 2 条</button>
       </div>
     </div>
-    <p class="frame-caption">背景：被移除成员看到“无法上传”（EA-03）。前景：有未同步内容时退出登录，必须选“同步”或明确放弃（EA-08）。按 PO 决定，选“放弃”时本地内容立即删除。</p>
+    <p class="frame-caption">被移除成员 · 无法上传（EA-08，规则见 states.md §8）：首页和同步面板显示“有 N 条内容无法上传”，写明到期删除的日期；不提供导出。“放弃这 2 条”先二次确认（标题“放弃这 N 条内容？”，只写规则不画）。被移除的人一联网就自动得到一个新的个人团队，所以背景是空的个人团队（顶部条“还没有当前展会 / 点这里新建展会”，states.md §0），看不到原团队的展会。“Nordwind 外贸”是存这些内容时记下的团队名。这里画的是“现在不在那个团队里”的写法；被移除后又重新加入的，正文换成“这些内容是你上次离开“X”团队之前存的，不能再进入团队。它们会在 M-D 自动删除。”。原来叠在这一屏上的退出登录面板已移到 16（被移除成员退出见 16-05，有网络的成员见 16-01 至 16-04）。</p>
   </div>
 </div>
 

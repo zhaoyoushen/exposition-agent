@@ -22,7 +22,7 @@
     <li><a href="02-recording-typing.html"><span class="n">2</span><strong>录音、打字与“已暂存”</strong><span>录完 1–3 秒内可以接待下一位</span></a></li>
     <li><a href="03-pending-review.html"><span class="n">3</span><strong>待处理列表与核对文字</strong><span>先记后核对；按“需要你做什么”分组，失败项置顶</span></a></li>
     <li><a href="04-draft-review.html"><span class="n">4</span><strong>核对并确认客户资料</strong><span>分组字段（只标“你改过”）、名片冲突、多位客户提示、只读草稿</span></a></li>
-    <li><a href="05-lead-list-sync.html"><span class="n">5</span><strong>客户列表与同步状态</strong><span>录入人、状态、手机上的内容、退出提示</span></a></li>
+    <li><a href="05-lead-list-sync.html"><span class="n">5</span><strong>客户列表与同步状态</strong><span>录入人、状态、手机上的内容、被移除成员无法上传</span></a></li>
     <li><a href="06-card-capture.html"><span class="n">6</span><strong>拍名片</strong><span>取景、绑定口述、识别失败</span></a></li>
     <li><a href="07-email-draft.html"><span class="n">7</span><strong>英文跟进邮件与“我的”</strong><span>占位符、发件人资料、邀请链接（刚生成 / 已有链接）</span></a></li>
   </ol>
@@ -30,13 +30,14 @@
   <p style="color:var(--ink-2);margin:0 0 14px">加载、出错、空、长文本、权限只读、保存中、成功、禁用。说明见 docs/ux/states.md。</p>
   <ol class="toc" start="8">
     <li><a href="08-capture-states.html"><span class="n">8</span><strong>记录与录音</strong><span>无展会、权限被拒、没声音、到上限、写入失败、存储快满</span></a></li>
-    <li><a href="09-inbox-states.html"><span class="n">9</span><strong>待处理与核对文字</strong><span>加载、离线、全部处理完、整理失败、长文本、提交中和失败</span></a></li>
-    <li><a href="10-draft-states.html"><span class="n">10</span><strong>核对并确认资料</strong><span>读取中、长文本、超长、确认中、成功、版本冲突、未保存离开、确认失败</span></a></li>
+    <li><a href="09-inbox-states.html"><span class="n">9</span><strong>待处理与核对文字</strong><span>加载、离线、全部处理完、整理失败、长文本、提交中、提交失败和重新读取也失败</span></a></li>
+    <li><a href="10-draft-states.html"><span class="n">10</span><strong>核对并确认资料</strong><span>读取中、长文本、超长、确认中、成功、版本冲突、未保存离开、确认失败、重新读取也失败</span></a></li>
     <li><a href="11-leads-detail-states.html"><span class="n">11</span><strong>客户列表与客户详情</strong><span>加载、无客户、无结果、读取失败、详情、权限只读</span></a></li>
     <li><a href="12-export-email-states.html"><span class="n">12</span><strong>导出与跟进邮件</strong><span>导出提示、导出中、禁用与失败、生成中、生成失败、未确认</span></a></li>
     <li><a href="13-onboarding-states.html"><span class="n">13</span><strong>上手引导</strong><span>建展会（含出错）、试录成功和失败、首页提示卡</span></a></li>
     <li><a href="14-team-states.html"><span class="n">14</span><strong>团队与权限</strong><span>邀请链接两种状态、/join 成功和失败、移除成员、只读；作废链接、生成新链接、自己降级的二次确认</span></a></li>
-    <li><a href="15-join-confirm.html"><span class="n">15</span><strong>接受邀请前的确认（EA-03b）</strong><span>核对中、确认页两个版本、长团队名、加入中、核对失败、结果不明确、已是成员、不加入、本机有没上传的内容、未登录打开链接、注册后等待确认邮箱、没有找到邀请链接</span></a></li>
+    <li><a href="15-join-confirm.html"><span class="n">15</span><strong>接受邀请前的确认（EA-03b）</strong><span>核对中、确认页两个版本、长团队名、加入中、核对失败、结果不明确、已是成员、不加入、本机有没上传的内容、未登录打开链接、注册后等待确认邮箱、没有找到邀请链接；当前账号一行和换账号面板</span></a></li>
+    <li><a href="16-logout-unsynced.html"><span class="n">16</span><strong>退出登录时本机有没上传的内容（EA-08）</strong><span>选择面板（有网络、没有网络）、放弃前二次确认、放弃失败、被移除成员退出</span></a></li>
   </ol>
   <div class="swatches" aria-label="色板">
     <div class="sw"><i style="background:#1d6b52"></i>展位绿 #1D6B52<br>主操作、已确认</div>

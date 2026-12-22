@@ -231,6 +231,16 @@ body {
 .chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
 
+/* 2026-12-22：邀请流程已登录页面最上面的“当前账号”一行（states.md §8.1“当前账号”）。
+   像一行页面抬头，不套卡片；14px（text-meta）。“换一个账号”是 text-current + 下划线的 ghost 文字按钮：
+   可点区域 44px 高，用上下 -12px 的负外边距抵掉，行本身只占一行字的高度（20px），不撑高首屏。 */
+.acct { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 4px; padding: 12px 8px 0; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.acct .who { flex: 1 1 auto; min-width: 0; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.acct .who b { color: var(--ink-2); font-weight: 600; }
+.acct .switch { margin: -12px -8px -12px auto; min-height: 44px; min-width: 44px; padding: 0 8px; border: none; background: none; font: inherit; font-weight: 600; color: currentColor; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+.acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
+.acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+
 </style>
 </head>
 <body>
@@ -250,7 +260,7 @@ body {
 </style>
 <div class="board-title">
   <h1>10 核对并确认资料的补充状态</h1>
-  <p>补齐 04 没画的状态：读取中、确认中、确认成功、版本冲突、确认失败、未保存离开（EA-14 D-01）、超长输入（D-05）、长公司名和中英混排。修订：字段不再逐个标“AI 填写”，只标“你改过”（评审 P1-3）。</p>
+  <p>补齐 04 没画的状态：读取中、确认中、确认成功、版本冲突、确认失败、未保存离开（EA-14 D-01）、超长输入（D-05）、长公司名和中英混排，以及确认后查询也失败（第 9 屏，2026-12-22 补充）。修订：字段不再逐个标“AI 填写”，只标“你改过”（评审 P1-3）。</p>
 </div>
 <div class="board">
 
@@ -389,13 +399,27 @@ body {
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
       <div class="scroll">
-        <div class="banner alert" role="alert"><p><b>没确认成功</b>网络连接不上。你的修改还在这一页，联网后再点“确认客户资料”。</p></div>
+        <div class="banner alert" role="alert"><p><b>没确认成功，请再试一次。</b>你的修改还在这一页。</p></div>
         <div class="lead-h"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
         <div class="card"><label class="f edited"><span>需求</span><span class="v">3 种颜色，外箱印客户 logo</span></label><label class="f"><span>数量</span><span class="v">每色 2000 个</span></label><label class="f"><span>跟进日期</span><span class="v">2027-03-16（周二）</span><span style="font-size:14px;color:var(--signal-ink);font-weight:600">记录时间已校正，请核对这个日期</span></label></div>
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
-    <p class="frame-caption">出错 · 确认失败（离线或服务器错误）：修改留在页面；不显示技术原因。“时间已校正”（EA-08）就近写在“跟进日期”下面，不再加第二条横幅。</p>
+    <p class="frame-caption">出错 · 确认失败（确认后还是待确认）：点“确认客户资料”后没有回应、超时或服务器 5xx 时，先按这次确认的编号向服务器查询是否已经处理（EA-22，主按钮保持“正在确认…”）。服务器确认已经处理 → 按成功处理（10-05）；没有处理、客户已经被别人确认 → 按明确的拒绝走版本冲突面板 10-06；没有处理、还是“待确认” → 这一屏，主按钮仍是“确认客户资料”。修改留在页面；不显示技术原因。版本冲突是明确的拒绝，走 10-06。“时间已校正”（EA-08）就近写在“跟进日期”下面，不再加第二条横幅。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
+      <div class="scroll">
+        <div class="banner alert" role="alert"><p><b>不确定客户资料有没有确认成功</b>连接不上，请检查网络后再试一次。你的修改还在这一页。</p></div>
+        <div class="lead-h"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
+        <div class="card"><label class="f edited"><span>需求</span><span class="v">3 种颜色，外箱印客户 logo</span></label><label class="f"><span>数量</span><span class="v">每色 2000 个</span></label><label class="f"><span>跟进日期</span><span class="v">2027-03-16（周二）</span><span style="font-size:14px;color:var(--signal-ink);font-weight:600">记录时间已校正，请核对这个日期</span></label></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button" disabled>存草稿</button><button class="btn primary" type="button">重新核对</button></div></div>
+    </div>
+    <p class="frame-caption">出错 · 确认后查询也失败（2026-12-22 补充）：不知道确认有没有成功，标题避开“没能确认是否确认成功”的绕口说法。主按钮换成“重新核对”，只再查询一次这次确认，不重新提交；“存草稿”禁用，免得把可能已经确认的资料改回草稿。读到结果后按上一屏或成功处理。</p>
   </div>
 </div>
 
