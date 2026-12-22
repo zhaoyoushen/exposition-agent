@@ -28,6 +28,7 @@ from app.modules.identity.application.service import TeamService
 from app.modules.identity.infrastructure.repository import (
     SqlIdentityRepository,
     begin_actor,
+    begin_team_change,
     set_identity,
 )
 from app.shared.infrastructure.db_errors import translate_db_error
@@ -90,3 +91,40 @@ async def team_service(
     async with transaction(request) as session:
         actor = await begin_actor(session, principal.user_id)
         yield TeamService(SqlIdentityRepository(session), actor)
+
+
+async def team_change_service(
+    request: Request, principal: Annotated[Principal, Depends(current_user)]
+) -> AsyncIterator[TeamService]:
+    """团队设置等成员关系变更：只设身份，Actor 取自 load_actor_for_team_change（固定锁顺序）。
+
+    不能复用 team_service：它先调用 load_actor() 对本人成员行加 FOR SHARE，
+    之后 definer 函数再锁团队行、升级成员行，同一用户两个并发请求会死锁。
+    EA-03 的邀请、改角色、移除接口也必须用这个依赖。
+    """
+    async with transaction(request) as session:
+        actor = await begin_team_change(session, principal.user_id)
+        yield TeamService(SqlIdentityRepository(session), actor)
+
+
+async def profile_update_service(
+    request: Request, principal: Annotated[Principal, Depends(current_user)]
+) -> AsyncIterator["ProfileUpdate"]:
+    """PATCH /profile：请求体里有团队字段时走成员关系变更的加锁顺序，否则走普通 load_actor。"""
+    async with transaction(request) as session:
+        await set_identity(session, principal.user_id)
+        yield ProfileUpdate(session, principal)
+
+
+class ProfileUpdate:
+    """按请求内容选择入口后再构造 WorkspaceService；身份已在本事务设置。"""
+
+    def __init__(self, session: AsyncSession, principal: Principal):
+        self.session, self.principal = session, principal
+
+    async def service(self, team_change: bool) -> WorkspaceService:
+        begin = begin_team_change if team_change else begin_actor
+        actor = await begin(self.session, self.principal.user_id)
+        return WorkspaceService(
+            SqlWorkspaceRepository(self.session, actor), SqlIdentityRepository(self.session), actor
+        )

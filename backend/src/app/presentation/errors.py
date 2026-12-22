@@ -44,7 +44,14 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Conflict)
     async def handle_conflict(request: Request, exc: Conflict) -> JSONResponse:
-        return error_response(request, status_code=409, code=exc.code, message=str(exc))
+        # RETRY（死锁/串行化失败的安全网）和 TEAM_CHANGED 可直接重试；后者客户端应先重新获取 /me。
+        return error_response(
+            request,
+            status_code=409,
+            code=exc.code,
+            message=str(exc),
+            retryable=exc.code in ("RETRY", "TEAM_CHANGED"),
+        )
 
     @app.exception_handler(Forbidden)
     async def handle_forbidden(request: Request, exc: Forbidden) -> JSONResponse:

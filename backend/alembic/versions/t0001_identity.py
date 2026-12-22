@@ -211,6 +211,13 @@ def create_actor_functions() -> None:
             SELECT * INTO m FROM app.team_members tm
             WHERE tm.user_id = me AND tm.removed_at IS NULL
             FOR SHARE;
+            IF NOT FOUND THEN
+                -- 再查一次：切换团队的事务刚提交时，第一次可能等到旧行被删、看不到新行；
+                -- 新语句取新快照，避免返回误报的 removed（403）。
+                SELECT * INTO m FROM app.team_members tm
+                WHERE tm.user_id = me AND tm.removed_at IS NULL
+                FOR SHARE;
+            END IF;
             IF FOUND THEN
                 RETURN QUERY SELECT 'active'::text, me, m.team_id, m.role,
                                     m.membership_epoch, app._display_name(me);

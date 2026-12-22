@@ -10,12 +10,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.modules.exhibitions.application.service import WorkspaceService
-from app.presentation.dependencies import workspace_service
+from app.modules.exhibitions.application.service import TEAM_COMPAT_FIELDS, WorkspaceService
+from app.presentation.dependencies import ProfileUpdate, profile_update_service, workspace_service
 
 router = APIRouter(prefix="/api/v1", tags=["workspace"])
 # function scope 使事务在响应发送前提交；提交失败不能先给用户一个成功响应。
 Service = Annotated[WorkspaceService, Depends(workspace_service, scope="function")]
+ProfileWriter = Annotated[ProfileUpdate, Depends(profile_update_service, scope="function")]
 
 
 class CreateExhibition(BaseModel):
@@ -117,9 +118,10 @@ async def get_profile(service: Service) -> dict:
 
 
 @router.patch("/profile", response_model=ProfileResponse)
-async def update_profile(body: UpdateProfile, service: Service) -> dict:
+async def update_profile(body: UpdateProfile, writer: ProfileWriter) -> dict:
     values = body.model_dump(exclude_unset=True)
     # 文本字段的 null 与“缺省”同义（不变）；last_exhibition_id 的 null 表示清空。
-    return await service.update_profile(
-        {k: v for k, v in values.items() if v is not None or k == "last_exhibition_id"}
-    )
+    values = {k: v for k, v in values.items() if v is not None or k == "last_exhibition_id"}
+    # 带团队字段时会调用 update_team_settings，必须先按成员关系变更的顺序加锁（防死锁）。
+    service = await writer.service(team_change=any(k in values for k in TEAM_COMPAT_FIELDS))
+    return await service.update_profile(values)

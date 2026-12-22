@@ -24,9 +24,7 @@ async def set_identity(session: AsyncSession, user_id: UUID) -> None:
     await session.execute(text("SELECT set_config('app.user_id', :id, true)"), {"id": str(user_id)})
 
 
-async def load_actor(session: AsyncSession) -> tuple[ActorStatus, Actor | None]:
-    """调用 ``app.load_actor()``：返回 (状态, Actor)。状态不是 active 时 Actor 为 None。"""
-    row = (await session.execute(text("SELECT * FROM app.load_actor()"))).mappings().one()
+def _to_actor(row) -> tuple[ActorStatus, Actor | None]:
     if row["status"] != "active":
         return row["status"], None
     return "active", Actor(
@@ -36,6 +34,33 @@ async def load_actor(session: AsyncSession) -> tuple[ActorStatus, Actor | None]:
         membership_epoch=row["membership_epoch"],
         display_name=row["display_name"],
     )
+
+
+async def load_actor(session: AsyncSession) -> tuple[ActorStatus, Actor | None]:
+    """调用 ``app.load_actor()``：返回 (状态, Actor)。状态不是 active 时 Actor 为 None。"""
+    return _to_actor(
+        (await session.execute(text("SELECT * FROM app.load_actor()"))).mappings().one()
+    )
+
+
+async def begin_team_change(session: AsyncSession, user_id: UUID) -> Actor:
+    """成员关系变更事务（团队设置、邀请、改角色、移除）的开头。
+
+    与 ``begin_actor`` 的区别：不调用 ``load_actor()``，而是直接调用
+    ``app.load_actor_for_team_change(NULL)``，按“团队行 FOR NO KEY UPDATE → 本人成员行
+    FOR UPDATE”的固定顺序加锁（ADR 0014 第 7 节）。如果先用 load_actor 对成员行加 FOR SHARE，
+    同一个人的两个并发保存会各自持有共享锁、再去升级为排他锁，形成死锁（40P01）。
+    """
+    await set_identity(session, user_id)
+    row = (
+        (await session.execute(text("SELECT * FROM app.load_actor_for_team_change(NULL)")))
+        .mappings()
+        .one()
+    )
+    status, actor = _to_actor(row)
+    if actor is None:
+        raise actor_status_error(status)
+    return actor
 
 
 async def begin_actor(session: AsyncSession, user_id: UUID) -> Actor:

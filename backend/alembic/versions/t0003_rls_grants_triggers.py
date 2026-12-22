@@ -55,7 +55,13 @@ POLICY_MATRIX: dict[str, dict[str, tuple[str | None, str | None]]] = {
     },
     "leads": {
         "SELECT": (T, None),
-        "INSERT": (None, f"{T} AND created_by = {ME}"),
+        # 确认相关列只能经 UPDATE 触发器写入；INSERT 不触发 BEFORE UPDATE，
+        # 所以新客户必须是空白状态（架构复核修复 2）。
+        "INSERT": (
+            None,
+            f"{T} AND created_by = {ME} AND confirmed_data IS NULL AND version = 0 "
+            "AND confirmed_by IS NULL AND confirmed_at IS NULL AND confirmed_draft_id IS NULL",
+        ),
         "UPDATE": (T, T),
         "DELETE": (f"{T} AND (created_by = {ME} OR {ADMIN})", None),
     },
@@ -97,10 +103,12 @@ POLICY_MATRIX: dict[str, dict[str, tuple[str | None, str | None]]] = {
     },
     "lead_drafts": {
         "SELECT": (T, None),
-        # 手工草稿（没有触发记录）只能由客户创建人或管理员发起，确认人就是发起人（Q1、Q2）。
+        # 新草稿只能是 pending（状态机触发器只管 UPDATE）；手工草稿（没有触发记录）只能由
+        # 客户创建人或管理员发起，确认人就是发起人（Q1、Q2）。
         "INSERT": (
             None,
-            f"{T} AND created_by = {ME} AND (trigger_message_id IS NOT NULL "
+            f"{T} AND created_by = {ME} AND status = 'pending' AND confirmed_at IS NULL "
+            "AND (trigger_message_id IS NOT NULL "
             f"OR (confirmer_id = {ME} AND EXISTS (SELECT 1 FROM app.leads l "
             "WHERE l.team_id = lead_drafts.team_id AND l.id = lead_drafts.lead_id "
             f"AND (l.created_by = {ME} OR {ADMIN}))))",

@@ -8,7 +8,9 @@
 - ``EA404`` → NotFound（邀请或成员不存在，不区分原因）；
 - ``EA409`` → Conflict，错误码取异常消息（如 ``LAST_ADMIN``、``DRAFT_STATE_CHANGED``）；
 - ``42501``（缺少列权限，或 INSERT/UPDATE 违反 RLS WITH CHECK）→ Forbidden(``FORBIDDEN``)；
-- ``23505``（唯一约束）→ Conflict（沿用原有“操作标识已存在”的提示）。
+- ``23505``（唯一约束）→ Conflict（沿用原有“操作标识已存在”的提示）；
+- ``40P01``（死锁）/``40001``（串行化失败）→ Conflict(``RETRY``)：安全网，正常加锁顺序下不应出现，
+  事务已回滚，客户端可以直接重试。
 其他错误返回 None，由调用方原样抛出。
 """
 
@@ -55,6 +57,8 @@ def translate_db_error(error: BaseException) -> Exception | None:
         return Conflict(_CONFLICT_MESSAGES.get(message, "数据已变化，请重新加载后核对。"), message)
     if sqlstate == "42501":
         return Forbidden("FORBIDDEN")
+    if sqlstate in ("40P01", "40001"):
+        return Conflict("操作与其他请求同时发生，已取消，请重试。", "RETRY")
     if sqlstate == "23505":
         return Conflict("操作标识已存在，请重新加载后核对。")
     return None

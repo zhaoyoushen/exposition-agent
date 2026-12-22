@@ -8,12 +8,13 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.identity.application.service import TeamService
-from app.presentation.dependencies import me_service, team_service
+from app.presentation.dependencies import me_service, team_change_service, team_service
 
 router = APIRouter(prefix="/api/v1", tags=["team"])
 # function scope 使事务在响应发送前提交；提交失败不能先给用户一个成功响应。
 MeService = Annotated[TeamService, Depends(me_service, scope="function")]
 Service = Annotated[TeamService, Depends(team_service, scope="function")]
+ChangeService = Annotated[TeamService, Depends(team_change_service, scope="function")]
 
 
 class TeamResponse(BaseModel):
@@ -55,7 +56,7 @@ async def get_team(service: Service) -> dict:
 
 
 @router.patch("/team", response_model=TeamResponse)
-async def update_team(body: UpdateTeam, service: Service) -> dict:
+async def update_team(body: UpdateTeam, service: ChangeService) -> dict:
     values = {key: value for key, value in body.model_dump(exclude_unset=True).items()}
     # null 与“缺省”同义（不变）；数据库函数用 NULL 表示不改该项。
     return await service.update_team({k: v for k, v in values.items() if v is not None})
