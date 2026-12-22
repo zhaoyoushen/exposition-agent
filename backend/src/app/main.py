@@ -12,26 +12,45 @@ from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI, Request, Response
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from app.modules.capture.infrastructure.inspector import ProcessAudioInspector
-from app.modules.capture.infrastructure.storage import SupabaseAudioStorage
 from app.modules.capture.infrastructure.transcriber_factory import create_transcriber
 from app.modules.capture.presentation.router import router as audio_router
 from app.modules.exhibitions.presentation.router import router as workspace_router
 from app.modules.identity.infrastructure.auth import SupabaseTokenVerifier
+from app.modules.identity.presentation.router import router as team_router
 from app.modules.leads.infrastructure.model_factory import create_models
 from app.modules.leads.presentation.router import router as leads_router
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
 from app.shared.infrastructure.config import Settings
+from app.shared.infrastructure.role_check import assert_runtime_role, install_role_guard
+from app.shared.infrastructure.tracing_guard import enforce_tracing_policy
 
 logger = logging.getLogger("uvicorn.error")
+
+
+async def check_database_role(engine: AsyncEngine) -> None:
+    """启动自检：运行角色能绕过 RLS 或库 revision 不是期望的 head 时拒绝启动。
+
+    数据库暂时连不上时只记日志并继续启动：/ready 会返回 503，恢复后自动就绪；
+    但一旦连上并发现角色不安全，就直接失败，不带病提供服务。启动之后新建的每个连接
+    还会由 install_role_guard 再检查一次（不安全时业务接口返回 503）。
+    """
+    try:
+        async with engine.connect() as connection:
+            await assert_runtime_role(connection)
+    except (SQLAlchemyError, OSError) as exc:
+        logger.warning("database_role_check_skipped exception_type=%s", type(exc).__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """每次创建独立应用实例，测试可以注入配置，不依赖进程全局状态。"""
     settings = settings or Settings()
+    # 先于模型装配：生产环境配置了追踪开关就拒绝启动，其他环境强制关闭后继续。
+    enforce_tracing_policy(settings.app_env)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -43,14 +62,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if settings.database_url.get_secret_value()
             else None
         )
+        if engine is not None:
+            install_role_guard(engine)
+            await check_database_role(engine)
         application.state.session_factory = (
             async_sessionmaker(engine, expire_on_commit=False) if engine else None
         )
         async with httpx.AsyncClient(timeout=10) as client:
             application.state.transcriber = create_transcriber(settings, client)
-            application.state.audio_storage = SupabaseAudioStorage(
-                client, settings.supabase_url, settings.supabase_storage_key.get_secret_value()
-            )
             application.state.verifier = SupabaseTokenVerifier(
                 client, settings.supabase_url, settings.supabase_publishable_key.get_secret_value()
             )
@@ -110,6 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_error_handlers(application)
     application.include_router(health_router)
+    application.include_router(team_router)
     application.include_router(workspace_router)
     application.include_router(leads_router)
     application.include_router(audio_router)

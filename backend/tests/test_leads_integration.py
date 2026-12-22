@@ -29,8 +29,10 @@ def test_processing_lease_and_parallel_confirmation(local_users):  # noqa: F811
             unit = SqlLeadUnitOfWork(app.state.session_factory, UUID(alice["id"]))
             async with unit() as repo:
                 exhibition = await repo.one(
-                    """INSERT INTO app.exhibitions(id,owner_id,name,timezone,created_at,updated_at)
-                       VALUES(:id,:owner,'Concurrent','Europe/Paris',now(),now()) RETURNING *""",
+                    """INSERT INTO app.exhibitions
+                       (id,team_id,created_by,name,timezone,created_at,updated_at)
+                       VALUES(:id,:team,:me,'Concurrent','Europe/Paris',now(),now())
+                       RETURNING *""",
                     id=uuid4(),
                 )
                 lead = await repo.create(exhibition["id"], uuid4())
@@ -61,7 +63,7 @@ def test_processing_lease_and_parallel_confirmation(local_users):  # noqa: F811
                 async with unit() as repo:
                     await repo.rows(
                         """UPDATE app.processing_runs SET started_at=now()-interval '121 seconds'
-                           WHERE owner_id=:owner AND id=:id RETURNING id""",
+                           WHERE team_id=:team AND id=:id RETURNING id""",
                         id=duplicate["id"],
                     )
                 replacement = await service.process(message["id"], uuid4())

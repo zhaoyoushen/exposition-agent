@@ -1,7 +1,14 @@
-"""PostgreSQL 仓储：参数化 SQL 明确展现锁、JSONB 和归属过滤。
+"""PostgreSQL 仓储：参数化 SQL 明确展现锁、JSONB 和团队过滤。
 
 SQLAlchemy Session 管理事务和连接池；本模块无需对象跟踪，所以使用 Core text
 而不再建立一套 ORM 实体。所有 SQL 标识符来自代码常量，用户值只能走绑定参数。
+
+团队化（ADR 0014）之后：
+- 每条 SQL 都显式写 ``team_id=:team``，让查询走以 team_id 开头的索引；隔离由 RLS 保证；
+- 插入时 ``created_by=:me``（录入人）；只有“分配转交来的随手记”会写原作者（``copy_from``）；
+- ``:team`` 和 ``:me`` 由 ``rows()`` 从本事务的 Actor 自动注入，调用方不能伪造。
+
+锁的约定：只有要修改的行才加 ``FOR UPDATE``——被锁的行必须满足 UPDATE 策略的 USING 条件。
 """
 
 from __future__ import annotations
@@ -9,22 +16,40 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.modules.identity.domain.actor import Actor
+from app.modules.identity.infrastructure.repository import begin_actor, set_identity
+from app.modules.leads.application.contracts import stored_fields
+from app.modules.leads.domain.capture_time import resolve_captured_at
 from app.modules.leads.domain.entities import Conflict
 from app.shared.domain.errors import NotFound
+from app.shared.infrastructure.db_errors import translate_db_error
+
+MAX_RECEIPT_IDS = 200
+
+
+def normalized(fields: dict) -> dict:
+    """草稿写入时就存规范化的 JSON，确认时客户资料与草稿逐字一致（ADR 0014 第 6 节）。
+
+    输入可能来自已存的确认资料（手工草稿），不合规时返回 409 而不是 500。
+    """
+    return stored_fields(fields)
 
 
 class SqlLeadRepository:
-    def __init__(self, session: AsyncSession, owner_id: UUID):
-        self.session, self.owner_id = session, owner_id
+    def __init__(self, session: AsyncSession, actor: Actor):
+        self.session, self.actor = session, actor
 
     async def rows(self, sql: str, **params) -> list[dict]:
-        result = await self.session.execute(text(sql), {**params, "owner": self.owner_id})
+        result = await self.session.execute(
+            text(sql), {**params, "team": self.actor.team_id, "me": self.actor.user_id}
+        )
         return [dict(row) for row in result.mappings()]
 
     async def one(self, sql: str, **params) -> dict:
@@ -35,31 +60,53 @@ class SqlLeadRepository:
 
     async def exhibition(self, exhibition_id: UUID) -> dict:
         return await self.one(
-            "SELECT * FROM app.exhibitions WHERE owner_id=:owner AND id=:id", id=exhibition_id
+            "SELECT * FROM app.exhibitions WHERE team_id=:team AND id=:id", id=exhibition_id
         )
 
-    async def profile(self) -> dict:
-        rows = await self.rows("SELECT * FROM app.profiles WHERE owner_id=:owner")
-        return rows[0] if rows else {"company_background": "", "product_glossary": ""}
+    async def team_context(self) -> dict:
+        """AI 整理的团队上下文：公司背景和产品术语存放在团队上（ADR 0014 第 9 节）。"""
+        return await self.one(
+            "SELECT company_background,product_glossary FROM app.teams WHERE id=:team"
+        )
+
+    async def member_names(self) -> dict[UUID, str]:
+        """录入人/确认人的当前显示名（Q12），包括已移除成员。"""
+        rows = await self.rows("SELECT user_id,display_name FROM app.team_member_names()")
+        return {row["user_id"]: row["display_name"] for row in rows}
 
     async def summary(self, conversation_id: UUID) -> dict | None:
+        """摘要行附带 covered_count：覆盖范围内实际存在的记录数。
+
+        删除记录后 sequence 会留空号（不重新编号），所以“覆盖到第几号”不等于“覆盖了几条”。
+        上下文窗口按条数计算，比较时必须用 covered_count。
+        """
         await self.conversation(conversation_id)
         rows = await self.rows(
-            """SELECT * FROM app.conversation_summaries
-            WHERE owner_id=:owner AND conversation_id=:id""",
+            """SELECT s.*,(SELECT count(*) FROM app.messages m
+                 WHERE m.team_id=s.team_id AND m.conversation_id=s.conversation_id
+                 AND m.sequence<=s.through_sequence) AS covered_count
+            FROM app.conversation_summaries s
+            WHERE s.team_id=:team AND s.conversation_id=:id""",
             id=conversation_id,
         )
         return rows[0] if rows else None
 
-    async def summary_messages(self, conversation_id: UUID, after: int, through: int) -> list[dict]:
+    async def summary_messages(
+        self, conversation_id: UUID, after: int, within_first: int
+    ) -> list[dict]:
+        """返回最早 ``within_first`` 条记录中序号大于 ``after`` 的部分（最多 20 条）。
+
+        ``within_first`` 是条数（上下文窗口之外的历史条数），不是序号：有空号时两者不同。
+        """
         await self.conversation(conversation_id)
         return await self.rows(
-            """SELECT id,sequence,content,recorded_at FROM app.messages
-            WHERE owner_id=:owner AND conversation_id=:id AND sequence>:after AND sequence<=:through
-            ORDER BY sequence LIMIT 20""",
+            """SELECT id,sequence,content,recorded_at FROM (
+                 SELECT id,sequence,content,recorded_at FROM app.messages
+                 WHERE team_id=:team AND conversation_id=:id ORDER BY sequence LIMIT :first
+               ) oldest WHERE sequence>:after ORDER BY sequence LIMIT 20""",
             id=conversation_id,
             after=after,
-            through=through,
+            first=within_first,
         )
 
     async def save_summary(
@@ -82,17 +129,17 @@ class SqlLeadRepository:
             previous and sequence <= previous["through_sequence"]
         ):
             raise Conflict("摘要版本已变化，请重试读取最新上下文。")
-        return await self.one(
+        await self.rows(
             """INSERT INTO app.conversation_summaries
-            (owner_id,conversation_id,content,through_sequence,through_message_id,version,
-             model_id,prompt_version,token_usage)
-            VALUES(:owner,:id,:content,:sequence,:message,:version,:model,:prompt,
-                CAST(:usage AS jsonb))
-            ON CONFLICT(owner_id,conversation_id) DO UPDATE SET content=:content,
+            (team_id,conversation_id,content,through_sequence,through_message_id,version,
+             model_id,prompt_version,token_usage,updated_by)
+            VALUES(:team,:id,:content,:sequence,:message,:version,:model,:prompt,
+                CAST(:usage AS jsonb),:me)
+            ON CONFLICT(team_id,conversation_id) DO UPDATE SET content=:content,
                 through_sequence=:sequence,through_message_id=:message,version=:version,
                 model_id=:model,prompt_version=:prompt,token_usage=CAST(:usage AS jsonb),
-                updated_at=now()
-            RETURNING *""",
+                updated_at=now(),updated_by=:me
+            RETURNING conversation_id""",
             id=conversation_id,
             content=content,
             sequence=sequence,
@@ -102,43 +149,64 @@ class SqlLeadRepository:
             prompt=prompt,
             usage=json.dumps(usage),
         )
+        saved = await self.summary(conversation_id)
+        assert saved is not None
+        return saved
+
+    async def delete_summary(self, conversation_id: UUID) -> None:
+        await self.rows(
+            """DELETE FROM app.conversation_summaries
+               WHERE team_id=:team AND conversation_id=:id RETURNING conversation_id""",
+            id=conversation_id,
+        )
 
     async def update_run_context(self, run_id: UUID, context: dict) -> None:
         await self.rows(
             """UPDATE app.processing_runs
             SET context_snapshot=context_snapshot || CAST(:context AS jsonb)
-            WHERE owner_id=:owner AND id=:id AND status='running' RETURNING id""",
+            WHERE team_id=:team AND id=:id AND status='running' RETURNING id""",
             id=run_id,
             context=json.dumps(context, default=str),
         )
 
     async def create(self, exhibition_id: UUID, lead_id: UUID) -> dict:
+        """幂等新建客户及其客户会话，并在同一事务写个人回执（回执与业务行同生共死）。"""
         await self.exhibition(exhibition_id)
         inserted = await self.rows(
-            """INSERT INTO app.leads(id,owner_id,exhibition_id) VALUES(:id,:owner,:exhibition)
+            """INSERT INTO app.leads(id,team_id,created_by,exhibition_id)
+               VALUES(:id,:team,:me,:exhibition)
                ON CONFLICT(id) DO NOTHING RETURNING id""",
             id=lead_id,
             exhibition=exhibition_id,
         )
         if inserted:
             await self.rows(
-                """INSERT INTO app.conversations(id,owner_id,lead_id,exhibition_id)
-                   VALUES(:id,:owner,:lead,:exhibition)
+                """INSERT INTO app.conversations(id,team_id,created_by,kind,lead_id,exhibition_id)
+                   VALUES(:id,:team,:me,'lead',:lead,:exhibition)
                    RETURNING id""",
                 id=uuid4(),
                 lead=lead_id,
                 exhibition=exhibition_id,
             )
+            await self.receipt(lead_id, "lead")
         lead = await self.lead(lead_id)
         if lead["exhibition_id"] != exhibition_id:
             raise Conflict("新建标识已用于其他展会，请重新开始录入。")
         return lead
 
+    async def receipt(self, client_id: UUID, kind: str) -> None:
+        await self.rows(
+            """INSERT INTO app.sync_receipts(user_id,client_id,kind) VALUES(:me,:client,:kind)
+               ON CONFLICT(user_id,client_id) DO NOTHING RETURNING client_id""",
+            client=client_id,
+            kind=kind,
+        )
+
     async def lead(self, lead_id: UUID, *, lock: bool = False) -> dict:
         return await self.one(
             """SELECT l.*,c.id AS conversation_id FROM app.leads l
-               JOIN app.conversations c ON c.lead_id=l.id AND c.owner_id=l.owner_id
-               WHERE l.owner_id=:owner AND l.id=:id"""
+               JOIN app.conversations c ON c.lead_id=l.id AND c.team_id=l.team_id
+               WHERE l.team_id=:team AND l.id=:id"""
             + (" FOR UPDATE OF l" if lock else ""),
             id=lead_id,
         )
@@ -147,46 +215,58 @@ class SqlLeadRepository:
         await self.exhibition(exhibition_id)
         return await self.rows(
             """SELECT l.*, EXISTS(SELECT 1 FROM app.lead_drafts d
-                 WHERE d.owner_id=:owner AND d.lead_id=l.id AND d.status='pending') AS has_draft
-               FROM app.leads l WHERE l.owner_id=:owner AND l.exhibition_id=:id
+                 WHERE d.team_id=:team AND d.lead_id=l.id AND d.status='pending') AS has_draft
+               FROM app.leads l WHERE l.team_id=:team AND l.exhibition_id=:id
                ORDER BY l.updated_at DESC,l.id LIMIT :limit OFFSET :offset""",
             id=exhibition_id,
             limit=limit,
             offset=offset,
         )
 
+    async def count_before(self, conversation_id: UUID, sequence: int) -> int:
+        """会话中序号小于 ``sequence`` 的实际记录数（删除记录会留空号，不能用 sequence-1）。"""
+        row = await self.one(
+            """SELECT count(*) AS count FROM app.messages
+               WHERE team_id=:team AND conversation_id=:id AND sequence<:sequence""",
+            id=conversation_id,
+            sequence=sequence,
+        )
+        return row["count"]
+
     async def details(self, lead_id: UUID) -> dict:
         lead = await self.lead(lead_id)
         messages = await self.messages(lead["conversation_id"])
+        has_older = bool(messages) and (
+            await self.count_before(lead["conversation_id"], messages[0]["sequence"]) > 0
+        )
         return {
             **lead,
             "messages": messages,
             "exhibition_name": (await self.exhibition(lead["exhibition_id"]))["name"],
-            "older_messages_before": messages[0]["sequence"]
-            if messages and messages[0]["sequence"] > 1
-            else None,
+            "older_messages_before": messages[0]["sequence"] if has_older else None,
             "draft": await self.pending(lead_id),
             "runs": await self.runs(messages[-1]["id"]) if messages else [],
         }
 
     async def public_conversation(self, exhibition_id: UUID) -> dict:
-        """按展会幂等取得公共会话；唯一索引处理同时打开的两个页面。"""
+        """按展会幂等取得本人的随手记会话（每人每个展会一份）；唯一索引处理并发打开。"""
         await self.exhibition(exhibition_id)
         await self.rows(
-            """INSERT INTO app.conversations(id,owner_id,exhibition_id)
-               VALUES(:id,:owner,:exhibition) ON CONFLICT DO NOTHING RETURNING id""",
+            """INSERT INTO app.conversations(id,team_id,created_by,kind,exhibition_id,
+                   notes_holder_id)
+               VALUES(:id,:team,:me,'notes',:exhibition,:me) ON CONFLICT DO NOTHING RETURNING id""",
             id=uuid4(),
             exhibition=exhibition_id,
         )
         return await self.one(
-            """SELECT * FROM app.conversations WHERE owner_id=:owner
-               AND exhibition_id=:exhibition AND lead_id IS NULL""",
+            """SELECT * FROM app.conversations WHERE team_id=:team
+               AND exhibition_id=:exhibition AND kind='notes' AND notes_holder_id=:me""",
             exhibition=exhibition_id,
         )
 
     async def conversation(self, conversation_id: UUID, *, lock: bool = False) -> dict:
         return await self.one(
-            "SELECT * FROM app.conversations WHERE owner_id=:owner AND id=:id"
+            "SELECT * FROM app.conversations WHERE team_id=:team AND id=:id"
             + (" FOR UPDATE" if lock else ""),
             id=conversation_id,
         )
@@ -197,9 +277,9 @@ class SqlLeadRepository:
         await self.conversation(conversation_id)
         rows = await self.rows(
             """SELECT m.*,c.lead_id AS routed_lead_id FROM app.messages m
-               LEFT JOIN app.messages r ON r.owner_id=m.owner_id AND r.id=m.routed_message_id
-               LEFT JOIN app.conversations c ON c.owner_id=r.owner_id AND c.id=r.conversation_id
-               WHERE m.owner_id=:owner AND m.conversation_id=:id
+               LEFT JOIN app.messages r ON r.team_id=m.team_id AND r.id=m.routed_message_id
+               LEFT JOIN app.conversations c ON c.team_id=r.team_id AND c.id=r.conversation_id
+               WHERE m.team_id=:team AND m.conversation_id=:id
                AND m.sequence < :before ORDER BY m.sequence DESC LIMIT :limit""",
             id=conversation_id,
             before=before if before is not None else 2147483647,
@@ -210,25 +290,45 @@ class SqlLeadRepository:
     async def message(self, message_id: UUID) -> dict:
         return await self.one(
             """SELECT m.*,c.lead_id,c.exhibition_id FROM app.messages m JOIN app.conversations c
-               ON c.id=m.conversation_id AND c.owner_id=m.owner_id
-               WHERE m.owner_id=:owner AND m.id=:id""",
+               ON c.id=m.conversation_id AND c.team_id=m.team_id
+               WHERE m.team_id=:team AND m.id=:id""",
             id=message_id,
         )
 
     async def delete_public_message(self, message_id: UUID) -> None:
-        """仅删当前用户公共会话的原文；已分配的客户副本独立保留。"""
+        """只删本人随手记里的原文；已分配的客户副本独立保留。RLS 再限定持有人。"""
         await self.one(
-            """DELETE FROM app.messages m USING app.conversations c
-               WHERE m.owner_id=:owner AND m.id=:id
-               AND c.owner_id=m.owner_id AND c.id=m.conversation_id
-               AND c.lead_id IS NULL RETURNING m.id""",
+            """DELETE FROM app.messages
+               WHERE team_id=:team AND id=:id AND conversation_kind='notes' RETURNING id""",
             id=message_id,
         )
 
-    async def submit(self, conversation_id: UUID, client_id: UUID, content: str) -> dict:
+    async def delete_lead_message(self, message_id: UUID) -> None:
+        """删除客户会话中的一条记录；其 processing_runs 经外键级联，已确认草稿的触发记录置空。"""
+        await self.one(
+            """DELETE FROM app.messages
+               WHERE team_id=:team AND id=:id AND conversation_kind='lead' RETURNING id""",
+            id=message_id,
+        )
+
+    async def submit(
+        self,
+        conversation_id: UUID,
+        client_id: UUID,
+        content: str,
+        client_captured_at: datetime | None = None,
+        copy_from: dict | None = None,
+    ) -> dict:
+        """幂等提交一条记录。
+
+        ``copy_from`` 只用于分配随手记：复制出的记录直接带上原文的录入人、接收时间和
+        采集时间三列（INSERT 时写好，客户会话里的记录不需要任何 UPDATE 权限）。
+        原文录入人不是本人时（管理员分配转交来的随手记），数据库 INSERT 策略要求
+        调用者是管理员且原作者曾被本团队移除。
+        """
         conversation = await self.conversation(conversation_id)
         rows = await self.rows(
-            """SELECT * FROM app.messages WHERE owner_id=:owner AND client_message_id=:key""",
+            """SELECT * FROM app.messages WHERE team_id=:team AND client_message_id=:key""",
             key=client_id,
         )
         if rows:
@@ -237,59 +337,77 @@ class SqlLeadRepository:
             return rows[0]
         previous = await self.messages(conversation_id, limit=1)
         if (
-            conversation["lead_id"] is not None
+            conversation["kind"] == "lead"
             and previous
             and not any(run["status"] == "succeeded" for run in await self.runs(previous[0]["id"]))
         ):
             raise Conflict("上一条记录还未整理成功，请先重试，避免跳过尚未处理的更正。")
-        return await self.one(
+        if copy_from is not None:
+            times = {
+                "author": copy_from["created_by"],
+                "received": copy_from["recorded_at"],
+                "client_captured": copy_from["client_captured_at"],
+                "captured": copy_from["captured_at"],
+                "corrected": copy_from["captured_at_corrected"],
+            }
+        else:
+            received = (await self.one("SELECT now() AS now"))["now"]
+            captured, corrected = resolve_captured_at(client_captured_at, received)
+            times = {
+                "author": self.actor.user_id,
+                "received": received,
+                "client_captured": client_captured_at,
+                "captured": captured,
+                "corrected": corrected,
+            }
+        message = await self.one(
             """INSERT INTO app.messages
-               (id,owner_id,conversation_id,client_message_id,content,sequence,resolution)
-               VALUES(:id,:owner,:conversation,:key,:content,:sequence,:resolution) RETURNING *""",
+               (id,team_id,created_by,conversation_id,conversation_kind,notes_holder_id,
+                client_message_id,content,sequence,resolution,recorded_at,
+                client_captured_at,captured_at,captured_at_corrected)
+               VALUES(:id,:team,:author,:conversation,:kind,:holder,:key,:content,:sequence,
+                      :resolution,:received,:client_captured,:captured,:corrected)
+               RETURNING *""",
             id=uuid4(),
             conversation=conversation_id,
+            kind=conversation["kind"],
+            holder=conversation["notes_holder_id"],
             key=client_id,
             content=content,
             sequence=previous[0]["sequence"] + 1 if previous else 1,
-            resolution="needs_selection" if conversation["lead_id"] is None else None,
+            resolution="needs_selection" if conversation["kind"] == "notes" else None,
+            **times,
         )
+        if copy_from is None:
+            await self.receipt(client_id, "message")
+        return message
 
     async def resolve_message(
         self, message_id: UUID, resolution: str, routed_id: UUID | None
     ) -> dict:
         return await self.one(
             """UPDATE app.messages SET resolution=:resolution,routed_message_id=:routed
-               WHERE owner_id=:owner AND id=:id RETURNING *""",
+               WHERE team_id=:team AND id=:id RETURNING *""",
             id=message_id,
             resolution=resolution,
             routed=routed_id,
         )
 
-    async def preserve_recorded_at(self, message_id: UUID, source_id: UUID) -> dict:
-        """分配可能晚于录入数天；相对日期仍以原文首次入库时间解释。"""
-        return await self.one(
-            """UPDATE app.messages SET recorded_at=(SELECT recorded_at FROM app.messages
-               WHERE owner_id=:owner AND id=:source) WHERE owner_id=:owner AND id=:id
-               RETURNING *""",
-            id=message_id,
-            source=source_id,
-        )
-
     async def run(self, run_id: UUID) -> dict:
         return await self.one(
-            "SELECT * FROM app.processing_runs WHERE owner_id=:owner AND id=:id", id=run_id
+            "SELECT * FROM app.processing_runs WHERE team_id=:team AND id=:id", id=run_id
         )
 
     async def attempt(self, attempt_id: UUID) -> dict | None:
         rows = await self.rows(
-            "SELECT * FROM app.processing_runs WHERE owner_id=:owner AND attempt_id=:id",
+            "SELECT * FROM app.processing_runs WHERE team_id=:team AND attempt_id=:id",
             id=attempt_id,
         )
         return rows[0] if rows else None
 
     async def runs(self, message_id: UUID) -> list[dict]:
         return await self.rows(
-            """SELECT * FROM app.processing_runs WHERE owner_id=:owner AND message_id=:id
+            """SELECT * FROM app.processing_runs WHERE team_id=:team AND message_id=:id
                ORDER BY started_at DESC,id DESC""",
             id=message_id,
         )
@@ -303,9 +421,9 @@ class SqlLeadRepository:
         context: dict | None = None,
     ) -> dict:
         return await self.one(
-            """INSERT INTO app.processing_runs(id,owner_id,message_id,attempt_id,status,
+            """INSERT INTO app.processing_runs(id,team_id,created_by,message_id,attempt_id,status,
                model_id,prompt_version,context_snapshot,schema_version)
-               VALUES(:id,:owner,:message,:attempt,'running',:model,:prompt,
+               VALUES(:id,:team,:me,:message,:attempt,'running',:model,:prompt,
                       CAST(:context AS jsonb),:schema)
                RETURNING *""",
             id=uuid4(),
@@ -324,7 +442,7 @@ class SqlLeadRepository:
             """UPDATE app.processing_runs SET status=:status, error_code=:error_code,
                draft_id=:draft_id, model_id=COALESCE(:model_id,model_id),
                token_usage=CAST(:token_usage AS jsonb), calls=:calls, latency_ms=:latency_ms,
-               finished_at=now() WHERE owner_id=:owner AND id=:id RETURNING *""",
+               finished_at=now() WHERE team_id=:team AND id=:id RETURNING *""",
             id=run_id,
             status=values["status"],
             error_code=values.get("error_code"),
@@ -337,25 +455,35 @@ class SqlLeadRepository:
 
     async def draft(self, draft_id: UUID) -> dict:
         return await self.one(
-            "SELECT * FROM app.lead_drafts WHERE owner_id=:owner AND id=:id", id=draft_id
+            "SELECT * FROM app.lead_drafts WHERE team_id=:team AND id=:id", id=draft_id
         )
 
     async def pending(self, lead_id: UUID) -> dict | None:
         rows = await self.rows(
-            """SELECT * FROM app.lead_drafts WHERE owner_id=:owner AND lead_id=:id
+            """SELECT * FROM app.lead_drafts WHERE team_id=:team AND lead_id=:id
                AND status='pending'""",
             id=lead_id,
         )
         return rows[0] if rows else None
 
-    async def new_draft(self, lead: dict, fields: dict) -> dict:
+    async def new_draft(self, lead: dict, fields: dict, trigger: dict | None = None) -> dict:
+        """新建待确认草稿。
+
+        AI 草稿：``trigger`` 是触发这次整理的记录，确认人等于它的录入人（不论谁点了整理），
+        四列外键在数据库层强制这一点。手工草稿：没有触发记录，确认人等于发起人。
+        """
+        fields = normalized(fields)
         return await self.one(
             """INSERT INTO app.lead_drafts
-               (id,owner_id,lead_id,base_version,candidate_data,changed_fields)
-               VALUES(:id,:owner,:lead,:version,CAST(:fields AS jsonb),CAST(:changes AS jsonb))
+               (id,team_id,created_by,lead_id,conversation_id,base_version,candidate_data,
+                changed_fields,trigger_message_id,trigger_message_kind,confirmer_id)
+               VALUES(:id,:team,:me,:lead,:conversation,:version,CAST(:fields AS jsonb),
+                      CAST(:changes AS jsonb),:trigger,:trigger_kind,:confirmer)
                RETURNING *""",
             id=uuid4(),
             lead=lead["id"],
+            # 客户自己的会话：外键要求触发记录也在这个会话里（ADR 0014 第 3 节）。
+            conversation=lead["conversation_id"],
             version=lead["version"],
             fields=json.dumps(fields),
             changes=json.dumps(
@@ -365,23 +493,35 @@ class SqlLeadRepository:
                     if value != (lead["confirmed_data"] or {}).get(key)
                 ]
             ),
+            trigger=trigger["id"] if trigger else None,
+            trigger_kind="lead" if trigger else None,
+            confirmer=trigger["created_by"] if trigger else self.actor.user_id,
         )
 
     async def supersede(self, draft_id: UUID) -> None:
         await self.rows(
             """UPDATE app.lead_drafts SET status='superseded'
-            WHERE owner_id=:owner AND id=:id RETURNING id""",
+            WHERE team_id=:team AND id=:id RETURNING id""",
             id=draft_id,
+        )
+
+    async def supersede_for_message(self, message_id: UUID) -> None:
+        """删除记录前先替代它触发的待确认草稿；数据库触发器在外键置空时也会兜底。"""
+        await self.rows(
+            """UPDATE app.lead_drafts SET status='superseded'
+            WHERE team_id=:team AND trigger_message_id=:id AND status='pending' RETURNING id""",
+            id=message_id,
         )
 
     async def edit_draft(self, draft_id: UUID, fields: dict) -> dict:
         draft = await self.draft(draft_id)
         lead = await self.lead(draft["lead_id"])
+        fields = normalized(fields)
         return await self.one(
             """UPDATE app.lead_drafts
                SET candidate_data=CAST(:fields AS jsonb), revision=revision+1,
                changed_fields=CAST(:changes AS jsonb)
-               WHERE owner_id=:owner AND id=:id RETURNING *""",
+               WHERE team_id=:team AND id=:id RETURNING *""",
             id=draft_id,
             fields=json.dumps(fields),
             changes=json.dumps(
@@ -393,41 +533,73 @@ class SqlLeadRepository:
             ),
         )
 
-    async def confirm(self, lead_id: UUID, draft_id: UUID, fields: dict) -> dict:
-        await self.rows(
-            """UPDATE app.leads SET confirmed_data=CAST(:fields AS jsonb),version=version+1,
-               updated_at=now() WHERE owner_id=:owner AND id=:id RETURNING id""",
-            id=lead_id,
-            fields=json.dumps(fields),
-        )
-        await self.rows(
-            """UPDATE app.lead_drafts SET status='confirmed' WHERE owner_id=:owner AND id=:id
+    async def confirm(self, lead_id: UUID, draft_id: UUID) -> dict:
+        """先确认草稿，再用草稿内容更新客户（顺序由客户确认触发器要求）。
+
+        ``confirmed_data`` 直接取草稿的 ``candidate_data``，不经应用重新序列化，
+        触发器再核对二者相等；``confirmed_by``/``confirmed_at`` 由触发器写入。
+        """
+        await self.one(
+            """UPDATE app.lead_drafts SET status='confirmed' WHERE team_id=:team AND id=:id
                RETURNING id""",
             id=draft_id,
+        )
+        await self.one(
+            """UPDATE app.leads l SET confirmed_data=d.candidate_data,version=l.version+1,
+               confirmed_draft_id=d.id,updated_at=now()
+               FROM app.lead_drafts d
+               WHERE l.team_id=:team AND l.id=:lead AND d.team_id=l.team_id AND d.id=:draft
+               RETURNING l.id""",
+            lead=lead_id,
+            draft=draft_id,
         )
         return await self.lead(lead_id)
 
     async def delete(self, lead_id: UUID) -> None:
-        await self.rows(
-            "DELETE FROM app.leads WHERE owner_id=:owner AND id=:id RETURNING id", id=lead_id
+        await self.one(
+            "DELETE FROM app.leads WHERE team_id=:team AND id=:id RETURNING id", id=lead_id
         )
 
 
 class SqlLeadUnitOfWork:
-    """每次调用创建短事务；上下文退出后提交，异常回滚并清除身份。"""
+    """每次调用创建短事务：设置身份、加载并锁定 Actor；退出时提交，异常回滚并清除身份。
 
-    def __init__(self, factory: async_sessionmaker, owner_id: UUID):
-        self.factory, self.owner_id = factory, owner_id
+    被移除或没有团队的用户在 ``load_actor`` 处得到 403，不会执行任何业务语句。
+    """
+
+    def __init__(self, factory: async_sessionmaker, user_id: UUID):
+        self.factory, self.user_id = factory, user_id
 
     @asynccontextmanager
     async def __call__(self) -> AsyncIterator[SqlLeadRepository]:
         try:
             async with self.factory() as session, session.begin():
-                await session.execute(
-                    text("SELECT set_config('app.user_id',:id,true)"), {"id": str(self.owner_id)}
-                )
-                yield SqlLeadRepository(session, self.owner_id)
-        except IntegrityError as exc:
-            if getattr(exc.orig, "sqlstate", None) == "23505":
-                raise Conflict("操作标识已存在，请重新加载后核对。") from None
-            raise
+                actor = await begin_actor(session, self.user_id)
+                yield SqlLeadRepository(session, actor)
+        except DBAPIError as exc:
+            translated = translate_db_error(exc)
+            if translated is None:
+                raise
+            raise translated from None
+
+
+async def accepted_client_ids(
+    factory: async_sessionmaker, user_id: UUID, client_ids: list[UUID]
+) -> list[UUID]:
+    """同步回执查询：只回答哪些 ID 已入库，不返回内容；不要求当前仍是团队成员。
+
+    回执表按个人隔离（RLS ``user_id = ME``），被移除或换团队后仍能查到自己的回执，
+    手机据此删除已入库的本地副本。每次最多 200 个 ID（ADR 0014 第 7 节）。
+    """
+    if len(client_ids) > MAX_RECEIPT_IDS:
+        raise ValueError("too many client ids")
+    async with factory() as session, session.begin():
+        await set_identity(session, user_id)
+        result = await session.execute(
+            text(
+                "SELECT client_id FROM app.sync_receipts "
+                "WHERE user_id=:me AND client_id = ANY(:ids)"
+            ),
+            {"me": user_id, "ids": list(client_ids)},
+        )
+        return [row[0] for row in result]

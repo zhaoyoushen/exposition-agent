@@ -27,8 +27,6 @@ class Settings(BaseSettings):
     app_name: str = "Exhibition Leads API"
     supabase_url: str = "http://127.0.0.1:54321"
     supabase_publishable_key: SecretStr = SecretStr("")
-    supabase_storage_key: SecretStr = SecretStr("")
-    audio_retention_days: int = Field(default=7, ge=1, le=365)
     stt_provider: Literal["groq", "local_whisper", "dashscope_fun_asr"] = "local_whisper"
     groq_api_key: SecretStr = SecretStr("")
     dashscope_api_key: SecretStr = SecretStr("")

@@ -14,14 +14,14 @@
 | 客户增量与 Excel | 追加上下文、人工确认后更新资料、导出已确认客户 |
 | 录音与转写 | 停止后一次性提交到所选适配器，默认本地 Whisper、可选百炼 Fun-ASR-Realtime；百炼有中间结果时预览识别草稿，完成后才可核对保存；不创建录音对象；真实展会录音效果待验收 |
 | 历史摘要 | 超出最近窗口后分批压缩早期原文，保存覆盖范围/版本，失败降级；真实摘要质量待验收 |
-| 部署准备 | Linux 镜像、Compose/Caddy、就绪探针和清理定时模板已提供；公网部署待执行 |
-| 后续工作 | 真实模型/转写/摘要验证、手机真机验收、生产部署；其他环境旧录音对象需迁移清理 |
+| 部署准备 | Linux 镜像、Compose/Caddy、就绪探针已提供；公网部署待执行 |
+| 后续工作 | 真实模型/转写/摘要验证、手机真机验收、生产部署 |
 
 本地 CPU 语音识别的 [基准与模型准备](experiments/faster-whisper-cpu/README.md)已接入产品转写入口；[离线 HTML 流程图](docs/学习笔记/10_本地Whisper转写.html)解释实现。真实展会录音质量仍待验收。
 
 ## 技术栈与目录
 
-前端使用 Next.js、React、TypeScript；后端使用 Python、FastAPI、Pydantic、SQLAlchemy/Alembic；AI 使用 LangChain，可选 OpenRouter、DeepSeek 官网或 Ollama；身份和数据库使用 Supabase。语音由本地模型一次性转写，旧版私有 Storage 只用于历史对象清理。后端采用模块化单体，业务用例与数据库、模型适配器分开，核心实现附中文说明与 .NET 类比。
+前端使用 Next.js、React、TypeScript；后端使用 Python、FastAPI、Pydantic、SQLAlchemy/Alembic；AI 使用 LangChain，可选 OpenRouter、DeepSeek 官网或 Ollama；身份和数据库使用 Supabase。语音一次性转写（默认本地模型，可选百炼），服务端不保存录音，也不使用 Storage。后端采用模块化单体，业务用例与数据库、模型适配器分开，核心实现附中文说明与 .NET 类比。
 
 ```text
 apps/web/       Next.js 页面、组件与浏览器测试
@@ -49,7 +49,7 @@ Set-Location exposition-agent
 
 - 环境模板：[后端](backend/.env.example)、[前端](apps/web/.env.example)。真实 `.env`、`.env.local`、密钥、日志、录音和数据库备份不提交。
 - 本地初始化脚本生成开发配置；不要将后端数据库管理凭证或 Storage 服务密钥放入前端 `NEXT_PUBLIC_*`。
-- 新录音不写入 Storage、数据库或临时音频文件；旧版部署的录音对象需按下文运行一次清理命令。
+- 录音不写入 Storage、数据库或临时音频文件；旧录音存储与清理代码已移除（见下文“一次性录音转写”）。
 - 仓库保留 npm、uv 和导出的 Python 依赖锁文件，以便复现开发环境。详细操作与当前限制见下文。
 
 ## 开发状态说明
@@ -87,6 +87,16 @@ docker compose --env-file .tools/compose.env down
 
 `.tools/compose.env` 自动从现有本机配置生成，包含数据库连接，已被 Git 忽略，不要分享。容器访问 Supabase 使用 `host.docker.internal`，浏览器继续使用 `127.0.0.1`；脚本拒绝云端配置。这里只将前后端交给项目 Compose，Supabase 容器继续由现有 CLI 管理。公网部署使用独立的 `deploy/compose.yaml`。
 
+### 手机真机：局域网 HTTPS
+
+手机浏览器只在 HTTPS 下开放麦克风。**只在可信 Wi-Fi 上使用，绝不在展会现场或公共网络上使用**：本地 Supabase 使用公开的默认密码和密钥。手机和电脑连同一可信 Wi-Fi 后执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -Python python
+```
+
+脚本自动识别局域网 IP（或传 `-LanIp`），用 Caddy 本地 CA 在 `https://<局域网IP>:8443` 提供网页、API 和同域 Auth，并打印根证书下载地址 `http://<局域网IP>:8081/caddy-root.crt`。它是独立的 `exhibition-leads-lan` Compose 项目，不影响上面的 127.0.0.1 开发栈。手机首次需安装并信任根证书；不便安装证书时可加 `-Tunnel` 使用 Cloudflare 临时隧道（只用虚构数据）。启动前脚本检查本地 Supabase 端口是否暴露在局域网上，暴露且没有防火墙阻止规则时拒绝启动（处理办法见文档 2.1 节）；网关只放行登录需要的 `/auth/v1` 路径。隧道没有任何访问控制，会把整个应用公开到互联网，只在测试期间开启，用完立即 `-Down`。iOS/Android 证书安装与删除（必须核对指纹，测试后删除）、注意事项见[局域网 HTTPS 与证书](docs/真机测试/局域网HTTPS与证书.md)，真机测试项见 [EA-04 真机探测清单](docs/真机测试/EA-04真机探测清单.md)。手机上用密码登录，不需要修改 Supabase 跳转白名单。
+
 ### 可选：宿主机运行前后端
 
 完成下文依赖安装后，先打开 Docker Desktop，在项目根目录执行基础设施启动：
@@ -95,9 +105,9 @@ docker compose --env-file .tools/compose.env down
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-infra.ps1 -Python python
 ```
 
-脚本启动本地数据库、Auth、网关、邮件、Storage 与 PostgREST，生成被 Git 忽略的环境文件，执行 Alembic 迁移并创建私有 `exhibition-audio` bucket。重复运行保留业务数据和已有本地运行密码；不会覆盖云端数据库配置。默认不启动 Studio 等未用服务。启动后再打开两个 PowerShell 终端运行前后端，用 `Ctrl+C` 停止。
+脚本启动本地数据库、Auth、网关、邮件、Storage 与 PostgREST，生成被 Git 忽略的环境文件，执行 Alembic 迁移。服务端不保存录音，不再创建音频 bucket。重复运行保留业务数据和已有本地运行密码；不会覆盖云端数据库配置。默认不启动 Studio 等未用服务。启动后再打开两个 PowerShell 终端运行前后端，用 `Ctrl+C` 停止。
 
-从旧版升级首次启用 Storage 时，先在项目根目录执行 `npm.cmd run infra:stop`，再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。本轮已完成本机 Storage 初始化。若网关返回 `name resolution failed`，检查旧实例是否仍停用了 `storage-api` 和 `postgrest`。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
+需要重启本地服务时，在项目根目录执行 `npm.cmd run infra:stop` 再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。若网关返回 `name resolution failed`，检查旧实例是否停用了 `postgrest` 等启动列表中的服务。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
 
 终端一：
 
@@ -171,7 +181,7 @@ npm.cmd ci
 
 M1 必须先运行上面的 `start-infra.ps1`。前端只持有 `NEXT_PUBLIC_SUPABASE_URL` 和可公开的 publishable key；后端 `DATABASE_URL` 使用受限 `app_runtime` 角色和 `postgresql+asyncpg` 驱动，`MIGRATION_DATABASE_URL` 使用独立迁移凭证和 `postgresql+psycopg`。环境示例列出具体变量，真实秘密不提交。Auth/数据库连接失败时业务请求报错，健康检查只表示 API 进程存活。
 
-修改表结构后，在 `backend/` 执行 `python -m alembic upgrade head`。本地 Auth 地址为 54321，数据库为 54322；它们属于开发环境。根目录执行 `npm.cmd run infra:stop` 停止本地基础设施，正常停止保留数据；不要为日常启动执行数据库 reset 或删除 Docker 卷。若找不到 Docker 命令，使用 Docker Desktop 自带 CLI 或先将其目录加入当前终端 PATH。
+数据库结构由 `backend/alembic/versions` 中的迁移定义。拉取新代码后，在 `backend/` 执行 `python -m alembic upgrade head`：库的 revision 在当前迁移链上时按增量迁移升级。**基线规则**：EA-02a 把迁移链重置为团队基线 `tb0001`–`tb0003`（见 [ADR 0014](docs/adr/0014-团队数据空间与成员权限.md)），库的 revision 不在当前链上时（团队化之前的 `0001`–`0009`，或 **PR #9 分支任一提交建过的第一版团队基线 `t0001`–`t0003`**），升级会以非零退出码失败并提示重置；API 启动自检和 `/api/v1/ready` 也会拒绝 revision 不是当前 head（`tb0004`）的库。此时在仓库根目录执行一次 `uv run --project backend python scripts/reset-app-schema.py --yes`（只接受 127.0.0.1:54322，删除 app schema 后重新迁移，Auth 账号保留；下次打开应用时 `GET /api/v1/me` 自动建个人团队）。用 PR #9 的 `de6c8f7`、`aa21f42` 等提交（迁移 id 已是 `tb0001`–`tb0003`）建过的库在当前链上，直接执行 `alembic upgrade head` 会运行 `tb0004`，结构和权限与新库相同，**不需要重置**（已用这两个提交的真实代码建库验证）；只有 `t0001`–`t0003` 或 `0001`–`0009` 的库需要重置。**迁移不可修改规则**：迁移文件一旦推送到任何远端分支，就按字节冻结（包括注释和格式），本地从未推送的才可以修改，结构或权限变化一律写新的 revision（例如 `tb0004_lock_public_schema` 收紧 public 权限，而不是改 `tb0003`）；`backend/alembic/versions.sha256` 和单元测试 `tests/test_migration_rules.py` 阻止分支内修改已推送的迁移，CI 的 `scripts/check_migrations_immutable.py` 拒绝修改、删除或改名主干上已有迁移的 PR；迁移文件只能导入 alembic 和标准库。详见 [backend/alembic/README.md](backend/alembic/README.md)。API 期望的 revision 是 `tb0004`。本地 Auth 地址为 54321，数据库为 54322；它们属于开发环境。根目录执行 `npm.cmd run infra:stop` 停止本地基础设施，正常停止保留数据；不要为日常启动执行数据库 reset 或删除 Docker 卷。若找不到 Docker 命令，使用 Docker Desktop 自带 CLI 或先将其目录加入当前终端 PATH。
 
 M0 有可运行的默认值，不创建环境文件也能启动。需要修改时，在文件不存在的情况下复制示例：
 
@@ -188,7 +198,7 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 展会随手记和客户页均可点击“开始录音”；停止后经鉴权把音频一次性发到本地 API，校验格式/时长并调用所选转写适配器。默认是本地 Whisper small CPU INT8；配置百炼后音频会发送给阿里云北京地域处理。API 不创建录音数据库行、Storage 对象或临时音频文件；识别成功或失败后，网页都丢弃本次录音。没有录音回听、下载和刷新恢复，失败需重录或改用文字。开发 `/dev/audio` 只检查麦克风，停止后也立即丢弃。
 
-录音按钮旁有可展开的口述清单，提示新客户的身份、产品、数量、价格、交付和跟进信息。转写成功后在当前页核对文字，点击“保存核对文字到会话”才进入数据库；未保存的转写文字刷新即丢失。客户页保存录音文字后自动发起一次 AI 整理，成功后仍需人工核对确认；整理失败时原文已保存，可点“整理 / 重试”，不会重新调用语音转写。展会随手记需先选择客户或仅留作笔记，不自动整理。公共记录可二次确认删除；已分配到客户的副本独立保留。音频不发送 Groq；即使环境变量选择 `groq`，一次性转写入口也会拒绝请求。旧持久化上传、对象转写和下载 API 返回 410。
+录音按钮旁有可展开的口述清单，提示新客户的身份、产品、数量、价格、交付和跟进信息。转写成功后在当前页核对文字，点击“保存核对文字到会话”才进入数据库；未保存的转写文字刷新即丢失。客户页保存录音文字后自动发起一次 AI 整理，成功后仍需人工核对确认；整理失败时原文已保存，可点“整理 / 重试”，不会重新调用语音转写。展会随手记需先选择客户或仅留作笔记，不自动整理。公共记录可二次确认删除；已分配到客户的副本独立保留。音频不发送 Groq；即使环境变量选择 `groq`，一次性转写入口也会拒绝请求。旧持久化上传、对象转写、清单、下载和删除 API 已从代码中移除（请求返回 404）；`audio_assets`/`audio_transcriptions` 表仍留在历史迁移中，由团队模型新基线（EA-02a）统一重置。
 
 默认 `STT_PROVIDER=local_whisper`。先用 `experiments/faster-whisper-cpu/prepare_model.py` 从 Hugging Face 准备固定修订版模型到 `.tools/models/faster-whisper-small`，本地 Compose 只读挂载到 `/models/faster-whisper-small`；Windows 直接运行后端时设置 `STT_LOCAL_MODEL_PATH` 为本机绝对目录。`STT_LOCAL_THREADS` 默认 4，`STT_LOCAL_LANGUAGE` 默认 `zh`，可设 `en` 或 `auto`。每段最多 3 分钟、10 MB；服务端通过独立 PyAV 子进程验证 WebM/MP4/Ogg 的真实时长，模型子进程从 stdin 读音频字节。
 
@@ -196,13 +206,13 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 2026-10-12 起，网页调用 `POST /api/v1/conversations/{id}/transient-transcription?stream=true`，以 SSE 接收百炼可能逐步更新的文字；本地 Whisper 仍在完成后返回一次。服务端先鉴权和校验音频，`partial` 只用于屏幕预览，只有 `succeeded` 才可核对保存；`failed` 会清除预览。旧 JSON 接口仍可用。该方式仍在停止录音后上传整段音频，目标是缩短首次见到文字的等待，实际样例暂未观察到提前出字，并不等同边录边识别。网页和 API 改动后同时重建：`docker compose --env-file .tools/compose.env up -d --build --wait api web`。见 [ADR 0013](docs/adr/0013-一次性录音的流式转写预览.md)。
 
-升级旧版部署时，先部署已关闭旧上传的 API，再在 `backend/` 执行 `python scripts/purge_legacy_audio.py` 预览计数，确认环境后执行 `python scripts/purge_legacy_audio.py --apply`。默认仅允许本机 Supabase，远程环境还需显式 `--allow-remote`；需要管理数据库 URL 和仅后端可见的 `SUPABASE_STORAGE_KEY`。脚本通过 Storage API 删除旧 bucket 对象，确认对象数为零后封锁旧元数据，保留文字消息和原始转写文本。本机 2026-10-10 执行后对象数为零；其他环境、外部备份和已导出的旧录音需分别检查，不能因本机结果视为已清除。
+旧录音清理定时器、`cleanup_audio.py` 和 `purge_legacy_audio.py` 已移除，`SUPABASE_STORAGE_KEY`、`AUDIO_RETENTION_DAYS` 不再读取（留在旧 `.env` 中会被忽略，可删除）。本机 2026-10-10 执行清除后对象数为零；其他仍有旧 bucket 对象的环境，需要先从 Git 历史（提交 `5d21680` 及更早）取回 `purge_legacy_audio.py` 执行，外部备份和已导出的旧录音需分别检查。
 
-在 `apps/web/` 执行 `npx.cmd playwright test tests/audio-recorder.spec.ts tests/health.spec.ts` 检查设备页。设置 `$env:TEST_LOCAL_SUPABASE='1'` 后执行 `npx.cmd playwright test tests/audio-transient.spec.ts` 检查一次性转写 UI；测试用 Edge 合成设备和 HTTP 转写替身，不代表真实展会噪声或手机真机。后端 `tests/test_transient_transcription.py` 验证鉴权、无 Storage 写入及旧上传关闭。
+在 `apps/web/` 执行 `npx.cmd playwright test tests/audio-recorder.spec.ts tests/health.spec.ts` 检查设备页。设置 `$env:TEST_LOCAL_SUPABASE='1'` 后执行 `npx.cmd playwright test tests/audio-transient.spec.ts` 检查一次性转写 UI；测试用 Edge 合成设备和 HTTP 转写替身，不代表真实展会噪声或手机真机。后端 `tests/test_transient_transcription.py` 验证鉴权、失败语义、转写前后 app/storage 表行数不变、应用不访问 Storage API，以及旧录音接口已不存在。
 
 ### M2 文字录入与模型配置
 
-已有用户先按上方锁文件步骤安装新增 PyAV（当前 18.1.1；18.1.0 因 double-free 被上游撤回），再在 `backend/` 执行 `python -m alembic upgrade head`（也可以重跑基础设施脚本），当前增量迁移到 0007；不会清空旧数据。PyAV 二进制包自带 FFmpeg，无需额外安装 ffmpeg 命令。本机 Anaconda 中 zstandard 二进制被其他程序占用，暂固定兼容版本 0.24.0；不要为升级依赖删除环境目录。拉取排除 orjson 的变更（EA-SEC-01）后，已有开发环境须在 `backend/` 执行一次 `uv sync --frozen`，否则旧虚拟环境里仍有 orjson，`tests/test_no_orjson.py` 会失败。
+已有用户先按上方锁文件步骤安装新增 PyAV（当前 18.1.1；18.1.0 因 double-free 被上游撤回），再在 `backend/` 执行 `python -m alembic upgrade head`（也可以重跑基础设施脚本）。（历史说明：此处原为增量迁移到 0007；EA-02a 起迁移链已重置为团队基线，见上方“可选配置”。）PyAV 二进制包自带 FFmpeg，无需额外安装 ffmpeg 命令。本机 Anaconda 中 zstandard 二进制被其他程序占用，暂固定兼容版本 0.24.0；不要为升级依赖删除环境目录。拉取排除 orjson 的变更（EA-SEC-01）后，已有开发环境须在 `backend/` 执行一次 `uv sync --frozen`，否则旧虚拟环境里仍有 orjson，`tests/test_no_orjson.py` 会失败。
 
 进入展会 → 新建客户 → 输入一段交流 → 保存原文并整理。当前缺 OpenRouter 配置会显示“原文已保存”；稍后填写 `backend/.env` 的 `OPENROUTER_API_KEY` 和 `EXTRACTION_MODEL`，重启后端，再打开同一客户重试。密钥仅放后端，模型需支持 JSON Schema。
 
@@ -245,13 +255,13 @@ npm run test:integration
 # 额外参数原样传给 pytest，例如：npm run test:integration -- -q -k isolation
 ```
 
-脚本 [scripts/test-integration.py](scripts/test-integration.py) 用 `uv run --project backend`（首次会在 `backend/.venv` 安装锁定依赖）启动一个**独立**的一次性 Supabase 测试栈（`project_id=exhibition-leads-test-<仓库路径哈希>`，端口段按哈希在 55300–57200 中选择，多个 worktree 可同时运行互不干扰；端口冲突时加 `--port-base 56000` 之类指定），创建无特权 `app_runtime` 角色、执行 Alembic 迁移、创建私有音频 bucket，再以 `TEST_LOCAL_SUPABASE=1` 运行 `backend/tests`。防跳过：任何集成用例因未开启而被跳过，或完整运行时真正执行的数据库测试（使用 `local_users` 夹具）少于 10 个（`--min-db-tests` 可调），命令都会失败；只有 `-k`、`-m`、`--lf`、`--deselect`、`--ignore` 或测试路径/节点 ID 这类缩小测试集合的额外参数才免除该下限，`-v`、`-x` 等输出类参数不免除。结束后 `supabase stop --no-backup` 只删除测试栈及其数据卷，不影响开发用的 `exhibition-leads` 栈（54321/54322）和 `backend/.env`。加 `--keep` 可保留测试栈排查问题。
+脚本 [scripts/test-integration.py](scripts/test-integration.py) 用 `uv run --project backend`（首次会在 `backend/.venv` 安装锁定依赖）启动一个**独立**的一次性 Supabase 测试栈（`project_id=exhibition-leads-test-<仓库路径哈希>`，端口段按哈希在 55300–57200 中选择，多个 worktree 可同时运行互不干扰；端口冲突时加 `--port-base 56000` 之类指定），创建无特权 `app_runtime` 角色、执行 Alembic 迁移（不再创建音频 bucket），再以 `TEST_LOCAL_SUPABASE=1` 运行 `backend/tests`。防跳过：任何集成用例因未开启而被跳过，或完整运行时真正执行的数据库测试（使用 `local_users` 夹具）少于 10 个（`--min-db-tests` 可调），命令都会失败；只有 `-k`、`-m`、`--lf`、`--deselect`、`--ignore` 或测试路径/节点 ID 这类缩小测试集合的额外参数才免除该下限，`-v`、`-x` 等输出类参数不免除。结束后 `supabase stop --no-backup` 只删除测试栈及其数据卷，不影响开发用的 `exhibition-leads` 栈（54321/54322）和 `backend/.env`。加 `--keep` 可保留测试栈排查问题。
 
 后端依赖漏洞审计：`uv run --no-project python scripts/audit_python_deps.py`（pip-audit 审计 `backend/requirements.lock`，再向 OSV 查询严重级别，有 Critical 时失败；`--fail-on high` 可收紧；OSV 查不到级别的漏洞在输出末尾以 UNKNOWN 单独列出，不导致失败）。
 
 **orjson 已排除**：orjson 3.12.0 有 PYSEC-2026-4403 至 4406（含 1 个 Critical）且无修复版本，它只是 langsmith 的可选加速依赖。`backend/pyproject.toml` 用 `[tool.uv] exclude-dependencies = ["orjson"]` 把它排除出 `uv.lock` 和两个导出锁文件，langsmith 自动回退到标准库 json；`backend/Dockerfile` 用 `pip install --no-deps` 安装锁文件，防止 pip 按元数据补装。`backend/tests/test_no_orjson.py` 断言环境中无法导入 orjson。在 Anaconda 等非 uv 环境用 pip 安装锁文件时同样加 `--no-deps`。
 
-CI 定义在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：push 到 main 或开 PR 时运行；web 任务执行 lint、typecheck、format:check、`npm audit --audit-level=critical` 和 build，backend 任务执行 Ruff、上面的依赖审计与集成命令。只用 `ubuntu-latest` 和免费额度，按路径跳过无关任务，并取消同一分支的过时运行。因为只改文档的 PR 会跳过这些任务，另有 [.github/workflows/dependency-audit.yml](.github/workflows/dependency-audit.yml) 每周一只读锁文件审计前端、根目录 npm 和后端 Python 依赖（Critical 失败，也可手动触发）。
+CI 定义在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：push 到 main 或开 PR 时运行；web 任务执行 lint、typecheck、format:check、Vitest 组件单元测试（`test:unit`）、`npm audit --audit-level=critical` 和 build，backend 任务执行 Ruff、上面的依赖审计与集成命令。只用 `ubuntu-latest` 和免费额度，按路径跳过无关任务，并取消同一分支的过时运行。因为只改文档的 PR 会跳过这些任务，另有 [.github/workflows/dependency-audit.yml](.github/workflows/dependency-audit.yml) 每周一只读锁文件审计前端、根目录 npm 和后端 Python 依赖（Critical 失败，也可手动触发）。
 
 前端（先用上面的脚本启用 Node，再进入 `apps/web/`）：
 
@@ -259,9 +269,12 @@ CI 定义在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：push 到 mai
 npm.cmd run lint
 npm.cmd run format:check
 npm.cmd run typecheck
+npm.cmd run test:unit
 npm.cmd run build
 npm.cmd run test:e2e
 ```
+
+`test:unit` 用 Vitest + jsdom 运行 `src/**/*.test.ts(x)`：基础组件（`src/components/ui/`）的结构和可访问性，以及设计令牌的对比度守护，不需要后端。基础组件预览页在开发服务器的 `/dev/ui`（`npm.cmd run dev` 后打开 http://127.0.0.1:3000/dev/ui，生产构建返回 404）；`tests/ui-preview.spec.ts` 在 Edge 里检查它的模态焦点、Esc、焦点环和 axe 扫描。
 
 M2 页面全流程测试另外执行 `npx.cmd playwright test --config=playwright.workflow.config.ts`（同样要求 `TEST_LOCAL_SUPABASE=1`）。它在独立测试进程中替换 AI 端口，账号、数据库、确认和 Excel 仍使用实际实现；正式 `app.main` 不包含测试 AI 开关。请勿同时运行两个浏览器测试命令，它们使用相同独立端口。
 

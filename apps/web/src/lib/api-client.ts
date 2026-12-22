@@ -16,6 +16,56 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/**
+ * 团队成员身份（ADR 0014）：首次请求前调用 GET /me，后端在没有团队时自动建个人团队，
+ * 并返回 membership_epoch。创建内容的写接口必须在 X-Membership-Epoch 头里带上它；
+ * 被移出团队或 epoch 过期时清除缓存，下次请求重新获取。按登录用户缓存，换账号即失效。
+ */
+type Membership = { userId: string; epoch: string };
+let membership: Promise<Membership> | null = null;
+let membershipUser: string | null = null;
+
+// 创建内容的写接口：新建展会、新建客户、提交记录、分配随手记。
+const EPOCH_PATHS = [
+  /^\/exhibitions$/,
+  /^\/exhibitions\/[^/]+\/leads$/,
+  /^\/conversations\/[^/]+\/messages$/,
+  /^\/messages\/[^/]+\/resolve$/,
+];
+
+function needsEpoch(path: string, init: RequestInit): boolean {
+  return (init.method ?? "GET").toUpperCase() === "POST" && EPOCH_PATHS.some((re) => re.test(path));
+}
+
+async function loadMembership(token: string, userId: string): Promise<Membership> {
+  const response = await fetch("/api/v1/me", {
+    cache: "no-store",
+    headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+  });
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok || !isRecord(body) || typeof body.membership_epoch !== "string") {
+    if (response.status === 401) window.dispatchEvent(new Event("auth-expired"));
+    throw new ApiError("暂时无法加载团队信息，请稍后重试。", response.status);
+  }
+  return { userId, epoch: body.membership_epoch };
+}
+
+function currentMembership(token: string, userId: string): Promise<Membership> {
+  if (!membership || membershipUser !== userId) {
+    membershipUser = userId;
+    membership = loadMembership(token, userId).catch((error: unknown) => {
+      membership = null;
+      throw error;
+    });
+  }
+  return membership;
+}
+
+export function resetMembership(): void {
+  membership = null;
+  membershipUser = null;
+}
+
 export async function apiRequest(
   path: string,
   init: RequestInit = {},
@@ -30,6 +80,10 @@ export async function apiRequest(
       const { data, error } = await getSupabase().auth.getSession();
       if (error || !data.session) throw new ApiError("请先登录。", 401);
       headers.set("Authorization", `Bearer ${data.session.access_token}`);
+      if (path !== "/me") {
+        const member = await currentMembership(data.session.access_token, data.session.user.id);
+        if (needsEpoch(path, init)) headers.set("X-Membership-Epoch", member.epoch);
+      }
     }
     if (init.body && !headers.has("Content-Type") && !(init.body instanceof Blob))
       headers.set("Content-Type", "application/json");
@@ -45,6 +99,8 @@ export async function apiRequest(
     if (!response.ok) {
       if (response.status === 401) window.dispatchEvent(new Event("auth-expired"));
       const error = isRecord(body) && isRecord(body.error) ? body.error : null;
+      if (error?.code === "TEAM_MEMBERSHIP_REVOKED" || error?.code === "MEMBERSHIP_EPOCH_MISMATCH")
+        resetMembership();
       const message =
         typeof error?.message === "string"
           ? error.message
@@ -78,6 +134,7 @@ export async function streamTranscription(
   try {
     const { data, error } = await getSupabase().auth.getSession();
     if (error || !data.session) throw new ApiError("请先登录。", 401);
+    await currentMembership(data.session.access_token, data.session.user.id);
     const response = await fetch(`/api/v1${path}?stream=true`, {
       method: "POST",
       body: blob,

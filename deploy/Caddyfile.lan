@@ -1,0 +1,81 @@
+# 局域网 HTTPS 真机测试网关（只用于开发机，不用于公网）。见 docs/真机测试/局域网HTTPS与证书.md。
+# 手机浏览器只在 HTTPS 下开放麦克风；这里用 Caddy 自带的本地 CA（tls internal）给局域网 IP 签证书，
+# 手机安装一次根证书后即可信任，不需要域名或公网服务器。
+{
+	# 只监听下面声明的端口，不自动加 80 端口跳转。
+	auto_https disable_redirects
+	# 容器里无法也不应改宿主机信任库；根证书由启动脚本导出，手动安装。
+	skip_install_trust
+	# 用 IP 访问时浏览器不发送 SNI，用局域网 IP 选择证书。
+	default_sni {$LAN_IP}
+}
+
+(app) {
+	encode zstd gzip
+	request_body {
+		max_size 11MB
+	}
+	# 与 deploy/Caddyfile 相同：保留 /api/v1 前缀直接转给 FastAPI。
+	handle /api/v1/* {
+		reverse_proxy api:8000 {
+			transport http {
+				response_header_timeout 85s
+			}
+		}
+	}
+	# 浏览器构建为 NEXT_PUBLIC_SUPABASE_URL=same-origin，认证请求走同域 /auth/v1，再转到宿主机 Supabase。
+	# 安全：本地 Supabase 的 secret/service_role key 是 CLI 公开的默认值，持有它就能调用 /auth/v1/admin/*
+	# （列出用户、改密码、生成登录链接）。所以这里是“允许清单”：只转发前端 supabase-js（implicit flow）
+	# 实际经网关请求的 5 个路径，其余 /auth/v1/* 一律由网关返回 404：
+	#   token（密码登录、refresh_token 刷新）、signup（注册）、user（重置密码页 updateUser、implicit flow 读取会话用户）、
+	#   recover（找回密码）、logout（退出）。verify 不需要：邮件里的确认链接直接指向本机 Supabase，不经网关；
+	#   resend、settings、health 前端从不调用。
+	# 判定用**原始**请求 URI（{http.request.orig_uri}，未解码、未清理），要求问号前的部分逐字等于
+	# 5 个路径之一。不能用 path 匹配器：它按解码+清理后的路径判断，而转发的是原始路径，
+	# /auth/v1/admin/users/..%2f..%2ftoken 会被当成 /auth/v1/token 放行，GoTrue 却把它解析成 admin 路由。
+	# 问号后的查询串不限制（redirect_to 等参数本来就含 %2F 等编码）。
+	# 前端新增认证功能、或升级 Caddy 镜像版本时，必须重新运行 scripts/test-lan-gateway.py。
+	# 同时限制方法（只允许前端实际使用的）：token/signup/logout/recover 只 POST，user 只 GET（读会话用户）和 PUT（updateUser）。
+	@auth_allowed expression `({http.request.orig_uri}.matches("^/auth/v1/(token|signup|logout|recover)([?].*)?$") && {http.request.method} == "POST") || ({http.request.orig_uri}.matches("^/auth/v1/user([?].*)?$") && {http.request.method} in ["GET", "PUT"])`
+	handle @auth_allowed {
+		reverse_proxy {$SUPABASE_UPSTREAM}
+	}
+	# 其余认证请求一律 404：既按规范化路径（/auth/v1/*），也按原始 URI 前缀（不分大小写，
+	# 覆盖 /auth/v1/%2e%2e/...、/AUTH/v1/... 这类规范化后不再落在 /auth/v1/ 下的写法）。
+	# 不影响前端页面 /auth/callback。
+	@auth_rest expression `{http.request.orig_uri}.matches("(?i)^/auth/v1")`
+	handle @auth_rest {
+		respond 404
+	}
+	handle /auth/v1/* {
+		respond 404
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# 局域网 HTTPS 入口：https://<局域网IP>:8443
+https://{$LAN_IP}:8443 {
+	tls internal
+	import app
+}
+
+# 仅供可选的 Cloudflare 临时隧道容器在 Compose 内网访问；不发布到宿主机。
+http://:8080 {
+	import app
+}
+
+# 根证书下载（明文 HTTP，因为手机此时还不信任本地 CA）。只暴露公开的 root.crt，私钥不在可访问路径内。
+http://:8081 {
+	handle /caddy-root.crt {
+		rewrite * /root.crt
+		root * /data/caddy/pki/authorities/local
+		header Content-Type application/x-x509-ca-cert
+		header Content-Disposition "attachment; filename=exhibition-dev-caddy-root.crt"
+		file_server
+	}
+	handle {
+		respond "Download /caddy-root.crt" 404
+	}
+}

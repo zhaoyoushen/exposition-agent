@@ -1,25 +1,26 @@
 <!-- title: 02 录音、打字与“已暂存” -->
 <style>
-  .rec { flex: 1; display: grid; grid-template-rows: auto 1fr auto; padding: 8px 20px 0; background: var(--ink); color: #fff; }
+  /* EA-UX-02 P0-1：中间内容可压缩，停止区固定在底部；矮屏（高 < 700）隐藏口述标签 */
+  .rec { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--ink); color: #fff; }
+  .rec-body { flex: 1; min-height: 0; overflow: hidden; padding: 8px 20px 0; }
   .rec-top { display: flex; justify-content: space-between; align-items: center; font-size: 15px; color: #b9c6c2; }
   .rec-top .live { color: #ff8a80; font-weight: 700; display: inline-flex; gap: 6px; align-items: center; }
-  .timer { font-family: var(--font-num); font-size: 72px; font-weight: 700; text-align: center; margin: 28px 0 4px; letter-spacing: 0.02em; }
   .limit { text-align: center; color: #b9c6c2; font-size: 14px; }
-  .wave { display: flex; gap: 4px; align-items: center; justify-content: center; height: 70px; margin: 18px 0; }
+  .wave { display: flex; gap: 4px; align-items: center; justify-content: center; height: 56px; margin: 12px 0; }
   .wave i { width: 5px; border-radius: 3px; background: #9fe0c3; }
   .hint { color: #d6e0dd; font-size: 15px; text-align: center; }
   .hint-tags { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 10px; }
   .hint-tags span { border: 1px solid #4b6260; border-radius: 999px; padding: 4px 12px; font-size: 14px; color: #d6e0dd; }
-  .target { margin: 18px auto 0; font-size: 14px; color: #b9c6c2; text-align: center; }
+  .target { margin: 14px auto 0; font-size: 14px; color: #b9c6c2; text-align: center; }
   .target b { color: #fff; }
-  .stop-zone { display: grid; justify-items: center; gap: 12px; padding: 16px 0 34px; }
-  .stop { width: 112px; height: 112px; border-radius: 50%; border: 6px solid #fff; background: var(--alert); display: grid; place-items: center; }
-  .stop i { width: 34px; height: 34px; border-radius: 6px; background: #fff; }
+  .stop-zone { flex-shrink: 0; display: grid; justify-items: center; gap: 4px; padding: 10px 0 24px; }
+  .stop { width: 96px; height: 96px; border-radius: 50%; border: 6px solid #fff; background: var(--alert); display: grid; place-items: center; }
+  .stop i { width: 30px; height: 30px; border-radius: 6px; background: #fff; }
   .stop-label { font-size: 18px; font-weight: 700; }
   .rec .btn.ghost { color: #b9c6c2; min-height: 44px; }
   .typing textarea { width: 100%; min-height: 230px; border: 2px solid var(--booth); border-radius: var(--radius-m); padding: 14px; font: inherit; font-size: 17px; line-height: 1.6; background: #fff; resize: none; }
   .counter { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); margin: 6px 2px 12px; }
-  .kbd { height: 250px; background: #d1d6d3; display: grid; place-items: center; color: #7a8783; font-size: 14px; }
+  .kbd { height: 250px; background: #d1d6d3; display: grid; place-items: center; color: var(--ink-2); font-size: 14px; }
   .mini-home { opacity: 0.55; pointer-events: none; }
 </style>
 <div class="board-title">
@@ -31,18 +32,17 @@
     <div class="phone">
       {{STATUS}}
       <div class="rec">
-        <div>
+        <div class="rec-body">
           <div class="rec-top"><span class="live"><span class="dot pulse" style="width:10px;height:10px"></span>正在录音</span><span>法兰克福春季家居展</span></div>
-          <div class="timer">00:27</div>
+          <div class="timer-v2">00:27</div>
           <div class="limit">最长 3 分钟，到时自动停止并保存</div>
           <div class="wave" aria-hidden="true">
             <i style="height:18px"></i><i style="height:34px"></i><i style="height:52px"></i><i style="height:28px"></i><i style="height:60px"></i><i style="height:44px"></i><i style="height:22px"></i><i style="height:38px"></i><i style="height:64px"></i><i style="height:30px"></i><i style="height:48px"></i><i style="height:20px"></i><i style="height:36px"></i><i style="height:14px"></i><i style="height:26px"></i>
           </div>
           <p class="hint">知道多少说多少，没问到的不用编</p>
-          <div class="hint-tags"><span>公司和人</span><span>国家城市</span><span>要什么产品</span><span>数量价格</span><span>交期</span><span>下一步</span></div>
-          <p class="target">记到：<b>新客户</b>　核对时可以改成已有客户</p>
+          <div class="hint-tags hide-short"><span>公司和人</span><span>国家城市</span><span>要什么产品</span><span>数量价格</span><span>交期</span><span>下一步</span></div>
+          <p class="target">记到：<b>新客户</b></p>
         </div>
-        <div></div>
         <div class="stop-zone">
           <button class="stop pulse" type="button" aria-label="说完了，停止并保存"><i></i></button>
           <span class="stop-label">说完了</span>
@@ -50,7 +50,7 @@
         </div>
       </div>
     </div>
-    <p class="frame-caption">录音中：深色整屏，计时数字大到一臂外也能看清；停止键在拇指区。“放弃”是次要文字按钮，需要二次确认。</p>
+    <p class="frame-caption">录音中：深色整屏，计时 clamp(48px, 9dvh, 72px)；停止区固定在底部，停止键 96px，矮屏隐藏口述标签（EA-UX-02 P0-1）。“放弃”是次要文字按钮，需要二次确认。</p>
   </div>
 
   <div class="frame-wrap">
@@ -58,10 +58,10 @@
       {{STATUS}}
       {{CTX:local:1 条未上传}}
       <div class="scroll mini-home">
-        <div style="height:220px;border-radius:22px;background:var(--booth);margin-top:56px"></div>
+        <div style="height:200px;border-radius:22px;background:var(--booth);margin-top:56px"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px"><div style="height:64px;border-radius:14px;background:#fff"></div><div style="height:64px;border-radius:14px;background:#fff"></div></div>
       </div>
-      <div class="toast" role="status"><span style="font-size:22px">✓</span><span><b>已存到手机</b>　可以接待下一位了。<br><span style="color:#b9c6c2;font-size:14px">联网后自动上传和转写，结果在“待处理”里。</span></span></div>
+      <div class="toast" role="status"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>已存到手机</b>　可以接待下一位了。<br><span style="color:#b9c6c2;font-size:14px">联网后自动上传和转写，结果在“待处理”里。</span></span></div>
       {{TABBAR:record:6}}
     </div>
     <p class="frame-caption">停止后回到首页：确认提示只说两件事——存好了、可以接下一位。不要求此刻核对文字。</p>
@@ -70,13 +70,13 @@
   <div class="frame-wrap">
     <div class="phone">
       {{STATUS}}
-      <div class="topbar"><button class="icon-btn" aria-label="返回">✕</button><h1>打字记录</h1><button class="btn primary" type="button" style="min-height:44px">存下来</button></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">✕</button><h1>打字记录</h1><button class="btn primary" type="button">存下来</button></div>
       <div class="scroll typing">
         <textarea aria-label="刚才聊了什么">意大利米兰 Casa Verde 的 Giulia，做家居连锁。想要竹纤维餐盘，先要 5 个样品，月底前寄到米兰办公室。价格还没谈，</textarea>
-        <div class="counter"><span>记到：<b style="color:var(--ink)">新客户</b></span><span class="num">74 / 12000 字</span></div>
+        <div class="counter"><span>记到：<b style="color:var(--ink)">新客户</b></span><span class="num">74 字</span></div>
       </div>
       <div class="kbd">系统键盘</div>
     </div>
-    <p class="frame-caption">打字：只有一个输入框和一个“存下来”。字数一直可见，超出上限时明确说超了多少（EA-14 D-05）。</p>
+    <p class="frame-caption">打字：只有一个输入框和一个“存下来”。字数一直可见，超出上限时明确说超了多少（EA-14 D-05）；上限以接口契约为准，样稿不写具体数字。</p>
   </div>
 </div>

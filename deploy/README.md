@@ -1,14 +1,14 @@
 # 单机容器部署
 
-本机日常测试优先使用根目录 `compose.yaml` 和 `scripts/start-compose.ps1`，见 [README 本地启动](../README.md#现在启动)。这里的配置用于公网部署，独立于本地测试项目。
+本机日常测试优先使用根目录 `compose.yaml` 和 `scripts/start-compose.ps1`，见 [README 本地启动](../README.md#现在启动)。手机真机测试用局域网 HTTPS：`compose.lan.yaml` + `Caddyfile.lan`，由 `scripts/start-lan-https.ps1` 启动，见[局域网 HTTPS 与证书](../docs/真机测试/局域网HTTPS与证书.md)；它只用于开发机，不是公网部署。这里的配置用于公网部署，独立于本地测试项目。
 
 这些文件用于 Linux Docker Engine/Compose 部署准备，Supabase 为外部服务。当前没有创建云资源、配置真实域名/凭证或部署生产定时器，不能将本地容器验证当作 M5 完成。
 
 ## 结构与配置
 
-Caddy 暴露 80/443，`/api/v1/*` 保留原路径转发 FastAPI，其他请求转给 Next.js。API/web 不发布宿主机端口。生产 Compose 等待 API 数据库就绪、web 登录页健康后再启动网关；运行中的 unhealthy 不会自动重启，restart 策略处理的是进程退出，不代替监控。
+Caddy 暴露 80/443，镜像固定为 `caddy:2.11.9`（升级时同步修改 `compose.yaml`、`compose.smoke.yaml`、`compose.lan.yaml`，并重新运行容器冒烟和 `scripts/test-lan-gateway.py`），`/api/v1/*` 保留原路径转发 FastAPI，其他请求转给 Next.js。API/web 不发布宿主机端口。生产 Compose 等待 API 数据库就绪、web 登录页健康后再启动网关；运行中的 unhealthy 不会自动重启，restart 策略处理的是进程退出，不代替监控。
 
-API 使用非 root 用户和只读根文件系统，/tmp 为临时盘；web 使用 node 用户。迁移/清理使用单独 maintenance profile，管理数据库凭证不进入 API/web。镜像不复制 .env、开发凭证或测试数据。基础镜像目前固定大版本，正式发布前记录实际 digest 和应用 IMAGE_TAG，以便追溯，而非每次覆盖唯一镜像。
+API 使用非 root 用户和只读根文件系统，/tmp 为临时盘；web 使用 node 用户。迁移使用单独 maintenance profile，管理数据库凭证不进入 API/web。镜像不复制 .env、开发凭证或测试数据。基础镜像目前固定大版本，正式发布前记录实际 digest 和应用 IMAGE_TAG，以便追溯，而非每次覆盖唯一镜像。
 
 在仓库根目录、三个目标文件尚不存在时复制模板：
 
@@ -23,18 +23,24 @@ Copy-Item deploy/.env.maintenance.example deploy/.env.maintenance
 | 文件 | 内容 | 修改后操作 |
 |---|---|---|
 | .env | 域名、端口、镜像标签、公开 Supabase URL/key | 公开配置需重建 web，域名需重建 gateway |
-| .env.api | 受限 DATABASE_URL、Auth/Storage 和模型密钥 | 重建 API 容器 |
-| .env.maintenance | 管理连接与 Storage 清理凭证 | 下次一次性命令读取 |
+| .env.api | 受限 DATABASE_URL、Auth 和模型密钥 | 重建 API 容器 |
+| .env.maintenance | 迁移用管理数据库连接 | 下次一次性命令读取 |
+
+### 禁止启用 LangSmith/LangChain 追踪
+
+**任何环境都绝不能启用追踪**：追踪会把提示词里的客户原文和模型输出上传到 LangSmith，即使没有 API Key 也会尝试发送。不要在 `.env.api`、`.env.maintenance`、Compose 或宿主机环境中设置 `LANGSMITH_TRACING`、`LANGCHAIN_TRACING_V2`、`LANGSMITH_TRACING_V2`、`LANGCHAIN_TRACING`、`LANGCHAIN_HANDLER`、`LANGSMITH_OTEL_ENABLED`/`LANGCHAIN_OTEL_ENABLED`、`LANGSMITH_OTEL_ONLY`/`LANGCHAIN_OTEL_ONLY`，也不要配置 `LANGSMITH_API_KEY`/`LANGSMITH_ENDPOINT` 等凭证或上报地址。
+
+后端在导入 LangChain 之前会把这些开关强制改写为 `false` 并删除凭证/地址，再设置 langsmith 进程级 `enabled=False`。`APP_ENV=production` 时若发现任一开关为开启值（非空且不是 `false`/`0`/`no`/`off`），API 拒绝启动，日志出现 `TracingConfiguredError` 和变量名（不含值）；删除变量后重建 API 容器即可。开发/测试环境只打 `!!!` 警告并强制关闭。实现见 `backend/src/app/shared/infrastructure/tracing_guard.py`。
 
 NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运行环境变量不能改变已有前端镜像。BACKEND_ORIGIN 在容器构建时固定为 `http://api:8000`，外部请求通常由 Caddy 直接路由到 API。Supabase URL 必须是手机/PC 都能访问的 HTTPS 地址，不要填容器 localhost。
 
 ## Supabase 准备
 
-使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。业务迁移由项目管理员执行，0001–0009 会建立 app schema、表、授权与 RLS。不要在生产运行 scripts/configure-local.py。
+使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。上线前（迁移完成、对外开放之前）须核对 Data API 暴露（ADR 0014 第 4 节）：对 public 及其他 Data API 暴露的 schema 中的每个表和函数，分别用 publishable key、登录用户的 JWT、service key 请求 `https://<项目>/rest/v1/<表>`（读、插入、修改、删除）和 `https://<项目>/rest/v1/rpc/<函数>`（调用），必须全部被权限拒绝（42501，不能只是“找不到”）；并对该库运行 `tests/test_team_structure.py` 中的行为元测试、清单断言和授权检查。Supabase 管理角色 `supabase_admin` 在 public 中创建的对象仍会自动授予三个 API 角色，本项目迁移管不到，这些检查会发现它们，必须处理。云端项目的默认权限可能与本地 CLI 栈不同。业务迁移由项目管理员执行，团队基线 tb0001–tb0003（ADR 0014）会建立 app schema、身份表与 SECURITY DEFINER 函数、业务表、逐表逐命令授权、FORCE RLS 和触发器。迁移链已于 EA-02a 重置：曾按旧 0001–0009 迁移的库没有真实数据时新建空库再迁移；不要对有数据的库执行。不要在生产运行 scripts/configure-local.py。
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 
-新录音只走一次性本地转写，不需要音频 bucket。旧部署如曾创建私有 `exhibition-audio` bucket，应保留管理访问直到历史对象清理完毕，不为浏览器角色增加公开对象策略。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址，配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
+录音只走一次性转写，服务端不保存音频（产品规则 R5），不需要音频 bucket，也没有录音清理定时任务。旧部署如曾创建私有 `exhibition-audio` bucket，应先在 Supabase 管理端确认对象已清空再删除 bucket；旧清理/清除脚本已移除，需要时从 Git 历史（提交 `5d21680` 及更早）取回。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址；生产项目的跳转白名单只含精确 URL（不用 `*`/`**` 通配主机），在控制台单独维护，绝不从仓库的 `supabase/config.toml`（仅本地开发用）推送到云端项目。配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
 
 ## 构建、迁移、启动
 
@@ -47,11 +53,11 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps 
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api web gateway
 ```
 
-先迁移，成功后再启动服务。生产迁移前须有经过验证的备份，当前尚未做云端恢复演练。迁移不是 API 启动的隐式副作用，不给 HTTP 进程管理连接。
+先迁移，成功后再启动服务。API 在启动时、`/ready` 和每个新数据库连接上都核对迁移 revision 等于代码期望的 head（ADR 0014），所以部署顺序固定为“先迁移、再重启 API”：迁移完成到新 API 启动之间，旧进程新建的数据库连接会因 revision 不匹配被拒绝，相关请求返回 503（已建立的连接不受影响）；单机部署下这是预期的短暂中断，重启新版本后恢复。生产迁移前须有经过验证的备份，当前尚未做云端恢复演练。迁移不是 API 启动的隐式副作用，不给 HTTP 进程管理连接。
 
 SITE_ADDRESS 填真实域名，A/AAAA 记录指向服务器，80/443 可达，Caddy 数据卷持久保存。满足条件后 Caddy 自动申请、续期并将 HTTP 重定向 HTTPS；当前没有验证实际证书签发。依据：[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)。不要执行带 `-v` 的 down 来清除证书卷。
 
-API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接和 0009 摘要表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
+API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接、运行角色（超级用户、BYPASSRLS 或 app 表 owner 时返回 503，API 启动时也会拒绝启动）、数据库迁移 revision（不是代码期望的 head `tb0004` 时同样返回 503 并拒绝启动，所以必须先迁移再启动）和团队基线表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
 
 ```powershell
 docker compose --env-file deploy/.env -f deploy/compose.yaml ps
@@ -59,17 +65,6 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml logs --tail 100 api
 ```
 
 API 自定义请求日志只记录 request_id、方法、状态和耗时，容器关闭 uvicorn access log，避免默认记录带查询参数的 URL。网关未启用访问日志。未知异常日志仍可能包含技术异常，生产日志访问应受控；本轮未实现按账号调用限额或完整 run_id 关联日志。
-
-## 历史音频清理
-
-部署关闭旧上传入口的版本后，先预览，再一次性删除此环境的旧 bucket 对象和活跃音频元数据；只读预览不会删除对象：
-
-```powershell
-docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/purge_legacy_audio.py --allow-remote
-docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/purge_legacy_audio.py --allow-remote --apply
-```
-
-确认命令输出的 `remaining_storage_objects` 与 `active_audio_rows` 均为 0。旧 systemd 清理定时器模板不再用于新录音；其他环境、外部备份及已导出录音应另行检查。脚本需要 maintenance 容器的管理数据库连接与 Storage service-role key。对远程环境的命令仅为操作说明，本轮未执行。
 
 ## 无凭证的本地镜像冒烟
 

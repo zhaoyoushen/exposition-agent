@@ -5,9 +5,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from app.modules.capture.application.contracts import InspectionUnavailable, StorageUnavailable
-from app.modules.leads.domain.entities import Conflict
-from app.shared.domain.errors import InvalidInput, NotFound
+from app.modules.capture.application.contracts import InspectionUnavailable
+from app.shared.domain.errors import Conflict, Forbidden, InvalidInput, NotFound
+from app.shared.infrastructure.role_check import DatabaseNotServable
 
 
 def error_response(
@@ -43,19 +43,36 @@ def register_error_handlers(app: FastAPI) -> None:
             retryable=True,
         )
 
-    @app.exception_handler(StorageUnavailable)
-    async def handle_storage_error(request: Request, exc: StorageUnavailable) -> JSONResponse:
+    @app.exception_handler(Conflict)
+    async def handle_conflict(request: Request, exc: Conflict) -> JSONResponse:
+        # RETRY（死锁/串行化失败的安全网）和 TEAM_CHANGED 可直接重试；后者客户端应先重新获取 /me。
+        return error_response(
+            request,
+            status_code=409,
+            code=exc.code,
+            message=str(exc),
+            retryable=exc.code in ("RETRY", "TEAM_CHANGED"),
+        )
+
+    @app.exception_handler(DatabaseNotServable)
+    async def handle_unsafe_role(request: Request, exc: DatabaseNotServable) -> JSONResponse:
+        # 连接建立时发现运行角色能绕过 RLS，或库结构不是期望的迁移版本：拒绝服务，
+        # 不执行任何业务语句（ADR 0014 第 1 节）。结构版本不对时说明具体原因（不含连接信息）。
+        reason = getattr(exc, "reason_zh", None)
         return error_response(
             request,
             status_code=503,
-            code="STORAGE_UNAVAILABLE",
-            message="音频存储尚未配置或暂时不可用，录音未确认保存，请保留原文件后重试。",
+            code="SERVICE_UNAVAILABLE",
+            message=f"数据库结构与程序版本不一致：{reason}。"
+            if reason
+            else "认证或数据库服务尚未就绪，请稍后重试。",
             retryable=True,
         )
 
-    @app.exception_handler(Conflict)
-    async def handle_conflict(request: Request, exc: Conflict) -> JSONResponse:
-        return error_response(request, status_code=409, code="CONFLICT", message=str(exc))
+    @app.exception_handler(Forbidden)
+    async def handle_forbidden(request: Request, exc: Forbidden) -> JSONResponse:
+        # 同一团队内“看得到但不能改”；跨团队或不存在的 ID 走 NotFound（404）。
+        return error_response(request, status_code=403, code=exc.code, message=str(exc))
 
     @app.exception_handler(HTTPException)
     async def handle_http_error(request: Request, exc: HTTPException) -> JSONResponse:
@@ -64,7 +81,6 @@ def register_error_handlers(app: FastAPI) -> None:
             403: ("FORBIDDEN", "无法访问此资源。"),
             404: ("NOT_FOUND", "请求的资源不存在。"),
             405: ("METHOD_NOT_ALLOWED", "此接口不支持该请求方式。"),
-            410: ("GONE", "旧录音存储接口已关闭，请刷新网页后重试。"),
             413: ("AUDIO_TOO_LARGE", "录音不能超过 10 MB。"),
             503: ("SERVICE_UNAVAILABLE", "认证或数据库服务尚未就绪，请稍后重试。"),
         }

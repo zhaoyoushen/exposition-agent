@@ -1,0 +1,60 @@
+# 局域网 HTTPS 真机测试栈（开发机专用）。请用 scripts/start-lan-https.ps1 启动，它会准备 .tools/compose.env 并设置 LAN_IP。
+# 独立项目名，不替换根目录 compose.yaml 的 http://127.0.0.1:3000 开发栈；两者共用同一个本地 Supabase。
+# 说明：docs/真机测试/局域网HTTPS与证书.md
+name: exhibition-leads-lan
+
+services:
+  api:
+    # 复用开发栈的 API 配置（backend/.env、本地模型目录、host.docker.internal）。
+    extends:
+      file: ../compose.yaml
+      service: api
+    # 不发布宿主机端口，只通过网关访问，也不与开发栈的 127.0.0.1:8000 冲突。
+    ports: !reset []
+  web:
+    image: exhibition-leads-web:lan
+    build:
+      context: ../apps/web
+      args:
+        # 浏览器把当前页面地址当作 Supabase 地址，由网关同域转发 /auth/v1（见 apps/web/src/lib/supabase.ts）。
+        NEXT_PUBLIC_SUPABASE_URL: same-origin
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?Run scripts/start-lan-https.ps1}
+    init: true
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 6s
+      retries: 12
+  gateway:
+    image: caddy:2.11.9
+    environment:
+      LAN_IP: ${LAN_IP:?Run scripts/start-lan-https.ps1 or set LAN_IP}
+      # 与 API 容器相同的宿主机 Supabase 地址（http://host.docker.internal:54321）。
+      SUPABASE_UPSTREAM: ${COMPOSE_SUPABASE_URL:?Run scripts/start-lan-https.ps1}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    # 只绑定局域网 IP：8443 为 HTTPS 应用入口，8081 为根证书下载。端口写死，文档按此编写。
+    ports:
+      - "${LAN_IP}:8443:8443"
+      - "${LAN_IP}:8081:8081"
+    volumes:
+      - ./Caddyfile.lan:/etc/caddy/Caddyfile:ro
+      # 保存本地 CA 根证书和私钥。删除此卷会生成新根证书，手机需要重新安装；不要用 down -v。
+      - caddy_lan_data:/data
+      - caddy_lan_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+  tunnel:
+    # 可选后备：Cloudflare 临时隧道，无需账号/域名，每次随机 https://*.trycloudflare.com 地址。
+    # 流量在 Cloudflare 边缘解密，只能使用虚构数据。仅在 --profile tunnel 时启动。
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:2026.12.2
+    command: ["tunnel", "--no-autoupdate", "--url", "http://gateway:8080"]
+    depends_on: [gateway]
+
+volumes:
+  caddy_lan_data:
+  caddy_lan_config:

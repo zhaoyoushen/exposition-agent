@@ -16,7 +16,6 @@ from local_supabase import (
     ROOT,
     apply_migrations,
     backend_env,
-    ensure_audio_bucket,
     ensure_runtime_role,
     supabase_status,
 )
@@ -64,7 +63,6 @@ def main() -> None:
         },
     )
     apply_migrations()
-    ensure_audio_bucket(status["API_URL"], status["SERVICE_ROLE_KEY"])
     print(
         "Local Auth/database configured; private env files written; migrations applied."
     )

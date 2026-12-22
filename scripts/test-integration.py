@@ -9,12 +9,13 @@
 流程：
 1. 生成 ``.tools/supabase-test/supabase/config.toml``：复制仓库配置，但改用独立
    ``project_id``（exhibition-leads-test-<仓库路径哈希>）和按哈希选择的端口段
-   （55300–57200 中的一段，原 543xx 端口的末两位不变）。这样既不会复用、停止或清空开发者
+   （基数为 55300–57200 中 100 的整数倍，原 543xx 端口的末两位不变，即只用 xx20–xx29；
+   其他基数会被拒绝，因为局域网模式的防火墙规则只覆盖这些段）。这样既不会复用、停止或清空开发者
    正在使用的 exhibition-leads 本地栈，也不会与其他 git worktree 同时运行的测试栈互相干扰
    （名称固定时，另一个 worktree 收尾的 stop 会删掉正在使用的栈）。端口段冲突时
    ``supabase start`` 会报端口占用，可用 ``--port-base`` 指定。
 2. ``supabase start`` 启动测试栈（与 ``npm run infra:start`` 排除同一批非必要服务）。
-3. 创建无特权 ``app_runtime`` 角色、执行 Alembic 迁移、创建私有音频 bucket。
+3. 创建无特权 ``app_runtime`` 角色、执行 Alembic 迁移（不再创建音频 bucket）。
 4. 以环境变量（覆盖 backend/.env）设置 ``TEST_LOCAL_SUPABASE=1`` 并运行 pytest。
 5. 防跳过：没有测试因“未开启本地集成”被跳过；完整运行（额外 pytest 参数不缩小测试集合，
    例如只有 ``-v``/``-x``）时，使用 ``local_users`` 夹具并真正执行的数据库测试不少于 MIN_DB_TESTS 个
@@ -48,7 +49,6 @@ from local_supabase import (  # noqa: E402
     ROOT,
     apply_migrations,
     backend_env,
-    ensure_audio_bucket,
     ensure_runtime_role,
     supabase_cli,
     supabase_status,
@@ -57,18 +57,21 @@ from local_supabase import (  # noqa: E402
 # 按仓库路径区分测试栈：同一台机器上多个 worktree 可同时运行而不互相 stop。
 _WORKTREE_HASH = int(hashlib.sha256(str(ROOT).lower().encode()).hexdigest(), 16)
 TEST_PROJECT_ID = f"exhibition-leads-test-{_WORKTREE_HASH % 16**6:06x}"
-DEFAULT_PORT_BASE = (
-    55300 + (_WORKTREE_HASH % 20) * 100
-)  # 55300..57200，避开 543xx 开发栈
+# 允许的端口基数：55300..57200、步长 100（共 20 段）。测试栈只用基数 +20..+29，
+# 即 55320-55329 … 57220-57229。局域网 HTTPS 模式的防火墙阻止规则正是按这 20 段（加开发栈 54320-54329）
+# 配置的（见 docs/真机测试/局域网HTTPS与证书.md 2.1 节），所以端口基数必须落在这里，否则测试栈的
+# 数据库（默认超级用户密码）会对局域网开放，scripts/start-lan-https.ps1 也会拒绝启动。
+ALLOWED_PORT_BASES = tuple(range(55300, 57201, 100))
+DEFAULT_PORT_BASE = ALLOWED_PORT_BASES[_WORKTREE_HASH % len(ALLOWED_PORT_BASES)]
 WORKDIR = ROOT / ".tools/supabase-test"
 # 与根 package.json 的 infra:start 保持一致：测试需要 db/auth/rest/storage/kong/mailpit。
 EXCLUDED_SERVICES = (
     "studio,imgproxy,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta"
 )
 OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
-# 完整运行时至少要真实执行的数据库测试数（2026-12 为 10 个；另有 3 个已停用录音接口的
-# 用例被无条件跳过，不计入）。删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 10
+# 完整运行时至少要真实执行的数据库测试数（EA-02a 团队基线后为 57 个：原有 10 个，
+# 加上 ADR 0014 隔离/权限/成员关系、基线版本与授权暴露测试 47 个）。删除或新增 DB 测试时同步调整。
+MIN_DB_TESTS = 57
 
 
 def write_test_config(port_base: int) -> None:
@@ -156,9 +159,15 @@ def main() -> int:
         "--port-base",
         type=int,
         default=DEFAULT_PORT_BASE,
-        help="测试栈端口段起点（API=起点+21，DB=起点+22）",
+        help="测试栈端口段起点（API=起点+21，DB=起点+22）；必须是 55300..57200 中 100 的整数倍",
     )
     args, pytest_args = parser.parse_known_args()
+    if args.port_base not in ALLOWED_PORT_BASES:
+        print(
+            f"--port-base {args.port_base} is not allowed; use one of 55300, 55400, ..., 57200 "
+            "(ports base+20..base+29 are covered by the LAN-mode firewall rule)."
+        )
+        return 2
 
     if (
         subprocess.run(["docker", "info"], capture_output=True, check=False).returncode
@@ -181,7 +190,6 @@ def main() -> int:
         ensure_runtime_role(status["DB_URL"], password)
         env = backend_env(status, password)
         apply_migrations(env)
-        ensure_audio_bucket(status["API_URL"], status["SERVICE_ROLE_KEY"])
 
         with tempfile.TemporaryDirectory() as tmp:
             junit = Path(tmp) / "junit.xml"
