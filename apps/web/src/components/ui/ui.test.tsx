@@ -44,6 +44,10 @@ describe("Button", () => {
       const cls = buttonClassName({ variant }).split(" ");
       expect(cls).toContain("min-h-12");
       expect(cls).toContain("focus-visible:outline-3");
+      // 焦点环颜色常驻（不带 focus-visible 前缀）：否则 transition-colors 会让焦点环
+      // 从白色过渡到蓝色，聚焦瞬间对比度不足 3:1（QA EA-QA-09）。
+      expect(cls).toContain("outline-flow");
+      expect(cls).not.toContain("focus-visible:outline-flow");
       expect(cls.some((c) => c.startsWith("active:bg-"))).toBe(true);
       // 正在加载（aria-busy）的按钮在禁用的 Sheet 里保持原色，所以禁用样式排除 aria-busy。
       expect(cls).toContain("disabled:not-aria-busy:bg-neutral-tint");

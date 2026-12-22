@@ -118,8 +118,15 @@ const teamStates: Record<string, PreviewTeamState> = {
     manage: true,
     invite: { active: false, expires_at: null },
     sheet: { kind: "confirm-remove", userId: "u3" },
-    error: "没移除成功。网络断了或服务器暂时出错，请再试一次。",
+    error: "没移除成功，请再试一次。",
     failed: "remove",
+  },
+  "team-role-failed": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "member", userId: "u3" },
+    error: "没改成功，请再试一次。",
+    failed: "role",
   },
   "team-invite-create-failed": {
     manage: true,

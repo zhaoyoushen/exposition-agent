@@ -124,8 +124,10 @@ class CreatedInvite(BaseModel):
 
 class AcceptInvite(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    # secrets.token_urlsafe(32) 产生 43 个字符；放宽到 16–128，乱写的值统一走 404，不在 422 上区分。
-    token: str = Field(min_length=16, max_length=128)
+    # 不限制长度（QA EA-QA-09）：长度不对的令牌也只是“无效链接”，和过期、作废一样统一 404
+    # INVITE_INVALID，不能用 422 让人区分“格式不对”和“不存在”。服务层只对它做 SHA-256，
+    # 不存原文；请求体大小由 ASGI 服务器和网关限制。
+    token: str
 
 
 class AcceptedInvite(BaseModel):

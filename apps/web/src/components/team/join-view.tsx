@@ -28,7 +28,9 @@ export function JoinView({ state, onPaste, onRetry }: Props) {
     case "signed-out":
       return (
         <Shell icon="info" title="你收到了一个团队邀请">
-          <p className="m-0">登录或注册后就能加入。邀请链接会一直保留在这个页面里。</p>
+          <p className="m-0">
+            登录或注册后就能加入。请在这个标签页里完成：邀请链接只保存在当前标签页，换了浏览器或标签页，需要重新打开邀请链接。
+          </p>
           <div className="grid gap-2">
             <Link href="/login?next=/join" className={buttonClassName({ size: "lg", block: true })}>
               登录后加入
@@ -95,7 +97,11 @@ export function JoinView({ state, onPaste, onRetry }: Props) {
     case "failed":
       return (
         <Shell icon="alert" title="没加入成功">
-          <p className="m-0">{state.message}</p>
+          {/* 出错要被读屏软件立即读出（与 /team 的读取失败块一致）；朗读内容带上标题。 */}
+          <p className="m-0" role="alert">
+            <span className="sr-only">没加入成功。</span>
+            {state.message}
+          </p>
           <Button size="lg" block onClick={onRetry}>
             再加入一次
           </Button>

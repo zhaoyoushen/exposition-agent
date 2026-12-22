@@ -170,6 +170,9 @@ def test_invite_link_lifecycle_is_admin_only(env):
     expired = accept(api, c, third["token"], 404)
     assert expired["error"] == gone["error"]
     assert accept(api, c, "x" * 43, 404)["error"] == gone["error"]
+    # 长度不对的令牌（过短、过长、空串）也是同样的 404，不是 422（QA EA-QA-09）。
+    for malformed in ("abc", "", "y" * 300):
+        assert accept(api, c, malformed, 404)["error"] == gone["error"]
 
 
 def test_accept_joins_multi_use_and_is_idempotent(env):

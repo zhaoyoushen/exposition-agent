@@ -207,7 +207,7 @@ export function TeamView({
             {busy === "create"
               ? "正在生成"
               : failed === "create"
-                ? "再生成一次"
+                ? "再试一次"
                 : invite?.active
                   ? "生成新链接"
                   : "生成邀请链接"}
@@ -225,11 +225,7 @@ export function TeamView({
                   })
                 }
               >
-                {busy === "revoke"
-                  ? "正在作废"
-                  : failed === "revoke"
-                    ? "再作废一次"
-                    : "作废现有链接"}
+                {busy === "revoke" ? "正在作废" : failed === "revoke" ? "再试一次" : "作废现有链接"}
               </Button>
               <p className="m-0 mt-1 text-meta text-muted">
                 生成新链接后，已经发出去、还没用过的旧链接会立刻失效。
@@ -316,7 +312,7 @@ export function TeamView({
                   })
                 }
               >
-                {busy === "role" ? "正在修改" : "升为管理员"}
+                {busy === "role" ? "正在修改" : failed === "role" ? "再试一次" : "升为管理员"}
               </Button>
             ) : (
               <div className="grid gap-1.5">
@@ -332,7 +328,7 @@ export function TeamView({
                     })
                   }
                 >
-                  {busy === "role" ? "正在修改" : "降为成员"}
+                  {busy === "role" ? "正在修改" : failed === "role" ? "再试一次" : "降为成员"}
                 </Button>
                 <p className="m-0 text-meta text-muted">
                   {selected.can_demote
@@ -390,7 +386,7 @@ export function TeamView({
               block
               loading={busy === "remove"}
               onClick={() =>
-                run("remove", "没移除成功。网络断了或服务器暂时出错，请再试一次。", async () => {
+                run("remove", "没移除成功，请再试一次。", async () => {
                   await actions.remove(selected);
                   close();
                 })
@@ -427,7 +423,7 @@ function MemberRow({ member, onOpen }: { member: Member; onOpen?: () => void }) 
       className={cx(
         rowClass,
         "cursor-pointer bg-transparent active:bg-neutral-tint",
-        "focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-flow",
+        "outline-flow focus-visible:outline-3 focus-visible:-outline-offset-3",
       )}
     >
       {content}

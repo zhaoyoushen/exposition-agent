@@ -29,6 +29,7 @@ const states = [
   "team-remove-busy",
   "team-remove-failed",
   "team-long-name",
+  "team-role-failed",
   "team-invite-create-failed",
   "team-invite-revoke-failed",
   "team-remove-long-name",
@@ -77,11 +78,40 @@ for (const viewport of [
       path: path.join(out, `${state}-${viewport.width}x${viewport.height}.png`),
     });
   }
+  // 键盘焦点环（QA EA-QA-09）：Tab 到主按钮和成员行，聚焦的瞬间就量焦点环颜色，必须是流程蓝
+  // rgb(47, 111, 176)，不能是过渡中的白色；截图在聚焦后立即拍。
+  for (const [name, role, label] of [
+    ["team-focus-primary", "button", "邀请同事加入"],
+    ["team-focus-row", "button", "王小雨"],
+  ]) {
+    await page.goto(`${base}/dev/team?state=team-list`, {
+      waitUntil: "networkidle",
+    });
+    await page.evaluate(() => document.fonts.ready);
+    await page.addStyleTag({
+      content:
+        ".site-header,.site-footer,nextjs-portal{display:none!important}",
+    });
+    const target = page.getByRole(role, { name: label });
+    await target.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    const color = await target.evaluate(
+      (el) => getComputedStyle(el).outlineColor,
+    );
+    if (color !== "rgb(47, 111, 176)")
+      problems.push(
+        `${name} ${viewport.width}: focus ring ${color} at focus time`,
+      );
+    await page.screenshot({
+      path: path.join(out, `${name}-${viewport.width}x${viewport.height}.png`),
+    });
+  }
   await context.close();
 }
 await browser.close();
 console.log(
   problems.length
     ? problems.join("\n")
-    : `ok: ${states.length * 2} screenshots in ${out}`,
+    : `ok: ${(states.length + 2) * 2} screenshots in ${out}`,
 );

@@ -46,6 +46,20 @@ describe("JoinView", () => {
     expect(screen.getByText(/再删除这些客户和记录/)).toBeTruthy();
   });
 
+  it("没加入成功时用 alert 读出，朗读内容带上标题（QA EA-QA-09）", () => {
+    render(
+      <JoinView state={{ kind: "failed", message: "网络断了或服务器暂时出错，请再试一次。" }} />,
+    );
+    expect(screen.getByRole("alert").textContent).toBe(
+      "没加入成功。网络断了或服务器暂时出错，请再试一次。",
+    );
+  });
+
+  it("未登录页如实说明令牌只保存在当前标签页", () => {
+    render(<JoinView state={{ kind: "signed-out" }} />);
+    expect(screen.getByText(/只保存在当前标签页/)).toBeTruthy();
+  });
+
   it("链接无效时提供粘贴新链接的入口，不显示团队名", () => {
     render(<JoinView state={{ kind: "invalid" }} />);
     expect(screen.getByRole("heading", { name: "这个邀请链接用不了" })).toBeTruthy();
