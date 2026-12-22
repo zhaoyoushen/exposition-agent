@@ -35,8 +35,14 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await page.getByLabel("邮箱", { exact: true }).fill(email);
     await page.getByLabel("密码", { exact: true }).fill(password);
     await page.getByRole("button", { name: "登录", exact: true }).click();
+    // 新账号没有展会：记录页提示先建展会（EA-16 外壳），新建后回到记录页。
+    await page.getByRole("link", { name: "新建展会" }).click();
     await page.getByLabel("展会名称").fill("一次性录音测试");
     await page.getByRole("button", { name: "创建展会" }).click();
+    await page
+      .getByRole("navigation", { name: "主导航" })
+      .getByRole("link", { name: "客户" })
+      .click();
     await page.getByRole("button", { name: "新建客户" }).click();
     await expect(page).toHaveURL(/\/leads\/[0-9a-f-]+$/);
     await page.getByLabel("刚才聊了什么？").waitFor();
@@ -94,8 +100,11 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     expect(calls).toBe(2);
     await expect(panel.getByLabel("录音回听")).toHaveCount(0);
     await expect(panel.getByRole("link", { name: "下载录音备份" })).toHaveCount(0);
-    await page.getByRole("link", { name: "返回展会" }).click();
-    await page.getByRole("link", { name: "展会随手记" }).click();
+    await page.getByRole("link", { name: "客户列表" }).click();
+    await page
+      .getByRole("navigation", { name: "主导航" })
+      .getByRole("link", { name: "记录" })
+      .click();
     const publicPanel = page.getByRole("region", { name: "展会公共记录" });
     await publicPanel.getByLabel("展会交流原文").fill("暂记：展台有人问样品。");
     await publicPanel.getByRole("button", { name: "保存到展会记录" }).click();

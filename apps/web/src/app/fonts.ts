@@ -7,7 +7,8 @@ import localFont from "next/font/local";
  *   共 4 个 woff2，91,000 字节（约 89 KB）。字重已由 Designer 确认（EA-UX-02）；以后增删文件时同步改这里和 OFL 声明。
  * - 构建和运行都不访问外网；中文继续用系统黑体，不下载中文字体。
  * - unicode-range 限定拉丁字符：纯中文页面不会触发下载这几个文件。
- * - preload 暂时关闭：EA-15 只提供令牌和组件，现有页面还没有用到 Barlow；EA-16 外壳上线后再打开。
+ * - preload：EA-16 起已登录外壳用 Barlow 显示正文和按钮，Barlow 三个字重预加载，避免首屏数字和拉丁字母闪一下换字体；
+ *   Semi Condensed 只用于计数和计时（EA-17 起才大量出现），不预加载。
  * - next/font 在编译期静态分析参数，所以选项里只能写字面量（不能用常量拼接字符串），范围只好写两遍。
  * - variable 只声明 CSS 变量，不直接改字体；globals.css 的 @theme inline 把它接到 font-sans / font-num。
  */
@@ -19,7 +20,7 @@ export const barlow = localFont({
   ],
   variable: "--font-barlow",
   display: "swap",
-  preload: false,
+  preload: true,
   declarations: [
     {
       prop: "unicode-range",

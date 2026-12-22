@@ -15,6 +15,18 @@ const titles = {
   callback: "确认你的邮箱",
 };
 
+/**
+ * 登录后回到哪里：只接受已知的站内已登录路径（白名单正则），避免登录链接形成开放跳转；
+ * 其他情况进入记录首页（backlog EA-16：已登录用户直接到记录首页）。
+ * 旧的 /exhibitions/... 仍接受：它们会设好当前展会再跳到新地址，旧书签登录后也能用。
+ */
+const NEXT_PATH =
+  /^\/(?:record|inbox|leads(?:\/[0-9a-f-]+)?|me(?:\/exhibitions(?:\/(?:new|[0-9a-f-]+))?)?|exhibitions(?:\/[0-9a-f-]+(?:\/notes)?)?)$/;
+
+export function safeNext(next: string | null): string {
+  return next && NEXT_PATH.test(next) ? next : "/record";
+}
+
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
   const { session, loading, error: configError } = useAuth();
@@ -25,12 +37,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
   useEffect(() => {
     if (session && (mode === "login" || mode === "callback")) {
       const next = new URLSearchParams(window.location.search).get("next");
-      // 只接受已知站内工作区路径，避免登录链接形成开放跳转。
-      router.replace(
-        next && /^\/(?:exhibitions(?:\/[0-9a-f-]+)?|leads\/[0-9a-f-]+)$/.test(next)
-          ? next
-          : "/exhibitions",
-      );
+      router.replace(safeNext(next));
     }
   }, [session, mode, router]);
 
@@ -54,7 +61,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
           options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
         });
         if (result.error) throw result.error;
-        if (result.data.session) router.replace("/exhibitions");
+        if (result.data.session) router.replace("/record");
         else setMessage("验证邮件已发送，请打开邮件中的链接完成注册。");
       } else if (mode === "forgot") {
         const result = await auth.resetPasswordForEmail(email, {

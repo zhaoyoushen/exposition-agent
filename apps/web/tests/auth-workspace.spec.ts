@@ -52,7 +52,7 @@ test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏�
     await page.getByRole("button", { name: "注册", exact: true }).click();
     await expect(page.getByRole("status")).toContainText("验证邮件已发送");
     await page.goto(await mailLink(request, email, "confirm"));
-    await expect(page).toHaveURL(/\/exhibitions$/, { timeout: 20_000 });
+    await expect(page).toHaveURL(/\/record$/, { timeout: 20_000 });
     const token = await (
       await request.post(`${status.API_URL}/auth/v1/token?grant_type=password`, {
         headers: { apikey: status.ANON_KEY },
@@ -60,17 +60,24 @@ test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏�
       })
     ).json();
     userId = token.user.id;
+    // 新账号没有展会：记录页提示先建展会（EA-16 外壳），新建后回到记录页。
+    await page.getByRole("link", { name: "新建展会" }).click();
     await page.getByLabel("展会名称").fill("巴黎学习展");
     await page.getByLabel("开始日期").fill("2026-09-12");
     await page.getByLabel("结束日期").fill("2026-09-15");
     await page.getByRole("button", { name: "创建展会" }).click();
-    await expect(page).toHaveURL(/\/exhibitions\/[0-9a-f-]+$/);
-    await expect(page.getByRole("heading", { name: "巴黎学习展", exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/record$/);
+    await expect(page.getByRole("button", { name: /^当前展会：巴黎学习展，/ })).toBeVisible();
+    const nav = page.getByRole("navigation", { name: "主导航" });
+    await nav.getByRole("link", { name: "我的" }).click();
+    await page.getByRole("link", { name: "当前展会设置" }).click();
     await page.getByLabel("默认负责人").fill("Marie");
     await page.getByRole("button", { name: "保存设置" }).click();
     await expect(page.getByRole("status").filter({ hasText: "展会设置已保存" })).toBeVisible();
     await page.reload();
     await expect(page.getByLabel("默认负责人")).toHaveValue("Marie");
+    await page.getByRole("link", { name: "我的展会" }).click();
+    await nav.getByRole("link", { name: "我的" }).click();
     await page.getByLabel("公司介绍").fill("出口棉布袋");
     await page.getByRole("button", { name: "保存公司背景" }).click();
     await expect(page.getByRole("status").filter({ hasText: "公司背景已保存" })).toBeVisible();
@@ -84,7 +91,10 @@ test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏�
     await page.getByLabel("邮箱", { exact: true }).fill(email);
     await page.getByLabel("密码", { exact: true }).fill(password);
     await page.getByRole("button", { name: "登录", exact: true }).click();
-    await page.getByRole("link", { name: "继续上次的展会" }).click();
+    // 当前展会保存在服务器（member_preferences），重新登录后仍是上次的展会。
+    await expect(page).toHaveURL(/\/record$/);
+    await expect(page.getByRole("button", { name: /^当前展会：巴黎学习展，/ })).toBeVisible();
+    await nav.getByRole("link", { name: "我的" }).click();
     await expect(page.getByLabel("公司介绍")).toHaveValue("出口棉布袋");
     await page.getByRole("button", { name: "退出登录" }).click();
     await page.goto("/forgot-password");
@@ -99,7 +109,7 @@ test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏�
     await page.getByLabel("邮箱", { exact: true }).fill(email);
     await page.getByLabel("密码", { exact: true }).fill(newPassword);
     await page.getByRole("button", { name: "登录", exact: true }).click();
-    await expect(page).toHaveURL(/\/exhibitions$/);
+    await expect(page).toHaveURL(/\/record$/);
   } finally {
     if (userId) {
       const response = await request.delete(`${status.API_URL}/auth/v1/admin/users/${userId}`, {
