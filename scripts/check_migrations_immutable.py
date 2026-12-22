@@ -116,8 +116,12 @@ def introductions(base: str) -> list[Introduction]:
     return found
 
 
-def history_problems(base: str) -> list[str]:
-    """按规则 (a)(b)(c) 返回违规说明（每行写明文件和它出现的提交）。"""
+def history_problems(base: str, base_label: str) -> list[str]:
+    """按规则 (a)(b)(c) 返回违规说明（每行写明文件和它出现的提交）。
+
+    ``base_label`` 只用于输出：写实际的基准 ref 和提交（push 事件的 before 或显式 --base 可能
+    是分支提交，不能一律称为 main）。
+    """
     head = tree_entries("HEAD")
     base_tree = tree_entries(base)
     problems: list[str] = []
@@ -134,7 +138,7 @@ def history_problems(base: str) -> list[str]:
 
     for path, entry in sorted(base_tree.items()):  # (a)
         added = git("log", "-1", "--diff-filter=A", "--format=%h %s", base, "--", path).strip()
-        mismatch(path, entry, f"on main since {added or base[:12]}")
+        mismatch(path, entry, f"in base {base_label} since {added or base[:12]}")
 
     intros = introductions(base)
     for intro in intros:  # (b)
@@ -145,7 +149,7 @@ def history_problems(base: str) -> list[str]:
     for path, entry in sorted(head.items()):  # (c)
         if (path, entry) not in known and path not in reported:
             problems.append(
-                f"{path}: HEAD 中的版本既不在 main 上，也不是本分支某次提交引入的 "
+                f"{path}: HEAD 中的版本既不在基准 {base_label} 中，也不是本分支某次提交引入的 "
                 "(modified copy of an inherited migration)"
             )
     return list(dict.fromkeys(problems))
@@ -175,7 +179,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         base = resolve_base(args.base)
-        problems = history_problems(base)
+        problems = history_problems(base, f"{args.base} @ {base[:12]}")
         root = Path(git("rev-parse", "--show-toplevel").strip())
     except GitError as error:
         print(f"Cannot compare with {args.base!r}: {error}")

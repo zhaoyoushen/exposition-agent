@@ -22,7 +22,9 @@ permissions:
 
 jobs:
   # 迁移冻结检查：每个 PR 和每次 push 到 main 都运行，不受路径过滤影响（架构师决定，ADR 0014）。
-  # 规则按提交历史判断，必须 fetch-depth: 0。修改本任务需在 PR 说明中写明并经架构师评审。
+  # 规则按提交历史判断，必须 fetch-depth: 0。PO 规则：修改 CI 工作流、迁移检查脚本及其测试、
+  # backend/alembic/versions/、Alembic 配置或调用 alembic 的脚本的 PR，须先取得 Software Architect
+  # 的书面批准，PO 才做业务验收，否则不能合并（见 backend/alembic/README.md 规则 5）。
   migrations:
     runs-on: ubuntu-latest
     timeout-minutes: 5

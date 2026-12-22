@@ -6,7 +6,7 @@
 2. **变化写新 revision**：结构、权限、安全修复、降级修复，一律新建迁移文件，不改已有文件。分支上已经提交过的迁移写错了：把它恢复成首次提交时的内容，再新建一个修订号。
 3. **只导入 alembic 和标准库**：迁移不导入应用代码，也不互相导入；应用代码会变，迁移必须永远按当初的样子重放。
 4. **推送后不改写历史**：包含迁移的分支推送后不 rebase、不 force push；与 main 同步用 merge，不用 rebase。（改写历史会让检查看不到被改掉的“首次提交”，这是检查本身无法发现的缺口之一。）
-5. **改检查本身要架构师评审**：任何修改 `scripts/check_migrations_immutable.py`、`tests/test_migration_rules.py`、`versions.sha256` 已有行或 CI `migrations` 任务的 PR，必须在 PR 说明中写明，并经 Software Architect 评审；其他任何例外同样需要架构师事先同意并在 PR 说明中写明。（检查无法防止有人在同一个 PR 里连检查一起改掉，这是第二个缺口。）
+5. **相关文件的修改需架构师书面批准（PO 规则）**：任何修改以下文件的 PR，必须先取得 Software Architect 的**书面**批准，PO 才做业务验收；没有书面批准不能合并：迁移检查脚本 `scripts/check_migrations_immutable.py` 及其测试 `backend/tests/test_migration_rules.py`（含测试使用的 `backend/alembic/versions.sha256`）；`backend/alembic/versions/`；Alembic 配置（`backend/alembic.ini`、`backend/alembic/env.py`、`backend/pyproject.toml` 的 `[tool.alembic]` 段）；调用 alembic 的脚本（例如 `scripts/local_supabase.py`、`scripts/reset-app-schema.py`）；CI 工作流（`.github/workflows/`）。PR 说明中写明改了哪些此类文件。其他任何例外同样需要架构师事先书面同意并在 PR 说明中写明。（检查无法防止有人在同一个 PR 里连检查一起改掉，这是第二个缺口。）
 6. **修订号由协调者分配**：revision id 和文件名由协调者在每个任务说明中分配，worker 不自己挑“下一个编号”。同时有多个带迁移的任务时，按分配顺序合并：后一个迁移的 `down_revision` 指向前一个，后一个不能先于前一个合并；顺序必须改变时用新的 revision 解决，绝不修改已提交的迁移，否则向架构师申请例外。同名新增冲突（两个分支新增同名迁移）时，后合并的分支检查必定失败，不会静默通过。当前分配：`tb0005` = PR #16（EA-03）；`tb0006` = 协调者分配的下一个需要迁移的任务（用户删除修复已推迟，不再预留）；EA-03b 不需要迁移。
 
 执行方式：

@@ -2,7 +2,9 @@
 
 1. 本地提前发现改动：``backend/alembic/versions.sha256`` 每行是一个迁移文件的 SHA-256
    和文件名；``versions/`` 中每个文件都必须在列表里且哈希一致，列表里也不能有多余的行。
-   新增迁移时在列表末尾追加一行；修改已有行的 PR 必须在说明里写明并经架构师评审。
+   新增迁移时在列表末尾追加一行。PO 规则：修改本文件、检查脚本、versions/、Alembic 配置、
+   调用 alembic 的脚本或 CI 工作流的 PR，须先取得 Software Architect 的书面批准，PO 才做业务
+   验收，否则不能合并（见 backend/alembic/README.md 规则 5）。
    真正的冻结规则由 CI 的 ``scripts/check_migrations_immutable.py`` 按提交历史判断（哈希列表
    可以和迁移一起被改掉，QA r5 U8），本文件后半部分在临时 git 仓库里测试它。
    哈希按 LF 换行计算（``.gitattributes`` 固定 LF；为容忍 Windows 上已有的 CRLF 检出，先把 CRLF
