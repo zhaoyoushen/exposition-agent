@@ -251,7 +251,10 @@ def create_actor_functions() -> None:
             SELECT * INTO m FROM app.team_members tm
             WHERE tm.user_id = me AND tm.removed_at IS NULL
             FOR UPDATE;
-            IF m.team_id IS DISTINCT FROM current_team THEN
+            -- 例外：等锁期间刚加入的正是目标团队（双击“接受邀请”），目标团队行已被本事务锁住，
+            -- 按 ADR 测试计划第 18 项视为幂等成功（prepare 随后返回 same）。
+            IF m.team_id IS DISTINCT FROM current_team
+               AND (target_team_id IS NULL OR m.team_id IS DISTINCT FROM target_team_id) THEN
                 RAISE EXCEPTION 'TEAM_CHANGED' USING ERRCODE = 'EA409';
             END IF;
             IF m.team_id IS NOT NULL THEN
