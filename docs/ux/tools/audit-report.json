@@ -355,6 +355,17 @@
     "truncated": []
   },
   {
+    "file": "09-inbox-states.html",
+    "frame": 7,
+    "viewport": "360x640",
+    "shot": "screenshots/states/09-inbox-states-07-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "10-draft-states.html",
     "frame": 1,
     "viewport": "360x640",
@@ -436,6 +447,17 @@
     "frame": 8,
     "viewport": "360x640",
     "shot": "screenshots/states/10-draft-states-08-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "10-draft-states.html",
+    "frame": 9,
+    "viewport": "360x640",
+    "shot": "screenshots/states/10-draft-states-09-360x640.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
@@ -960,6 +982,17 @@
     "truncated": []
   },
   {
+    "file": "15-join-confirm.html",
+    "frame": 18,
+    "viewport": "360x640",
+    "shot": "screenshots/states/15-join-confirm-18-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "01-capture-home.html",
     "frame": 1,
     "viewport": "390x844",
@@ -1315,6 +1348,17 @@
     "truncated": []
   },
   {
+    "file": "09-inbox-states.html",
+    "frame": 7,
+    "viewport": "390x844",
+    "shot": "screenshots/states/09-inbox-states-07-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "10-draft-states.html",
     "frame": 1,
     "viewport": "390x844",
@@ -1396,6 +1440,17 @@
     "frame": 8,
     "viewport": "390x844",
     "shot": "screenshots/states/10-draft-states-08-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "10-draft-states.html",
+    "frame": 9,
+    "viewport": "390x844",
+    "shot": "screenshots/states/10-draft-states-09-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
@@ -1913,6 +1968,17 @@
     "frame": 17,
     "viewport": "390x844",
     "shot": "screenshots/states/15-join-confirm-17-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "15-join-confirm.html",
+    "frame": 18,
+    "viewport": "390x844",
+    "shot": "screenshots/states/15-join-confirm-18-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],

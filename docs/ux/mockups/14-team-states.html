@@ -231,6 +231,16 @@ body {
 .chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
 
+/* 2026-12-22：邀请流程已登录页面最上面的“当前账号”一行（states.md §8.1“当前账号”）。
+   像一行页面抬头，不套卡片；14px（text-meta）。“换一个账号”是 text-current + 下划线的 ghost 文字按钮：
+   可点区域 44px 高，用上下 -12px 的负外边距抵掉，行本身只占一行字的高度（20px），不撑高首屏。 */
+.acct { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 4px; padding: 12px 8px 0; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.acct .who { flex: 1 1 auto; min-width: 0; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.acct .who b { color: var(--ink-2); font-weight: 600; }
+.acct .switch { margin: -12px -8px -12px auto; min-height: 44px; min-width: 44px; padding: 0 8px; border: none; background: none; font: inherit; font-weight: 600; color: currentColor; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+.acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
+.acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+
 </style>
 </head>
 <body>
@@ -336,7 +346,8 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
-        <div class="join">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
+        <div class="join" style="padding-top:16px">
           <div class="state-icon local">!</div>
           <h1>还不能加入“Nordwind 外贸”</h1>
           <p>你现在的团队里还有客户资料或记录。一个账号只能在一个团队里。</p>
@@ -345,7 +356,7 @@ body {
         </div>
       </div>
     </div>
-    <p class="frame-caption">/join 失败 · 有客户数据（409 HAS_CUSTOMER_DATA）：文案已由 PO 于 2026-12-22 采用（ADR 0014 §8 要求 PO 过目）。另一种原因“有其他成员”的正文换成“你所在的团队还有其他成员，需要原团队管理员先把你移除。”，没有说明块，布局相同。按钮去展会列表（现在的已登录首页），所以写“回到我的展会”；EA-16 之后改为“去记录”。</p>
+    <p class="frame-caption">/join 失败 · 有客户数据（409 HAS_CUSTOMER_DATA）：文案已由 PO 于 2026-12-22 采用（ADR 0014 §8 要求 PO 过目）。另一种原因“有其他成员”的正文换成“你所在的团队还有其他成员，需要原团队管理员先把你移除。”，没有说明块，布局相同。按钮去展会列表（现在的已登录首页），所以写“回到我的展会”；EA-16 之后改为“去记录”。最上面一行“当前账号”（2026-12-22 补充，两种拒绝页都有）：用户可能是在别人的账号下被拒绝的，“换一个账号”见 15-18。</p>
   </div>
 
   <div class="frame-wrap">
@@ -396,7 +407,7 @@ body {
         </div>
       </div>
     </div>
-    <p class="frame-caption">/join 失败 · 服务器出错：标题加一句正文，不再叠一条重复的红色横幅。邀请链接保留，“再加入一次”重发同一个加入请求。只属于 EA-03b 之前的流程（PR #16 打开链接就直接加入）；EA-03b 实现确认页之后这一页不再出现，由 15-06 和 15-07 代替。</p>
+    <p class="frame-caption"><b>历史画面</b>，只属于 EA-03b 之前的流程。/join 失败 · 服务器出错：标题加一句正文，不再叠一条重复的红色横幅。邀请链接保留，“再加入一次”重发同一个加入请求。只属于 EA-03b 之前的流程（PR #16 打开链接就直接加入）；EA-03b 实现确认页之后这一页不再出现，由 15-06 和 15-07 代替；正文保留原样，不按“提交后结果不明确”的规则改。</p>
   </div>
 
   <div class="frame-wrap">
@@ -429,7 +440,7 @@ body {
           <div class="grab"></div>
           <h2>移除 李强？</h2>
           <p>李强录入的 23 位客户会留在团队里，并保留录入人的名字。</p>
-          <div class="banner alert" role="alert" style="margin:0 0 14px"><p><b>没能确认是否移除成功</b>请连上网络后重新确认。</p></div>
+          <div class="banner alert" role="alert" style="margin:0 0 14px"><p><b>没能确认是否移除成功</b>连接不上，请检查网络后重新确认。</p></div>
           <div style="display:grid;gap:8px">
             <button class="btn primary block" type="button" style="min-height:56px">重新确认</button>
             <button class="btn ghost block" type="button">先不移除</button>
