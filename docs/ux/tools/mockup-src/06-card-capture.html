@@ -1,0 +1,80 @@
+<!-- title: 06 拍名片 -->
+<style>
+  .cam { flex: 1; background: #1b2220; position: relative; display: grid; grid-template-rows: auto 1fr auto; color: #fff; }
+  .cam-top { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; }
+  .cam-top .icon-btn { color: #fff; }
+  .viewport { position: relative; display: grid; place-items: center; }
+  .guide { width: 320px; height: 196px; border-radius: 14px; border: 3px solid #fff; box-shadow: 0 0 0 999px rgba(0,0,0,.45); position: relative; overflow: hidden;
+    background: linear-gradient(135deg, #f7f7f2 0%, #eceee6 100%); color: var(--ink); padding: 18px 20px; font-size: 13px; line-height: 1.5; }
+  .guide b { font-size: 17px; display: block; }
+  .guide .logo { position: absolute; right: 18px; top: 18px; width: 44px; height: 44px; border-radius: 10px; background: #2f6fb0; }
+  .cam-tip { text-align: center; font-size: 15px; color: #d6e0dd; margin-top: 18px; position: absolute; bottom: 24px; left: 0; right: 0; }
+  .shutter-zone { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 18px 26px 38px; }
+  .shutter { width: 84px; height: 84px; border-radius: 50%; border: 5px solid #fff; background: #fff; box-shadow: inset 0 0 0 4px #1b2220; }
+  .thumb { width: 64px; height: 40px; border-radius: 6px; background: #f2f2ec; }
+  .shot { margin: 8px 0 12px; border-radius: var(--radius-m); overflow: hidden; background: #fff; padding: 14px; display: flex; gap: 12px; align-items: center; }
+  .shot .mini { width: 96px; height: 60px; border-radius: 8px; background: linear-gradient(135deg, #f7f7f2, #e3e6dc); border: 1px solid var(--line); flex-shrink: 0; }
+  .next-choices { display: grid; gap: 10px; }
+  .next-choices .btn { min-height: 72px; flex-direction: column; gap: 2px; }
+  .next-choices small { font-weight: 400; font-size: 14px; opacity: 0.85; }
+</style>
+<div class="board-title">
+  <h1>06 拍名片</h1>
+  <p>名片是现场最快的联系方式来源（EA-09）。拍照后照片先存在手机上，和录音一样后台上传识别，识别完服务器不保留照片；结果进入同一个“核对资料”流程。</p>
+</div>
+<div class="board">
+  <div class="frame-wrap">
+    <div class="phone" style="background:#1b2220">
+      {{STATUS}}
+      <div class="cam">
+        <div class="cam-top"><button class="icon-btn" aria-label="关闭">✕</button><span style="font-size:15px">拍名片</span><button class="icon-btn" aria-label="闪光灯">⚡</button></div>
+        <div class="viewport">
+          <div class="guide" aria-label="虚构名片示例">
+            <span class="logo"></span>
+            <b>Lena Vogt</b>Head of Purchasing<br>Nordlicht Haushalt GmbH<br><br>lena.vogt@example.com<br>+49 421 000 0000 · Bremen
+          </div>
+          <p class="cam-tip">把名片放平，对齐白框，避开反光</p>
+        </div>
+        <div class="shutter-zone"><span></span><button class="shutter" type="button" aria-label="拍照"></button><span style="justify-self:end;font-size:14px;color:#d6e0dd">正面</span></div>
+      </div>
+    </div>
+    <p class="frame-caption">取景：白框给出对齐目标；快门在拇指区。不解析二维码，所以不提示扫码。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>名片已存到手机</h1></div>
+      <div class="scroll">
+        <div class="shot"><span class="mini"></span><span style="font-size:15px">联网后自动识别。识别完服务器不保留照片。<br><button class="btn ghost" style="min-height:40px;padding:0;color:var(--booth-deep)">重拍</button></span></div>
+        <p style="font-weight:700;margin:16px 4px 10px">还想说几句吗？</p>
+        <div class="next-choices">
+          <button class="btn primary" type="button">说说需求<small>和这张名片记成同一位客户</small></button>
+          <button class="btn secondary" type="button">打字补充<small>同一位客户</small></button>
+          <button class="btn ghost" type="button">先这样，接待下一位</button>
+        </div>
+        <p style="font-size:14px;color:var(--muted);margin:16px 4px">名片和口述不一致时，联系方式、城市、国家、职位以名片为准，需求和意向以口述为准；核对时会逐项让你确认。</p>
+      </div>
+      {{TABBAR:record:6}}
+    </div>
+    <p class="frame-caption">拍完：最常见的下一步是“说说需求”，把名片和口述绑定为同一位客户，避免事后配对。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="section-h"><h2>需要重试</h2><span>1</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户 · 名片</span><span class="chip fail">没认出文字</span>
+            <span class="meta"><span class="num">10:19</span><span>照片可能太暗或反光</span></span>
+            <span style="grid-column:1/-1;display:flex;gap:8px;margin-top:6px"><button class="btn primary" type="button">重拍</button><button class="btn ghost" type="button">手动填写</button></span></li>
+        </ul>
+        <div class="banner info" style="margin-top:14px"><p>名片识别结果只是草稿，确认之前不会进入客户资料，也不会导出。</p></div>
+      </div>
+      {{TABBAR:inbox:5}}
+    </div>
+    <p class="frame-caption">识别失败：给出可能原因和两个出路。识别准确率只是观察指标，所以界面始终把结果当草稿。</p>
+  </div>
+</div>
