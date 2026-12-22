@@ -20,11 +20,12 @@ import threading
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
-from team_support import Api, World, as_admin, as_user
+from team_support import Api, World, as_admin, as_user, local_supabase_status
 from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
 
@@ -419,3 +420,111 @@ def test_current_baseline_is_head_and_upgrade_is_clean(local_users):  # noqa: F8
     with as_admin(settings) as conn:
         revision = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
     assert revision["version_num"] == EXPECTED_SCHEMA_REVISION
+
+
+def test_runtime_and_api_role_grants_outside_app_schema(local_users):  # noqa: F811
+    """架构师补充：app_runtime 在 app 之外只有 public.alembic_version 的 SELECT；
+    PUBLIC 和 Supabase API 角色（anon、authenticated、service_role）对这张表没有任何权限，
+    否则可经 /rest/v1 改写 revision，让所有新连接失败。"""
+    settings, _ = local_users
+    with as_admin(settings) as conn:
+        outside = conn.execute(
+            """SELECT n.nspname || '.' || c.relname AS name, a.privilege_type
+               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
+                    aclexplode(c.relacl) a
+               WHERE n.nspname <> 'app' AND a.grantee = 'app_runtime'::regrole"""
+        ).fetchall()
+        version_acl = conn.execute(
+            """SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END
+                      AS grantee, a.privilege_type
+               FROM pg_class c, aclexplode(c.relacl) a
+               WHERE c.oid = 'public.alembic_version'::regclass AND a.grantee <> c.relowner"""
+        ).fetchall()
+    assert {(r["name"], r["privilege_type"]) for r in outside} == {
+        ("public.alembic_version", "SELECT")
+    }
+    assert {(r["grantee"], r["privilege_type"]) for r in version_acl} == {("app_runtime", "SELECT")}
+
+
+API_ROLES = ("anon", "authenticated", "service_role")
+
+
+def test_no_public_schema_object_is_granted_to_api_roles(local_users):  # noqa: F811
+    """public schema 中没有任何对象授予 PUBLIC、anon、authenticated、service_role；
+    迁移角色在 public 的默认权限也不再把新对象授予它们（防止以后自动暴露到 Data API）。"""
+    settings, _ = local_users
+    with as_admin(settings) as conn:
+        granted = conn.execute(
+            """SELECT 'rel ' || c.relname AS object,
+                      CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END AS who
+               FROM pg_class c, aclexplode(c.relacl) a
+               WHERE c.relnamespace = 'public'::regnamespace
+               UNION ALL
+               SELECT 'fn ' || p.oid::regprocedure::text,
+                      CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END
+               FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+               WHERE p.pronamespace = 'public'::regnamespace"""
+        ).fetchall()
+        defaults = conn.execute(
+            """SELECT d.defaclobjtype AS kind,
+                      CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END AS who
+               FROM pg_default_acl d, aclexplode(d.defaclacl) a
+               WHERE d.defaclnamespace = 'public'::regnamespace
+                 AND d.defaclrole = current_user::regrole"""
+        ).fetchall()
+    exposed = {(r["object"], r["who"]) for r in granted if r["who"] in (*API_ROLES, "PUBLIC")}
+    assert exposed == set()
+    assert {(r["kind"], r["who"]) for r in defaults if r["who"] in (*API_ROLES, "PUBLIC")} == set()
+
+
+def test_alembic_version_is_not_reachable_through_the_data_api(local_users):  # noqa: F811
+    """真实 Data API（PostgREST /rest/v1）请求：publishable key、登录用户 JWT、service key
+    对 public.alembic_version 的读、插入、修改、删除全部被拒绝，表内容不变。"""
+    settings, (alice, _) = local_users
+    status = local_supabase_status()
+    rest = settings.supabase_url.rstrip("/") + "/rest/v1/alembic_version"
+    anon = status.get("PUBLISHABLE_KEY") or status["ANON_KEY"]
+    service = status["SERVICE_ROLE_KEY"]
+    identities = {
+        "anon": {"apikey": anon},
+        "authenticated": {"apikey": anon, "Authorization": alice["headers"]["Authorization"]},
+        "service_role": {"apikey": service, "Authorization": "Bearer " + service},
+    }
+
+    def versions():
+        with as_admin(settings) as conn:
+            return [r["version_num"] for r in conn.execute("SELECT * FROM public.alembic_version")]
+
+    original = versions()
+
+    def restore():
+        with as_admin(settings) as conn:
+            conn.execute("DELETE FROM public.alembic_version")
+            conn.execute("INSERT INTO public.alembic_version VALUES (%s)", [original[0]])
+
+    calls = [
+        ("GET", "", None),
+        ("POST", "", {"version_num": "rest_injected"}),
+        ("PATCH", f"?version_num=eq.{original[0]}", {"version_num": "rest_patched"}),
+        ("DELETE", f"?version_num=eq.{original[0]}", None),
+    ]
+    failures = []
+    try:
+        for name, headers in identities.items():
+            for method, query, body in calls:
+                response = httpx.request(
+                    method,
+                    rest + query,
+                    headers={**headers, "Prefer": "return=representation"},
+                    json=body,
+                    timeout=10,
+                )
+                after = versions()
+                if response.status_code < 400 or after != original:
+                    failures.append((name, method, response.status_code, after))
+                if after != original:
+                    restore()
+    finally:
+        if versions() != original:
+            restore()
+    assert failures == []

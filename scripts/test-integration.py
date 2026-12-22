@@ -65,9 +65,9 @@ EXCLUDED_SERVICES = (
     "studio,imgproxy,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta"
 )
 OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
-# 完整运行时至少要真实执行的数据库测试数（EA-02a 团队基线后为 49 个：原有 10 个，
-# 加上 ADR 0014 隔离/权限/成员关系与基线版本测试 39 个）。删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 49
+# 完整运行时至少要真实执行的数据库测试数（EA-02a 团队基线后为 52 个：原有 10 个，
+# 加上 ADR 0014 隔离/权限/成员关系、基线版本与授权暴露测试 42 个）。删除或新增 DB 测试时同步调整。
+MIN_DB_TESTS = 52
 
 
 def write_test_config(port_base: int) -> None:
