@@ -14,14 +14,14 @@
 | 客户增量与 Excel | 追加上下文、人工确认后更新资料、导出已确认客户 |
 | 录音与转写 | 停止后一次性提交到所选适配器，默认本地 Whisper、可选百炼 Fun-ASR-Realtime；百炼有中间结果时预览识别草稿，完成后才可核对保存；不创建录音对象；真实展会录音效果待验收 |
 | 历史摘要 | 超出最近窗口后分批压缩早期原文，保存覆盖范围/版本，失败降级；真实摘要质量待验收 |
-| 部署准备 | Linux 镜像、Compose/Caddy、就绪探针和清理定时模板已提供；公网部署待执行 |
-| 后续工作 | 真实模型/转写/摘要验证、手机真机验收、生产部署；其他环境旧录音对象需迁移清理 |
+| 部署准备 | Linux 镜像、Compose/Caddy、就绪探针已提供；公网部署待执行 |
+| 后续工作 | 真实模型/转写/摘要验证、手机真机验收、生产部署 |
 
 本地 CPU 语音识别的 [基准与模型准备](experiments/faster-whisper-cpu/README.md)已接入产品转写入口；[离线 HTML 流程图](docs/学习笔记/10_本地Whisper转写.html)解释实现。真实展会录音质量仍待验收。
 
 ## 技术栈与目录
 
-前端使用 Next.js、React、TypeScript；后端使用 Python、FastAPI、Pydantic、SQLAlchemy/Alembic；AI 使用 LangChain，可选 OpenRouter、DeepSeek 官网或 Ollama；身份和数据库使用 Supabase。语音由本地模型一次性转写，旧版私有 Storage 只用于历史对象清理。后端采用模块化单体，业务用例与数据库、模型适配器分开，核心实现附中文说明与 .NET 类比。
+前端使用 Next.js、React、TypeScript；后端使用 Python、FastAPI、Pydantic、SQLAlchemy/Alembic；AI 使用 LangChain，可选 OpenRouter、DeepSeek 官网或 Ollama；身份和数据库使用 Supabase。语音一次性转写（默认本地模型，可选百炼），服务端不保存录音，也不使用 Storage。后端采用模块化单体，业务用例与数据库、模型适配器分开，核心实现附中文说明与 .NET 类比。
 
 ```text
 apps/web/       Next.js 页面、组件与浏览器测试
@@ -49,7 +49,7 @@ Set-Location exposition-agent
 
 - 环境模板：[后端](backend/.env.example)、[前端](apps/web/.env.example)。真实 `.env`、`.env.local`、密钥、日志、录音和数据库备份不提交。
 - 本地初始化脚本生成开发配置；不要将后端数据库管理凭证或 Storage 服务密钥放入前端 `NEXT_PUBLIC_*`。
-- 新录音不写入 Storage、数据库或临时音频文件；旧版部署的录音对象需按下文运行一次清理命令。
+- 录音不写入 Storage、数据库或临时音频文件；旧录音存储与清理代码已移除（见下文“一次性录音转写”）。
 - 仓库保留 npm、uv 和导出的 Python 依赖锁文件，以便复现开发环境。详细操作与当前限制见下文。
 
 ## 开发状态说明
@@ -97,7 +97,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-infra.ps1 -P
 
 脚本启动本地数据库、Auth、网关、邮件、Storage 与 PostgREST，生成被 Git 忽略的环境文件，执行 Alembic 迁移。服务端不保存录音，不再创建音频 bucket。重复运行保留业务数据和已有本地运行密码；不会覆盖云端数据库配置。默认不启动 Studio 等未用服务。启动后再打开两个 PowerShell 终端运行前后端，用 `Ctrl+C` 停止。
 
-从旧版升级首次启用 Storage 时，先在项目根目录执行 `npm.cmd run infra:stop`，再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。本轮已完成本机 Storage 初始化。若网关返回 `name resolution failed`，检查旧实例是否仍停用了 `storage-api` 和 `postgrest`。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
+需要重启本地服务时，在项目根目录执行 `npm.cmd run infra:stop` 再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。若网关返回 `name resolution failed`，检查旧实例是否停用了 `postgrest` 等启动列表中的服务。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
 
 终端一：
 
