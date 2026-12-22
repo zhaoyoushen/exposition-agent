@@ -1,0 +1,211 @@
+<!-- title: 15 接受邀请前的确认 -->
+<style>
+  /* 和 /join 现有结果页（PR #16 join-view.tsx 的 Shell）同一套：左对齐、圆形图标、24px 标题。 */
+  .join { padding: 24px 8px 0; display: grid; gap: 12px; color: var(--ink-2); }
+  .join h1 { font-size: 24px; line-height: 1.25; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+  .join p { margin: 0; }
+  /* 确认页：标题 + 纯文字列表，不套卡片。 */
+  .confirm { padding: 28px 8px 0; display: grid; gap: 16px; }
+  .confirm h1 { font-size: 24px; line-height: 1.25; font-weight: 700; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+  .facts { margin: 0; padding: 0 0 0 1.25em; display: grid; gap: 10px; color: var(--ink-2); line-height: 1.65; }
+  .facts li::marker { color: var(--muted); }
+  /* 两个按钮：次按钮固定 8rem（128px），主按钮占其余（tokens.md §6 ActionBar）。 */
+  .actionbar .pair { display: grid; grid-template-columns: 8rem 1fr; gap: 8px; align-items: center; }
+  .checking { flex: 1; display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--ink-2); padding-bottom: 60px; }
+  .checking .spin { width: 28px; height: 28px; border-width: 3px; color: var(--booth); }
+  .empty-state.err { margin-top: 40px; }
+  .today { display: flex; gap: 18px; padding: 6px 4px 14px; font-size: 14px; color: var(--muted); }
+  .today b { font-family: var(--font-num); font-size: 26px; color: var(--ink); display: block; line-height: 1.1; }
+  .capture { display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%; height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; box-shadow: inset 0 -6px 0 var(--booth-deep); }
+  .capture strong { font-size: 24px; }
+  .capture span { font-size: 15px; color: #e3efe8; }
+</style>
+<div class="board-title">
+  <h1>15 接受邀请前的确认（EA-03b）</h1>
+  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入「X」？”确认页，点“加入”才真正加入。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
+</div>
+<div class="board">
+
+  <!-- 01 核对中 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="checking" role="status">
+        <span class="spin" aria-hidden="true"></span>
+        <p style="margin:0">正在核对邀请链接…</p>
+      </div>
+    </div>
+    <p class="frame-caption">核对中：只有一行字和转圈，不显示团队名，没有按钮。没有结果时不另做超时状态，网络失败见第 6 屏。</p>
+  </div>
+
+  <!-- 02 确认页 · 会删除现有团队 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="confirm">
+          <h1>加入「Nordwind 外贸」？</h1>
+          <ul class="facts">
+            <li>加入后，团队成员能看到你之后记录的全部客户。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>加入后不能自己退出，需要管理员把你移出。</li>
+          </ul>
+        </div>
+      </div>
+      <section class="actionbar" aria-label="是否加入团队">
+        <div class="pair">
+          <button class="btn secondary" type="button">不加入</button>
+          <button class="btn primary" type="button">加入</button>
+        </div>
+      </section>
+    </div>
+    <p class="frame-caption">确认页 · 会删除现在的团队（三句）：整页，带 ActionBar，不显示底部导航。这一页本身就是确认，不再弹窗。第 2 句只在“加入时会删除现在的团队”为“是”时显示；“公司背景与术语”沿用“我的”里那一页的名字（07、14-07）。</p>
+  </div>
+
+  <!-- 03 确认页 · 不会删除 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="confirm">
+          <h1>加入「Nordwind 外贸」？</h1>
+          <ul class="facts">
+            <li>加入后，团队成员能看到你之后记录的全部客户。</li>
+            <li>加入后不能自己退出，需要管理员把你移出。</li>
+          </ul>
+        </div>
+      </div>
+      <section class="actionbar" aria-label="是否加入团队">
+        <div class="pair">
+          <button class="btn secondary" type="button">不加入</button>
+          <button class="btn primary" type="button">加入</button>
+        </div>
+      </section>
+    </div>
+    <p class="frame-caption">确认页 · 不会删除（两句）：用户现在没有团队（例如刚被别的团队移除）。直接去掉删除那句，不留空行；按钮仍贴在底部，位置不变。</p>
+  </div>
+
+  <!-- 04 长团队名 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="confirm">
+          <h1>加入「Nordwind Haus &amp; Garten 宁波进出口贸易有限公司 · 欧洲展会组」？</h1>
+          <ul class="facts">
+            <li>加入后，团队成员能看到你之后记录的全部客户。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>加入后不能自己退出，需要管理员把你移出。</li>
+          </ul>
+        </div>
+      </div>
+      <section class="actionbar" aria-label="是否加入团队">
+        <div class="pair">
+          <button class="btn secondary" type="button">不加入</button>
+          <button class="btn primary" type="button">加入</button>
+        </div>
+      </section>
+    </div>
+    <p class="frame-caption">长团队名（三句版，最挤的情况）：标题任意位置折行、不省略，360 宽下为三行；ActionBar 固定在底部，按钮不会被挤出首屏。更长的名字由内容区滚动，按钮仍在原位。</p>
+  </div>
+
+  <!-- 05 加入中 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="confirm">
+          <h1>加入「Nordwind 外贸」？</h1>
+          <ul class="facts">
+            <li>加入后，团队成员能看到你之后记录的全部客户。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>加入后不能自己退出，需要管理员把你移出。</li>
+          </ul>
+        </div>
+      </div>
+      <section class="actionbar" aria-label="是否加入团队">
+        <div class="pair">
+          <button class="btn secondary" type="button" disabled>不加入</button>
+          <button class="btn primary" type="button" aria-busy="true"><span class="spin" aria-hidden="true"></span>正在加入</button>
+        </div>
+      </section>
+    </div>
+    <p class="frame-caption">加入中：主按钮转圈 +“正在加入”，宽度不变；“不加入”禁用（灰底，不降透明度）。期间页面不可离开：浏览器返回和关闭会先提醒（tokens.md §6 加载规则用在 ActionBar 上）。</p>
+  </div>
+
+  <!-- 06 网络失败（核对阶段） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="empty-state err" role="alert">
+          <div class="state-icon alert" aria-hidden="true">!</div>
+          <h2>没连上网络，没能核对邀请链接</h2>
+          <p>邀请链接还保存在这一页。</p>
+          <button class="btn primary" type="button">再试一次</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">网络失败（核对阶段）：EmptyState 的出错样式，不显示团队名。“再试一次”重新核对，不需要重新打开链接。</p>
+  </div>
+
+  <!-- 07 加入失败 · 网络 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="banner alert" role="alert" style="margin-top:12px"><p><b>没连上网络，没有加入。</b>你的资料没有变化。</p><button class="act" type="button">再试一次</button></div>
+        <div class="confirm" style="padding-top:12px">
+          <h1>加入「Nordwind 外贸」？</h1>
+          <ul class="facts">
+            <li>加入后，团队成员能看到你之后记录的全部客户。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>加入后不能自己退出，需要管理员把你移出。</li>
+          </ul>
+        </div>
+      </div>
+      <section class="actionbar" aria-label="是否加入团队">
+        <div class="pair">
+          <button class="btn secondary" type="button">不加入</button>
+          <button class="btn primary" type="button">加入</button>
+        </div>
+      </section>
+    </div>
+    <p class="frame-caption">加入失败 · 只用于网络失败（请求没到或超时）：留在确认页，顶部一条横幅，两个按钮恢复可用。确认后被拒绝或链接失效不在这里显示，转到 14-04 / 14-05。</p>
+  </div>
+
+  <!-- 08 已经是成员 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon done" aria-hidden="true">✓</div>
+          <h1>你已经在「Nordwind 外贸」里了</h1>
+          <p>不用再加入。</p>
+          <button class="btn primary block" type="button" style="min-height:56px">去记录</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">已经是这个团队的成员：单独一页，写法与 /join 成功页（14-03）一致，只有一个主操作“去记录”（/record），没有“加入”和“不加入”。</p>
+  </div>
+
+  <!-- 09 不加入之后 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已同步}}
+      <div class="scroll">
+        <div class="today">
+          <div><b>0</b>今天已记</div>
+          <div><b>0</b>等你处理</div>
+          <div><b>0</b>已确认</div>
+        </div>
+        <button class="capture" type="button"><strong>说一位客户</strong><span>点一下开始，说完再点一下</span></button>
+      </div>
+      <div class="toast" role="status" style="bottom:96px"><span aria-hidden="true" style="flex-shrink:0;width:22px;height:22px;border-radius:50%;border:2px solid #b9c6c2;color:#b9c6c2;display:grid;place-items:center;font-size:13px;font-weight:700">i</span><span><b style="color:#fff">没有加入「Nordwind 外贸」</b><br><span style="color:#b9c6c2;font-size:14px">链接在有效期内还可以再打开。</span></span></div>
+      {{TABBAR:record:0}}
+    </div>
+    <p class="frame-caption">点“不加入”之后：不弹确认，直接回到自己的记录首页（/record），墨色提示条 4 秒后消失。个人团队和数据不变。首页内容按用户自己团队的实际状态显示（没有展会时是 08-01 的样子）。</p>
+  </div>
+</div>
