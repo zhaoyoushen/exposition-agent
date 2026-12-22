@@ -35,7 +35,8 @@
 	# /auth/v1/admin/users/..%2f..%2ftoken 会被当成 /auth/v1/token 放行，GoTrue 却把它解析成 admin 路由。
 	# 问号后的查询串不限制（redirect_to 等参数本来就含 %2F 等编码）。
 	# 前端新增认证功能、或升级 Caddy 镜像版本时，必须重新运行 scripts/test-lan-gateway.py。
-	@auth_allowed expression `{http.request.orig_uri}.matches("^/auth/v1/(token|signup|user|logout|recover)([?].*)?$")`
+	# 同时限制方法（只允许前端实际使用的）：token/signup/logout/recover 只 POST，user 只 GET（读会话用户）和 PUT（updateUser）。
+	@auth_allowed expression `({http.request.orig_uri}.matches("^/auth/v1/(token|signup|logout|recover)([?].*)?$") && {http.request.method} == "POST") || ({http.request.orig_uri}.matches("^/auth/v1/user([?].*)?$") && {http.request.method} in ["GET", "PUT"])`
 	handle @auth_allowed {
 		reverse_proxy {$SUPABASE_UPSTREAM}
 	}

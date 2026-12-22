@@ -36,11 +36,16 @@ CADDYFILE = ROOT / "deploy" / "Caddyfile.lan"
 CADDY_IMAGE = "caddy:2.11.9"  # 与 deploy/compose.lan.yaml 一致；升级 Caddy 时重新运行本测试
 CURL_IMAGE = "curlimages/curl:8.17.0"
 
-# 与 deploy/Caddyfile.lan 的允许清单一致；Supabase 只允许逐字收到这些路径。
-ALLOWED = {
-    f"/auth/v1/{name}"
-    for name in ("token", "signup", "user", "logout", "recover")
+# 与 deploy/Caddyfile.lan 的允许清单一致：路径 → 允许的方法（前端实际使用的）。
+# Supabase 只允许逐字收到这些路径，且方法匹配。
+ALLOWED_METHODS = {
+    "/auth/v1/token": {"POST"},
+    "/auth/v1/signup": {"POST"},
+    "/auth/v1/user": {"GET", "PUT"},
+    "/auth/v1/logout": {"POST"},
+    "/auth/v1/recover": {"POST"},
 }
+ALLOWED = set(ALLOWED_METHODS)
 
 # 桩：每个上游都把收到的原始 URI 回显在响应头里，并标明自己是谁。
 STUB_CADDYFILE = """{
@@ -49,16 +54,19 @@ STUB_CADDYFILE = """{
 :9999 {
 	header X-Stub supabase
 	header X-Received-Uri "{http.request.orig_uri}"
+	header X-Received-Method "{http.request.method}"
 	respond "stub" 200
 }
 :8000 {
 	header X-Stub api
 	header X-Received-Uri "{http.request.orig_uri}"
+	header X-Received-Method "{http.request.method}"
 	respond "stub" 200
 }
 :3000 {
 	header X-Stub web
 	header X-Received-Uri "{http.request.orig_uri}"
+	header X-Received-Method "{http.request.method}"
 	respond "stub" 200
 }
 """
@@ -153,14 +161,29 @@ def bypass_paths() -> list[str]:
     return paths
 
 
-# 允许路径的正向对照：路径和查询串都必须原样到达 Supabase。
-ALLOWED_REQUESTS = sorted(ALLOWED) + [
-    "/auth/v1/token?grant_type=password",
-    "/auth/v1/token?grant_type=refresh_token",
-    "/auth/v1/logout?scope=local",
-    "/auth/v1/signup?redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2Fauth%2Fcallback",
-    "/auth/v1/recover?redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2Freset-password",
-    "/auth/v1/user?x=%2F%252f",
+# 允许路径的正向对照：方法、路径和查询串都必须原样到达 Supabase。
+ALLOWED_REQUESTS = [(m, p) for p, ms in sorted(ALLOWED_METHODS.items()) for m in sorted(ms)] + [
+    ("POST", "/auth/v1/token?grant_type=password"),
+    ("POST", "/auth/v1/token?grant_type=refresh_token"),
+    ("POST", "/auth/v1/logout?scope=local"),
+    ("POST", "/auth/v1/signup?redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2Fauth%2Fcallback"),
+    ("POST", "/auth/v1/recover?redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2Freset-password"),
+    ("GET", "/auth/v1/user?x=%2F%252f"),
+]
+
+# 允许路径上前端不用的方法必须被拒绝（网关 404）。
+METHOD_REJECTS = [
+    ("GET", "/auth/v1/token"), ("PUT", "/auth/v1/token"), ("DELETE", "/auth/v1/token"), ("OPTIONS", "/auth/v1/token"),
+    ("GET", "/auth/v1/signup"), ("GET", "/auth/v1/recover"), ("GET", "/auth/v1/logout"),
+    ("POST", "/auth/v1/user"), ("DELETE", "/auth/v1/user"), ("PATCH", "/auth/v1/user"),
+    ("post", "/auth/v1/token"), ("Post", "/auth/v1/token"), ("get", "/auth/v1/user"),
+]
+
+# QA 追加类别：三重编码、控制字符。
+EXTRA_PATHS = [
+    "/auth/v1/admin/users/..%25252f..%25252ftoken", "/auth/v1/%2525252e%2525252e/admin/users",
+    "/auth/v1/token%0d%0aX:1", "/auth/v1/token%09", "/auth/v1/token%20", "/auth/v1/token%0a",
+    "/auth/v1/admin/users%00/../../token", "/auth/v1/token%7f",
 ]
 
 # 从清单中移除的路径（前端不经网关调用）必须被拒绝。
@@ -170,8 +193,10 @@ REMOVED = [
 ]
 
 
-def raw_request(port: int, use_tls: bool, path: str) -> dict[str, str]:
-    """发送原始请求行，返回状态码和响应头（小写键）。路径原样发送，不做任何编码或清理。"""
+def raw_request(port: int, use_tls: bool, path: str, method: str = "GET",
+                version: str = "HTTP/1.1", extra_headers: str = "", raw_line: str | None = None) -> dict[str, str]:
+    """发送原始请求，返回状态码、响应头（小写键）和响应体长度。路径原样发送，不做任何编码或清理。
+    raw_line 给出时整行请求行原样发送（用于请求行变体）。"""
     sock = socket.create_connection(("127.0.0.1", port), timeout=10)
     if use_tls:
         ctx = ssl.create_default_context()
@@ -179,18 +204,25 @@ def raw_request(port: int, use_tls: bool, path: str) -> dict[str, str]:
         ctx.verify_mode = ssl.CERT_NONE  # 测试证书是 Caddy 本地 CA；这里只测路由
         sock = ctx.wrap_socket(sock)
     host = f"127.0.0.1:{port}"
-    req = f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\napikey: test\r\n\r\n"
+    line = raw_line if raw_line is not None else f"{method} {path} {version}"
+    body = "{}" if method.upper() in ("POST", "PUT", "PATCH") else ""
+    req = (f"{line}\r\nHost: {host}\r\nConnection: close\r\napikey: test\r\n{extra_headers}"
+           f"Content-Length: {len(body)}\r\n\r\n{body}")
     sock.sendall(req.encode("latin-1"))
     data = b""
     while True:
-        chunk = sock.recv(65536)
+        try:
+            chunk = sock.recv(65536)
+        except (ConnectionResetError, ssl.SSLError):
+            break
         if not chunk:
             break
         data += chunk
     sock.close()
-    head = data.split(b"\r\n\r\n", 1)[0].decode("latin-1")
-    lines = head.split("\r\n")
-    result = {"status": lines[0].split(" ")[1] if len(lines[0].split(" ")) > 1 else "?"}
+    head, _, payload = data.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    parts = lines[0].split(" ")
+    result = {"status": parts[1] if len(parts) > 1 else "?", "body-length": str(len(payload))}
     for line in lines[1:]:
         if ":" in line:
             k, v = line.split(":", 1)
@@ -226,7 +258,7 @@ def main() -> int:
             # 等网关签发证书、监听就绪。
             for _ in range(60):
                 try:
-                    if raw_request(https_port, True, "/auth/v1/user").get("x-stub") == "supabase":
+                    if raw_request(https_port, True, "/auth/v1/user", "GET").get("x-stub") == "supabase":
                         break
                 except OSError:
                     pass
@@ -239,56 +271,85 @@ def main() -> int:
             )
 
 
-def check_rejected(entry: str, path: str, r: dict[str, str]) -> list[dict[str, str]]:
+def check_rejected(entry: str, path: str, r: dict[str, str], method: str = "") -> list[dict[str, str]]:
     """被拒请求：Supabase 不得收到任何东西；原始路径以 /auth/v1 开头（不分大小写）时必须由网关自己返回 404。"""
     out = []
     if r.get("x-stub") == "supabase":
-        out.append({"entry": entry, "path": path, "why": "Supabase received a rejected request", **r})
-    elif path.lower().startswith("/auth/v1") and (r.get("status") != "404" or r.get("x-stub")):
-        out.append({"entry": entry, "path": path, "why": "expected gateway 404 without upstream", **r})
+        out.append({"entry": entry, "path": f"{method} {path}".strip(), "why": "Supabase received a rejected request", **r})
+    elif path.lower().startswith("/auth/v1") and (
+        r.get("status") != "404" or r.get("x-stub") or r.get("body-length", "0") != "0"
+    ):
+        # 网关自己的 404 响应体为空；旧配置下被转发的请求也可能返回 404，但带非空响应体。
+        out.append({"entry": entry, "path": f"{method} {path}".strip(), "why": "expected gateway 404 with empty body, no upstream", **r})
     return out
 
 
 PROJECT: dict[str, str] = {}
 
 
-def curl_h2(paths: list[str]) -> list[tuple[str, dict[str, str]]]:
+def curl_h2(requests: list[tuple[str, str]]) -> list[tuple[str, str, dict[str, str]]]:
     """在 Compose 网络内用 curl 发 HTTP/2 请求（--path-as-is，不规范化）。URL 主机用 127.0.0.1（不发 SNI），
-    --connect-to 指向网关容器。返回 (路径, 结果)。"""
+    --connect-to 指向网关容器。返回 (方法, 路径, 结果)。"""
     script = (
-        'while IFS= read -r p; do '
-        'r=$(curl -sk --http2 --path-as-is -o /dev/null --connect-to 127.0.0.1:8443:gateway:8443 '
-        '-w "%{http_version}\\t%{http_code}\\t%header{x-stub}\\t%header{x-received-uri}" "https://127.0.0.1:8443$p"); '
-        'printf "%s\\t%s\\n" "$r" "$p"; done'
+        'while IFS=" " read -r m p; do '
+        'r=$(curl -sk --http2 --path-as-is -X "$m" -d "{}" -o /tmp/b --connect-to 127.0.0.1:8443:gateway:8443 '
+        '-w "%{http_version}\\t%{http_code}\\t%{size_download}\\t%header{x-stub}\\t%header{x-received-uri}\\t%header{x-received-method}" '
+        '"https://127.0.0.1:8443$p"); '
+        'printf "%s\\t%s\\t%s\\n" "$r" "$m" "$p"; done'
     )
-    # 绝对形式的请求目标 curl 无法原样发出，HTTP/2 下跳过。
-    send = [p for p in paths if p.startswith("/")]
+    # 绝对形式的请求目标 curl 无法原样发出，HTTP/2 下跳过；GET 也带 -d 会变成有体请求，这里只关心路由。
+    send = [(m, p) for m, p in requests if p.startswith("/")]
     proc = subprocess.run(
         ["docker", "run", "--rm", "-i", "--network", PROJECT["network"], "--entrypoint", "sh", CURL_IMAGE, "-c", script],
         # 用字节传输：Windows 的文本模式管道会把 \n 变成 \r\n，curl 会把 \r 当成路径的一部分。
-        input=("\n".join(send) + "\n").encode("utf-8"), capture_output=True, check=True,
+        input=("".join(f"{m} {p}\n" for m, p in send)).encode("utf-8"), capture_output=True, check=True,
     )
-    stdout = proc.stdout.decode("utf-8", "replace")
     results = []
-    for line in stdout.splitlines():
-        version, code, stub, received, path = line.split("\t", 4)
-        results.append((path, {"version": version, "status": code, "x-stub": stub, "x-received-uri": received}))
+    for line in proc.stdout.decode("utf-8", "replace").splitlines():
+        version, code, size, stub, received, rmethod, method, path = line.split("\t", 7)
+        results.append((method, path, {"version": version, "status": code, "body-length": size, "x-stub": stub,
+                                       "x-received-uri": received, "x-received-method": rmethod}))
     if len(results) != len(send):
         raise RuntimeError(f"h2 results {len(results)} != requests {len(send)}: {proc.stderr[:500]!r}")
     return results
+
+
+def rejected_requests() -> list[tuple[str, str]]:
+    """所有应被拒绝的 (方法, 路径)：绕过写法用 POST 和 GET 各发一次（token 允许 POST），再加方法拒绝和追加类别。"""
+    out = [(m, p) for p in bypass_paths() + EXTRA_PATHS for m in ("POST", "GET")]
+    return out + METHOD_REJECTS
+
+
+# 请求行和请求头变体（只走 HTTP/1.1 原始 socket）：(说明, raw_line, 额外头, 期望网关 404)。
+REQUEST_VARIANTS = [
+    ("absolute-form to admin", "POST http://127.0.0.1/auth/v1/admin/users HTTP/1.1", "", True),
+    ("absolute-form other host", "POST https://evil.example/auth/v1/token/..%2f..%2fadmin/users HTTP/1.1", "", True),
+    ("HTTP/1.0", "POST /auth/v1/admin/users/..%2f..%2ftoken HTTP/1.0", "", True),
+    ("double space", "POST  /auth/v1/admin/users/..%2f..%2ftoken HTTP/1.1", "", False),
+    ("tab separator", "POST\t/auth/v1/admin/users HTTP/1.1", "", False),
+    ("asterisk-form", "OPTIONS * HTTP/1.1", "", False),
+    ("X-Original-URL", "POST /auth/v1/token HTTP/1.1", "X-Original-URL: /auth/v1/admin/users\r\nX-Rewrite-URL: /auth/v1/admin/users\r\n", None),
+    ("X-Forwarded-Prefix", "POST /auth/v1/token HTTP/1.1", "X-Forwarded-Prefix: /auth/v1/admin\r\nX-Forwarded-Path: /auth/v1/admin/users\r\n", None),
+    ("method override", "POST /auth/v1/token HTTP/1.1", "X-HTTP-Method-Override: DELETE\r\nX-Method-Override: DELETE\r\n", None),
+]
 
 
 def run_cases(https_port: int, http_port: int) -> int:
     failures: list[dict[str, str]] = []
     checked = 0
     entries = [("https-8443", https_port, True), ("http-8080-tunnel", http_port, False)]
-    # 正向对照：允许路径必须逐字到达 Supabase，查询串保留。
+
+    def allowed_ok(r: dict[str, str], method: str, path: str) -> bool:
+        return (r.get("x-stub") == "supabase" and r.get("x-received-uri") == path
+                and r.get("x-received-method") == method)
+
+    # 正向对照：允许的方法 + 路径必须逐字到达 Supabase，查询串保留。
     for name, port, tls in entries:
-        for path in ALLOWED_REQUESTS:
+        for method, path in ALLOWED_REQUESTS:
             checked += 1
-            r = raw_request(port, tls, path)
-            if r.get("x-stub") != "supabase" or r.get("x-received-uri") != path:
-                failures.append({"entry": name, "path": path, "why": "allowed path not forwarded verbatim", **r})
+            r = raw_request(port, tls, path, method)
+            if not allowed_ok(r, method, path):
+                failures.append({"entry": name, "path": f"{method} {path}", "why": "allowed request not forwarded verbatim", **r})
     # 范围对照：只限制 /auth/v1；前端页面（含 /auth/callback）和 /api/v1 照常转发。
     for name, port, tls in entries:
         for path, stub in (("/auth/callback", "web"), ("/reset-password", "web"), ("/login", "web"),
@@ -297,24 +358,37 @@ def run_cases(https_port: int, http_port: int) -> int:
             r = raw_request(port, tls, path)
             if r.get("x-stub") != stub or r.get("x-received-uri") != path:
                 failures.append({"entry": name, "path": path, "why": f"expected verbatim to {stub}", **r})
-    # 绕过尝试：Supabase 不得收到允许清单以外的原始路径。
+    # 绕过尝试与方法限制：Supabase 不得收到；/auth/v1 下由网关返回空体 404。
     for name, port, tls in entries:
-        for path in bypass_paths():
+        for method, path in rejected_requests():
             checked += 1
             try:
-                r = raw_request(port, tls, path)
+                r = raw_request(port, tls, path, method)
             except OSError as exc:
                 r = {"status": f"conn-error {exc}"}
-            failures += check_rejected(name, path, r)
+            failures += check_rejected(name, path, r, method)
+    # 请求行、请求头变体：Supabase 收到的只能是允许路径（头部不改变路由）。
+    for name, port, tls in entries:
+        for label, line, headers, expect_404 in REQUEST_VARIANTS:
+            checked += 1
+            try:
+                r = raw_request(port, tls, "", raw_line=line, extra_headers=headers)
+            except OSError as exc:
+                r = {"status": f"conn-error {exc}"}
+            got = r.get("x-received-uri", "")
+            if r.get("x-stub") == "supabase" and (got.split("?", 1)[0] not in ALLOWED or r.get("x-received-method") != "POST"):
+                failures.append({"entry": name, "path": label, "why": "Supabase received non-allowed request (variant)", **r})
+            elif expect_404 and r.get("x-stub") == "supabase":
+                failures.append({"entry": name, "path": label, "why": "variant should be rejected", **r})
     # HTTP/2（仅 HTTPS 入口）：用容器里的 curl，在 Compose 网络内直连网关。
-    h2_paths = list(ALLOWED_REQUESTS) + bypass_paths()
-    for path, r in curl_h2(h2_paths):
+    rejected = rejected_requests()
+    for method, path, r in curl_h2(list(ALLOWED_REQUESTS) + rejected):
         checked += 1
-        if path in ALLOWED_REQUESTS:
-            if r.get("version") != "2" or r.get("x-stub") != "supabase" or r.get("x-received-uri") != path:
-                failures.append({"entry": "https-8443-h2", "path": path, "why": "allowed path not forwarded verbatim over h2", **r})
+        if (method, path) in ALLOWED_REQUESTS:
+            if r.get("version") != "2" or not allowed_ok(r, method, path):
+                failures.append({"entry": "https-8443-h2", "path": f"{method} {path}", "why": "allowed request not forwarded verbatim over h2", **r})
         else:
-            failures += check_rejected("https-8443-h2", path, r)
+            failures += check_rejected("https-8443-h2", path, r, method)
     print(f"checked {checked} requests, {len(failures)} failures")
     summary: dict[str, int] = {}
     for f in failures:
@@ -323,7 +397,7 @@ def run_cases(https_port: int, http_port: int) -> int:
     for key, count in sorted(summary.items()):
         print(f"  {count:4d}  {key}")
     for f in failures[:60]:
-        print(json.dumps({k: f.get(k) for k in ("entry", "path", "why", "status", "x-stub", "x-received-uri")}, ensure_ascii=False))
+        print(json.dumps({k: f.get(k) for k in ("entry", "path", "why", "status", "body-length", "x-stub", "x-received-uri", "x-received-method")}, ensure_ascii=False))
     if len(failures) > 60:
         print(f"... {len(failures) - 60} more")
     return 1 if failures else 0

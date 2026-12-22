@@ -59,7 +59,20 @@ function Get-SupabaseProjectId {
     throw 'Cannot read project_id from supabase/config.toml.'
 }
 
-$AddRuleCommand = "if (-not (Get-NetFirewallRule -DisplayName '$FirewallRuleName' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -DisplayName '$FirewallRuleName' -Group 'exposition-agent LAN test' -Direction Inbound -Action Block -Protocol TCP -LocalPort 54320-54329 -Profile Any }"
+# 规则必须覆盖的端口段：开发栈 54320-54329，加 scripts/test-integration.py 允许的 20 个测试栈端口段
+# （端口基数 55300..57200、步长 100，只用末两位 20-29）。验证用的临时栈也必须使用这些段。
+$CoveredRanges = @('54320-54329') + @(553..572 | ForEach-Object { '{0}20-{0}29' -f $_ })
+$RangeArgs = ($CoveredRanges | ForEach-Object { "'$_'" }) -join ','
+$AddRuleCommand = "if (-not (Get-NetFirewallRule -DisplayName '$FirewallRuleName' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -DisplayName '$FirewallRuleName' -Group 'exposition-agent LAN test' -Direction Inbound -Action Block -Protocol TCP -Profile Any -LocalPort $RangeArgs }"
+$ReplaceRuleCommand = "Remove-NetFirewallRule -DisplayName '$FirewallRuleName' -ErrorAction SilentlyContinue; $AddRuleCommand"
+
+function Test-PortCovered([int]$Port) {
+    foreach ($range in $CoveredRanges) {
+        $lo, $hi = $range -split '-'
+        if ($Port -ge [int]$lo -and $Port -le [int]$hi) { return $true }
+    }
+    return $false
+}
 
 function Get-SupabaseContainers {
     # 返回所有正在运行的 Supabase CLI 容器（任何项目）：名称、项目名、发布在所有网卡上的端口。
@@ -74,7 +87,7 @@ function Get-SupabaseContainers {
 
 function Test-FirewallRuleValid($Rule) {
     # 方案 3 的通过条件（架构师/QA 定）：规则启用、入站、阻止、对 Domain/Private/Public 全部生效，
-    # TCP 端口范围覆盖完整的 54320-54329；且没有任何附加限制（本地/远程地址、网卡、接口类型、程序、服务）——
+    # TCP 端口覆盖 $CoveredRanges 的全部 21 段；且没有任何附加限制（本地/远程地址、网卡、接口类型、程序、服务）——
     # 带限制的规则只挡一部分流量，不算有效。
     # 注意：这只证明规则存在且配置正确。本机访问自己的局域网 IP 不经过入站规则，
     # 无法在本机证明真的挡住了，需要用手机验证（真机探测清单进入条件 EC2）。
@@ -94,11 +107,17 @@ function Test-FirewallRuleValid($Rule) {
     if ([string]$app.Program -ne 'Any' -or [string]$app.Package -notin @('', 'Any')) { return $false }
     $svc = $Rule | Get-NetFirewallServiceFilter
     if ([string]$svc.Service -ne 'Any') { return $false }
-    foreach ($entry in @($port.LocalPort)) {
-        if ($entry -eq 'Any') { return $true }
-        if ($entry -match '^(\d+)-(\d+)$' -and [int]$Matches[1] -le 54320 -and [int]$Matches[2] -ge 54329) { return $true }
+    $entries = @($port.LocalPort)
+    if ($entries -contains 'Any') { return $true }
+    foreach ($range in $CoveredRanges) {
+        $lo, $hi = [int[]]($range -split '-')
+        $covered = $false
+        foreach ($entry in $entries) {
+            if ($entry -match '^(\d+)-(\d+)$' -and [int]$Matches[1] -le $lo -and [int]$Matches[2] -ge $hi) { $covered = $true; break }
+        }
+        if (-not $covered) { return $false }
     }
-    return $false
+    return $true
 }
 
 function Get-DisabledActiveFirewallProfiles {
@@ -119,33 +138,42 @@ function Assert-SupabaseNotExposed {
         $running = if ($projects.Count) { $projects -join ', ' } else { 'none' }
         throw "Exposure check: local Supabase project '$projectId' is not running (running Supabase projects: $running). Start it with scripts/start-infra.ps1, or set SUPABASE_PROJECT_ID to the project you mean."
     }
-    # 检查所有正在运行的 Supabase 项目的端口，不只是当前项目——别的项目同样会暴露在局域网上。
+    # 检查所有正在运行的 Supabase 栈（开发、集成测试、验证用），不只是当前项目——它们同样暴露在局域网上。
     $exposed = @($containers | ForEach-Object { $_.Ports } | Sort-Object -Unique)
     if ($exposed.Count -eq 0) {
         Write-Host "Exposure check: Supabase ports are not published on all interfaces."
         return
     }
+    # 1) 防火墙本身：规则存在且有效、当前网络类型的防火墙已启用。
     $rules = @(Get-NetFirewallRule -DisplayName $FirewallRuleName -ErrorAction SilentlyContinue)
     $valid = @($rules | Where-Object { Test-FirewallRuleValid $_ })
-    $outside = @($exposed | Where-Object { $_ -lt 54320 -or $_ -gt 54329 })
     $disabledProfiles = @(Get-DisabledActiveFirewallProfiles)
-    if ($valid.Count -gt 0 -and $outside.Count -eq 0 -and $disabledProfiles.Count -eq 0) {
-        Write-Warning "Supabase ports $($exposed -join ', ') listen on all interfaces; firewall rule '$FirewallRuleName' is present and valid, and Windows Firewall is enabled for the active network. This PC cannot prove it blocks LAN access; verify from a phone on the same Wi-Fi (device checklist entry condition EC2)."
+    $problems = @()
+    if ($rules.Count -eq 0) {
+        $problems += "No firewall rule named '$FirewallRuleName' exists. In an elevated PowerShell run:`n    $AddRuleCommand"
+    } elseif ($valid.Count -eq 0) {
+        $problems += "Firewall rule '$FirewallRuleName' is not valid (must be enabled, inbound, block, all profiles, TCP $($CoveredRanges.Count) ranges $($CoveredRanges[0]) and 55320-55329 ... 57220-57229, no address/interface/program/service restrictions). In an elevated PowerShell replace it:`n    $ReplaceRuleCommand"
+    }
+    if ($disabledProfiles.Count -gt 0) {
+        $problems += "Windows Firewall is turned off for the active network profile(s): $($disabledProfiles -join ', '). Turn it on (Windows Security > Firewall & network protection)."
+    }
+    # 2) 不在规则端口段内的 Supabase 栈：给出具体项目、端口和停止命令（这不是防火墙规则的问题）。
+    foreach ($project in $projects) {
+        $ports = @($containers | Where-Object { $_.Name.EndsWith("_$project") } | ForEach-Object { $_.Ports } | Sort-Object -Unique)
+        $outside = @($ports | Where-Object { -not (Test-PortCovered $_) })
+        if ($outside.Count -gt 0) {
+            $problems += "Supabase stack '$project' publishes ports $($outside -join ', ') on all interfaces, outside the firewall-covered ranges. Stop it (data volumes are kept):`n    npx supabase stop --project-id $project`n  or restart it on an allowed port block (see docs/真机测试/局域网HTTPS与证书.md section 2.1)."
+        }
+    }
+    if ($problems.Count -eq 0) {
+        Write-Warning "Supabase ports $($exposed -join ', ') listen on all interfaces; firewall rule '$FirewallRuleName' covers all of them and Windows Firewall is enabled for the active network. This PC cannot prove it blocks LAN access; verify from a phone on the same Wi-Fi (device checklist entry condition EC2)."
         return
     }
-    $reasons = @()
-    if ($rules.Count -eq 0) { $reasons += "no firewall rule named '$FirewallRuleName' exists" }
-    elseif ($valid.Count -eq 0) { $reasons += "firewall rule '$FirewallRuleName' exists but is not enabled / inbound / block / all profiles / TCP 54320-54329 without address, interface or program restrictions" }
-    if ($outside.Count -gt 0) { $reasons += "ports $($outside -join ', ') are outside 54320-54329 covered by the firewall rule (running projects: $($projects -join ', '))" }
-    if ($disabledProfiles.Count -gt 0) { $reasons += "Windows Firewall is turned off for the active profile(s): $($disabledProfiles -join ', ')" }
     throw @"
-Refusing to start: local Supabase ports $($exposed -join ', ') listen on ALL network interfaces and:
-  - $($reasons -join "`n  - ")
-Anyone on the same Wi-Fi could use the Supabase CLI's public default database password / secret key
-to read the database or open the mail inbox and take over accounts.
-Fix first (needs the owner's OK; see docs/真机测试/局域网HTTPS与证书.md section 2.1). In an elevated PowerShell:
-  $AddRuleCommand
-Alternative: set Docker Desktop's default published-port address to 127.0.0.1 ("ip": "127.0.0.1" in Docker Engine settings).
+Refusing to start LAN mode: local Supabase ports listen on ALL network interfaces (anyone on the same Wi-Fi could use
+the Supabase CLI's public default database password / secret key to read the database or open the mail inbox).
+Fix the following first:
+  - $($problems -join "`n  - ")
 Only if you are certain the network is trusted and isolated, re-run with -SkipExposureCheck.
 "@
 }
