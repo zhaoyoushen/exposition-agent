@@ -258,7 +258,7 @@ body {
 </style>
 <div class="board-title">
   <h1>15 接受邀请前的确认（EA-03b）</h1>
-  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入「X」？”确认页，点“加入”才真正加入。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
+  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入“X”？”确认页，点“加入”才真正加入。第 10、11 屏是本机有没上传内容时的拦住和上传中（PO 定）。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
 </div>
 <div class="board">
 
@@ -280,7 +280,7 @@ body {
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
         <div class="confirm">
-          <h1>加入「Nordwind 外贸」？</h1>
+          <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
@@ -304,7 +304,7 @@ body {
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
         <div class="confirm">
-          <h1>加入「Nordwind 外贸」？</h1>
+          <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
@@ -327,7 +327,7 @@ body {
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
         <div class="confirm">
-          <h1>加入「Nordwind Haus &amp; Garten 宁波进出口贸易有限公司 · 欧洲展会组」？</h1>
+          <h1>加入“Nordwind Haus &amp; Garten 宁波进出口贸易有限公司 · 欧洲展会组”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
@@ -351,7 +351,7 @@ body {
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
         <div class="confirm">
-          <h1>加入「Nordwind 外贸」？</h1>
+          <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
@@ -392,7 +392,7 @@ body {
       <div class="scroll">
         <div class="banner alert" role="alert" style="margin-top:12px"><p><b>没连上网络，没有加入。</b>你的资料没有变化。</p><button class="act" type="button">再试一次</button></div>
         <div class="confirm" style="padding-top:12px">
-          <h1>加入「Nordwind 外贸」？</h1>
+          <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
@@ -417,35 +417,77 @@ body {
       <div class="scroll">
         <div class="join">
           <div class="state-icon done" aria-hidden="true">✓</div>
-          <h1>你已经在「Nordwind 外贸」里了</h1>
+          <h1>你已经在“Nordwind 外贸”里了</h1>
           <p>不用再加入。</p>
-          <button class="btn primary block" type="button" style="min-height:56px">去记录</button>
+          <button class="btn primary block" type="button" style="min-height:56px">回到我的展会</button>
         </div>
       </div>
     </div>
-    <p class="frame-caption">已经是这个团队的成员：单独一页，写法与 /join 成功页（14-03）一致，只有一个主操作“去记录”（/record），没有“加入”和“不加入”。</p>
+    <p class="frame-caption">已经是这个团队的成员：单独一页，写法与 /join 成功页（14-03）一致，只有一个主操作“回到我的展会”（现在的已登录首页 /exhibitions），没有“加入”和“不加入”。EA-16 把首页换成记录页后改为“去记录”。</p>
   </div>
 
   <!-- 09 不加入之后 -->
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
-      <div class="context-bar">
-  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 柏林时间</span></button>
-  <button class="sync-pill ok" type="button"><span class="dot"></span>已同步</button>
-</div>
+      <div class="topbar" style="padding-left:16px"><h1>我的展会</h1></div>
       <div class="scroll">
-        <div class="today">
-          <div><b>0</b>今天已记</div>
-          <div><b>0</b>等你处理</div>
-          <div><b>0</b>已确认</div>
-        </div>
-        <button class="capture" type="button"><strong>说一位客户</strong><span>点一下开始，说完再点一下</span></button>
+        <ul class="list">
+          <li class="row"><span class="title">法兰克福春季家居展</span><span class="chip done"><span class="dot"></span>进行中</span>
+            <span class="meta"><span class="num">03-12 – 03-15</span><span>柏林时间</span></span></li>
+        </ul>
+        <button class="btn secondary block" type="button" style="margin-top:12px">新建展会</button>
       </div>
-      <div class="toast" role="status" style="bottom:96px"><span aria-hidden="true" style="flex-shrink:0;width:22px;height:22px;border-radius:50%;border:2px solid #b9c6c2;color:#b9c6c2;display:grid;place-items:center;font-size:13px;font-weight:700">i</span><span><b style="color:#fff">没有加入「Nordwind 外贸」</b><br><span style="color:#b9c6c2;font-size:14px">链接在有效期内还可以再打开。</span></span></div>
-      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+      <div class="toast" role="status" style="bottom:24px"><span aria-hidden="true" style="flex-shrink:0;width:22px;height:22px;border-radius:50%;border:2px solid #b9c6c2;color:#b9c6c2;display:grid;place-items:center;font-size:13px;font-weight:700">i</span><span><b style="color:#fff">没有加入“Nordwind 外贸”</b><br><span style="color:#b9c6c2;font-size:14px">链接在有效期内还可以再打开。</span></span></div>
     </div>
-    <p class="frame-caption">点“不加入”之后：不弹确认，直接回到自己的记录首页（/record），墨色提示条 4 秒后消失。个人团队和数据不变。首页内容按用户自己团队的实际状态显示（没有展会时是 08-01 的样子）。</p>
+    <p class="frame-caption">点“不加入”之后：不弹确认，回到已登录首页，现在是展会列表（/exhibitions；EA-16 之后改为记录页），墨色提示条 4 秒后消失。个人团队和数据不变。列表按用户自己团队的实际内容显示，这里是示例。</p>
+  </div>
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="banner warn" role="status" style="margin-top:12px"><p><b>这台手机上还有 <span class="num">3</span> 条没上传的内容</b>请先连上网络同步，再加入。</p><button class="act" type="button">去同步</button></div>
+        <div class="confirm" style="padding-top:12px">
+          <h1>加入“Nordwind 外贸”？</h1>
+          <ul class="facts">
+            <li>加入后，团队成员能看到你之后记录的全部客户。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>加入后不能自己退出，需要管理员把你移出。</li>
+          </ul>
+        </div>
+      </div>
+      <section class="actionbar" aria-label="是否加入团队">
+        <div class="pair">
+          <button class="btn secondary" type="button">不加入</button>
+          <button class="btn primary" type="button" disabled>加入</button>
+        </div>
+      </section>
+    </div>
+    <p class="frame-caption">本机有没上传的内容时不能加入（PO 决定“拦住”）：仍是确认页，后果照样看得清；标题上方一条黄色横幅，“加入”禁用（灰底、muted 字，不用半透明），原因就是横幅，不另写说明；“不加入”可用。“去同步”打开样稿 05 的同步面板，不离开这一页。只看这台手机的待上传数量。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="banner info" role="status" style="margin-top:12px"><p><b>正在上传，还剩 <span class="num">2</span> 条</b></p></div>
+        <div class="confirm" style="padding-top:12px">
+          <h1>加入“Nordwind 外贸”？</h1>
+          <ul class="facts">
+            <li>加入后，团队成员能看到你之后记录的全部客户。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>加入后不能自己退出，需要管理员把你移出。</li>
+          </ul>
+        </div>
+      </div>
+      <section class="actionbar" aria-label="是否加入团队">
+        <div class="pair">
+          <button class="btn secondary" type="button">不加入</button>
+          <button class="btn primary" type="button" disabled>加入</button>
+        </div>
+      </section>
+    </div>
+    <p class="frame-caption">上传进行中：横幅换成信息语气，没有动作；“加入”仍禁用。全部上传完后横幅消失、“加入”自动可用，不需要刷新或重新打开链接。</p>
   </div>
 </div>
 
