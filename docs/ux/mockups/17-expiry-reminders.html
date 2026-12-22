@@ -248,6 +248,7 @@ body {
 .chip.due { background: var(--signal-tint); color: var(--signal-ink); }
 .tab-dot { position: absolute; top: 3px; left: calc(50% + 7px); width: 10px; height: 10px; border-radius: 50%; background: var(--alert); box-shadow: 0 0 0 2px var(--surface); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.when { white-space: nowrap; } /* 删除时间“3月14日 16:20”整体不拆行（states.md 通用规则“删除时间的说法”） */
 
 </style>
 </head>
@@ -278,6 +279,9 @@ body {
   .sync-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .sync-item:last-child { border-bottom: none; }
   .sync-item small { color: var(--muted); font-size: 14px; grid-column: 1 / -1; }
+  /* 条目多、屏幕矮时只有列表在面板里滚动，“立即同步”不动 */
+  .sync-list { min-height: 0; overflow-y: auto; }
+  .sync-list:focus-visible { outline: 3px solid var(--flow); outline-offset: 2px; }
   /* 面板：标题 + 右上“关闭”（同 16），最高 85dvh。删除后告知的列表在面板里滚动，标题和“知道了”不动。 */
   .sheet.tall { max-height: 85dvh; display: flex; flex-direction: column; }
   .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; flex-shrink: 0; }
@@ -312,7 +316,7 @@ body {
   <button class="sync-pill local" type="button"><span class="dot"></span>4 条未上传</button>
 </div>
       <div class="scroll">
-        <div class="banner warn" role="status"><p><b>2 条内容还没上传</b>最早的一条 <span class="num">3月14日 16:20</span> 删除。连上网络后会自动上传。</p><button class="act" type="button">立即同步</button></div>
+        <div class="banner warn" role="status"><p><b>2 条内容还没上传</b>最早的一条 <span class="num when">3月14日 16:20</span> 删除。连上网络后会自动上传。</p><button class="act" type="button">立即同步</button></div>
         <button class="capture" type="button">
           <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
           <strong>说一位客户</strong>
@@ -452,17 +456,17 @@ body {
           <div class="grab"></div>
           <div class="sh"><h2 id="s5-t">还有 <span class="num">4</span> 条在这台手机上</h2><button class="btn ghost" type="button">关闭</button></div>
           <p id="s5-d">上传成功后会自动从手机删除。没上传的最多保留 7 天，到期自动删除。</p>
-          <div class="card" style="background:var(--paper);padding:0 14px;margin-bottom:14px;flex-shrink:0">
+          <div class="card sync-list" tabindex="0" aria-label="这台手机上的内容，共 4 条" style="background:var(--paper);padding:0 14px;margin-bottom:14px">
             <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">今天 16:20 删除</span><small>首次保存 <span class="num">03-05 16:20</span> · 上传失败 3 次</small></div>
             <div class="sync-item"><span>Hemma AB · 文字</span><span class="chip fail">明天 09:10 删除</span><small>首次保存 <span class="num">03-06 09:10</span> · 等待网络</small></div>
             <div class="sync-item"><span>未命名客户 · 名片</span><span class="chip due">3月14日 16:20 删除</span><small>首次保存 <span class="num">03-07 16:20</span> · 等待网络</small></div>
-            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip local"><span class="dot"></span>等待网络</span><small>首次保存 今天 <span class="num">10:21</span> · <span class="num">3月19日 10:21</span> 删除</small></div>
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip local"><span class="dot"></span>等待网络</span><small>首次保存 今天 <span class="num">10:21</span> · <span class="num when">3月19日 10:21</span> 删除</small></div>
           </div>
           <button class="btn primary block" type="button">立即同步</button>
         </div>
       </div>
     </div>
-    <p class="frame-caption">同步面板：按删除时间从早到晚排，最后 24 小时的排在最前，标签用红色写“今天 16:20 删除”；第 5 天起的标签用黄色写“3月14日 16:20 删除”；其余照常显示上传状态，删除时间写在小字里。每一行都写一次删除时间。</p>
+    <p class="frame-caption">同步面板：按删除时间从早到晚排，最后 24 小时的排在最前，标签用红色写“今天 16:20 删除”；第 5 天起的标签用黄色写“3月14日 16:20 删除”；其余照常显示上传状态，删除时间写在小字里。每一行都写一次删除时间。面板最高 85dvh，放不下时只有列表滚动（360×640 下要滚一点）。</p>
   </div>
 
   <!-- 06 删除后告知 · 3 条 -->

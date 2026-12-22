@@ -248,6 +248,7 @@ body {
 .chip.due { background: var(--signal-tint); color: var(--signal-ink); }
 .tab-dot { position: absolute; top: 3px; left: calc(50% + 7px); width: 10px; height: 10px; border-radius: 50%; background: var(--alert); box-shadow: 0 0 0 2px var(--surface); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.when { white-space: nowrap; } /* 删除时间“3月14日 16:20”整体不拆行（states.md 通用规则“删除时间的说法”） */
 
 </style>
 </head>
@@ -354,7 +355,7 @@ body {
         </div>
       </section>
     </div>
-    <p class="frame-caption">确认页 · 不会删除（两句）：用户现在没有团队（例如刚被别的团队移除）。直接去掉删除那句，不留空行；按钮仍贴在底部，位置不变。</p>
+    <p class="frame-caption">确认页 · 不会删除（两句）：通过邀请注册的新同事最常看到的版本。用户现在没有团队，例如通过邀请链接刚注册的新同事，或刚被原团队移除、还没打开过应用的人（邀请相关的请求不能先读当前用户信息，否则服务器会自动建一个空的个人团队，见 states.md §8.1）。直接去掉删除那句，不留空行；按钮仍贴在底部，位置不变。</p>
   </div>
 
   <!-- 04 长团队名 -->

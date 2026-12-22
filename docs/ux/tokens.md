@@ -158,7 +158,7 @@
 | StatusChip | `text-label` 600、`rounded-full`、颜色 + 图形 + 文字（见 ia-and-flows §4），统一高 24px | 不可点 | — | — | “处理中”类带旋转圈 | 失败类：`alert-tint` 底、`alert-ink` 字 |
 | Card / List | `surface` 底、`rounded-lg`、无阴影；行高 ≥56，行间 `line` 分隔 | 可点行：`active:bg-neutral-tint` | 整行焦点环（内偏移） | 文字 `muted`，并写明原因 | 用 Skeleton 行代替 | — |
 | ActionBar | `surface` 底、上边线 `line`、内边距 10/16、底部加 `env(safe-area-inset-bottom)`；两按钮用 `grid-cols-[8rem_1fr]`：次按钮固定 8rem（128px），主按钮占其余 | — | — | 整栏禁用：两按钮都禁用 | 主按钮加载时次按钮禁用（见下方“加载规则”） | 错误放内容区顶部横幅，操作栏不变 |
-| Banner | 左 4px 色条 + 浅底（`signal-tint` / `alert-tint` / `flow-tint`）+ 对应 `*-ink` 文字；标题 `text-body` 加粗 + 一句说明；右侧动作最小 44×44；**同一屏最多一条**（评审 P0-2） | 动作按下：下划线加粗 | 动作焦点环 | — | — | 本身就是出错的载体（`alert` 语气） |
+| Banner | 左 4px 色条 + 浅底（`signal-tint` / `alert-tint` / `flow-tint`）+ 对应 `*-ink` 文字；标题 `text-body` 加粗 + 一句说明；右侧动作的可点区域不小于 44×44（宽和高都算；实现：EA-20，现在外壳级错误横幅的“刷新”宽只有 40px）；**同一屏最多一条**（评审 P0-2） | 动作按下：下划线加粗 | 动作焦点环 | — | — | 本身就是出错的载体（`alert` 语气） |
 | EmptyState（含出错块） | 居中或白块；图标 44px 圆（可选）+ `text-title` 700 标题 + 一句说明 + 一个按钮；不放插画 | — | — | — | — | 出错时：`alert-tint` 底 `alert-ink` 感叹号圆 + “重新读取 / 再试一次” |
 | Sheet | 原生 modal `<dialog>`（`showModal()`），`surface` 底、顶部 `rounded-lg`、抓手条（装饰，见 §2.3）、标题 `text-title` 700、右上“关闭”；遮罩 `ink/45`；按钮纵向排列，主操作在上，危险动作在中间，取消在最下 | — | 见下方“Sheet 的焦点” | — | 见下方“加载规则” | 阻断型出错（写入本地失败、版本冲突）用 `role="alertdialog"` |
 | Toast | `ink` 底、`white` 字，左侧图形，最多两行，可带一个文字动作；距底部导航 12px；`z-30` | — | 动作可聚焦 | — | — | 失败版：`alert-ink` 底、`white` 字（7.32:1），不自动消失 |
@@ -166,7 +166,7 @@
 | SyncPill | StatusChip 大号版，高 44；四种状态 | 打开同步面板 | 焦点环 | — | “上传中”带旋转圈 | “N 条无法上传”红色 |
 | FieldGroup | 分组标题 `text-body` 600；字段行 ≥56px，**整行可点**（`label` 包住输入）；字段名 `text-label` 600 `muted`；值 `text-body`；只标“你改过”（`booth-deep` 600），**不逐个标“AI 填写”**（评审 P1-3） | 点行进入编辑 | 输入框 `line-strong` 边框 + 焦点环 | 只读：去掉输入框，纯文本 | — | 行底 `alert-tint`，输入框 2px `alert` 边框，下方 `alert-ink` 说明（上限和超出字数以接口契约为准） |
 | Input / Textarea | `surface` 底、1.5px `line-strong` 边框、`rounded-md`、`min-h-12`、`text-body`（16px） | — | 2px `booth` 边框 + 焦点环 | `neutral-tint` 底、`ink-2` 字 | 保存中锁住输入，内容保持原对比度（§2.2） | 2px `alert` 边框 + 下方一行 `alert-ink` 说明；`aria-invalid` + `aria-describedby`。规则见下方“表单校验” |
-| BottomNav（底部导航） | 四个固定入口，`surface` 底、上边线 `line`；当前项 `booth-deep` 字 700 + 顶部 3px `booth` 指示条；“待处理”角标 `signal` 底 `ink` 字，高 20 | — | 整项焦点环 | — | — | **角标不能和当前项的指示条重叠**：角标顶边在指示条下沿之下至少 2px（样稿：指示条在项顶 −7 到 −4px，角标顶边在 0，间隔 4px）。EA-16 验收 L6（实现：EA-07 接入待处理数字时） |
+| BottomNav（底部导航） | 四个固定入口，`surface` 底、上边线 `line`；当前项 `booth-deep` 字 700 + 顶部 3px `booth` 指示条；“待处理”角标 `signal` 底 `ink` 字，高 20 | — | 整项焦点环 | — | — | **角标不能和当前项的指示条重叠**：角标顶边在指示条下沿之下至少 2px（样稿：指示条在项顶 −7 到 −4px，角标顶边在 0，间隔 4px）。EA-16 验收 L6（实现：EA-07 接入待处理数字时）。**“记录”红点**（EA-08，states.md §1.1）：有内容距离删除不到 24 小时、当前不在记录页时，“记录”图标右上一个 10px `alert` 圆点，外圈 2px `surface`，不带数字；顶边离项顶 3px，和当前项指示条（−7 到 −4px）隔开，同样不能重叠；读屏在标签名后读“有内容 24 小时内删除”（实现：EA-08 / EA-17，样稿 17-04） |
 
 **表单校验（Input 出错，EA-16 验收 L1、D4，UI/UX Designer 2026-12-22 决定）**（实现：EA-20，或 EA-21 复用这个表单时；保存中锁住输入随 EA-18 的 ActionBar `busy` 属性）：
 
@@ -302,7 +302,7 @@
   1. 已登录页的页面容器是 `flex min-h-dvh flex-col`，内容区 `flex-1`，ActionBar 是这个容器的最后一个子元素。这样内容少时栏在视口底部，内容多时贴底滚动。
   2. 有 ActionBar 的页面（核对、邮件、引导）不显示底部导航和旧页脚，避免两条底栏叠在一起。
   3. ActionBar 不放在 Card 或其他有 `overflow-hidden` 的容器里（`sticky` 会失效）。
-  4. 外壳给滚动容器设置 `scroll-padding`：顶部等于顶部条的高度加 `env(safe-area-inset-top)` **再加 8px**，底部等于底部导航或 ActionBar 的高度加 `env(safe-area-inset-bottom)` **再加 8px**（例如 `calc(var(--shell-bottom-bar-height) + 8px)`）。目的是用键盘 Tab 聚焦到视口下沿（或上沿）的控件时，浏览器滚动后控件不被 sticky 的底栏或顶部条挡住（WCAG 2.2 的 2.4.11“焦点不被遮挡”）。为什么多 8px：焦点环是 3px 线加 3px 外偏移，向外凸出约 6px；正好等于栏高时控件贴着栏沿，焦点环的外沿被栏盖住，看起来缺一条边。（EA-16 验收 M3、D5，2026-12-22 补；“加 8px”为 EA-16 第二次验收 N1 补，实现：EA-20）
+  4. 外壳给滚动容器设置 `scroll-padding`：顶部等于顶部条的高度加 `env(safe-area-inset-top)` **再加 8px**，底部等于底部导航或 ActionBar 的高度加 `env(safe-area-inset-bottom)` **再加 8px**（例如 `calc(var(--shell-bottom-bar-height) + 8px)`）。目的是用键盘 Tab 聚焦到视口下沿（或上沿）的控件时，浏览器滚动后控件不被 sticky 的底栏或顶部条挡住（WCAG 2.2 的 2.4.11“焦点不被遮挡”）。为什么多 8px：焦点环是 3px 线加 3px 外偏移，向外凸出约 6px；正好等于栏高时控件贴着栏沿，焦点环的外沿被栏盖住，看起来缺一条边。（EA-16 验收 M3、D5，2026-12-22 补；“加 8px”为 EA-16 第二次验收 N1 补，EA-16 已实现）浏览器只把多行文本框的光标行滚进可视区，所以外壳在键盘聚焦时把整个控件滚到两条栏之间（各留 8px）；控件比可用高度还高时，让它的上沿贴着顶部条下方。手指点按时不做这一步。用程序把焦点放到顶部条或底栏里的控件时要阻止滚动（`focus({ preventScroll: true })`），否则页面会跳（EA-16 第三次验收 N8）。
 - 为什么不要求 `fixed`：`fixed` 要给内容加和栏等高的底部留白，栏高度随安全区和按钮行数变化，容易算错而盖住最后一项；`sticky` 没有这个问题。
 
 ### 7.4 第 4 条：字重、中英混排和数字
