@@ -476,6 +476,17 @@
     "truncated": []
   },
   {
+    "file": "10-draft-states.html",
+    "frame": 10,
+    "viewport": "360x640",
+    "shot": "screenshots/states/10-draft-states-10-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "11-leads-detail-states.html",
     "frame": 1,
     "viewport": "360x640",
@@ -1682,6 +1693,17 @@
     "frame": 9,
     "viewport": "390x844",
     "shot": "screenshots/states/10-draft-states-09-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "10-draft-states.html",
+    "frame": 10,
+    "viewport": "390x844",
+    "shot": "screenshots/states/10-draft-states-10-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
