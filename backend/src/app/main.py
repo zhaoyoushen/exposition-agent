@@ -27,6 +27,7 @@ from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
 from app.shared.infrastructure.config import Settings
 from app.shared.infrastructure.role_check import assert_runtime_role, install_role_guard
+from app.shared.infrastructure.tracing_guard import enforce_tracing_policy
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -48,6 +49,8 @@ async def check_database_role(engine: AsyncEngine) -> None:
 def create_app(settings: Settings | None = None) -> FastAPI:
     """每次创建独立应用实例，测试可以注入配置，不依赖进程全局状态。"""
     settings = settings or Settings()
+    # 先于模型装配：生产环境配置了追踪开关就拒绝启动，其他环境强制关闭后继续。
+    enforce_tracing_policy(settings.app_env)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
