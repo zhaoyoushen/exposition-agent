@@ -30,7 +30,7 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 
 ## Supabase 准备
 
-使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。业务迁移由项目管理员执行，团队基线 t0001–t0003（ADR 0014）会建立 app schema、身份表与 SECURITY DEFINER 函数、业务表、逐表逐命令授权、FORCE RLS 和触发器。迁移链已于 EA-02a 重置：曾按旧 0001–0009 迁移的库没有真实数据时新建空库再迁移；不要对有数据的库执行。不要在生产运行 scripts/configure-local.py。
+使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。业务迁移由项目管理员执行，团队基线 tb0001–tb0003（ADR 0014）会建立 app schema、身份表与 SECURITY DEFINER 函数、业务表、逐表逐命令授权、FORCE RLS 和触发器。迁移链已于 EA-02a 重置：曾按旧 0001–0009 迁移的库没有真实数据时新建空库再迁移；不要对有数据的库执行。不要在生产运行 scripts/configure-local.py。
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 
@@ -51,7 +51,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api we
 
 SITE_ADDRESS 填真实域名，A/AAAA 记录指向服务器，80/443 可达，Caddy 数据卷持久保存。满足条件后 Caddy 自动申请、续期并将 HTTP 重定向 HTTPS；当前没有验证实际证书签发。依据：[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)。不要执行带 `-v` 的 down 来清除证书卷。
 
-API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接、运行角色（超级用户、BYPASSRLS 或 app 表 owner 时返回 503，API 启动时也会拒绝启动）和团队基线表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
+API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接、运行角色（超级用户、BYPASSRLS 或 app 表 owner 时返回 503，API 启动时也会拒绝启动）、数据库迁移 revision（不是代码期望的 head `tb0003` 时同样返回 503 并拒绝启动，所以必须先迁移再启动）和团队基线表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
 
 ```powershell
 docker compose --env-file deploy/.env -f deploy/compose.yaml ps

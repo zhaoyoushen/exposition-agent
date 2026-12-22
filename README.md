@@ -171,7 +171,7 @@ npm.cmd ci
 
 M1 必须先运行上面的 `start-infra.ps1`。前端只持有 `NEXT_PUBLIC_SUPABASE_URL` 和可公开的 publishable key；后端 `DATABASE_URL` 使用受限 `app_runtime` 角色和 `postgresql+asyncpg` 驱动，`MIGRATION_DATABASE_URL` 使用独立迁移凭证和 `postgresql+psycopg`。环境示例列出具体变量，真实秘密不提交。Auth/数据库连接失败时业务请求报错，健康检查只表示 API 进程存活。
 
-修改表结构后，在 `backend/` 执行 `python -m alembic upgrade head`。**EA-02a 团队化重置了迁移链**（旧 0001–0009 换成团队基线 t0001–t0003，见 [ADR 0014](docs/adr/0014-团队数据空间与成员权限.md)）：本机开发库若还停在旧 revision，`alembic upgrade head` 会报找不到 revision，先在仓库根目录执行 `uv run --project backend python scripts/reset-app-schema.py --yes`（只接受 127.0.0.1:54322，删除 app schema 后重新迁移，账号保留；下次打开应用时 `GET /api/v1/me` 自动建个人团队）。本地 Auth 地址为 54321，数据库为 54322；它们属于开发环境。根目录执行 `npm.cmd run infra:stop` 停止本地基础设施，正常停止保留数据；不要为日常启动执行数据库 reset 或删除 Docker 卷。若找不到 Docker 命令，使用 Docker Desktop 自带 CLI 或先将其目录加入当前终端 PATH。
+数据库结构由 `backend/alembic/versions` 中的迁移定义。拉取新代码后，在 `backend/` 执行 `python -m alembic upgrade head`：库的 revision 在当前迁移链上时按增量迁移升级。**基线规则**：EA-02a 把迁移链重置为团队基线 `tb0001`–`tb0003`（见 [ADR 0014](docs/adr/0014-团队数据空间与成员权限.md)），库的 revision 不在当前链上时（团队化之前的 `0001`–`0009`，或 **PR #9 分支任一提交建过的第一版团队基线 `t0001`–`t0003`**），升级会以非零退出码失败并提示重置；API 启动自检和 `/api/v1/ready` 也会拒绝 revision 不是 `tb0003` 的库。此时在仓库根目录执行一次 `uv run --project backend python scripts/reset-app-schema.py --yes`（只接受 127.0.0.1:54322，删除 app schema 后重新迁移，Auth 账号保留；下次打开应用时 `GET /api/v1/me` 自动建个人团队）。基线合并之后的结构修改一律新增迁移文件，不再改已有迁移。本地 Auth 地址为 54321，数据库为 54322；它们属于开发环境。根目录执行 `npm.cmd run infra:stop` 停止本地基础设施，正常停止保留数据；不要为日常启动执行数据库 reset 或删除 Docker 卷。若找不到 Docker 命令，使用 Docker Desktop 自带 CLI 或先将其目录加入当前终端 PATH。
 
 M0 有可运行的默认值，不创建环境文件也能启动。需要修改时，在文件不存在的情况下复制示例：
 
