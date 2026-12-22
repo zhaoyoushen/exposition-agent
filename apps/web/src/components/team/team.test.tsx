@@ -41,6 +41,9 @@ describe("JoinView", () => {
     render(<JoinView state={{ kind: "has_customer_data", teamName: "Nordwind 外贸" }} />);
     expect(screen.getByRole("heading", { name: "还不能加入“Nordwind 外贸”" })).toBeTruthy();
     expect(screen.getByText("只导出不会让你通过。")).toBeTruthy();
+    // 只有随手记或录音也会被拒，所以文案写“客户资料或记录”（PO 2026-12-22）。
+    expect(screen.getByText(/还有客户资料或记录/)).toBeTruthy();
+    expect(screen.getByText(/再删除这些客户和记录/)).toBeTruthy();
   });
 
   it("链接无效时提供粘贴新链接的入口，不显示团队名", () => {

@@ -62,9 +62,9 @@ export function JoinView({ state, onPaste, onRetry }: Props) {
     case "has_customer_data":
       return (
         <Shell icon="warn" title={`还不能加入“${state.teamName}”`}>
-          <p className="m-0">你现在的团队里还有客户资料。一个账号只能在一个团队里。</p>
+          <p className="m-0">你现在的团队里还有客户资料或记录。一个账号只能在一个团队里。</p>
           <div className="rounded-lg bg-surface px-4 py-3.5">
-            要加入新团队：先在原团队导出 Excel 留底，再删除这些客户。
+            要加入新团队：先在原团队导出 Excel 留底，再删除这些客户和记录。
             <strong className="text-ink">只导出不会让你通过。</strong>
           </div>
           <BackToTeam />

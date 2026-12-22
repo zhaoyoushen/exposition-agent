@@ -124,9 +124,9 @@ def test_team_switch_messages_start_with_the_team_name():
     from app.shared.domain.errors import team_switch_message
 
     assert team_switch_message("HAS_CUSTOMER_DATA", "Nordwind 外贸") == (
-        "还不能加入 Nordwind 外贸。你现在的团队里还有客户资料。"
+        "还不能加入 Nordwind 外贸。你现在的团队里还有客户资料或记录。"
         "要加入新团队：先在原团队导出 Excel 留底，"
-        "再删除这些客户。只导出不会让你通过。"
+        "再删除这些客户和记录。只导出不会让你通过。"
     )
     assert team_switch_message("HAS_OTHER_MEMBERS", "Nordwind 外贸") == (
         "还不能加入 Nordwind 外贸。你所在的团队还有其他成员，需要原团队管理员先把你移除。"
