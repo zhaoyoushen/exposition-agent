@@ -50,19 +50,39 @@ export function ShellGate({ children }: { children: ReactNode }) {
 }
 
 /**
- * 需要当前展会的页面（记录、客户）：没有当前展会时给一句说明和“新建展会”按钮
- * （states.md §0：有展会但没有当前展会时正文“同上”，选展会靠顶部条），有当前展会时传给页面。
+ * 需要当前展会的页面（记录、客户）：有当前展会时传给页面；没有时按 states.md §0：
+ * - 有展会但没有当前展会（多个展会同时在展期内、或从没打开过）：“先选一个展会”，
+ *   主按钮“选择展会”打开切换面板，次按钮“新建展会”——不能只给新建，否则用户会建出重复的展会（Designer F1）；
+ * - 一个展会都没有：“先建一个展会”+“新建展会”。
  */
 export function WithCurrentExhibition({
   children,
 }: {
   children: (exhibition: Exhibition) => ReactNode;
 }) {
-  const { current } = useShell();
+  const { current, exhibitions, setSwitcherOpen } = useShell();
   return (
     <ShellGate>
       {current ? (
         children(current)
+      ) : exhibitions.length ? (
+        <EmptyState
+          title="先选一个展会"
+          description="记下的客户都会归到当前展会里。"
+          action={
+            <div className="flex flex-wrap justify-center gap-3">
+              <Button onClick={() => setSwitcherOpen(true)} aria-haspopup="dialog">
+                选择展会
+              </Button>
+              <Link
+                href="/me/exhibitions/new"
+                className={buttonClassName({ variant: "secondary" })}
+              >
+                新建展会
+              </Link>
+            </div>
+          }
+        />
       ) : (
         <EmptyState
           title="先建一个展会"

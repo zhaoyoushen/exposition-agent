@@ -61,6 +61,9 @@ export type ShellState = {
   upsertExhibition: (row: Exhibition) => void;
   sync: SyncStatus;
   pendingCount: number | null;
+  /** 切换/选择展会面板是否打开。放在外壳里：顶部条和页面正文的“选择展会”按钮打开的是同一个面板。 */
+  switcherOpen: boolean;
+  setSwitcherOpen: (open: boolean) => void;
   /** 退出登录；成功后跳到登录页。失败时返回错误文字。 */
   signOut: () => Promise<string | null>;
 };
@@ -133,6 +136,7 @@ function ShellStateProvider({
   const [exhibitions, setExhibitions] = useState<Exhibition[]>([]);
   const [current, setCurrent] = useState<Exhibition | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   // 递增的“票号”：只接受最后一次读取或切换的结果，旧响应晚到时丢弃。
   const generation = useRef(0);
   // 切换展会单独计票：切换不能作废正在进行的首次读取，反之亦然。
@@ -255,6 +259,8 @@ function ShellStateProvider({
       upsertExhibition,
       sync: SYNC_STATUS,
       pendingCount,
+      switcherOpen,
+      setSwitcherOpen,
       signOut,
     }),
     [
@@ -268,6 +274,7 @@ function ShellStateProvider({
       switchExhibition,
       upsertExhibition,
       pendingCount,
+      switcherOpen,
       signOut,
     ],
   );

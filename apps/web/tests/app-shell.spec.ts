@@ -275,15 +275,26 @@ test("多个展会同时在展期内、最近打开的不在其中：不猜，�
     last: null,
   });
   await stub(page, state);
-  await page.goto("/record");
+  await page.goto("/leads");
   const top = page.getByRole("button", { name: "还没有当前展会 点这里选择展会" });
   await expect(top).toBeVisible();
-  expect(state.profilePatches).toEqual([]);
-  await top.click();
+  // 正文和顶部条一致：先选一个展会，主按钮选择、次按钮新建（Designer F1）。
+  await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "新建展会" })).toBeVisible();
+  await shoot(page, "14-rule3-several-in-date-leads");
   await page
-    .getByRole("dialog", { name: "切换展会" })
-    .getByRole("button", { name: /巴黎/ })
+    .getByRole("navigation", { name: "主导航" })
+    .getByRole("link", { name: "记录" })
     .click();
+  await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
+  await shoot(page, "14-rule3-several-in-date-record");
+  expect(state.profilePatches).toEqual([]);
+  await page.getByRole("button", { name: "选择展会", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "选择展会" });
+  // 排序：展期内的在前，开始日期早的在前（巴黎 3-10 早于法兰克福 3-11）。
+  await expect(sheet.getByRole("listitem").first()).toContainText("巴黎秋季采购展");
+  await shoot(page, "15-select-sheet-no-current");
+  await sheet.getByRole("button", { name: /巴黎/ }).click();
   await expect(page.getByRole("button", { name: /^当前展会：巴黎秋季采购展/ })).toBeVisible();
   expect(state.profilePatches).toEqual([{ last_exhibition_id: PARIS }]);
 });
@@ -294,6 +305,15 @@ test("从没打开过展会、也没有展会在展期内：显示选择展会�
   await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
   await page.goto("/record");
   await expect(page.getByRole("button", { name: "还没有当前展会 点这里选择展会" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
+  await expect(page.getByText("先建一个展会")).toHaveCount(0);
+  await shoot(page, "16-rule5-never-opened-record");
+  await page
+    .getByRole("navigation", { name: "主导航" })
+    .getByRole("link", { name: "客户" })
+    .click();
+  await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
+  await shoot(page, "16-rule5-never-opened-leads");
   expect(state.profilePatches).toEqual([]);
 });
 
@@ -427,7 +447,14 @@ test("没有展会时，记录页提示先建展会；顶部条整条可点，�
   await expect(page.getByRole("heading", { name: "先建一个展会" })).toBeVisible();
   const top = page.getByRole("button", { name: "还没有当前展会 点这里新建展会" });
   await expect(top).toBeVisible();
+  await expect(page.getByRole("button", { name: "选择展会", exact: true })).toHaveCount(0);
   await shoot(page, "10-no-exhibition");
+  await page
+    .getByRole("navigation", { name: "主导航" })
+    .getByRole("link", { name: "客户" })
+    .click();
+  await expect(page.getByRole("heading", { name: "先建一个展会" })).toBeVisible();
+  await shoot(page, "10-no-exhibition-leads");
   await top.click();
   await expect(page).toHaveURL(/\/me\/exhibitions\/new$/);
 });
@@ -439,10 +466,10 @@ test("有展会但没有当前展会时，顶部条提示选择并打开切换�
   await page.goto("/leads");
   const top = page.getByRole("button", { name: "还没有当前展会 点这里选择展会" });
   await expect(top).toBeVisible();
-  await expect(page.getByRole("heading", { name: "先建一个展会" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
   await shoot(page, "12-no-current-with-exhibitions");
   await top.click();
-  await expect(page.getByRole("dialog", { name: "切换展会" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "选择展会" })).toBeVisible();
 });
 
 test("读取失败时顶部条说“没有读取到展会”，不可点，页面只显示错误", async ({ page }) => {

@@ -8,6 +8,7 @@ import {
   isInDates,
   shortDate,
   shortDateRange,
+  sortForSwitcher,
   timezoneLabel,
   type Exhibition,
 } from "./exhibition-context";
@@ -197,5 +198,28 @@ describe("timezoneLabel 的回退", () => {
       throw new RangeError("unsupported");
     } as unknown as typeof Intl.DateTimeFormat);
     expect(timezoneLabel("Europe/Berlin", NOW)).toBe("Europe/Berlin");
+  });
+});
+
+describe("sortForSwitcher：展期内 → 未开始 → 已结束和日期待定", () => {
+  it("展期内按开始日期升序，未开始按最近开始，已结束按最近结束，日期待定最后", () => {
+    const list = [
+      show("tbd", null, null),
+      show("ended-long-ago", "2025-11-01", "2025-11-03"),
+      show("upcoming-far", "2026-09-12", "2026-09-15"),
+      show("running-later", "2026-03-11", "2026-03-14"),
+      show("ended-recent", "2026-03-01", "2026-03-05"),
+      show("upcoming-soon", "2026-04-01", null),
+      show("running-earlier", "2026-03-10", "2026-03-12"),
+    ];
+    expect(sortForSwitcher(list, NOW).map((item) => item.id)).toEqual([
+      "running-earlier",
+      "running-later",
+      "upcoming-soon",
+      "upcoming-far",
+      "ended-recent",
+      "ended-long-ago",
+      "tbd",
+    ]);
   });
 });

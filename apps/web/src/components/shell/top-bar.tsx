@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { exhibitionSubtitle } from "@/lib/exhibition-context";
+import { exhibitionSubtitle, sortForSwitcher } from "@/lib/exhibition-context";
 import { buttonClassName } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { CheckIcon } from "../ui/icons";
@@ -22,8 +22,8 @@ const contextCardClass =
 
 export function TopBar() {
   const router = useRouter();
-  const { status, current, exhibitions, sync } = useShell();
-  const [open, setOpen] = useState(false);
+  const { status, current, exhibitions, sync, setSwitcherOpen } = useShell();
+  const setOpen = setSwitcherOpen;
   const now = new Date();
   // 没有当前展会时整条可点：一个展会都没有 → 去新建；有展会 → 打开切换面板选一个。
   const noShows = exhibitions.length === 0;
@@ -65,7 +65,7 @@ export function TopBar() {
         )}
         <SyncPill status={sync} />
       </div>
-      <ExhibitionSwitcher open={open} onClose={() => setOpen(false)} />
+      <ExhibitionSwitcher />
     </header>
   );
 }
@@ -74,8 +74,10 @@ export function TopBar() {
  * 切换展会面板：列出外壳已读取的展会，当前的那个带对勾。
  * 切换先写回服务器再改界面（见 ShellState.switchExhibition），失败时面板不关，显示原因。
  */
-function ExhibitionSwitcher({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { exhibitions, current, switchExhibition } = useShell();
+function ExhibitionSwitcher() {
+  const { exhibitions, current, switchExhibition, switcherOpen, setSwitcherOpen } = useShell();
+  const open = switcherOpen;
+  const onClose = () => setSwitcherOpen(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const now = new Date();
@@ -90,14 +92,15 @@ function ExhibitionSwitcher({ open, onClose }: { open: boolean; onClose: () => v
   }
 
   return (
-    <Sheet open={open} onClose={onClose} title="切换展会">
+    // 没有当前展会时是“选择”，有当前展会时是“切换”（Designer F1）。
+    <Sheet open={open} onClose={onClose} title={current ? "切换展会" : "选择展会"}>
       {failed ? (
         <p role="alert" className="m-0 mb-3 rounded-md bg-alert-tint px-3.5 py-3 text-alert-ink">
           切换失败，请检查网络后重试。
         </p>
       ) : null}
       <ul className="m-0 mb-4 grid list-none gap-2 p-0">
-        {exhibitions.map((item) => {
+        {sortForSwitcher(exhibitions, now).map((item) => {
           const selected = item.id === current?.id;
           return (
             <li key={item.id}>

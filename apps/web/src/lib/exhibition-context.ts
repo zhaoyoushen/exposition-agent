@@ -162,3 +162,27 @@ export function exhibitionSubtitle(exhibition: Exhibition, now: Date): string {
   if (today < exhibition.start_date) return `${shortDate(exhibition.start_date)}开始 · ${zone}`;
   return `已结束 · ${shortDateRange(exhibition.start_date, exhibition.end_date)}`;
 }
+
+/**
+ * 切换展会面板的顺序（Designer F1 建议）：展期内的在前（开始日期早的在前），然后是还没开始的
+ * （最近开始的在前），最后是已结束的（最近结束的在前）和没填日期的。都按展会时区的日历日期判断。
+ */
+export function sortForSwitcher(exhibitions: readonly Exhibition[], now: Date): Exhibition[] {
+  const rank = (item: Exhibition): [number, string] => {
+    if (!item.start_date) return [3, ""];
+    if (isInDates(item, now)) return [0, item.start_date];
+    const today = exhibitionToday(item.timezone, now);
+    if (today < item.start_date) return [1, item.start_date];
+    // 已结束：结束日期越近越靠前，用取反的排序键实现降序。
+    return [2, invert(item.end_date ?? item.start_date)];
+  };
+  return [...exhibitions]
+    .map((item, index) => ({ item, index, key: rank(item) }))
+    .sort((a, b) => a.key[0] - b.key[0] || a.key[1].localeCompare(b.key[1]) || a.index - b.index)
+    .map(({ item }) => item);
+}
+
+/** 把 YYYY-MM-DD 变成按字符串升序排列时日期降序的键。 */
+function invert(date: string): string {
+  return date.replace(/\d/g, (digit) => String(9 - Number(digit)));
+}
