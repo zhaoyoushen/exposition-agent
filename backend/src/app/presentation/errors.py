@@ -7,7 +7,7 @@ from starlette.exceptions import HTTPException
 
 from app.modules.capture.application.contracts import InspectionUnavailable
 from app.shared.domain.errors import Conflict, Forbidden, InvalidInput, NotFound
-from app.shared.infrastructure.role_check import UnsafeDatabaseRole
+from app.shared.infrastructure.role_check import DatabaseNotServable
 
 
 def error_response(
@@ -54,9 +54,10 @@ def register_error_handlers(app: FastAPI) -> None:
             retryable=exc.code in ("RETRY", "TEAM_CHANGED"),
         )
 
-    @app.exception_handler(UnsafeDatabaseRole)
-    async def handle_unsafe_role(request: Request, exc: UnsafeDatabaseRole) -> JSONResponse:
-        # 连接建立时发现运行角色能绕过 RLS：拒绝服务，不执行任何业务语句（ADR 0014 第 1 节）。
+    @app.exception_handler(DatabaseNotServable)
+    async def handle_unsafe_role(request: Request, exc: DatabaseNotServable) -> JSONResponse:
+        # 连接建立时发现运行角色能绕过 RLS，或库结构不是期望的迁移版本：拒绝服务，
+        # 不执行任何业务语句（ADR 0014 第 1 节）。
         return error_response(
             request,
             status_code=503,

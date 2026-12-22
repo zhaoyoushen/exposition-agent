@@ -12,13 +12,15 @@
 - ``EA401`` 需要管理员；``EA402`` 需要创建人或管理员；``EA403`` 没有有效团队；
 - ``EA404`` 邀请或成员不存在（不区分原因）；``EA409`` 状态冲突，消息正文是错误码。
 
-revision 使用新前缀 ``t``：停在旧 ``0009`` 的开发库会直接报“找不到 revision”，
-需要先运行 ``scripts/reset-app-schema.py``，不会被误当成同一条迁移链。
+revision 使用前缀 ``tb``（第二版团队基线）：PR #9 审查期间基线迁移被直接修改过
+（QA EA-QA-06 的外键和 CHECK），用旧 id ``t0001``–``t0003`` 建过的库结构不同。换新 id 后，
+停在 ``t0003``、``0009`` 等任何不在当前链上的 revision 的库，``alembic upgrade head`` 都会由
+``alembic/env.py`` 明确报错并提示运行 ``scripts/reset-app-schema.py``，不会被误当成已是最新。
 """
 
 from alembic import op
 
-revision = "t0001"
+revision = "tb0001"
 down_revision = None
 branch_labels = None
 depends_on = None

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.shared.infrastructure.role_check import UnsafeDatabaseRole, assert_runtime_role
+from app.shared.infrastructure.role_check import DatabaseNotServable, assert_runtime_role
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -44,7 +44,8 @@ async def get_ready(request: Request) -> dict:
     """三秒内检查受限数据库连接、运行角色和当前基线表可查询；不会读取客户行。
 
     类似 .NET readiness health check，区别于仅检查进程的 /health。
-    运行角色能绕过 RLS（超级用户、BYPASSRLS、表 owner）时返回 503（ADR 0014 第 1 节）。
+    运行角色能绕过 RLS（超级用户、BYPASSRLS、表 owner），或库的迁移 revision 不是代码期望的
+    head（旧基线或未迁移）时返回 503（ADR 0014 第 1 节）。
     LIMIT 0 检查权限/表存在而不绕过 RLS；成功不代表外部供应商或全部业务验收通过。
     """
     factory = request.app.state.session_factory
@@ -54,8 +55,8 @@ async def get_ready(request: Request) -> dict:
         async with asyncio.timeout(3), factory() as session:
             await assert_runtime_role(session)
             await session.execute(text("SELECT 1 FROM app.sync_receipts LIMIT 0"))
-    except UnsafeDatabaseRole:
-        logger.error("readiness_failed reason=unsafe_database_role")
+    except DatabaseNotServable as exc:
+        logger.error("readiness_failed reason=%s", type(exc).__name__)
         raise HTTPException(503) from None
     except (SQLAlchemyError, OSError, TimeoutError):
         raise HTTPException(503) from None

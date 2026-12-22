@@ -9,13 +9,13 @@
 - 冗余的类型列（``conversation_kind``、``message_kind`` 等）加复合外键加 CHECK，
   让派生表只能指向客户会话、私人随手记的持有人与会话保持一致。
 
-本文件只建表；RLS、授权和触发器在 t0003。
+本文件只建表；RLS、授权和触发器在 tb0003。
 """
 
 from alembic import op
 
-revision = "t0002"
-down_revision = "t0001"
+revision = "tb0002"
+down_revision = "tb0001"
 branch_labels = None
 depends_on = None
 
@@ -66,7 +66,7 @@ def upgrade() -> None:
             FOREIGN KEY (team_id, last_exhibition_id) REFERENCES app.exhibitions(team_id, id)
         )
     """)
-    # confirmed_by/confirmed_at/confirmed_draft_id 只由确认触发器写入（t0003）。
+    # confirmed_by/confirmed_at/confirmed_draft_id 只由确认触发器写入（tb0003）。
     op.execute(f"""
         CREATE TABLE app.leads (
             id uuid PRIMARY KEY,

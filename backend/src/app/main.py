@@ -32,7 +32,7 @@ logger = logging.getLogger("uvicorn.error")
 
 
 async def check_database_role(engine: AsyncEngine) -> None:
-    """启动自检：运行角色能绕过 RLS 时拒绝启动（抛 UnsafeDatabaseRole）。
+    """启动自检：运行角色能绕过 RLS 或库 revision 不是期望的 head 时拒绝启动。
 
     数据库暂时连不上时只记日志并继续启动：/ready 会返回 503，恢复后自动就绪；
     但一旦连上并发现角色不安全，就直接失败，不带病提供服务。启动之后新建的每个连接

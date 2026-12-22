@@ -15,8 +15,8 @@
 
 from alembic import op
 
-revision = "t0003"
-down_revision = "t0002"
+revision = "tb0003"
+down_revision = "tb0002"
 branch_labels = None
 depends_on = None
 
@@ -324,6 +324,9 @@ def upgrade() -> None:
     create_policies()
     grant_tables()
     create_triggers()
+    # API 的启动自检和 /ready 要核对数据库 revision 等于代码期望的 head（防止旧结构看起来健康）。
+    # alembic 在执行第一个迁移前已建好 public.alembic_version；只读权限，不含任何业务数据。
+    op.execute("GRANT SELECT ON public.alembic_version TO app_runtime")
 
 
 def downgrade() -> None:
@@ -331,6 +334,7 @@ def downgrade() -> None:
         IF EXISTS (SELECT 1 FROM app.exhibitions) THEN
             RAISE EXCEPTION 'Business data exists; refusing to drop its protections';
         END IF; END $$""")
+    op.execute("REVOKE SELECT ON public.alembic_version FROM app_runtime")
     op.execute("DROP TRIGGER leads_confirm_guard ON app.leads")
     op.execute("DROP TRIGGER lead_drafts_guard ON app.lead_drafts")
     op.execute("DROP FUNCTION app.leads_confirm_guard()")
