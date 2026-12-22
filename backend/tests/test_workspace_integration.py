@@ -48,7 +48,9 @@ def test_auth_and_workspace_ownership(local_users):
             == 401
         )
         created = client.post(
-            "/api/v1/exhibitions", headers=alice["headers"], json={"name": "Alice fair"}
+            "/api/v1/exhibitions",
+            headers=alice["headers"],
+            json={"name": "Alice fair", "id": str(uuid4())},
         )
         assert created.status_code == 201, created.text
         row = created.json()
@@ -57,11 +59,16 @@ def test_auth_and_workspace_ownership(local_users):
         path = "/api/v1/exhibitions/" + row["id"]
         assert client.get(path, headers=bob["headers"]).status_code == 404
         assert (
-            client.patch(path, headers=bob["headers"], json={"name": "stolen"}).status_code == 404
+            client.patch(
+                path, headers=bob["headers"], json={"request_id": str(uuid4()), "name": "stolen"}
+            ).status_code
+            == 404
         )
         assert client.get("/api/v1/exhibitions", headers=bob["headers"]).json()["items"] == []
         bob_created = client.post(
-            "/api/v1/exhibitions", headers=bob["headers"], json={"name": "Bob fair"}
+            "/api/v1/exhibitions",
+            headers=bob["headers"],
+            json={"name": "Bob fair", "id": str(uuid4())},
         )
         assert bob_created.status_code == 201
         assert (
@@ -86,22 +93,33 @@ def test_auth_and_workspace_ownership(local_users):
             client.patch(
                 path,
                 headers=alice["headers"],
-                json={"end_date": "2026-01-01", "start_date": "2026-02-01"},
+                json={
+                    "request_id": str(uuid4()),
+                    "end_date": "2026-01-01",
+                    "start_date": "2026-02-01",
+                },
             ).status_code
             == 422
         )
         assert (
             client.patch(
-                path, headers=alice["headers"], json={"timezone": "not/a-zone"}
+                path,
+                headers=alice["headers"],
+                json={"request_id": str(uuid4()), "timezone": "not/a-zone"},
             ).status_code
             == 422
         )
-        assert client.patch(path, headers=alice["headers"], json={"name": None}).status_code == 422
+        assert (
+            client.patch(
+                path, headers=alice["headers"], json={"request_id": str(uuid4()), "name": None}
+            ).status_code
+            == 422
+        )
         assert (
             client.post(
                 "/api/v1/exhibitions",
                 headers=alice["headers"],
-                json={"name": "bad", "team_id": bob["team_id"]},
+                json={"name": "bad", "id": str(uuid4()), "team_id": bob["team_id"]},
             ).status_code
             == 422
         )

@@ -434,7 +434,11 @@ test("我的展会：列表在前、新建是按钮；新建页带操作栏、�
   await bar.getByRole("button", { name: "创建展会" }).click();
   await expect(page).toHaveURL(/\/record$/);
   await expect(page.getByRole("button", { name: /当前展会：米兰设计周/ })).toBeVisible();
-  expect(state.created).toEqual([
+  // EA-22：新建展会的请求体带前端生成的展会 id（同时是提交编号），必须是合法的 UUID。
+  expect(state.created).toHaveLength(1);
+  const { id: createdId, ...createdFields } = state.created[0] as Record<string, unknown>;
+  expect(createdId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+  expect([createdFields]).toEqual([
     {
       name: "米兰设计周",
       timezone: "Europe/Rome",

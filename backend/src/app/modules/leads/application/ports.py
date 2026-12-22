@@ -8,11 +8,14 @@ from typing import Protocol
 from uuid import UUID
 
 from app.modules.identity.domain.actor import Actor
+from app.shared.domain.receipts import ReceiptKind
 
 
 class LeadRepository(Protocol):
     actor: Actor
 
+    async def claim(self, client_id: UUID, kind: ReceiptKind) -> bool: ...
+    async def require_unused_by_other_kind(self, client_id: UUID, kind: ReceiptKind) -> None: ...
     async def summary(self, conversation_id: UUID) -> dict | None: ...
     async def summary_messages(
         self, conversation_id: UUID, after: int, within_first: int

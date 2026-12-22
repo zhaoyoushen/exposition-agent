@@ -10,11 +10,14 @@ from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import Date, DateTime, String, Uuid, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.modules.exhibitions.domain.entities import Exhibition
 from app.modules.identity.domain.actor import Actor
+from app.shared.domain.receipts import ReceiptKind
+from app.shared.infrastructure.receipts import claim_receipt
 
 UPDATABLE = ("name", "timezone", "start_date", "end_date", "default_owner_name", "updated_at")
 
@@ -73,9 +76,23 @@ class SqlWorkspaceRepository:
         )
         return to_entity(row) if row else None
 
-    async def insert(self, exhibition: Exhibition) -> None:
-        self.session.add(ExhibitionRow(**asdict(exhibition)))
-        await self.session.flush()
+    async def claim(self, client_id: UUID, kind: ReceiptKind) -> bool:
+        """占用本人的提交回执（同一事务）；True = 第一次提交，False = 重放。见 shared/receipts。"""
+        return await claim_receipt(self.session, self.actor.user_id, client_id, kind)
+
+    async def insert(self, exhibition: Exhibition) -> bool:
+        """插入展会；id 已被占用（包括别的团队的展会，RLS 看不到）时返回 False，不抛数据库错误。
+
+        ``ON CONFLICT DO NOTHING``：主键唯一检查不受 RLS 影响，所以别的团队已有同一 id 时
+        也会走到这里。调用方返回 409 且不说明原因，不泄露别的团队有没有这个展会。
+        """
+        inserted = await self.session.execute(
+            pg_insert(ExhibitionRow)
+            .values(**asdict(exhibition))
+            .on_conflict_do_nothing(index_elements=[ExhibitionRow.id])
+            .returning(ExhibitionRow.id)
+        )
+        return inserted.first() is not None
 
     async def update(self, exhibition: Exhibition) -> None:
         values = {key: getattr(exhibition, key) for key in UPDATABLE}

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from submission_ids import with_ids
 from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
 
@@ -35,6 +36,7 @@ def test_public_selection_replay_isolation_and_deleted_target(local_users):  # n
     with TestClient(app) as client:
 
         def post(path, data, status=200, user=alice):
+            data = with_ids("POST", path, data)
             response = client.post("/api/v1" + path, headers=user["headers"], json=data)
             assert response.status_code == status, response.text
             return response.json()
@@ -118,7 +120,9 @@ def test_public_record_delete_keeps_routed_customer_copy(local_users):  # noqa: 
     settings, (alice, bob) = local_users
     with TestClient(create_app(settings)) as client:
         fair = client.post(
-            "/api/v1/exhibitions", headers=alice["headers"], json={"name": "删除公共笔记"}
+            "/api/v1/exhibitions",
+            headers=alice["headers"],
+            json={"name": "删除公共笔记", "id": str(uuid4())},
         ).json()
         conversation = client.get(
             f"/api/v1/exhibitions/{fair['id']}/conversation", headers=alice["headers"]
