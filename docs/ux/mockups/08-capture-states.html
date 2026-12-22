@@ -250,6 +250,15 @@ body {
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .when { white-space: nowrap; } /* 删除时间“3月14日 16:20”整体不拆行（states.md 通用规则“删除时间的说法”） */
 
+/* 2026-12-22：记录首页同一屏有横幅（任何一种）时，录音大按钮从 200px 降到 160px，保证“打字记录 / 拍名片”仍在首屏内
+   （states.md §1、tokens.md §4“大录音按钮高”）。字号、麦克风圆大小不变，只减留白：去掉顶部装饰条、麦克风上边距归零、
+   标题和副文案的行高收紧。选择器带 .scroll 和 .banner ~，优先级高于各页 <style> 里的 .capture { height: 200px }。 */
+.scroll .banner ~ .capture { height: 160px; gap: 4px; }
+.scroll .banner ~ .capture::before { display: none; }
+.scroll .banner ~ .capture .mic { margin-top: 0; }
+.scroll .banner ~ .capture strong { line-height: 1.2; }
+.scroll .banner ~ .capture > span:not(.mic) { line-height: 1.3; }
+
 </style>
 </head>
 <body>
@@ -295,7 +304,7 @@ body {
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
-      <div class="context-bar"><button class="show-chip" type="button" aria-label="还没有当前展会，点这里新建展会"><strong>还没有当前展会</strong><span>点这里新建展会</span></button></div>
+      <div class="context-bar"><button class="show-chip" type="button" aria-label="还没有当前展会，点这里新建展会"><strong>还没有当前展会</strong><span>点这里新建展会</span></button><button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button></div>
       <div class="scroll">
         <div class="empty-state">
           <h2>先建一个展会</h2>
@@ -430,7 +439,7 @@ body {
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
-      <div class="context-bar"><button class="show-chip" type="button" aria-label="还没有当前展会，点这里选择展会"><strong>还没有当前展会</strong><span>点这里选择展会</span></button></div>
+      <div class="context-bar"><button class="show-chip" type="button" aria-label="还没有当前展会，点这里选择展会"><strong>还没有当前展会</strong><span>点这里选择展会</span></button><button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button></div>
       <div class="scroll">
         <div class="empty-state">
           <h2>先选一个展会</h2>

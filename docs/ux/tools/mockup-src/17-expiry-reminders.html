@@ -58,7 +58,7 @@
       {{STATUS}}
       {{CTX:local:4 条未上传}}
       <div class="scroll">
-        <div class="banner warn" role="status"><p><b>2 条内容还没上传</b>最早的一条 <span class="num when">3月14日 16:20</span> 删除。连上网络后会自动上传。</p><button class="act" type="button">立即同步</button></div>
+        <div class="banner warn" role="status"><p><b>2 条内容还没上传</b>最早的一条 <span class="num when">3月14日 16:20</span> 删除。点“立即同步”现在上传。</p><button class="act" type="button">立即同步</button></div>
         <button class="capture" type="button">
           <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
           <strong>说一位客户</strong>
@@ -82,7 +82,7 @@
       </div>
       {{TABBAR:record:5}}
     </div>
-    <p class="frame-caption">第 5 天起的提醒：有内容在手机上存满 4 天、还没进入最后 24 小时。每天第一次打开应用或回到前台时出现在记录首页；点了“立即同步”或离开记录首页后，当天不再出现。不带关闭按钮。N 是存满 4 天的条数；顶部胶囊照常显示全部未上传的条数。列表里这些条目的标签写删除时间（黄色），刚存的照常写“在手机上”。没有网络时正文第二句换成“现在没有网络，请尽快连上。”</p>
+    <p class="frame-caption">第 5 天起的提醒：有内容在手机上存满 4 天、还没进入最后 24 小时。每天第一次打开应用或回到前台时出现在记录首页；点了“立即同步”或离开记录首页后，当天不再出现。不带关闭按钮。N 是存满 4 天的条数；顶部胶囊照常显示全部未上传的条数。列表里这些条目的标签写删除时间（黄色），刚存的照常写“在手机上”。没有网络时正文第二句换成“现在没有网络，请尽快连上。”同一屏有横幅时，录音大按钮从 200px 降到 160px（字号和麦克风圆不变），保证“打字记录 / 拍名片”在首屏内。</p>
   </div>
 
   <!-- 02 删除前 24 小时 · 只有一条 -->
@@ -91,7 +91,7 @@
       {{STATUS}}
       {{CTX:local:3 条未上传}}
       <div class="scroll">
-        <div class="banner alert" role="alert"><p><b>1 条内容今天 <span class="num">16:20</span> 删除</b>它在手机上存了快 7 天，还没上传。</p><button class="act" type="button">立即同步</button></div>
+        <div class="banner alert" role="alert"><p><b>1 条内容今天 <span class="num">16:20</span> 删除</b>存了快 7 天，还没上传。</p><button class="act" type="button">立即同步</button></div>
         <button class="capture" type="button">
           <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
           <strong>说一位客户</strong>
@@ -113,7 +113,7 @@
       </div>
       {{TABBAR:record:5}}
     </div>
-    <p class="frame-caption">删除前 24 小时 · 只有一条：红色横幅，一直显示到这条传完或被删除，不能关闭，每次打开都在。删除时间不到 24 小时，按手机的日历日写“今天 16:20”或“明天 09:10”。只有一条时正文用“它”。</p>
+    <p class="frame-caption">删除前 24 小时 · 只有一条：红色横幅，一直显示到这条传完或被删除，不能关闭，每次打开都在。删除时间不到 24 小时，按手机的日历日写“今天 16:20”或“明天 09:10”。有网络时正文“存了快 7 天，还没上传。”；没有网络时换成“现在没有网络，请尽快连上。”（替换，不追加）。</p>
   </div>
 
   <!-- 03 删除前 24 小时 · 多条 · 没有网络 -->
@@ -122,7 +122,7 @@
       {{STATUS}}
       {{CTX:offline:离线}}
       <div class="scroll">
-        <div class="banner alert" role="alert"><p><b>3 条内容 24 小时内删除，最早的今天 <span class="num">16:20</span></b>它们在手机上存了快 7 天，还没上传。现在没有网络，请尽快连上。</p><button class="act" type="button">立即同步</button></div>
+        <div class="banner alert" role="alert"><p><b>3 条内容 24 小时内删除</b>最早的今天 <span class="num when">16:20</span>。现在没有网络，请尽快连上。</p><button class="act" type="button">立即同步</button></div>
         <button class="capture" type="button">
           <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
           <strong>说一位客户</strong>
@@ -146,7 +146,7 @@
       </div>
       {{TABBAR:record:5}}
     </div>
-    <p class="frame-caption">删除前 24 小时 · 多条，没有网络：标题写条数和最早的删除时间；没有网络时正文加“现在没有网络，请尽快连上。”离线只由胶囊和大按钮副文案表达，不再加第二条横幅（同一屏只一条）。</p>
+    <p class="frame-caption">删除前 24 小时 · 多条，没有网络：标题只写条数，最早的删除时间放在正文第一句；正文第二句有网络时“存了快 7 天，还没上传。”，没有网络时换成“现在没有网络，请尽快连上。”。离线只由胶囊和大按钮副文案表达，不再加第二条横幅（同一屏只一条）。</p>
   </div>
 
   <!-- 04 其他标签页：“记录”标签带红点 -->
