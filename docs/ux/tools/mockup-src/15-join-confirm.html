@@ -8,9 +8,12 @@
   .confirm { padding: 28px 8px 0; display: grid; gap: 16px; }
   .confirm h1 { font-size: 24px; line-height: 1.25; font-weight: 700; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
   .facts { margin: 0; padding: 0 0 0 1.25em; display: grid; gap: 10px; color: var(--ink-2); line-height: 1.65; }
-  .facts li::marker { color: var(--muted); }
+  .facts li::marker { color: var(--muted); font-weight: 700; }
+  /* 三句用 1. 2. 3. 编号（UI/UX Designer 2026-12-22），和 states.md 的写法一致。 */
   /* 两个按钮：次按钮固定 8rem（128px），主按钮占其余（tokens.md §6 ActionBar）。 */
   .actionbar .pair { display: grid; grid-template-columns: 8rem 1fr; gap: 8px; align-items: center; }
+  /* “不加入”和“加入”等高，都是 56px（UI/UX Designer 2026-12-22）。 */
+  .actionbar .pair .btn { min-height: 56px; }
   .checking { flex: 1; display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--ink-2); padding-bottom: 60px; }
   .checking .spin { width: 28px; height: 28px; border-width: 3px; color: var(--booth); }
   .empty-state.err { margin-top: 40px; }
@@ -38,7 +41,7 @@
 </style>
 <div class="board-title">
   <h1>15 接受邀请前的确认（EA-03b）</h1>
-  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入“X”？”确认页，点“加入”才真正加入。第 10–13 屏是本机有没上传内容时的拦住、上传中、选择面板和放弃前的二次确认（PO 定）。第 14 屏是未登录打开邀请链接时的页面（EA-03b 补充）。第 15、16 屏是从邀请页注册、需要去邮箱确认时，页面留在原地等用户回来登录；第 17 屏是“没有找到邀请链接”页（EA-03b 补充二）。已登录后才出现的页面（确认页各变体、已经是成员、两种拒绝页）最上面有一行“当前账号”，第 18 屏是点“换一个账号”后的面板（2026-12-22 补充）。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
+  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入“X”？”确认页，点“加入”才真正加入。第 10–13 屏是本机有没上传内容时的拦住、上传中、选择面板和放弃前的二次确认（PO 定）。第 14 屏是未登录打开邀请链接时的页面（EA-03b 补充）。第 15、16 屏是从邀请页注册、需要去邮箱确认时，页面留在原地等用户回来登录；第 17 屏是“没有找到邀请链接”页（EA-03b 补充二）。已登录后才出现的页面（确认页各变体、已经是成员、两种拒绝页）最上面有一行“当前账号”，第 18 屏是点“换一个账号”后的面板（2026-12-22 补充）。第 19 屏是“没有找到邀请链接”页的粘贴框出错（2026-12-22 补充）。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
 </div>
 <div class="board">
 
@@ -63,11 +66,11 @@
         <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
         <div class="confirm" style="padding-top:20px">
           <h1>加入“Nordwind 外贸”？</h1>
-          <ul class="facts">
+          <ol class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
-          </ul>
+          </ol>
         </div>
       </div>
       <section class="actionbar" aria-label="是否加入团队">
@@ -88,10 +91,10 @@
         <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
         <div class="confirm" style="padding-top:20px">
           <h1>加入“Nordwind 外贸”？</h1>
-          <ul class="facts">
+          <ol class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
-          </ul>
+          </ol>
         </div>
       </div>
       <section class="actionbar" aria-label="是否加入团队">
@@ -112,11 +115,11 @@
         <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
         <div class="confirm" style="padding-top:20px">
           <h1>加入“Nordwind Haus &amp; Garten 宁波进出口贸易有限公司 · 欧洲展会组”？</h1>
-          <ul class="facts">
+          <ol class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
-          </ul>
+          </ol>
         </div>
       </div>
       <section class="actionbar" aria-label="是否加入团队">
@@ -137,11 +140,11 @@
         <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button" disabled>换一个账号</button></div>
         <div class="confirm" style="padding-top:20px">
           <h1>加入“Nordwind 外贸”？</h1>
-          <ul class="facts">
+          <ol class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
-          </ul>
+          </ol>
         </div>
       </div>
       <section class="actionbar" aria-label="是否加入团队">
@@ -176,14 +179,14 @@
       {{STATUS}}
       <div class="scroll">
         <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
-        <div class="banner alert" role="alert" style="margin-top:12px"><p><b>没能确认是否加入成功</b>连接不上，请检查网络后再试一次。</p></div>
+        <div class="banner alert" role="alert" style="margin-top:12px"><p><b>没能确认是否加入成功</b>连接不上，请检查网络后重新确认。</p></div>
         <div class="confirm" style="padding-top:12px">
           <h1>加入“Nordwind 外贸”？</h1>
-          <ul class="facts">
+          <ol class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
-          </ul>
+          </ol>
         </div>
       </div>
       <section class="actionbar" aria-label="是否加入团队">
@@ -193,7 +196,7 @@
         </div>
       </section>
     </div>
-    <p class="frame-caption">加入 · 重新核对也失败：点“加入”后没有回应、超时或服务器 5xx 时，先自动重新核对（主按钮“正在确认…”，页面不可操作）：已经是成员 → 14-03；可以加入 → 留在确认页，红色横幅“没加入成功，请再试一次。”，主按钮仍是“加入”；核对也失败才是这一屏。不说“没加入”“资料没有变化”；横幅正文按核对失败的原因选通用文案（这里画的是没有回应），横幅里不放动作。主按钮“重新确认”只再核对一次；点“不加入”也先核对：可以加入 → 回到展会列表并显示提示条，已经是成员 → 14-03。</p>
+    <p class="frame-caption">加入 · 重新核对也失败：点“加入”后没有回应、超时或服务器 5xx 时，先自动重新核对（主按钮“正在确认…”，页面不可操作）：已经是成员 → 14-03；可以加入 → 留在确认页，红色横幅“没加入成功，请再试一次。”，主按钮仍是“加入”；核对也失败才是这一屏。不说“没加入”“资料没有变化”；横幅正文按核对失败的原因选原因句，跟着主按钮说“重新确认”（没有回应“连接不上，请检查网络后重新确认。”，超时“连接超时，请重新确认。”，服务器 5xx“服务暂时不可用，请稍后再试。”；这里画的是没有回应），横幅里不放动作。主按钮“重新确认”只再核对一次；点“不加入”也先核对：可以加入 → 回到记录页并显示提示条，已经是成员 → 14-03。</p>
   </div>
 
   <!-- 08 已经是成员 -->
@@ -206,11 +209,11 @@
           <div class="state-icon done" aria-hidden="true">✓</div>
           <h1>你已经在“Nordwind 外贸”里了</h1>
           <p>不用再加入。</p>
-          <button class="btn primary block" type="button" style="min-height:56px">回到我的展会</button>
+          <button class="btn primary block" type="button" style="min-height:56px">去记录</button>
         </div>
       </div>
     </div>
-    <p class="frame-caption">已经是这个团队的成员：单独一页，写法与 /join 成功页（14-03）一致，只有一个主操作“回到我的展会”（现在的已登录首页 /exhibitions），没有“加入”和“不加入”。EA-16 把首页换成记录页后改为“去记录”。</p>
+    <p class="frame-caption">已经是这个团队的成员：单独一页，写法与 /join 成功页（14-03）一致，只有一个主操作“去记录”，去记录页（/record，已登录首页；EA-16 已合并，2026-12-22 从“回到我的展会”改过来），没有“加入”和“不加入”。</p>
   </div>
 
   <!-- 09 不加入之后 -->
@@ -227,7 +230,7 @@
       </div>
       <div class="toast" role="status" style="bottom:24px"><span aria-hidden="true" style="flex-shrink:0;width:22px;height:22px;border-radius:50%;border:2px solid #b9c6c2;color:#b9c6c2;display:grid;place-items:center;font-size:13px;font-weight:700">i</span><span><b style="color:#fff">没有加入“Nordwind 外贸”</b><br><span style="color:#b9c6c2;font-size:14px">链接在有效期内还可以再打开。</span></span></div>
     </div>
-    <p class="frame-caption">点“不加入”之后：不弹确认，回到已登录首页，现在是展会列表（/exhibitions；EA-16 之后改为记录页），墨色提示条 4 秒后消失。个人团队和数据不变。列表按用户自己团队的实际内容显示，这里是示例。</p>
+    <p class="frame-caption">点“不加入”之后：不弹确认，回到已登录首页，也就是记录页（/record），墨色提示条 4 秒后消失。个人团队和数据不变。背景画的还是 EA-16 之前的展会列表，这一屏只示意提示条，画面不改；提示条的位置在 EA-17（记录页主按钮落位）验收时定，在那之前实现放在记录页内容顶部可以接受。</p>
   </div>
   <div class="frame-wrap">
     <div class="phone">
@@ -237,11 +240,11 @@
         <div class="banner warn" role="status" style="margin-top:12px"><p><b>这台手机上还有 <span class="num">3</span> 条没上传的内容</b>加入时带不过去，请先处理。</p></div>
         <div class="confirm" style="padding-top:12px">
           <h1>加入“Nordwind 外贸”？</h1>
-          <ul class="facts">
+          <ol class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
-          </ul>
+          </ol>
         </div>
       </div>
       <section class="actionbar" aria-label="是否加入团队">
@@ -262,11 +265,11 @@
         <div class="banner info" role="status" style="margin-top:12px"><p><b>正在上传，还剩 <span class="num">2</span> 条</b></p></div>
         <div class="confirm" style="padding-top:12px">
           <h1>加入“Nordwind 外贸”？</h1>
-          <ul class="facts">
+          <ol class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
-          </ul>
+          </ol>
         </div>
       </div>
       <section class="actionbar" aria-label="是否加入团队">
@@ -406,7 +409,7 @@
         </div>
       </div>
     </div>
-    <p class="frame-caption">没有找到邀请链接：已登录打开 /join，但地址栏和这个标签页里都没有邀请令牌。最常见的是在新标签页里打开了注册确认邮件里的链接，所以第一条出路放在最前面。用蓝色信息图标（同 15-14、15-15），不用红色感叹号：这是用户点完确认链接后最常落到的页面，不是出错，红色会让人以为注册失败了。和“链接无效”（14-04）是两个状态：这里还没核对。不显示团队名。主操作写“继续”不写“加入”：粘贴后先核对（15-01）再到确认页；粘贴的内容里找不到令牌或核对为无效 → 14-04。</p>
+    <p class="frame-caption">没有找到邀请链接：已登录打开 /join，但地址栏和这个标签页里都没有邀请令牌。最常见的是在新标签页里打开了注册确认邮件里的链接，所以第一条出路放在最前面。用蓝色信息图标（同 15-14、15-15），不用红色感叹号：这是用户点完确认链接后最常落到的页面，不是出错，红色会让人以为注册失败了。和“链接无效”（14-04）是两个状态：这里还没核对。不显示团队名。主操作写“继续”不写“加入”：粘贴后先核对（15-01）再到确认页；核对后服务器说无效 → 14-04。粘贴的内容里取不到令牌、或空着点“继续”时不跳转、不发请求，留在这一页，粘贴框出错（第 19 屏）。</p>
   </div>
 
   <!-- 18 换一个账号（2026-12-22 补充） -->
@@ -430,5 +433,30 @@
       </div>
     </div>
     <p class="frame-caption">点“换一个账号”：先打开这个面板，不直接退出。打开时焦点在右上“关闭”。“退出并换账号”进行中显示“正在退出”，面板不能关闭，“先不换”禁用。退出后显示未登录的邀请页（15-14），邀请链接还在这个标签页里。这台手机上有没上传的内容时，点“退出并换账号”后面板内容换成 16 的选择面板（文字换成“去同步，先不换账号”“放弃这 N 条并换账号”，见 states.md §8.2），不另外画。</p>
+  </div>
+  <!-- 19 没有找到邀请链接 · 粘贴框出错（2026-12-22 新规则） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon flow" aria-hidden="true">i</div>
+          <h1>没有找到邀请链接</h1>
+          <p>邀请链接只保留在原来的标签页里。</p>
+          <ol class="ways">
+            <li>刚在邮箱里确认了注册：回到你注册时的那个页面，点“我已确认，登录”。</li>
+            <li>找不到那个页面了：重新点一次邀请链接。</li>
+            <li>手边有链接：粘贴到下面。</li>
+          </ol>
+          <div style="display:grid;gap:6px;margin-top:4px">
+            <label for="f19-link" style="font-weight:600;font-size:15px">邀请链接</label>
+            <input id="f19-link" class="input error" value="" placeholder="https://…/join#t=…" aria-invalid="true" aria-describedby="f19-e">
+            <p class="err-text" id="f19-e" style="margin-top:0">请粘贴邀请链接。</p>
+          </div>
+          <button class="btn primary block" type="button" style="min-height:56px">继续</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">没有找到邀请链接 · 粘贴框出错（states.md §8.1“粘贴框的校验”）：这里画的是空着点“继续”，说明“请粘贴邀请链接。”；粘贴的内容里取不到令牌时说明换成“这不是邀请链接，请粘贴完整的链接。”（14-17 画的是这一种）。都不跳转、不发请求，留在这一页，焦点回到粘贴框，粘贴的内容不清空。取到了令牌、核对后服务器说无效，才去 14-04。</p>
   </div>
 </div>
