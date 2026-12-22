@@ -118,6 +118,13 @@
 3. **新组件只用工具类加令牌。** 不新增手写类名。旧类名随页面迁移逐个删除；某个页面重做完成时，它专用的旧类名在同一个 PR 里删掉。
 4. 样稿的 [`tools/mockup-src/shared.css`](tools/mockup-src/shared.css) **只作为取值参考**（色值、字号、间距），不要复制进产品代码。它的写法是为静态样稿服务的，不符合第 3 条。
 
+> **EA-15 实现记录（2026-12-22，开发）**：结构已落地；视觉取值已由 Designer 在 EA-UX-02 核对确认（[tokens.md §7](tokens.md)），按核对意见修改后定稿。
+> - 已做：手写规则整体进 `@layer components`（22 张现有页面截图逐字节不变）；`@theme` 先 `initial` 清空颜色和圆角；令牌值暂取 §2；基础组件在 `apps/web/src/components/ui/`，预览页 `/dev/ui`（仅开发服务器）。
+> - 与本节不同之处：
+>   1. `--accent`、`--line` **暂未**改成新令牌的别名。旧值（`#246650`、`#dfe5dd`）与新令牌（`#1D6B52`、`#D6DDD6`）不同，改成别名会让旧页面变色，而 EA-15 要求旧页面不变；改为在各页面迁移时直接换用新令牌。
+>   2. 为组件补充了几个令牌（Designer 已确认）：`flow-ink #1D4874`（浅蓝底上的文字，约 8:1）、`neutral-tint #E6EAE7`（灰色标签底兼禁用底）、`white`、`line-strong #7C8C86`（输入框边框），以及 `text-label/meta/body/title/name` 字号（13/14/16/18/24）和 `text-timer: clamp(48px, 9dvh, 72px)`。原 `alert-line` 已按核对意见删除，危险按钮边框改用 `alert`。
+>   3. `ActionBar` 用 `position: sticky` 贴底而不是 `fixed`：留在文档流里，不会盖住最后一个输入框，页面不用猜它的高度。Designer 有条件接受：EA-16 外壳用 `flex min-h-dvh flex-col` 容器、内容区 `flex-1`、ActionBar 为最后一个子元素；有 ActionBar 的页面不显示底部导航和旧页脚；不放进 `overflow-hidden` 容器。键盘弹出时的表现仍要在 EA-04 真机上看。
+
 ### 4.2 字体（EA-15）
 
 - **只放产品真正用到的字重，并且只放拉丁子集（latin）。** 共 4 个 woff2 文件，合计约 89 KB（2026-12-21 从 Google Fonts 拉丁子集实测，每个 22–23 KB）：
@@ -144,7 +151,7 @@
 | `/me/...` | 我的：发件人资料、团队、展会、这台手机 | 展会设置、团队背景从 `workspace.tsx` 移到这里 | 带底部导航的页面（其中的编辑表单页带 ActionBar、不显示底部导航） |
 | `/exhibitions/[id]`（旧） | 不再是页面 | 把该展会设为当前展会，然后跳到 `/leads`，保证旧链接和书签可用 | —（只做跳转） |
 
-当前展会是**全局状态**，不放在 URL 里。服务器已经在 `member_preferences` 里保存“上次打开的展会”（ADR 0014 §9），切换展会时写回这里。
+当前展会是**全局状态**，不放在 URL 里。服务器已经在 `member_preferences` 里保存“上次打开的展会”（ADR 0014 §3），切换展会时写回这里。
 
 **三层布局**：
 
