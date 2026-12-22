@@ -1,7 +1,8 @@
 """结构元测试与基线不变量（ADR 0014 第 12 节第 1、17、20、21 项）。
 
 - 第 1 项：从 pg_catalog 读出 RLS/FORCE 开关、策略和 app_runtime 的表级/列级授权，
-  断言与 tb0001/tb0003 迁移里的矩阵完全一致；多一项、少一项都失败，新表没写进矩阵也失败。
+  断言与 tb0001/tb0003 迁移里的矩阵（及 tb0004 对 public 的收紧）完全一致；
+  多一项、少一项都失败，新表没写进矩阵也失败。
   策略表达式的比较方式：在一个会回滚的事务里建同名的空表副本，用矩阵里的原文建策略，
   再比较两边 ``pg_policies`` 的规范化文本，避免手写 PostgreSQL 的括号和类型转换格式。
 - 第 17 项：SECURITY DEFINER 函数集合等于白名单，search_path 固定，owner 等于身份表 owner，
@@ -17,15 +18,17 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
-from team_support import Api, World, as_admin, as_user, local_supabase_status
+from team_support import Api, World, admin_url, as_admin, as_user, local_supabase_status
 from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
 
@@ -449,47 +452,98 @@ def test_runtime_and_api_role_grants_outside_app_schema(local_users):  # noqa: F
 API_ROLES = ("anon", "authenticated", "service_role")
 
 
-def test_no_public_schema_object_is_granted_to_api_roles(local_users):  # noqa: F811
-    """public schema 中没有任何对象授予 PUBLIC、anon、authenticated、service_role；
-    迁移角色在 public 的默认权限也不再把新对象授予它们（防止以后自动暴露到 Data API）。"""
+def test_new_public_objects_are_not_granted_to_api_roles(local_users):  # noqa: F811
+    """行为元测试（架构师决定 2.3）：在会回滚的事务里，以迁移角色在 public 新建表、序列、函数，
+    断言 anon、authenticated、service_role 和 PUBLIC 对它们都没有任何权限。不留下对象；
+    上线前可以对云端库原样运行。"""
+    settings, _ = local_users
+    suffix = uuid4().hex[:8]
+    with psycopg.connect(admin_url(settings)) as conn:
+        try:
+            conn.execute(f"CREATE TABLE public.probe_t_{suffix} (id int)")
+            conn.execute(f"CREATE SEQUENCE public.probe_s_{suffix}")
+            conn.execute(
+                f"CREATE FUNCTION public.probe_f_{suffix}() RETURNS int LANGUAGE sql AS 'SELECT 1'"
+            )
+            for role in API_ROLES:
+                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES"):
+                    assert not conn.execute(
+                        "SELECT has_table_privilege(%s, %s, %s)",
+                        [role, f"public.probe_t_{suffix}", privilege],
+                    ).fetchone()[0], (role, "table", privilege)
+                for privilege in ("USAGE", "SELECT", "UPDATE"):
+                    assert not conn.execute(
+                        "SELECT has_sequence_privilege(%s, %s, %s)",
+                        [role, f"public.probe_s_{suffix}", privilege],
+                    ).fetchone()[0], (role, "sequence", privilege)
+                assert not conn.execute(
+                    "SELECT has_function_privilege(%s, %s, 'EXECUTE')",
+                    [role, f"public.probe_f_{suffix}()"],
+                ).fetchone()[0], (role, "function")
+            # PUBLIC：表和序列的 ACL 里没有 PUBLIC；函数的 proacl 不能为 NULL（NULL = 内置默认，
+            # 对 PUBLIC 可执行），且不含 PUBLIC。
+            for relation in (f"probe_t_{suffix}", f"probe_s_{suffix}"):
+                public = conn.execute(
+                    "SELECT EXISTS (SELECT 1 FROM pg_class c, aclexplode(c.relacl) a "
+                    "WHERE c.oid = %s::regclass AND a.grantee = 0)",
+                    [f"public.{relation}"],
+                ).fetchone()[0]
+                assert not public, relation
+            acl = conn.execute(
+                "SELECT proacl IS NOT NULL, EXISTS (SELECT 1 FROM aclexplode(proacl) a "
+                "WHERE a.grantee = 0) FROM pg_proc WHERE oid = %s::regprocedure",
+                [f"public.probe_f_{suffix}()"],
+            ).fetchone()
+            assert acl == (True, False)
+        finally:
+            conn.rollback()
+
+
+def test_api_exposed_schema_inventory(local_users):  # noqa: F811
+    """清单断言：public 中没有函数，唯一的关系是 alembic_version；在 Data API 暴露的 schema
+    （public、graphql_public）中，对三个 API 角色或 PUBLIC 可执行的函数只有
+    graphql_public.graphql。"""
     settings, _ = local_users
     with as_admin(settings) as conn:
-        granted = conn.execute(
-            """SELECT 'rel ' || c.relname AS object,
-                      CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END AS who
-               FROM pg_class c, aclexplode(c.relacl) a
-               WHERE c.relnamespace = 'public'::regnamespace
-               UNION ALL
-               SELECT 'fn ' || p.oid::regprocedure::text,
-                      CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END
-               FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
-               WHERE p.pronamespace = 'public'::regnamespace"""
+        relations = conn.execute(
+            """SELECT relname FROM pg_class
+               WHERE relnamespace = 'public'::regnamespace
+                 AND relkind IN ('r','v','m','S','f','p')"""
         ).fetchall()
-        defaults = conn.execute(
-            """SELECT d.defaclobjtype AS kind,
-                      CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END AS who
-               FROM pg_default_acl d, aclexplode(d.defaclacl) a
-               WHERE d.defaclnamespace = 'public'::regnamespace
-                 AND d.defaclrole = current_user::regrole"""
+        functions = conn.execute(
+            "SELECT count(*) AS n FROM pg_proc WHERE pronamespace = 'public'::regnamespace"
+        ).fetchone()["n"]
+        executable = conn.execute(
+            """SELECT DISTINCT p.oid::regprocedure::text AS fn FROM pg_proc p
+               JOIN pg_namespace n ON n.oid = p.pronamespace
+               WHERE n.nspname IN ('public', 'graphql_public')
+                 AND (has_function_privilege('anon', p.oid, 'EXECUTE')
+                      OR has_function_privilege('authenticated', p.oid, 'EXECUTE')
+                      OR has_function_privilege('service_role', p.oid, 'EXECUTE')
+                      OR EXISTS (SELECT 1 FROM aclexplode(
+                              coalesce(p.proacl, acldefault('f', p.proowner))) a
+                          WHERE a.grantee = 0))"""
         ).fetchall()
-    exposed = {(r["object"], r["who"]) for r in granted if r["who"] in (*API_ROLES, "PUBLIC")}
-    assert exposed == set()
-    assert {(r["kind"], r["who"]) for r in defaults if r["who"] in (*API_ROLES, "PUBLIC")} == set()
+    assert [r["relname"] for r in relations] == ["alembic_version"]
+    assert functions == 0
+    assert {r["fn"].split("(")[0] for r in executable} == {"graphql_public.graphql"}
 
 
-def test_alembic_version_is_not_reachable_through_the_data_api(local_users):  # noqa: F811
-    """真实 Data API（PostgREST /rest/v1）请求：publishable key、登录用户 JWT、service key
-    对 public.alembic_version 的读、插入、修改、删除全部被拒绝，表内容不变。"""
-    settings, (alice, _) = local_users
+def api_identities(settings, alice) -> dict[str, dict[str, str]]:
+    """三种 Data API 身份：前端公开 key、登录用户 JWT、service key。"""
     status = local_supabase_status()
-    rest = settings.supabase_url.rstrip("/") + "/rest/v1/alembic_version"
     anon = status.get("PUBLISHABLE_KEY") or status["ANON_KEY"]
     service = status["SERVICE_ROLE_KEY"]
-    identities = {
+    return {
         "anon": {"apikey": anon},
         "authenticated": {"apikey": anon, "Authorization": alice["headers"]["Authorization"]},
         "service_role": {"apikey": service, "Authorization": "Bearer " + service},
     }
+
+
+def rest_alembic_version_failures(settings, alice) -> list:
+    """对 /rest/v1/alembic_version 做读、插、改、删；返回未被拒绝或改动了表的调用。"""
+    rest = settings.supabase_url.rstrip("/") + "/rest/v1/alembic_version"
 
     def versions():
         with as_admin(settings) as conn:
@@ -510,7 +564,7 @@ def test_alembic_version_is_not_reachable_through_the_data_api(local_users):  # 
     ]
     failures = []
     try:
-        for name, headers in identities.items():
+        for name, headers in api_identities(settings, alice).items():
             for method, query, body in calls:
                 response = httpx.request(
                     method,
@@ -527,4 +581,118 @@ def test_alembic_version_is_not_reachable_through_the_data_api(local_users):  # 
     finally:
         if versions() != original:
             restore()
-    assert failures == []
+    return failures
+
+
+def rpc_probe_failures(settings, alice) -> list:
+    """受控的真实 /rest/v1/rpc 探针（架构师决定 2.4），排除“找不到函数”造成的假通过。
+
+    以迁移角色在 public 新建随机名探针函数；先给 anon 授予 EXECUTE，确认 anon 调用返回 200
+    （证明 PostgREST 已看到这个函数），再撤销，确认三种身份都得到权限错误 42501。
+    返回不符合预期的调用；探针在 finally 中删除。
+    """
+    name = f"ea_probe_{uuid4().hex[:10]}"
+    url = settings.supabase_url.rstrip("/") + f"/rest/v1/rpc/{name}"
+    identities = api_identities(settings, alice)
+    failures = []
+
+    def admin(sql: str) -> None:
+        with psycopg.connect(admin_url(settings), autocommit=True) as conn:
+            conn.execute(sql)
+
+    try:
+        admin(f"CREATE FUNCTION public.{name}() RETURNS integer LANGUAGE sql AS 'SELECT 1'")
+        admin(f"GRANT EXECUTE ON FUNCTION public.{name}() TO anon")
+        admin("NOTIFY pgrst, 'reload schema'")
+        deadline = time.monotonic() + 20
+        while True:
+            control = httpx.post(url, headers=identities["anon"], json={}, timeout=10)
+            if control.status_code == 200 or time.monotonic() > deadline:
+                break
+            time.sleep(0.3)
+        if control.status_code != 200:
+            return [("control: anon with EXECUTE", control.status_code, control.text[:120])]
+        admin(f"REVOKE EXECUTE ON FUNCTION public.{name}() FROM anon")
+        for who, headers in identities.items():
+            response = httpx.post(url, headers=headers, json={}, timeout=10)
+            if response.status_code < 400 or '"42501"' not in response.text:
+                failures.append((who, response.status_code, response.text[:120]))
+    finally:
+        admin(f"DROP FUNCTION IF EXISTS public.{name}()")
+        admin("NOTIFY pgrst, 'reload schema'")
+    return failures
+
+
+def test_alembic_version_is_not_reachable_through_the_data_api(local_users):  # noqa: F811
+    """真实 Data API（PostgREST /rest/v1）请求：publishable key、登录用户 JWT、service key
+    对 public.alembic_version 的读、插入、修改、删除全部被拒绝，表内容不变。"""
+    settings, (alice, _) = local_users
+    assert rest_alembic_version_failures(settings, alice) == []
+
+
+def test_new_public_function_is_not_callable_through_the_data_api(local_users):  # noqa: F811
+    """QA r4：函数 EXECUTE 默认对 PUBLIC 开放；迁移角色以后在 public 新建的函数经 /rest/v1/rpc
+    对三种身份都不可调用（tb0004 的全局默认权限撤销）。"""
+    settings, (alice, _) = local_users
+    assert rpc_probe_failures(settings, alice) == []
+
+
+def reopen_like_before_tb0004(settings, reopen_alembic_version: bool) -> None:
+    """把库恢复成 tb0004 之前的权限状态并标记为 tb0003（模拟 de6c8f7/aa21f42 建的库）。
+
+    恢复的就是 Supabase 预置的状态：public 中迁移角色的默认权限授予三个 API 角色，
+    全局默认的函数 EXECUTE 授予 PUBLIC；不添加真实库里从未有过的授权。
+
+    de6c8f7：tb0003 不撤销任何 public 权限，Supabase 预置默认权限全部生效；
+    aa21f42：tb0003 已撤销 alembic_version 和 public 中按 schema 的默认权限，但没有撤销全局的
+    “函数对 PUBLIC 可执行”。两者都把全局默认的函数 PUBLIC EXECUTE 恢复。
+    """
+    with psycopg.connect(admin_url(settings), autocommit=True) as conn:
+        conn.execute("ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO PUBLIC")
+        if reopen_alembic_version:
+            roles = "anon, authenticated, service_role"
+            conn.execute(f"GRANT ALL ON public.alembic_version TO {roles}")
+            for kind in ("TABLES", "SEQUENCES", "FUNCTIONS"):
+                conn.execute(
+                    f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON {kind} TO {roles}"
+                )
+        conn.execute("UPDATE public.alembic_version SET version_num = 'tb0003'")
+
+
+@pytest.mark.parametrize("built_from", ["de6c8f7", "aa21f42"])
+def test_databases_built_at_earlier_tb0003_get_locked_by_upgrade(local_users, built_from):  # noqa: F811
+    """QA r4 第 1、2 项：停在旧 tb0003 的库执行 upgrade head 会跑 tb0004，之后 Data API 读写和
+    rpc 调用对三种身份都被拒绝。"""
+    settings, (alice, _) = local_users
+    try:
+        reopen_like_before_tb0004(settings, reopen_alembic_version=built_from == "de6c8f7")
+        if built_from == "de6c8f7":
+            assert rest_alembic_version_failures(settings, alice) != []  # 前提：确实暴露
+        result = alembic_upgrade()
+        assert result.returncode == 0, result.stderr[-2000:]
+        with as_admin(settings) as conn:
+            revision = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
+        assert revision["version_num"] == EXPECTED_SCHEMA_REVISION == "tb0004"
+        assert rest_alembic_version_failures(settings, alice) == []
+        assert rpc_probe_failures(settings, alice) == []
+    finally:
+        stamp(settings, EXPECTED_SCHEMA_REVISION)
+
+
+def test_multiple_revision_rows_are_not_ready(local_users):  # noqa: F811
+    """QA r4 低风险项：版本表多一行时，/ready 和启动自检都拒绝（与每个新连接的检查一致），
+    503 的提示写明是“有 2 行”。"""
+    settings, _ = local_users
+    with TestClient(create_app(settings)) as client:
+        try:
+            with as_admin(settings) as conn:
+                conn.execute("INSERT INTO public.alembic_version VALUES ('extra_row')")
+            assert client.get("/api/v1/ready").status_code == 503
+            with pytest.raises(StaleSchema) as error:
+                with TestClient(create_app(settings)):
+                    pass
+            assert "有 2 行" in error.value.reason_zh
+        finally:
+            with as_admin(settings) as conn:
+                conn.execute("DELETE FROM public.alembic_version WHERE version_num = 'extra_row'")
+        assert client.get("/api/v1/ready").status_code == 200

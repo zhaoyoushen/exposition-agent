@@ -19,6 +19,17 @@ permissions:
   contents: read
 
 jobs:
+  # 迁移冻结检查：每个 PR 都运行，不受路径过滤影响（架构师决定，ADR 0014）。
+  migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Migrations already on main are frozen (only additions allowed)
+        run: python scripts/check_migrations_immutable.py --base origin/main
+
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5

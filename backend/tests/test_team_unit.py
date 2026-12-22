@@ -149,3 +149,26 @@ def test_expected_schema_revision_is_the_alembic_head():
 
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     assert ScriptDirectory.from_config(config).get_heads() == [EXPECTED_SCHEMA_REVISION]
+
+
+@pytest.mark.parametrize(
+    "revisions,fragment",
+    [
+        (None, "不存在或不可读"),
+        ([], "为空"),
+        (["tb0004", "tb0003"], "有 2 行"),
+        (["t0003"], "修订号为 t0003"),
+    ],
+)
+def test_stale_schema_reasons_are_specific(revisions, fragment):
+    """连接检查、启动自检和 /ready 共用同一个判断；多行和空表都算不正确，原因写清楚。"""
+    from app.shared.infrastructure.role_check import (
+        EXPECTED_SCHEMA_REVISION,
+        StaleSchema,
+        _raise_if_stale,
+    )
+
+    _raise_if_stale([EXPECTED_SCHEMA_REVISION])
+    with pytest.raises(StaleSchema) as error:
+        _raise_if_stale(revisions)
+    assert fragment in error.value.reason_zh
