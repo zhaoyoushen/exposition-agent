@@ -10,8 +10,8 @@
    不安装任何包；输出 JSON。
 2. pip-audit 本身不给严重级别，因此对每个漏洞 ID 及其别名查询 OSV（api.osv.dev），
    读取 GitHub 审核的级别（CRITICAL/HIGH/MODERATE/LOW）。只发送公开的漏洞 ID。
-3. 达到 ``--fail-on`` 级别（默认 critical）时退出码 1；查不到级别的记为 UNKNOWN 并打印，
-   不导致失败（例如 orjson 部分漏洞在 OSV 只有 PYSEC 条目、没有级别）。
+3. 达到 ``--fail-on`` 级别（默认 critical）时退出码 1；查不到级别的记为 UNKNOWN，在输出末尾
+   单独列出，不导致失败（例如 orjson 部分漏洞在 OSV 只有 PYSEC 条目、没有级别）。
 4. OSV 网络错误（非 404）时失败：无法证明没有 Critical，就不能报告通过。
 
 .NET 类比：相当于 ``dotnet list package --vulnerable``，但需要自己补严重级别。
@@ -89,6 +89,7 @@ def main() -> int:
 
     counts: dict[str, int] = {}
     blocking = []
+    unknown: list[str] = []
     for dep in run_pip_audit(Path(args.requirements)):
         seen = set()
         for vuln in dep["vulns"]:
@@ -101,9 +102,16 @@ def main() -> int:
             line = (
                 f"{level:8} {dep['name']} {dep['version']} {vuln['id']} (fix: {fixes})"
             )
+            if level == "UNKNOWN":
+                unknown.append(line)
+                continue
             print(line)
-            if level in LEVELS and LEVELS.index(level) >= threshold:
+            if LEVELS.index(level) >= threshold:
                 blocking.append(line)
+    if unknown:
+        # 单独列出，便于人工判断；查不到级别不能证明是 Critical，因此不导致失败。
+        print("Unrated (UNKNOWN severity, reported only, does not fail):")
+        print("\n".join("  " + line for line in unknown))
     summary = ", ".join(f"{k}={v}" for k, v in sorted(counts.items())) or "none"
     print(f"Python dependency vulnerabilities: {summary}")
     if blocking:

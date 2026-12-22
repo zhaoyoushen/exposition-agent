@@ -16,8 +16,8 @@
 2. ``supabase start`` 启动测试栈（与 ``npm run infra:start`` 排除同一批非必要服务）。
 3. 创建无特权 ``app_runtime`` 角色、执行 Alembic 迁移（不再创建音频 bucket）。
 4. 以环境变量（覆盖 backend/.env）设置 ``TEST_LOCAL_SUPABASE=1`` 并运行 pytest。
-5. 防跳过：没有测试因“未开启本地集成”被跳过；完整运行（不带额外 pytest 参数）时，
-   使用 ``local_users`` 夹具并真正执行的数据库测试不少于 MIN_DB_TESTS 个
+5. 防跳过：没有测试因“未开启本地集成”被跳过；完整运行（额外 pytest 参数不缩小测试集合，
+   例如只有 ``-v``/``-x``）时，使用 ``local_users`` 夹具并真正执行的数据库测试不少于 MIN_DB_TESTS 个
    （由 scripts/pytest_db_counter.py 统计，不依赖跳过原因的文字）。
 6. 默认 ``supabase stop --no-backup`` 停止测试栈并删除其数据卷，下次从空库开始。
 
@@ -125,6 +125,23 @@ def executed_db_tests(counts_path: Path) -> int:
     return len(json.loads(counts_path.read_text(encoding="utf-8"))["executed"])
 
 
+# 会缩小测试集合的 pytest 参数；只有带这些参数（或位置参数路径/节点 ID）时才跳过最少 DB 测试数检查。
+# 仅输出类参数（如 -v、-x、--tb=long）不能绕过防跳过校验。
+_SELECTION_OPTIONS = ("-k", "-m", "--lf", "--last-failed", "--deselect", "--ignore")
+
+
+def narrows_selection(pytest_args: list[str]) -> bool:
+    """判断额外 pytest 参数是否会缩小测试集合（筛选运行时不要求 MIN_DB_TESTS）。"""
+    for arg in pytest_args:
+        if arg.startswith(_SELECTION_OPTIONS):
+            return True
+        if not arg.startswith("-") and (
+            arg.endswith(".py") or "::" in arg or (ROOT / "backend" / arg).is_dir()
+        ):
+            return True
+    return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--keep", action="store_true", help="结束后不停止测试栈")
@@ -200,7 +217,7 @@ def main() -> int:
             print("\n".join("  " + name for name in skipped))
             return code or 3
         print(f"Database tests executed: {executed}")
-        if not pytest_args and executed < args.min_db_tests:
+        if not narrows_selection(pytest_args) and executed < args.min_db_tests:
             print(
                 f"FAIL: expected at least {args.min_db_tests} executed database tests"
             )
