@@ -212,7 +212,7 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 ### M2 文字录入与模型配置
 
-已有用户先按上方锁文件步骤安装新增 PyAV 18.1.0，再在 `backend/` 执行 `python -m alembic upgrade head`（也可以重跑基础设施脚本），当前增量迁移到 0007；不会清空旧数据。PyAV 二进制包自带 FFmpeg，无需额外安装 ffmpeg 命令。本机 Anaconda 中 zstandard 二进制被其他程序占用，暂固定兼容版本 0.24.0；不要为升级依赖删除环境目录。
+已有用户先按上方锁文件步骤安装新增 PyAV（当前 18.1.1；18.1.0 因 double-free 被上游撤回），再在 `backend/` 执行 `python -m alembic upgrade head`（也可以重跑基础设施脚本），当前增量迁移到 0007；不会清空旧数据。PyAV 二进制包自带 FFmpeg，无需额外安装 ffmpeg 命令。本机 Anaconda 中 zstandard 二进制被其他程序占用，暂固定兼容版本 0.24.0；不要为升级依赖删除环境目录。拉取排除 orjson 的变更（EA-SEC-01）后，已有开发环境须在 `backend/` 执行一次 `uv sync --frozen`，否则旧虚拟环境里仍有 orjson，`tests/test_no_orjson.py` 会失败。
 
 进入展会 → 新建客户 → 输入一段交流 → 保存原文并整理。当前缺 OpenRouter 配置会显示“原文已保存”；稍后填写 `backend/.env` 的 `OPENROUTER_API_KEY` 和 `EXTRACTION_MODEL`，重启后端，再打开同一客户重试。密钥仅放后端，模型需支持 JSON Schema。
 
@@ -255,9 +255,11 @@ npm run test:integration
 # 额外参数原样传给 pytest，例如：npm run test:integration -- -q -k isolation
 ```
 
-脚本 [scripts/test-integration.py](scripts/test-integration.py) 用 `uv run --project backend`（首次会在 `backend/.venv` 安装锁定依赖）启动一个**独立**的一次性 Supabase 测试栈（`project_id=exhibition-leads-test-<仓库路径哈希>`，端口段按哈希在 55300–57200 中选择，多个 worktree 可同时运行互不干扰；端口冲突时加 `--port-base 56000` 之类指定），创建无特权 `app_runtime` 角色、执行 Alembic 迁移、创建私有音频 bucket，再以 `TEST_LOCAL_SUPABASE=1` 运行 `backend/tests`。防跳过：任何集成用例因未开启而被跳过，或完整运行时真正执行的数据库测试（使用 `local_users` 夹具）少于 10 个（`--min-db-tests` 可调），命令都会失败。结束后 `supabase stop --no-backup` 只删除测试栈及其数据卷，不影响开发用的 `exhibition-leads` 栈（54321/54322）和 `backend/.env`。加 `--keep` 可保留测试栈排查问题。
+脚本 [scripts/test-integration.py](scripts/test-integration.py) 用 `uv run --project backend`（首次会在 `backend/.venv` 安装锁定依赖）启动一个**独立**的一次性 Supabase 测试栈（`project_id=exhibition-leads-test-<仓库路径哈希>`，端口段按哈希在 55300–57200 中选择，多个 worktree 可同时运行互不干扰；端口冲突时加 `--port-base 56000` 之类指定），创建无特权 `app_runtime` 角色、执行 Alembic 迁移、创建私有音频 bucket，再以 `TEST_LOCAL_SUPABASE=1` 运行 `backend/tests`。防跳过：任何集成用例因未开启而被跳过，或完整运行时真正执行的数据库测试（使用 `local_users` 夹具）少于 10 个（`--min-db-tests` 可调），命令都会失败；只有 `-k`、`-m`、`--lf`、`--deselect`、`--ignore` 或测试路径/节点 ID 这类缩小测试集合的额外参数才免除该下限，`-v`、`-x` 等输出类参数不免除。结束后 `supabase stop --no-backup` 只删除测试栈及其数据卷，不影响开发用的 `exhibition-leads` 栈（54321/54322）和 `backend/.env`。加 `--keep` 可保留测试栈排查问题。
 
-后端依赖漏洞审计：`uv run --no-project python scripts/audit_python_deps.py`（pip-audit 审计 `backend/requirements.lock`，再向 OSV 查询严重级别，有 Critical 时失败；`--fail-on high` 可收紧）。
+后端依赖漏洞审计：`uv run --no-project python scripts/audit_python_deps.py`（pip-audit 审计 `backend/requirements.lock`，再向 OSV 查询严重级别，有 Critical 时失败；`--fail-on high` 可收紧；OSV 查不到级别的漏洞在输出末尾以 UNKNOWN 单独列出，不导致失败）。
+
+**orjson 已排除**：orjson 3.12.0 有 PYSEC-2026-4403 至 4406（含 1 个 Critical）且无修复版本，它只是 langsmith 的可选加速依赖。`backend/pyproject.toml` 用 `[tool.uv] exclude-dependencies = ["orjson"]` 把它排除出 `uv.lock` 和两个导出锁文件，langsmith 自动回退到标准库 json；`backend/Dockerfile` 用 `pip install --no-deps` 安装锁文件，防止 pip 按元数据补装。`backend/tests/test_no_orjson.py` 断言环境中无法导入 orjson。在 Anaconda 等非 uv 环境用 pip 安装锁文件时同样加 `--no-deps`。
 
 CI 定义在 [.github/workflows/ci.yml](.github/workflows/ci.yml)：push 到 main 或开 PR 时运行；web 任务执行 lint、typecheck、format:check、`npm audit --audit-level=critical` 和 build，backend 任务执行 Ruff、上面的依赖审计与集成命令。只用 `ubuntu-latest` 和免费额度，按路径跳过无关任务，并取消同一分支的过时运行。因为只改文档的 PR 会跳过这些任务，另有 [.github/workflows/dependency-audit.yml](.github/workflows/dependency-audit.yml) 每周一只读锁文件审计前端、根目录 npm 和后端 Python 依赖（Critical 失败，也可手动触发）。
 
