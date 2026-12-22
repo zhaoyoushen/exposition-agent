@@ -75,6 +75,12 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> &
     /**
      * 正在处理：显示 16px 旋转圈，children 由调用方换成“正在…”文字（例如“正在保存”）。
      * 期间点击无效、aria-busy=true，但保持原底色——区分“正在处理”和“暂时不能点”，也防止重复提交。
+     *
+     * 使用规则（Designer 验收时确定）：
+     * - 占满一行（block 或网格单元）的按钮可以随时用；非整行的按钮只在独占一行或位于一行最右侧时用，
+     *   避免宽度变化把同一行的其他按钮挤动；
+     * - ghost 按钮（如“取消”）永远不显示加载态；
+     * - “正在…”文字最多比原文字多 2 个字（例如“保存”→“正在保存”），宽度基本不变。
      */
     loading?: boolean;
   };

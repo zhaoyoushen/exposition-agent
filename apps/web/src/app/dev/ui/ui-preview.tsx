@@ -43,7 +43,7 @@ export function UiPreview() {
             <Button variant="primary" size="lg" block>
               存下来
             </Button>
-            <div className="grid grid-cols-[1fr_2fr] gap-2">
+            <div className="grid grid-cols-[8rem_1fr] gap-2">
               <Button variant="secondary">存草稿</Button>
               <Button variant="primary">确认客户资料</Button>
             </div>
@@ -146,7 +146,7 @@ export function UiPreview() {
       </main>
 
       <ActionBar label="确认操作">
-        <div className="grid grid-cols-[1fr_2fr] gap-2">
+        <div className="grid grid-cols-[8rem_1fr] gap-2">
           <Button variant="secondary">存草稿</Button>
           <Button size="lg">确认客户资料</Button>
         </div>

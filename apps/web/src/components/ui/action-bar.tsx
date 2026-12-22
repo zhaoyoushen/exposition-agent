@@ -16,7 +16,9 @@ export type ActionBarProps = {
  *   要求：放在页面主内容的最后一个子元素位置（祖先元素不能 overflow:hidden）。
  * - 底部内边距加上 env(safe-area-inset-bottom)：iPhone 的 Home 指示条区域不放按钮。
  *   只有 viewport 设置 viewport-fit=cover 时这个值才非 0，否则等于 0，不影响其他设备。
- * - 多个按钮时由调用方决定排列（例如 grid grid-cols-[1fr_2fr]），组件只负责定位和留白。
+ * - 多个按钮时由调用方决定排列，组件只负责定位和留白。两个按钮用 `grid grid-cols-[8rem_1fr] gap-2`：
+ *   次操作固定 128px，放得下“旋转圈 + 4 个汉字”（1:2 分栏在 360px 宽时只剩约 68px，“正在保存”会折成三行），
+ *   主操作在 360px 宽时仍有约 184px。
  *
  * 键盘弹出时不被遮挡的效果要在 EA-04 真机上验证（iOS Safari、Android Chrome），这里没有测过。
  * 外观已由 Designer 确认；栏里的主操作用 Button size="lg"（56px）。
