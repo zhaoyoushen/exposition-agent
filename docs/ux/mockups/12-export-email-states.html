@@ -231,6 +231,16 @@ body {
 .chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
 
+/* 2026-12-22：邀请流程已登录页面最上面的“当前账号”一行（states.md §8.1“当前账号”）。
+   像一行页面抬头，不套卡片；14px（text-meta）。“换一个账号”是 text-current + 下划线的 ghost 文字按钮：
+   可点区域 44px 高，用上下 -12px 的负外边距抵掉，行本身只占一行字的高度（20px），不撑高首屏。 */
+.acct { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 4px; padding: 12px 8px 0; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.acct .who { flex: 1 1 auto; min-width: 0; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.acct .who b { color: var(--ink-2); font-weight: 600; }
+.acct .switch { margin: -12px -8px -12px auto; min-height: 44px; min-width: 44px; padding: 0 8px; border: none; background: none; font: inherit; font-weight: 600; color: currentColor; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+.acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
+.acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+
 </style>
 </head>
 <body>
@@ -308,7 +318,7 @@ body {
           <li class="row"><span class="title">Lena Vogt <small style="font-weight:400;color:var(--muted);font-size:14px">Nordlicht</small></span><span class="chip review">待确认</span><span class="meta"><span>王小雨</span><span class="num">03-12 10:14</span></span></li>
         </ul>
       </div>
-      <div class="toast fail" role="alert" style="bottom:100px"><span style="font-size:20px;font-weight:700">!</span><span><b>导出没成功</b><br><span style="font-size:14px">网络连接不上，请联网后再试。</span></span><button class="btn text" type="button">重试</button></div>
+      <div class="toast fail" role="alert" style="bottom:100px"><span style="font-size:20px;font-weight:700">!</span><span><b>导出没成功</b><br><span style="font-size:14px;text-wrap:balance;display:block">连接不上，请检查网络后再试一次。</span></span><button class="btn text" type="button" style="flex-shrink:0;white-space:nowrap">重试</button></div>
       <nav class="tabbar" aria-label="主导航"><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">1</span><span>待处理</span></a><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
     </div>
     <p class="frame-caption">禁用与失败：没有已确认客户时导出行变灰并写明原因（不隐藏）。导出失败用红色提示条加“重试”，停留到用户关掉或重试。</p>

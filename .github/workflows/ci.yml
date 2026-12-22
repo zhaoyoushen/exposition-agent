@@ -1,7 +1,9 @@
 # CI：保持在 GitHub Actions 免费额度内（只用 ubuntu-latest、依赖缓存、取消过时运行、按路径跳过）。
 # - web：ESLint、TypeScript、Prettier、Vitest 组件单元测试、next build（Playwright 端到端需要浏览器和后端，暂不在 CI 运行）。
 # - backend：Ruff、pip-audit（Critical 失败），加上一次性本地 Supabase 中的全部 pytest（含数据库集成与用户隔离测试，
-#   scripts/test-integration.py 会在被跳过时让任务失败）。
+#   scripts/test-integration.py 会在被跳过时让任务失败）。其中 tests/test_migration_load_set.py 按生产方式
+#   把库升级到 head，断言 Alembic 实际加载的迁移恰好是 HEAD 跟踪的 versions/ 文件（迁移冻结的配置兜底，
+#   EA-SEC-04）；生产迁移命令在 deploy/compose.yaml，所以 deploy/** 也触发 backend。
 # - lan-gateway：用真实 deploy/Caddyfile.lan 和回显桩检查 /auth/v1 允许清单不能被路径编码绕过
 #   （scripts/test-lan-gateway.py，HTTP/1.1、HTTP/2、局域网与隧道入口；只需 Docker）。
 # 只在 push 到 main 和 pull_request 时触发，因此较重的数据库任务也只在这两种场景运行。
@@ -35,7 +37,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Freeze-check tests (temporary git repos, QA cases U8/C7)
+      - name: Freeze-check and alembic call-site tests (temporary git repos, no alembic needed)
         run: |
           python -m pip install --quiet "pytest==9.1.1"
           python -m pytest -q -p no:cacheprovider backend/tests/test_migration_rules.py
@@ -72,6 +74,7 @@ jobs:
               - '.github/workflows/ci.yml'
             backend:
               - 'backend/**'
+              - 'deploy/**'
               - 'supabase/**'
               - 'scripts/**'
               - 'package.json'

@@ -70,9 +70,10 @@ EXCLUDED_SERVICES = (
 )
 OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 完整运行时至少要真实执行的数据库测试数（EA-02a 团队基线后为 57 个：原有 10 个，
-# 加上 ADR 0014 隔离/权限/成员关系、基线版本与授权暴露测试 47 个；EA-03 邀请与成员管理
-# 再加 13 个，共 70 个）。删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 70
+# 加上 ADR 0014 隔离/权限/成员关系、基线版本与授权暴露测试 47 个；EA-SEC-04 加 1 个迁移实际加载集合
+# 测试 tests/test_migration_load_set.py；EA-03 邀请与成员管理再加 13 个，共 71 个）。
+# 删除或新增 DB 测试时同步调整。
+MIN_DB_TESTS = 71
 
 
 def write_test_config(port_base: int) -> None:
