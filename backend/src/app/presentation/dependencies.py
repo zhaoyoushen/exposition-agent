@@ -111,7 +111,7 @@ async def team_change_service(
 async def invite_accept_service(
     request: Request, principal: Annotated[Principal, Depends(current_user)]
 ) -> AsyncIterator[TeamService]:
-    """接受邀请：只设身份，不预先加载 Actor，也不调用 load_actor()。
+    """接受邀请和接受前的核对（/invites/preview）：只设身份，不加载 Actor，不调用 load_actor()。
 
     为什么不用 team_change_service：要锁的目标团队只能从令牌查出来。``accept_invite_prepare``
     在数据库里先查身份、再查令牌，然后用 ``load_actor_for_team_change(目标团队)`` 把
