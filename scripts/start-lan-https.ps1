@@ -59,58 +59,93 @@ function Get-SupabaseProjectId {
     throw 'Cannot read project_id from supabase/config.toml.'
 }
 
-function Get-ExposedSupabasePorts([string]$ProjectId) {
-    # Supabase CLI 不提供绑定地址选项，发布端口默认监听 0.0.0.0/[::]（所有网卡）。
-    $ports = @()
+$AddRuleCommand = "if (-not (Get-NetFirewallRule -DisplayName '$FirewallRuleName' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -DisplayName '$FirewallRuleName' -Group 'exposition-agent LAN test' -Direction Inbound -Action Block -Protocol TCP -LocalPort 54320-54329 -Profile Any }"
+
+function Get-SupabaseContainers {
+    # 返回所有正在运行的 Supabase CLI 容器（任何项目）：名称、项目名、发布在所有网卡上的端口。
+    $result = @()
     foreach ($line in (& docker ps --filter 'name=supabase_' --format '{{.Names}}|{{.Ports}}')) {
         $name, $published = $line -split '\|', 2
-        if (-not $name.EndsWith("_$ProjectId")) { continue }
-        foreach ($m in [regex]::Matches($published, '(?:0\.0\.0\.0|\[::\]):(\d+)->')) { $ports += [int]$m.Groups[1].Value }
+        $ports = @([regex]::Matches($published, '(?:0\.0\.0\.0|\[::\]):(\d+)->') | ForEach-Object { [int]$_.Groups[1].Value })
+        $result += [pscustomobject]@{ Name = $name; Ports = $ports }
     }
-    return @($ports | Sort-Object -Unique)
+    return $result
 }
 
 function Test-FirewallRuleValid($Rule) {
-    # 方案 3 的通过条件（架构师定）：规则启用、入站、阻止、对 Domain/Private/Public 全部生效，
-    # 且 TCP（或任意协议）端口范围覆盖完整的 54320-54329。
+    # 方案 3 的通过条件（架构师/QA 定）：规则启用、入站、阻止、对 Domain/Private/Public 全部生效，
+    # TCP 端口范围覆盖完整的 54320-54329；且没有任何附加限制（本地/远程地址、网卡、接口类型、程序、服务）——
+    # 带限制的规则只挡一部分流量，不算有效。
     # 注意：这只证明规则存在且配置正确。本机访问自己的局域网 IP 不经过入站规则，
     # 无法在本机证明真的挡住了，需要用手机验证（真机探测清单进入条件 EC2）。
     if ([string]$Rule.Enabled -ne 'True' -or [string]$Rule.Direction -ne 'Inbound' -or [string]$Rule.Action -ne 'Block') { return $false }
     $ruleProfile = [string]$Rule.Profile
     if ($ruleProfile -ne 'Any' -and -not ($ruleProfile -match 'Domain' -and $ruleProfile -match 'Private' -and $ruleProfile -match 'Public')) { return $false }
-    $filter = $Rule | Get-NetFirewallPortFilter
-    if ($filter.Protocol -notin @('TCP', 'Any')) { return $false }
-    foreach ($entry in @($filter.LocalPort)) {
+    $port = $Rule | Get-NetFirewallPortFilter
+    if ($port.Protocol -notin @('TCP', 'Any')) { return $false }
+    if (@($port.RemotePort) -join ',' -ne 'Any') { return $false }
+    $address = $Rule | Get-NetFirewallAddressFilter
+    if (@($address.LocalAddress) -join ',' -ne 'Any' -or @($address.RemoteAddress) -join ',' -ne 'Any') { return $false }
+    $iface = $Rule | Get-NetFirewallInterfaceFilter
+    if (@($iface.InterfaceAlias) -join ',' -ne 'Any') { return $false }
+    $ifType = $Rule | Get-NetFirewallInterfaceTypeFilter
+    if ([string]$ifType.InterfaceType -ne 'Any') { return $false }
+    $app = $Rule | Get-NetFirewallApplicationFilter
+    if ([string]$app.Program -ne 'Any' -or [string]$app.Package -notin @('', 'Any')) { return $false }
+    $svc = $Rule | Get-NetFirewallServiceFilter
+    if ([string]$svc.Service -ne 'Any') { return $false }
+    foreach ($entry in @($port.LocalPort)) {
         if ($entry -eq 'Any') { return $true }
         if ($entry -match '^(\d+)-(\d+)$' -and [int]$Matches[1] -le 54320 -and [int]$Matches[2] -ge 54329) { return $true }
     }
     return $false
 }
 
+function Get-DisabledActiveFirewallProfiles {
+    # 当前连接所在网络类型对应的防火墙配置文件必须启用，否则规则不生效。
+    $map = @{ 'Public' = 'Public'; 'Private' = 'Private'; 'DomainAuthenticated' = 'Domain' }
+    $active = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { $map[[string]$_.NetworkCategory] } | Where-Object { $_ } | Sort-Object -Unique)
+    if ($active.Count -eq 0) { $active = @('Domain', 'Private', 'Public') }
+    return @($active | Where-Object { [string](Get-NetFirewallProfile -Name $_ -PolicyStore ActiveStore).Enabled -ne 'True' })
+}
+
 function Assert-SupabaseNotExposed {
     $projectId = Get-SupabaseProjectId
-    $exposed = Get-ExposedSupabasePorts $projectId
+    $containers = @(Get-SupabaseContainers)
+    # 项目名取自数据库容器 supabase_db_<project>（其他服务名里可能含下划线）。
+    $projects = @($containers | Where-Object { $_.Name -like 'supabase_db_*' } | ForEach-Object { $_.Name.Substring(12) } | Sort-Object -Unique)
+    # 不能静默通过：期望的 Supabase 项目没在运行（或运行的是另一个项目名），说明配置不对，后面也连不上。
+    if ($projects -notcontains $projectId) {
+        $running = if ($projects.Count) { $projects -join ', ' } else { 'none' }
+        throw "Exposure check: local Supabase project '$projectId' is not running (running Supabase projects: $running). Start it with scripts/start-infra.ps1, or set SUPABASE_PROJECT_ID to the project you mean."
+    }
+    # 检查所有正在运行的 Supabase 项目的端口，不只是当前项目——别的项目同样会暴露在局域网上。
+    $exposed = @($containers | ForEach-Object { $_.Ports } | Sort-Object -Unique)
     if ($exposed.Count -eq 0) {
-        Write-Host "Exposure check: Supabase ($projectId) ports are not published on all interfaces."
+        Write-Host "Exposure check: Supabase ports are not published on all interfaces."
         return
     }
     $rules = @(Get-NetFirewallRule -DisplayName $FirewallRuleName -ErrorAction SilentlyContinue)
     $valid = @($rules | Where-Object { Test-FirewallRuleValid $_ })
     $outside = @($exposed | Where-Object { $_ -lt 54320 -or $_ -gt 54329 })
-    if ($valid.Count -gt 0 -and $outside.Count -eq 0) {
-        Write-Warning "Supabase ports $($exposed -join ', ') listen on all interfaces; firewall rule '$FirewallRuleName' is present and valid. This PC cannot prove it blocks LAN access; verify from a phone on the same Wi-Fi (device checklist entry condition EC2)."
+    $disabledProfiles = @(Get-DisabledActiveFirewallProfiles)
+    if ($valid.Count -gt 0 -and $outside.Count -eq 0 -and $disabledProfiles.Count -eq 0) {
+        Write-Warning "Supabase ports $($exposed -join ', ') listen on all interfaces; firewall rule '$FirewallRuleName' is present and valid, and Windows Firewall is enabled for the active network. This PC cannot prove it blocks LAN access; verify from a phone on the same Wi-Fi (device checklist entry condition EC2)."
         return
     }
-    $reason = if ($rules.Count -eq 0) { "no firewall rule named '$FirewallRuleName' exists" }
-        elseif ($valid.Count -eq 0) { "firewall rule '$FirewallRuleName' exists but is not enabled / inbound / block / all profiles / TCP 54320-54329" }
-        else { "ports $($outside -join ', ') are outside 54320-54329 covered by the firewall rule" }
+    $reasons = @()
+    if ($rules.Count -eq 0) { $reasons += "no firewall rule named '$FirewallRuleName' exists" }
+    elseif ($valid.Count -eq 0) { $reasons += "firewall rule '$FirewallRuleName' exists but is not enabled / inbound / block / all profiles / TCP 54320-54329 without address, interface or program restrictions" }
+    if ($outside.Count -gt 0) { $reasons += "ports $($outside -join ', ') are outside 54320-54329 covered by the firewall rule (running projects: $($projects -join ', '))" }
+    if ($disabledProfiles.Count -gt 0) { $reasons += "Windows Firewall is turned off for the active profile(s): $($disabledProfiles -join ', ')" }
     throw @"
-Refusing to start: local Supabase ($projectId) ports $($exposed -join ', ') listen on ALL network interfaces and $reason.
+Refusing to start: local Supabase ports $($exposed -join ', ') listen on ALL network interfaces and:
+  - $($reasons -join "`n  - ")
 Anyone on the same Wi-Fi could use the Supabase CLI's public default database password / secret key
 to read the database or open the mail inbox and take over accounts.
-Fix first (needs the owner's OK; exact commands in docs/真机测试/局域网HTTPS与证书.md section 2.1):
-  - option 3: add the firewall rule '$FirewallRuleName' (elevated PowerShell), or
-  - option 2: set Docker Desktop's default published-port address to 127.0.0.1 ("ip": "127.0.0.1" in Docker Engine settings).
+Fix first (needs the owner's OK; see docs/真机测试/局域网HTTPS与证书.md section 2.1). In an elevated PowerShell:
+  $AddRuleCommand
+Alternative: set Docker Desktop's default published-port address to 127.0.0.1 ("ip": "127.0.0.1" in Docker Engine settings).
 Only if you are certain the network is trusted and isolated, re-run with -SkipExposureCheck.
 "@
 }

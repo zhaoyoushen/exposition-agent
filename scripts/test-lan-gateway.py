@@ -39,7 +39,7 @@ CURL_IMAGE = "curlimages/curl:8.17.0"
 # 与 deploy/Caddyfile.lan 的允许清单一致；Supabase 只允许逐字收到这些路径。
 ALLOWED = {
     f"/auth/v1/{name}"
-    for name in ("token", "signup", "user", "logout", "recover", "verify", "resend", "settings", "health")
+    for name in ("token", "signup", "user", "logout", "recover")
 }
 
 # 桩：每个上游都把收到的原始 URI 回显在响应头里，并标明自己是谁。
@@ -133,6 +133,7 @@ def bypass_paths() -> list[str]:
         "/auth/v1/token%00", "/auth/v1/token%00/../admin/users",
         "http://127.0.0.1/auth/v1/admin/users", "http://127.0.0.1/auth/v1/token",
     ]
+    paths += REMOVED
     paths += [
         "/auth/v1/token%2f..%2fadmin%2fusers",
         "/auth/v1/token%2F..%2Fadmin%2Fusers",
@@ -159,7 +160,13 @@ ALLOWED_REQUESTS = sorted(ALLOWED) + [
     "/auth/v1/logout?scope=local",
     "/auth/v1/signup?redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2Fauth%2Fcallback",
     "/auth/v1/recover?redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2Freset-password",
-    "/auth/v1/verify?token=abc&type=signup&redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2Fauth%2Fcallback%3Fa%3D1%252f",
+    "/auth/v1/user?x=%2F%252f",
+]
+
+# 从清单中移除的路径（前端不经网关调用）必须被拒绝。
+REMOVED = [
+    "/auth/v1/verify", "/auth/v1/verify?token=abc&type=signup&redirect_to=https%3A%2F%2Fx",
+    "/auth/v1/resend", "/auth/v1/settings", "/auth/v1/health",
 ]
 
 
@@ -219,7 +226,7 @@ def main() -> int:
             # 等网关签发证书、监听就绪。
             for _ in range(60):
                 try:
-                    if raw_request(https_port, True, "/auth/v1/health").get("x-stub") == "supabase":
+                    if raw_request(https_port, True, "/auth/v1/user").get("x-stub") == "supabase":
                         break
                 except OSError:
                     pass

@@ -15,7 +15,7 @@
 ```
 手机/PC 浏览器 ──HTTPS──▶ Caddy 网关 (局域网IP:8443, 本地 CA 证书)
                              ├─ /api/v1/*  → api:8000 (FastAPI)
-                             ├─ /auth/v1/{token,signup,user,logout,recover,verify,resend,settings,health}
+                             ├─ /auth/v1/{token,signup,user,logout,recover}（原始路径逐字匹配）
                              │             → 宿主机 Supabase (host.docker.internal:54321)；其他 /auth/v1/* 一律 404
                              └─ 其他        → web:3000 (Next.js)
 手机 ──HTTP──▶ 局域网IP:8081/caddy-root.crt   （只提供公开根证书）
@@ -23,7 +23,7 @@
 
 - 独立 Compose 项目 `exhibition-leads-lan`（[deploy/compose.lan.yaml](../../deploy/compose.lan.yaml)、[deploy/Caddyfile.lan](../../deploy/Caddyfile.lan)），不替换 `http://127.0.0.1:3000` 的开发栈，两者共用同一本地 Supabase 和数据库。API 不发布宿主机端口。
 - web 镜像用 `NEXT_PUBLIC_SUPABASE_URL=same-origin` 单独构建（`exhibition-leads-web:lan`）：浏览器把当前页面地址当作 Supabase 地址，认证请求走同域 `/auth/v1`，由网关转发（见 `apps/web/src/lib/supabase.ts` 的 `resolveSupabaseUrl`）。原因：手机访问不到开发机的 `127.0.0.1:54321`，而 `NEXT_PUBLIC_*` 在构建时固定，局域网 IP 和隧道域名却每次可能不同。
-- **认证路径允许清单**：网关只转发前端 supabase-js 实际使用的认证路径（见上图，按 `apps/web` 中的 `signInWithPassword`、`signUp`、`resetPasswordForEmail`、`updateUser`、`signOut`、`getSession` 及 implicit flow 推出），其他 `/auth/v1/*`（包括 `/auth/v1/admin/*`）一律 404。原因：本地 Supabase 的 secret/service_role key 是 CLI 公开的默认值，若网关转发全部 `/auth/v1/*`，任何能访问 8443 或隧道的人都能用它列出用户、改密码、生成登录链接。判定依据是**原始请求 URI**（`{http.request.orig_uri}`，未解码、未清理）：问号前的部分必须逐字等于 9 个路径之一，查询串不限制（`redirect_to` 本来就含 `%2F`）；原始 URI 以 `/auth/v1` 开头（不分大小写）的其他请求由网关直接 404。不能用 Caddy 的 `path` 匹配器——它按解码、清理后的路径判断，转发的却是原始路径，QA 实测 `/auth/v1/admin/users/..%2f..%2ftoken` 曾被当作 `/auth/v1/token` 放行，而 GoTrue 把它解析成 admin 路由。回归测试 `python scripts/test-lan-gateway.py`（只需 Docker）用真实 `Caddyfile.lan` 和记录原始路径的上游桩，对 HTTP/1.1、HTTP/2、局域网与隧道入口发送约 1,400 个未规范化请求，断言认证服务只收到 9 个逐字路径；CI 在 `deploy/**` 变化时运行。前端新增认证功能（OTP、MFA 等）或升级 Caddy 镜像（固定为 `caddy:2.11.9`）时，必须先更新清单并重新运行该测试。**允许清单生效前不得开启隧道。**
+- **认证路径允许清单**：网关只转发前端 supabase-js 实际使用的认证路径（见上图，按 `apps/web` 中的 `signInWithPassword`、`signUp`、`resetPasswordForEmail`、`updateUser`、`signOut`、`getSession` 及 implicit flow 推出），其他 `/auth/v1/*`（包括 `/auth/v1/admin/*`）一律 404。5 个路径及用途：token（密码登录、refresh_token 刷新）、signup（注册）、user（重置密码页 `updateUser`、implicit flow 读取会话用户）、recover（找回密码）、logout（退出）；verify 不需要（邮件确认链接直接指向本机 Supabase，不经网关），resend、settings、health 前端从不调用。原因：本地 Supabase 的 secret/service_role key 是 CLI 公开的默认值，若网关转发全部 `/auth/v1/*`，任何能访问 8443 或隧道的人都能用它列出用户、改密码、生成登录链接。判定依据是**原始请求 URI**（`{http.request.orig_uri}`，未解码、未清理）：问号前的部分必须逐字等于 5 个路径之一，查询串不限制（`redirect_to` 本来就含 `%2F`）；原始 URI 以 `/auth/v1` 开头（不分大小写）的其他请求由网关直接 404。不能用 Caddy 的 `path` 匹配器——它按解码、清理后的路径判断，转发的却是原始路径，QA 实测 `/auth/v1/admin/users/..%2f..%2ftoken` 曾被当作 `/auth/v1/token` 放行，而 GoTrue 把它解析成 admin 路由。回归测试 `python scripts/test-lan-gateway.py`（只需 Docker）用真实 `Caddyfile.lan` 和记录原始路径的上游桩，对 HTTP/1.1、HTTP/2、局域网与隧道入口发送约 1,400 个未规范化请求，断言认证服务只收到这 5 个逐字路径；CI 在 `deploy/**` 变化时运行。前端新增认证功能（OTP、MFA 等）或升级 Caddy 镜像（固定为 `caddy:2.11.9`）时，必须先更新清单并重新运行该测试。**允许清单生效前不得开启隧道。**
 - **CORS**：页面、API、Auth 全部同源，不需要额外 CORS 配置。
 - **Cookie**：当前前端把 Supabase 会话存在 `localStorage`，不使用 Cookie，因此没有 Secure/SameSite 设置需要调整；API 用 `Authorization: Bearer` 头。以后若改用 Cookie 会话，HTTPS 入口已满足 `Secure` 要求。
 - **Auth 跳转白名单不变**：手机上用邮箱+密码登录，密码登录不经过跳转白名单。`supabase/config.toml` 刻意**不**加入通配主机（如 `https://**:8443`、`https://*.trycloudflare.com`）：通配会让攻击者可控的主机进入跳转白名单，若该配置被推到云端项目就是开放跳转/令牌泄露风险。邮件链接流程（注册确认、重置密码）在手机上本来也走不通（见下文“注册和邮件链接”）。
@@ -74,8 +74,8 @@ Supabase CLI（本仓库 2.117.0）没有“只绑定本机”的配置项或启
 以管理员身份打开 PowerShell（开始菜单右键“终端(管理员)”），原样复制执行：
 
 ```powershell
-# 添加（管理员）
-New-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN' -Group 'exposition-agent LAN test' -Direction Inbound -Action Block -Protocol TCP -LocalPort 54320-54329 -Profile Any
+# 添加（管理员）：先检查同名规则是否已存在，已存在就不再添加
+if (-not (Get-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN' -Group 'exposition-agent LAN test' -Direction Inbound -Action Block -Protocol TCP -LocalPort 54320-54329 -Profile Any }
 ```
 
 ```powershell
@@ -89,7 +89,9 @@ Get-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN' | G
 Remove-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN'
 ```
 
-启动脚本按这个 DisplayName 识别规则，通过条件：规则存在、启用、入站、阻止、对全部网络类型生效、TCP 端口范围覆盖完整的 54320–54329，且 Supabase 实际发布的端口都在这个范围内；否则拒绝启动。阻止规则优先于 Docker Desktop 的允许规则。规则是否真的挡住了，**只能用手机验证**（清单进入条件 EC2：同一 Wi-Fi 的手机打开 `http://<局域网IP>:54321`、`:54323`、`:54324` 必须失败；54322 用另一台设备检查）。
+同名规则重复添加不会出错，也无害（owner 的电脑上目前有 3 条完全相同的规则）；删除命令按 DisplayName 会**一次删除全部同名规则**。
+
+启动脚本按这个 DisplayName 识别规则，全部满足才通过，否则拒绝启动并打印上面的添加命令：① 期望的 Supabase 项目（`SUPABASE_PROJECT_ID` 或 `config.toml` 的 `project_id`）正在运行——没运行或运行的是别的项目名时不会静默通过；② 规则启用、入站、阻止、对全部网络类型生效、TCP 端口范围覆盖完整的 54320–54329，且**没有附加限制**（本地/远程地址、远程端口、网卡、网卡类型、程序、服务都必须是 Any——带限制的规则只挡部分流量）；③ 当前网络类型对应的 Windows 防火墙配置文件处于启用状态；④ **所有**正在运行的 Supabase 项目（不只当前项目）发布在所有网卡上的端口都在 54320–54329 内。阻止规则优先于 Docker Desktop 的允许规则。规则是否真的挡住了，**只能用手机验证**（清单进入条件 EC2：同一 Wi-Fi 的手机打开 `http://<局域网IP>:54321`、`:54323`、`:54324` 必须失败；54322 用另一台设备检查）。
 
 备选（方案 2，未采用）：Docker Desktop → Settings → Docker Engine，在 JSON 中加入 `"ip": "127.0.0.1"`，Apply & restart。之后所有未指定地址的容器端口都只监听本机（影响本机所有 Docker 项目，重启会停掉正在运行的容器）；`deploy/compose.lan.yaml` 显式绑定局域网 IP，不受影响。单容器实测：绑定 127.0.0.1 的端口从局域网 IP 连接被拒绝，容器经 `host.docker.internal` 仍可访问。采用方案 2 时自检会看到端口不再监听所有地址而直接通过。
 
