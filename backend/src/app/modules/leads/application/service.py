@@ -2,6 +2,10 @@
 
 所有写入先锁客户这一聚合根，保持一致锁顺序；版本和处理租约防止并发覆盖。
 追加消息以当前草稿/确认资料为基线，未声明的字段不更新，不混入别的客户资料。
+
+团队权限（ADR 0014 第 6 节）：每个短事务的 Actor 由 UnitOfWork 加载（``repo.actor``），
+服务层在写入前调用 ``require_creator_or_admin``，数据库策略和触发器再兜底。
+响应附带 ``can_*`` 权限标记，前端不自行推导权限。
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from datetime import UTC, datetime
 from time import perf_counter
 from uuid import UUID, uuid4
 
+from app.modules.identity.domain.actor import Actor, require_creator_or_admin, require_epoch
 from app.modules.leads.application.context import ContextBuilder, merge_changes
 from app.modules.leads.application.contracts import (
     ExtractionFailed,
@@ -37,15 +42,18 @@ class LeadService:
         self.unit, self.extractor = unit, extractor
         self.summarizer = summarizer
 
-    async def create(self, exhibition_id: UUID, client_lead_id: UUID) -> dict:
+    async def create(
+        self, exhibition_id: UUID, client_lead_id: UUID, epoch: UUID | None = None
+    ) -> dict:
         async with self.unit() as repo:
-            return await repo.create(exhibition_id, client_lead_id)
+            require_epoch(repo.actor, epoch)
+            return lead_view(repo.actor, await repo.create(exhibition_id, client_lead_id))
 
     async def list(self, exhibition_id: UUID, offset: int, limit: int) -> dict:
         async with self.unit() as repo:
             rows = await repo.list(exhibition_id, offset, limit + 1)
             return {
-                "items": rows[:limit],
+                "items": [lead_view(repo.actor, row) for row in rows[:limit]],
                 "next_offset": offset + limit if len(rows) > limit else None,
             }
 
@@ -53,25 +61,45 @@ class LeadService:
         async with self.unit() as repo:
             # 读取同一客户的消息、草稿和版本也用短锁，避免混合两个确认版本。
             await repo.lead(lead_id, lock=True)
-            return await repo.details(lead_id)
+            details = await repo.details(lead_id)
+            names = await repo.member_names()
+            return {
+                **lead_view(repo.actor, details),
+                "messages": [message_view(repo.actor, row) for row in details["messages"]],
+                "draft": draft_view(repo.actor, details["draft"], names),
+            }
 
     async def messages(self, conversation_id: UUID, before: int | None = None) -> list[dict]:
         async with self.unit() as repo:
-            return await repo.messages(conversation_id, before=before)
+            rows = await repo.messages(conversation_id, before=before)
+            return [message_view(repo.actor, row) for row in rows]
+
+    async def has_older(self, conversation_id: UUID, sequence: int) -> bool:
+        """序号有空号时，“序号大于 1”不代表还有更早的记录，要查实际条数。"""
+        async with self.unit() as repo:
+            return await repo.count_before(conversation_id, sequence) > 0
 
     async def public_conversation(self, exhibition_id: UUID) -> dict:
         async with self.unit() as repo:
             conversation = await repo.public_conversation(exhibition_id)
-            return {**conversation, "messages": await repo.messages(conversation["id"])}
+            rows = await repo.messages(conversation["id"])
+            return {**conversation, "messages": [message_view(repo.actor, r) for r in rows]}
 
-    async def resolve(self, message_id: UUID, target: str, lead_id: UUID | None) -> dict:
+    async def resolve(
+        self, message_id: UUID, target: str, lead_id: UUID | None, epoch: UUID | None = None
+    ) -> dict:
         """显式分配公共原文；同一短事务内复制原文并记录分配结果。
 
         不让模型猜客户。先锁公共会话，再锁目标客户；重复选择返回原结果，
         不同选择返回冲突。类似 .NET 的事务用例，await 不表示另开事务。
         新客户 ID 由客户端生成，网络重试复用；分配失败连新建客户一起回滚。
+
+        复制出的记录保留原文的录入人和时间（ADR 0014 第 5 节）：Excel 的记录时间、录入人
+        和“谁能确认这条记录触发的草稿”都不因分配而改变。原文录入人不是本人时
+        （管理员分配从被移除成员转交来的随手记），数据库只允许管理员这样写。
         """
         async with self.unit() as repo:
+            require_epoch(repo.actor, epoch)
             source = await repo.message(message_id)
             if source["lead_id"] is not None:
                 raise Conflict("只有展会公共记录需要选择客户。")
@@ -92,8 +120,9 @@ class LeadService:
             lead = await repo.lead(lead_id, lock=True)
             if lead["exhibition_id"] != source["exhibition_id"]:
                 raise Conflict("请选择当前展会的客户。")
-            routed = await repo.submit(lead["conversation_id"], uuid4(), source["content"])
-            await repo.preserve_recorded_at(routed["id"], message_id)
+            routed = await repo.submit(
+                lead["conversation_id"], uuid4(), source["content"], copy_from=source
+            )
             resolved = await repo.resolve_message(message_id, "customer", routed["id"])
             return {**resolved, "routed_lead_id": lead["id"]}
 
@@ -106,14 +135,42 @@ class LeadService:
             await repo.conversation(source["conversation_id"], lock=True)
             await repo.delete_public_message(message_id)
 
-    async def submit(self, conversation_id: UUID, client_id: UUID, content: str) -> dict:
+    async def delete_lead_message(self, message_id: UUID) -> None:
+        """删除客户会话中的一条记录（Q1）：录入人或管理员。同一事务内：
+
+        1. 替代这条记录触发的待确认草稿（数据库触发器在外键置空时也会兜底）；
+        2. 删除记录（processing_runs 级联删除，已确认草稿的触发记录置空）；
+        3. 删除滚动摘要，下次整理时重建，因为摘要可能包含被删的内容。
+
+        已确认资料不回滚；序号留空号，不重新编号。
+        """
         async with self.unit() as repo:
+            message = await repo.message(message_id)
+            if message["lead_id"] is None:
+                raise Conflict("这条是随手记原文，请在展会随手记中删除。")
+            await repo.lead(message["lead_id"], lock=True)
+            require_creator_or_admin(repo.actor, message["created_by"])
+            await repo.supersede_for_message(message_id)
+            await repo.delete_lead_message(message_id)
+            await repo.delete_summary(message["conversation_id"])
+
+    async def submit(
+        self,
+        conversation_id: UUID,
+        client_id: UUID,
+        content: str,
+        epoch: UUID | None = None,
+        client_captured_at: datetime | None = None,
+    ) -> dict:
+        async with self.unit() as repo:
+            require_epoch(repo.actor, epoch)
             conversation = await repo.conversation(conversation_id)
             if conversation["lead_id"] is None:
                 await repo.conversation(conversation_id, lock=True)
             else:
                 await repo.lead(conversation["lead_id"], lock=True)
-            return await repo.submit(conversation_id, client_id, content)
+            message = await repo.submit(conversation_id, client_id, content, client_captured_at)
+            return message_view(repo.actor, message)
 
     async def run(self, run_id: UUID) -> dict:
         async with self.unit() as repo:
@@ -155,7 +212,7 @@ class LeadService:
                 raise Conflict("只能处理最新记录；旧记录不会覆盖后续的更正。")
             baseline_draft = await repo.pending(lead["id"])
             exhibition = await repo.exhibition(lead["exhibition_id"])
-            profile = await repo.profile()
+            team = await repo.team_context()
             previous = await repo.messages(
                 message["conversation_id"], before=message["sequence"], limit=10
             )
@@ -164,9 +221,10 @@ class LeadService:
                 lead,
                 baseline_draft,
                 exhibition,
-                profile,
+                team,
                 previous,
-                message["sequence"] - 1,
+                # 删除记录会留空号，此前的记录条数要按实际存在的行统计。
+                await repo.count_before(message["conversation_id"], message["sequence"]),
             )
             source, summary_plan = await prepare_summary(repo, message["conversation_id"], source)
             run = await repo.start_run(
@@ -239,7 +297,7 @@ class LeadService:
                     return await repo.finish_run(run["id"], values)
                 if pending:
                     await repo.supersede(pending["id"])
-                draft = await repo.new_draft(current, fields)
+                draft = await repo.new_draft(current, fields, trigger=message)
                 values.update(
                     status="succeeded",
                     error_code=None,
@@ -251,42 +309,52 @@ class LeadService:
             return await repo.finish_run(run["id"], values)
 
     async def manual_draft(self, lead_id: UUID, base_version: int) -> dict:
+        """修改已确认资料（手工草稿）：只有客户创建人或管理员能发起（Q2），确认人是发起人。"""
         async with self.unit() as repo:
             lead = await repo.lead(lead_id, lock=True)
+            require_creator_or_admin(repo.actor, lead["created_by"])
             LeadVersion(lead_id, lead["version"]).require_version(base_version)
+            names = await repo.member_names()
             if pending := await repo.pending(lead_id):
-                return pending
+                return draft_view(repo.actor, pending, names)
             if lead["confirmed_data"] is None:
                 raise Conflict("尚无已确认记录，请先完成原文整理。")
-            return await repo.new_draft(lead, lead["confirmed_data"])
+            return draft_view(repo.actor, await repo.new_draft(lead, lead["confirmed_data"]), names)
 
     async def edit(self, draft_id: UUID, revision: int, fields: LeadFieldsV1) -> dict:
+        """编辑草稿：草稿的确认人或管理员（Q2）；其他成员要更正就补记。"""
         async with self.unit() as repo:
             draft = await repo.draft(draft_id)
             await repo.lead(draft["lead_id"], lock=True)
             draft = await repo.draft(draft_id)
+            require_creator_or_admin(repo.actor, draft["confirmer_id"])
             if draft["status"] != "pending" or draft["revision"] != revision:
                 raise Conflict("草稿已变化，请重新加载后核对；你的输入仍保留在页面。")
-            return await repo.edit_draft(draft_id, fields.model_dump(mode="json"))
+            saved = await repo.edit_draft(draft_id, fields.model_dump(mode="json"))
+            return draft_view(repo.actor, saved, await repo.member_names())
 
     async def confirm(self, draft_id: UUID, revision: int, base_version: int) -> dict:
+        """确认草稿：草稿的确认人（触发记录的录入人）或管理员（Q1）。"""
         async with self.unit() as repo:
             draft = await repo.draft(draft_id)
             lead = await repo.lead(draft["lead_id"], lock=True)
             draft = await repo.draft(draft_id)
+            require_creator_or_admin(repo.actor, draft["confirmer_id"])
             if draft["revision"] != revision or draft["base_version"] != base_version:
                 raise Conflict("草稿版本已变化，请重新加载核对。")
             if draft["status"] == "confirmed":
-                return lead  # 网络重试同一确认，不重复递增版本，也不覆盖后来的版本。
+                # 网络重试同一确认，不重复递增版本，也不覆盖后来的版本。
+                return lead_view(repo.actor, lead)
             if draft["status"] != "pending":
                 raise Conflict("此草稿已被后续记录替代，请重新加载最新草稿。")
             LeadVersion(lead["id"], lead["version"]).require_version(base_version)
-            fields = LeadFieldsV1.model_validate(draft["candidate_data"])
-            return await repo.confirm(lead["id"], draft_id, fields.model_dump(mode="json"))
+            return lead_view(repo.actor, await repo.confirm(lead["id"], draft_id))
 
     async def delete(self, lead_id: UUID) -> None:
+        """删除整个客户：客户创建人（第一个录入的人）或管理员（Q1）。"""
         async with self.unit() as repo:
-            await repo.lead(lead_id, lock=True)
+            lead = await repo.lead(lead_id, lock=True)
+            require_creator_or_admin(repo.actor, lead["created_by"])
             await repo.delete(lead_id)
 
     async def export_rows(self, exhibition_id: UUID) -> list[dict]:
@@ -296,3 +364,31 @@ class LeadService:
             if len(rows) > 10000:
                 raise Conflict("单次导出最多支持 10000 条客户，请联系管理员分批导出。")
             return [row["confirmed_data"] for row in rows if row["confirmed_data"] is not None]
+
+
+def lead_view(actor: Actor, lead: dict) -> dict:
+    """客户响应附带权限标记：can_delete（Q1）、can_start_manual_draft（Q2）。"""
+    can_manage = actor.can_act_for(lead["created_by"])
+    return {**lead, "can_delete": can_manage, "can_start_manual_draft": can_manage}
+
+
+def message_view(actor: Actor, message: dict) -> dict:
+    """记录响应附带 can_delete：客户记录看录入人或管理员；随手记只有持有人。"""
+    if message["conversation_kind"] == "notes":
+        can_delete = message["notes_holder_id"] == actor.user_id
+    else:
+        can_delete = actor.can_act_for(message["created_by"])
+    return {**message, "can_delete": can_delete}
+
+
+def draft_view(actor: Actor, draft: dict | None, names: dict[UUID, str]) -> dict | None:
+    """草稿响应附带 can_edit/can_confirm 和确认人当前显示名（Q1、Q2、Q12）。"""
+    if draft is None:
+        return None
+    allowed = draft["status"] == "pending" and actor.can_act_for(draft["confirmer_id"])
+    return {
+        **draft,
+        "can_edit": allowed,
+        "can_confirm": allowed,
+        "confirmer_name": names.get(draft["confirmer_id"]),
+    }

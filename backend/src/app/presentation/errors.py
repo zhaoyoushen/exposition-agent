@@ -6,8 +6,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from app.modules.capture.application.contracts import InspectionUnavailable
-from app.modules.leads.domain.entities import Conflict
-from app.shared.domain.errors import InvalidInput, NotFound
+from app.shared.domain.errors import Conflict, Forbidden, InvalidInput, NotFound
 
 
 def error_response(
@@ -45,7 +44,12 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Conflict)
     async def handle_conflict(request: Request, exc: Conflict) -> JSONResponse:
-        return error_response(request, status_code=409, code="CONFLICT", message=str(exc))
+        return error_response(request, status_code=409, code=exc.code, message=str(exc))
+
+    @app.exception_handler(Forbidden)
+    async def handle_forbidden(request: Request, exc: Forbidden) -> JSONResponse:
+        # 同一团队内“看得到但不能改”；跨团队或不存在的 ID 走 NotFound（404）。
+        return error_response(request, status_code=403, code=exc.code, message=str(exc))
 
     @app.exception_handler(HTTPException)
     async def handle_http_error(request: Request, exc: HTTPException) -> JSONResponse:

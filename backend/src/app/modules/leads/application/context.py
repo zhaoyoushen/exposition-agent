@@ -2,6 +2,9 @@
 
 这里控制的是字符预算，不冒充精确 token 计数。确认资料/当前草稿和本条原文
 永不裁剪；历史仅保留最近的完整消息，更早部分由摘要编排补入，遗漏量明确记录。
+
+``team`` 是当前团队的公司背景和产品术语（ADR 0014 第 9 节，原来存放在个人 profile）。
+``total_previous`` 是此前实际存在的记录条数；删除记录会留空号，不能用 ``sequence - 1``。
 """
 
 from app.modules.leads.application.contracts import ExtractionInput, LeadFieldsV1
@@ -17,7 +20,7 @@ class ContextBuilder:
         lead: dict,
         draft: dict | None,
         exhibition: dict,
-        profile: dict,
+        team: dict,
         previous: list[dict],
         total_previous: int,
     ) -> ExtractionInput:
@@ -41,8 +44,8 @@ class ContextBuilder:
             recorded_at=message["recorded_at"],
             timezone=exhibition["timezone"],
             exhibition_name=exhibition["name"],
-            company_background=profile["company_background"],
-            product_glossary=profile["product_glossary"],
+            company_background=team["company_background"],
+            product_glossary=team["product_glossary"],
             baseline=baseline,
             history=tuple(reversed(selected)),
             omitted_history_count=total_previous - len(selected),

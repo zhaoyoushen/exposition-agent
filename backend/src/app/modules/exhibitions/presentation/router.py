@@ -1,11 +1,13 @@
-"""工作区 HTTP 契约；DTO 只允许业务字段，拒绝 owner_id 等额外输入。"""
+"""工作区 HTTP 契约；DTO 只允许业务字段，拒绝 team_id/created_by 等额外输入。
 
-from dataclasses import asdict
+创建展会是“创建内容”的写接口，必须带 ``X-Membership-Epoch``（ADR 0014 第 7 节）。
+"""
+
 from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.modules.exhibitions.application.service import WorkspaceService
@@ -42,17 +44,36 @@ class UpdateExhibition(BaseModel):
 
 
 class UpdateProfile(BaseModel):
+    """个人资料：姓名和签名（EA-10）、上次打开的展会（member_preferences）。
+
+    company_background/product_glossary 是兼容字段：实际存放在团队上，修改只限管理员（Q5）；
+    设置表单迁到 /team 之后（EA-16/EA-20）删除。
+    """
+
     model_config = ConfigDict(extra="forbid")
-    company_background: str = Field(default="", max_length=5000)
-    product_glossary: str = Field(default="", max_length=5000)
+    name: str | None = Field(default=None, max_length=120)
+    email_signature: str | None = Field(default=None, max_length=2000)
+    company_background: str | None = Field(default=None, max_length=5000)
+    product_glossary: str | None = Field(default=None, max_length=5000)
     last_exhibition_id: UUID | None = None
+
+
+class ProfileResponse(BaseModel):
+    name: str
+    email_signature: str
+    company_background: str
+    product_glossary: str
+    last_exhibition_id: UUID | None
+    can_edit_team_settings: bool
 
 
 class ExhibitionResponse(CreateExhibition):
     id: UUID
-    owner_id: UUID
+    team_id: UUID
+    created_by: UUID
     created_at: datetime
     updated_at: datetime
+    can_edit: bool
 
 
 class ExhibitionPage(BaseModel):
@@ -66,31 +87,39 @@ async def list_exhibitions(
 ) -> dict:
     rows = await service.list(offset, limit + 1)
     return {
-        "items": [asdict(row) for row in rows[:limit]],
+        "items": [service.view(row) for row in rows[:limit]],
         "next_offset": offset + limit if len(rows) > limit else None,
     }
 
 
 @router.post("/exhibitions", status_code=201, response_model=ExhibitionResponse)
-async def create_exhibition(body: CreateExhibition, service: Service) -> dict:
-    return asdict(await service.create(body.model_dump()))
+async def create_exhibition(
+    body: CreateExhibition,
+    service: Service,
+    membership_epoch: Annotated[UUID, Header(alias="X-Membership-Epoch")],
+) -> dict:
+    return service.view(await service.create(body.model_dump(), membership_epoch))
 
 
 @router.get("/exhibitions/{exhibition_id}", response_model=ExhibitionResponse)
 async def get_exhibition(exhibition_id: UUID, service: Service) -> dict:
-    return asdict(await service.get(exhibition_id))
+    return service.view(await service.get(exhibition_id))
 
 
 @router.patch("/exhibitions/{exhibition_id}", response_model=ExhibitionResponse)
 async def update_exhibition(exhibition_id: UUID, body: UpdateExhibition, service: Service) -> dict:
-    return asdict(await service.update(exhibition_id, body.model_dump(exclude_unset=True)))
+    return service.view(await service.update(exhibition_id, body.model_dump(exclude_unset=True)))
 
 
-@router.get("/profile", response_model=UpdateProfile)
+@router.get("/profile", response_model=ProfileResponse)
 async def get_profile(service: Service) -> dict:
     return await service.profile()
 
 
-@router.patch("/profile", response_model=UpdateProfile)
+@router.patch("/profile", response_model=ProfileResponse)
 async def update_profile(body: UpdateProfile, service: Service) -> dict:
-    return await service.update_profile(body.model_dump(exclude_unset=True))
+    values = body.model_dump(exclude_unset=True)
+    # 文本字段的 null 与“缺省”同义（不变）；last_exhibition_id 的 null 表示清空。
+    return await service.update_profile(
+        {k: v for k, v in values.items() if v is not None or k == "last_exhibition_id"}
+    )

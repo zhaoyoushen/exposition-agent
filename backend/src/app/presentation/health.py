@@ -1,6 +1,7 @@
 """存活与数据库就绪探针；不调用认证、Storage 或付费模型。"""
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -8,6 +9,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+
+from app.shared.infrastructure.role_check import UnsafeDatabaseRole, assert_runtime_role
+
+logger = logging.getLogger("uvicorn.error")
 
 router = APIRouter(prefix="/api/v1", tags=["health"])
 
@@ -36,9 +41,10 @@ async def get_health(request: Request) -> HealthResponse:
 
 @router.get("/ready")
 async def get_ready(request: Request) -> dict:
-    """三秒内检查受限数据库连接及当前摘要表可查询；不会读取客户行。
+    """三秒内检查受限数据库连接、运行角色和当前基线表可查询；不会读取客户行。
 
     类似 .NET readiness health check，区别于仅检查进程的 /health。
+    运行角色能绕过 RLS（超级用户、BYPASSRLS、表 owner）时返回 503（ADR 0014 第 1 节）。
     LIMIT 0 检查权限/表存在而不绕过 RLS；成功不代表外部供应商或全部业务验收通过。
     """
     factory = request.app.state.session_factory
@@ -46,7 +52,11 @@ async def get_ready(request: Request) -> dict:
         raise HTTPException(503)
     try:
         async with asyncio.timeout(3), factory() as session:
-            await session.execute(text("SELECT 1 FROM app.conversation_summaries LIMIT 0"))
+            await assert_runtime_role(session)
+            await session.execute(text("SELECT 1 FROM app.sync_receipts LIMIT 0"))
+    except UnsafeDatabaseRole:
+        logger.error("readiness_failed reason=unsafe_database_role")
+        raise HTTPException(503) from None
     except (SQLAlchemyError, OSError, TimeoutError):
         raise HTTPException(503) from None
     return {"status": "ready", "database": "ok", "request_id": request.state.request_id}
