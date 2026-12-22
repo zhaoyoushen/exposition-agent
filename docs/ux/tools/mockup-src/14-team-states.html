@@ -15,10 +15,20 @@
   .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
   .sheet .sh h2 { margin: 0; padding-top: 10px; }
   .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  /* /team 成员列表（14-14、14-15）：行高 ≥56px；管理员看到的行可点（右侧 ›），普通成员不可点。 */
+  .members { list-style: none; margin: 0; padding: 0; background: #fff; border-radius: var(--radius-l); overflow: hidden; }
+  .members li { border-bottom: 1px solid var(--line); }
+  .members li:last-child { border-bottom: none; }
+  .members .m { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 12px 16px; border: none; background: none; font: inherit; font-size: 16px; color: var(--ink); text-align: left; }
+  .members .m .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .members .m small { color: var(--muted); font-size: 14px; }
+  .members .m .chev { color: var(--muted); }
+  .team-note { font-size: 14px; color: var(--muted); margin: 12px 4px 0; }
+  .actionbar .btn.primary { width: 100%; }
 </style>
 <div class="board-title">
   <h1>14 团队与权限的补充状态（EA-03、ADR 0014）</h1>
-  <p>补齐邀请链接的“刚生成 / 已有链接”两种状态（按 PO 决定：明文只显示一次），/join 落地页的成功与四种失败，移除成员前的提醒和移除失败、最后一个管理员，以及成员看团队设置时的只读。第 11–13 屏是 EA-03b 补充的三个二次确认：作废链接、已有有效链接时生成新链接、管理员把自己降为成员（PO 2026-12-22）。</p>
+  <p>补齐邀请链接的“刚生成 / 已有链接”两种状态（按 PO 决定：明文只显示一次），/join 落地页的成功与四种失败，移除成员前的提醒和移除失败、最后一个管理员，以及成员看团队设置时的只读。第 11–13 屏是 EA-03b 补充的三个二次确认：作废链接、已有有效链接时生成新链接、管理员把自己降为成员（PO 2026-12-22）。第 14、15 屏是 /team 页面本身（管理员 / 普通成员，2026-12-22 补）。</p>
 </div>
 <div class="board">
 
@@ -137,17 +147,17 @@
   <div class="frame-wrap">
     <div class="phone">
       {{STATUS}}
-      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>公司背景与术语</h1></div>
+      <nav class="backbar" aria-label="返回"><a href="#" aria-label="返回我的">我的</a></nav>
       <div class="scroll">
+        <h1 class="page-h1">公司背景与术语</h1>
         <div class="lock-note">只有管理员能修改。AI 整理时会参考这里的内容。</div>
-        <div class="ro long"><b style="color:var(--ink)">公司英文名</b><br>Nordwind Trading Co., Ltd.<br><br><b style="color:var(--ink)">公司背景</b><br>宁波家居用品出口，主营硅胶厨具、竹制品、收纳。主要市场 EU、Nordics、Japan。</div>
+        <div class="ro long"><b style="color:var(--ink)">公司英文名</b><br>Nordwind Trading Co., Ltd.<br><br><b style="color:var(--ink)">公司介绍</b><br>宁波家居用品出口，主营硅胶厨具、竹制品、收纳。主要市场 EU、Nordics、Japan。<br><br><b style="color:var(--ink)">产品与常用术语</b><br>折叠硅胶收纳盒（foldable silicone storage box）、竹制砧板、FOB 宁波。</div>
         <div class="group-h">管理员</div>
         <ul class="menu"><li>陈一<small>管理员</small></li></ul>
         <p style="font-size:14px;color:var(--muted);margin:10px 4px">需要修改时，请联系管理员。</p>
       </div>
-      {{TABBAR:me:5}}
     </div>
-    <p class="frame-caption">权限只读（成员视角）：不显示输入框和保存按钮，只读文本加一行“只有管理员能修改”。管理员视角下，最后一个管理员的“降级”按钮禁用并写明原因。V1 没有自己退出团队的功能，只能被管理员移除。</p>
+    <p class="frame-caption">权限只读（成员视角，公司背景与术语页，states.md §0“公司背景与术语页”）：返回条“‹ 我的”，不显示底部导航；不显示输入框和保存按钮（没有 ActionBar），只读文本加一行“只有管理员能修改”。三个字段依次是公司英文名（团队级的单独字段，默认为空，不从公司介绍里取）、公司介绍、产品与常用术语。管理员视角下，最后一个管理员的“降级”按钮禁用并写明原因。V1 没有自己退出团队的功能，只能被管理员移除。</p>
   </div>
   <div class="frame-wrap">
     <div class="phone">
@@ -265,5 +275,52 @@
       </div>
     </div>
     <p class="frame-caption">管理员把自己降为成员前确认：在自己的成员详情面板点“降为成员”后出现。给别人升为管理员、把别人降为成员不确认（随时可以改回来）。自己是唯一的管理员时“降为成员”禁用并写明原因，不会走到这一步。进行中：“正在修改”，面板不能关闭。成功后关闭面板，成员列表按新角色显示（自己不再看到管理员操作）。</p>
+  </div>
+
+  <!-- 14 /team · 管理员（9 位成员，邀请固定在底部） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#" aria-label="返回我的">我的</a></nav>
+      <div class="scroll">
+        <h1 class="page-h1">团队成员</h1>
+        <ul class="members" aria-label="成员列表">
+          <li><button class="m" type="button"><span class="n">陈一<small>（我）</small></span><small>管理员</small><span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button class="m" type="button"><span class="n">王小雨<small></small></span><span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button class="m" type="button"><span class="n">李强<small></small></span><span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button class="m" type="button"><span class="n">赵敏<small></small></span><span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button class="m" type="button"><span class="n">Marco Ruiz<small></small></span><span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button class="m" type="button"><span class="n">刘洋<small></small></span><small>管理员</small><span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button class="m" type="button"><span class="n">孙婷<small></small></span><span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button class="m" type="button"><span class="n">Jonas Berg<small></small></span><span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button class="m" type="button"><span class="n">周凯<small></small></span><span class="chev" aria-hidden="true">›</span></button></li>
+        </ul>
+      </div>
+      <section class="actionbar" aria-label="邀请">
+        <button class="btn primary" type="button">邀请同事加入</button>
+      </section>
+    </div>
+    <p class="frame-caption">/team · 管理员（states.md §8“/team 页面”）：顶部返回条“‹ 我的”，不显示顶部展会条、同步胶囊和底部导航；标题“团队成员”。成员多时列表滚动，“邀请同事加入”固定在底部的 ActionBar 里（lg，占满整行），9 位成员时也在首屏。自己后面加“（我）”，管理员右侧写“管理员”；行可点，打开成员详情面板。实现：EA-03b（现在按钮跟在列表后面）。</p>
+  </div>
+
+  <!-- 15 /team · 普通成员 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#" aria-label="返回我的">我的</a></nav>
+      <div class="scroll">
+        <h1 class="page-h1">团队成员</h1>
+        <ul class="members" aria-label="成员列表">
+          <li><div class="m"><span class="n">陈一<small></small></span><small>管理员</small></div></li>
+          <li><div class="m"><span class="n">王小雨<small>（我）</small></span></div></li>
+          <li><div class="m"><span class="n">李强<small></small></span></div></li>
+          <li><div class="m"><span class="n">赵敏<small></small></span></div></li>
+          <li><div class="m"><span class="n">Marco Ruiz<small></small></span></div></li>
+          <li><div class="m"><span class="n">刘洋<small></small></span><small>管理员</small></div></li>
+        </ul>
+        <p class="team-note">只有管理员能邀请或移除成员。需要时，请联系管理员。</p>
+      </div>
+    </div>
+    <p class="frame-caption">/team · 普通成员：成员行不可点（没有“›”）；没有 ActionBar，也不显示禁用的邀请按钮，只在列表下方写一句说明。实现：EA-03b（现在显示禁用按钮加说明）。</p>
   </div>
 </div>

@@ -269,6 +269,14 @@ body {
 .row:has(> .chip.due, > .chip.fail) > .title, .sync-item:has(> .chip.due, > .chip.fail) > span:first-child { word-break: keep-all; overflow-wrap: anywhere; }
 .sync-pill.flow { background: var(--flow-tint); color: var(--flow-ink); } /* “上传中”：带转圈（tokens.md §6 SyncPill） */
 
+/* 2026-12-22：返回条（BackBar，tokens.md §6）。二级页面顶部，只有一个返回链接，不放标题（标题是正文 h1）。
+   用在 /team（“‹ 我的”）和已登录用户的 /join（“‹ 回到首页”，EA-03b）。 */
+.backbar { flex-shrink: 0; display: flex; align-items: center; min-height: 56px; padding: 6px 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.backbar a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: var(--radius-s); color: var(--booth-deep); font-weight: 600; text-decoration: none; font-size: 16px; }
+.backbar a::before { content: "‹"; font-size: 24px; line-height: 1; margin-top: -2px; }
+.backbar a:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+.page-h1 { font-size: 20px; margin: 16px 4px 12px; }
+
 </style>
 </head>
 <body>
@@ -322,7 +330,7 @@ body {
 </style>
 <div class="board-title">
   <h1>17 没上传的内容 · 7 天到期（EA-08）</h1>
-  <p>没上传的内容在这台手机上最多保留 7 天（从第一次存到手机起算），到期自动删除。第 5 天起每天提醒一次（黄色横幅），删除前 24 小时一直警告（红色横幅 + “记录”标签红点），删除后告知删了哪些；到期时有网络先补传一次（17-09）。删除时间一律写具体时间，按这台手机的本地时间。所有画面的“现在”都是 03-12 10:24。被移除出团队的成员没有前两种提醒，只在“无法上传”横幅里写删除时间（05-03），删除后同样告知。规则见 states.md §1.1。</p>
+  <p>没上传的内容在这台手机上最多保留 7 天（从第一次存到手机起算），到期自动删除（正常情况：到期时先补传，没有人登录时不删，30 天是硬上限）。第 5 天起每天提醒一次（黄色横幅），删除前 24 小时一直警告（红色横幅 + “记录”标签红点），删除后告知删了哪些；到期时有网络先补传一次（17-09）。删除时间一律写具体时间，按这台手机的本地时间。所有画面的“现在”都是 03-12 10:24。被移除出团队的成员没有前两种提醒，只在“无法上传”横幅里写删除时间（05-03），删除后同样告知。规则见 states.md §1.1。</p>
 </div>
 <div class="board">
 
@@ -501,7 +509,7 @@ body {
         <div class="sheet tall" role="dialog" aria-labelledby="s6-t" aria-describedby="s6-d">
           <div class="grab"></div>
           <div class="sh"><h2 id="s6-t"><span class="num">3</span> 条内容已到期删除</h2><button class="btn ghost" type="button">关闭</button></div>
-          <p id="s6-d">它们在这台手机上存满 7 天还没上传，已经删除，不能恢复。</p>
+          <p id="s6-d">它们在这台手机上到期还没上传，已经删除，不能恢复。</p>
           <ul class="gone" aria-label="已删除的内容">
             <li>Müller GmbH · <span class="num t">03-04 19:20</span></li>
             <li>未命名客户 · <span class="num t">03-04 21:42</span> · 录音</li>
@@ -527,7 +535,7 @@ body {
         <div class="sheet tall" role="dialog" aria-labelledby="s7-t" aria-describedby="s7-d">
           <div class="grab"></div>
           <div class="sh"><h2 id="s7-t"><span class="num">8</span> 条内容已到期删除</h2><button class="btn ghost" type="button">关闭</button></div>
-          <p id="s7-d">它们在这台手机上存满 7 天还没上传，已经删除，不能恢复。</p>
+          <p id="s7-d">它们在这台手机上到期还没上传，已经删除，不能恢复。</p>
           <ul class="gone" tabindex="0" aria-label="已删除的内容，共 8 条">
             <li>Müller GmbH · <span class="num t">03-04 19:20</span></li>
             <li>未命名客户 · <span class="num t">03-04 19:48</span> · 录音</li>
@@ -551,7 +559,7 @@ body {
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>已删除的内容</h1></div>
       <div class="scroll">
-        <p class="page-intro">这台手机上存满 7 天还没上传、已经自动删除的内容。只记名称和时间，内容不能恢复。最多保留 90 天、200 条，退出登录后清空。</p>
+        <p class="page-intro">这台手机上到期还没上传、已经自动删除的内容。只记名称和时间，内容不能恢复。最多保留 90 天、200 条，退出登录后清空。</p>
         <div class="group-h">3月12日 10:24 删除<small>3 条</small></div>
         <ul class="page-list">
           <li>Müller GmbH · <span class="num t">03-04 19:20</span></li>
