@@ -87,14 +87,26 @@
  * 迁移前的手写样式。整体放进 components 层，优先级低于 Tailwind 工具类，
  * 页面逐个迁移时新旧样式可以共存而不互相覆盖。不要再往这里新增类名。
  */
+/*
+ * 键盘焦点不被贴边栏盖住（EA-16，tokens.md §7.3 条件 4）：页面由整个文档滚动，所以 scroll-padding 设在 html 上。
+ * 两个变量由已登录外壳按顶部条、底部导航或 ActionBar 的实际高度设置（栏高已含安全区），
+ * 见 src/components/shell/use-sticky-scroll-padding.ts；未登录页面没有设置，回到 0。
+ */
+@layer base {
+  html {
+    /* 栏高再各加 8px（Designer），与 use-sticky-scroll-padding.ts 的 FOCUS_MARGIN 一致。 */
+    scroll-padding-top: calc(var(--shell-top-bar-height, 0px) + 8px);
+    scroll-padding-bottom: calc(var(--shell-bottom-bar-height, 0px) + 8px);
+  }
+}
+
 @layer components {
   .auth-main {
     max-width: 520px;
     margin: 64px auto;
     padding: 0 20px;
   }
-  .auth-card h1,
-  .workspace-title {
+  .auth-card h1 {
     font-size: 30px;
     font-weight: 650;
     margin: 0 0 24px;
@@ -131,11 +143,6 @@
     outline: 2px solid #70a88b;
     outline-offset: 2px;
   }
-  .form-row {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
-  }
   .auth-links {
     display: flex;
     flex-wrap: wrap;
@@ -152,18 +159,6 @@
     line-height: 1.8;
     font-size: 14px;
   }
-  .workspace-top {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 20px;
-    align-items: center;
-    margin-bottom: 40px;
-    font-size: 13px;
-  }
-  .workspace-top span {
-    margin-left: auto;
-    overflow-wrap: anywhere;
-  }
   .text-button {
     color: var(--accent);
     border: none;
@@ -171,35 +166,6 @@
     background: none;
     text-decoration: underline;
     padding: 6px 0;
-  }
-  .exhibition-list {
-    list-style: none;
-    padding: 0;
-  }
-  .exhibition-list li {
-    border-bottom: 1px solid var(--line);
-    padding: 20px 0;
-  }
-  .exhibition-list a {
-    display: grid;
-    gap: 8px;
-  }
-  .exhibition-list span {
-    color: var(--muted);
-    font-size: 12px;
-  }
-  .recent-link {
-    display: block;
-    margin-top: 20px;
-  }
-  .hero > .button {
-    margin-right: 12px;
-    margin-bottom: 12px;
-  }
-  @media (max-width: 480px) {
-    .form-row {
-      grid-template-columns: 1fr;
-    }
   }
 
   :root {
@@ -266,15 +232,10 @@
     padding: 6px 12px;
     white-space: nowrap;
   }
-  .home-main,
   .diagnostic-main {
     max-width: 1128px;
     margin: auto;
     padding: 64px 28px 80px;
-  }
-  .hero {
-    padding: 35px 0 60px;
-    max-width: 750px;
   }
   .eyebrow {
     color: var(--accent);
@@ -282,32 +243,6 @@
     font-weight: 650;
     font-size: 12px;
     margin: 0 0 20px;
-  }
-  .hero h1 {
-    font-size: clamp(32px, 5vw, 58px);
-    line-height: 1.45;
-    letter-spacing: -0.035em;
-    font-weight: 650;
-    margin: 0;
-  }
-  .hero h1 span {
-    color: var(--accent);
-  }
-  .hero-description {
-    max-width: 550px;
-    line-height: 1.9;
-    font-size: 16px;
-    color: var(--muted);
-    margin: 24px 0;
-  }
-  .preview-note {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    color: var(--muted);
-    font-size: 13px;
-    margin-bottom: 28px;
-    line-height: 1.7;
   }
   .status-dot {
     display: inline-block;
@@ -339,28 +274,6 @@
   .button:disabled {
     opacity: 0.65;
     cursor: wait;
-  }
-  .steps {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    border-top: 1px solid var(--line);
-    padding-top: 28px;
-    gap: 32px;
-  }
-  .step-number {
-    color: #85968b;
-    font-size: 13px;
-  }
-  .step h2 {
-    font-size: 18px;
-    font-weight: 600;
-    margin: 14px 0 10px;
-  }
-  .step p {
-    font-size: 14px;
-    color: var(--muted);
-    line-height: 1.8;
-    margin: 0;
   }
   .site-footer {
     max-width: 1128px;
@@ -522,28 +435,8 @@
     .site-header {
       padding: 22px 20px;
     }
-    .home-main,
     .diagnostic-main {
       padding: 36px 20px 48px;
-    }
-    .hero {
-      padding: 20px 0 42px;
-    }
-    .steps {
-      grid-template-columns: 1fr;
-      gap: 24px;
-    }
-    .step {
-      display: grid;
-      grid-template-columns: 30px 1fr;
-      column-gap: 10px;
-      align-items: baseline;
-    }
-    .step h2 {
-      margin-top: 0;
-    }
-    .step p {
-      grid-column: 2;
     }
     .diagnostic-title {
       align-items: flex-start;
@@ -566,33 +459,6 @@
 
   .lead-list-panel {
     margin-top: 28px;
-  }
-  .workspace-nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin: 0 0 24px;
-    border-bottom: 1px solid var(--line);
-  }
-  .workspace-nav a {
-    padding: 10px 16px;
-    border-radius: 10px 10px 0 0;
-    color: var(--accent);
-  }
-  .workspace-nav a[aria-current="page"] {
-    background: var(--accent);
-    color: #fff;
-    font-weight: 650;
-  }
-  .exhibition-workspace {
-    display: flex;
-    flex-direction: column;
-  }
-  .exhibition-workspace > .lead-list-panel {
-    order: 1;
-  }
-  .exhibition-workspace > .diagnostic-grid {
-    order: 2;
   }
   .lead-record-table {
     width: 100%;

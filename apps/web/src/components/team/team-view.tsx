@@ -1,12 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { cx, focusRing } from "@/components/ui/cx";
+import { cx } from "@/components/ui/cx";
 import { Sheet } from "@/components/ui/sheet";
+import { AppPage, BackBar } from "@/components/shell/app-page";
 import { ApiError } from "@/lib/api-client";
 import { shortDate, type InviteStatus, type Member, type MemberList } from "@/lib/team-api";
 
@@ -98,78 +98,66 @@ export function TeamView({
       : undefined;
 
   return (
-    <div className="min-h-dvh bg-paper font-sans text-body text-ink">
-      <main className="mx-auto grid w-full max-w-xl gap-4 px-4 pt-4 pb-10">
-        <header className="flex items-center gap-2">
-          <Link
-            href="/exhibitions"
-            aria-label="返回我的展会"
-            className={cx(
-              "grid size-12 place-items-center rounded-md text-title text-ink-2",
-              focusRing,
-            )}
-          >
-            ‹
-          </Link>
-          <h1 className="m-0 text-title font-bold">团队成员</h1>
-        </header>
+    // EA-16：放进已登录外壳的页面骨架，返回条回到“我的”（团队成员入口在“我的”下面）。
+    // 内容直接放在 main 里（不再包一层），保持 #16 的结构：通知是 main 的直接子元素。
+    <AppPage header={<BackBar href="/me" label="我的" />} className="grid content-start gap-4">
+      <h1 className="m-0 text-title font-bold">团队成员</h1>
 
-        {notice ? (
-          <p role="status" className="m-0 rounded-md bg-ink px-4 py-3 text-meta text-white">
-            {notice}
-          </p>
-        ) : null}
+      {notice ? (
+        <p role="status" className="m-0 rounded-md bg-ink px-4 py-3 text-meta text-white">
+          {notice}
+        </p>
+      ) : null}
 
-        {loadError ? (
-          <Card className="grid gap-3" role="alert">
-            <p className="m-0 font-bold">读取不到团队成员。</p>
-            <p className="m-0 text-meta text-ink-2">{loadError}</p>
-            <Button variant="secondary" onClick={onReload}>
-              重新读取
+      {loadError ? (
+        <Card className="grid gap-3" role="alert">
+          <p className="m-0 font-bold">读取不到团队成员。</p>
+          <p className="m-0 text-meta text-ink-2">{loadError}</p>
+          <Button variant="secondary" onClick={onReload}>
+            重新读取
+          </Button>
+        </Card>
+      ) : !members ? (
+        <Card className="grid gap-3" aria-busy="true">
+          <p className="m-0 text-meta text-muted">正在读取…</p>
+          {[0, 1, 2].map((n) => (
+            <div key={n} className="h-6 rounded-sm bg-neutral-tint" />
+          ))}
+        </Card>
+      ) : (
+        <>
+          <Card as="section" padded={false} aria-label="成员列表">
+            <ul className="m-0 list-none divide-y divide-line p-0">
+              {members.items.map((member) => (
+                <li key={member.user_id}>
+                  <MemberRow
+                    member={member}
+                    onOpen={
+                      members.can_manage
+                        ? () => setSheet({ kind: "member", userId: member.user_id })
+                        : undefined
+                    }
+                  />
+                </li>
+              ))}
+            </ul>
+          </Card>
+          {members.can_manage ? (
+            <Button size="lg" block onClick={() => setSheet({ kind: "invite" })}>
+              邀请同事加入
             </Button>
-          </Card>
-        ) : !members ? (
-          <Card className="grid gap-3" aria-busy="true">
-            <p className="m-0 text-meta text-muted">正在读取…</p>
-            {[0, 1, 2].map((n) => (
-              <div key={n} className="h-6 rounded-sm bg-neutral-tint" />
-            ))}
-          </Card>
-        ) : (
-          <>
-            <Card as="section" padded={false} aria-label="成员列表">
-              <ul className="m-0 list-none divide-y divide-line p-0">
-                {members.items.map((member) => (
-                  <li key={member.user_id}>
-                    <MemberRow
-                      member={member}
-                      onOpen={
-                        members.can_manage
-                          ? () => setSheet({ kind: "member", userId: member.user_id })
-                          : undefined
-                      }
-                    />
-                  </li>
-                ))}
-              </ul>
-            </Card>
-            {members.can_manage ? (
-              <Button size="lg" block onClick={() => setSheet({ kind: "invite" })}>
+          ) : (
+            <div className="grid gap-1.5">
+              <Button size="lg" block disabled>
                 邀请同事加入
               </Button>
-            ) : (
-              <div className="grid gap-1.5">
-                <Button size="lg" block disabled>
-                  邀请同事加入
-                </Button>
-                <p className="m-0 text-meta text-muted">
-                  只有管理员能邀请或移除成员。需要时，请联系管理员。
-                </p>
-              </div>
-            )}
-          </>
-        )}
-      </main>
+              <p className="m-0 text-meta text-muted">
+                只有管理员能邀请或移除成员。需要时，请联系管理员。
+              </p>
+            </div>
+          )}
+        </>
+      )}
 
       <Sheet
         open={sheet.kind === "invite"}
@@ -400,7 +388,7 @@ export function TeamView({
           </div>
         ) : null}
       </Sheet>
-    </div>
+    </AppPage>
   );
 }
 

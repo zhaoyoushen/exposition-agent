@@ -1,0 +1,282 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { apiRequest, resetMembership } from "@/lib/api-client";
+import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
+import { getSupabase } from "@/lib/supabase";
+import { useAuth } from "../auth-provider";
+import type { SyncStatus } from "../ui/sync-pill";
+import { usePendingCount } from "./use-pending-count";
+
+/** GET /api/v1/me 的响应（EA-02a）。外壳只用到身份和团队名，其余字段由各页面按需读取。 */
+export type Me = {
+  user_id: string;
+  display_name: string;
+  role: "admin" | "member";
+  team: { id: string; name: string; company_name: string; can_edit: boolean };
+};
+
+type ExhibitionPage = { items: Exhibition[]; next_offset: number | null };
+
+/** 外壳一次读取的展会数量：后端单页上限 100，足够覆盖切换列表；更多的在“我的展会”分页查看。 */
+const SHELL_EXHIBITION_LIMIT = 100;
+
+/** 同步状态：EA-08 的本地队列上线前固定为“已全部上传”，接口见 SyncStatus。 */
+const SYNC_STATUS: SyncStatus = { kind: "synced" };
+
+/**
+ * 待处理数量的读取函数。“本人待办”汇总接口随 EA-07 的待处理项一起做，在那之前返回 null（不显示角标）。
+ * 刷新机制（回到前台 + 定时）已经接好，EA-07 只需要把这里换成真实请求。
+ */
+async function loadPendingCount(): Promise<number | null> {
+  return null;
+}
+
+export type ShellState = {
+  /** loading：首次读取中；ready：可用；error：读取失败，可 reload 重试。 */
+  status: "loading" | "ready" | "error";
+  error: string;
+  reload: () => void;
+  me: Me | null;
+  email: string;
+  /** 外壳已读取的展会（最多 100 个），用于顶部切换面板。 */
+  exhibitions: Exhibition[];
+  current: Exhibition | null;
+  /**
+   * 切换当前展会：先写回服务器（member_preferences），成功后再改界面。
+   * 先写后改是为了让刷新页面、换设备时看到的和现在一致；写入失败返回 false，界面保持原样。
+   */
+  switchExhibition: (id: string) => Promise<boolean>;
+  /** 新建或修改展会后更新外壳里的列表和当前展会，不必重新读取全部数据。 */
+  upsertExhibition: (row: Exhibition) => void;
+  sync: SyncStatus;
+  pendingCount: number | null;
+  /** 切换/选择展会面板是否打开。放在外壳里：顶部条和页面正文的“选择展会”按钮打开的是同一个面板。 */
+  switcherOpen: boolean;
+  setSwitcherOpen: (open: boolean) => void;
+  /** 退出登录；成功后跳到登录页。失败时返回错误文字。 */
+  signOut: () => Promise<string | null>;
+};
+
+const ShellContext = createContext<ShellState | null>(null);
+
+/** 读取外壳状态。只能在已登录路由组 `(app)` 里使用。 */
+export function useShell(): ShellState {
+  const value = useContext(ShellContext);
+  if (!value) throw new Error("useShell 只能在已登录外壳 (app) 内使用。");
+  return value;
+}
+
+/**
+ * 已登录外壳的根（`app/(app)/layout.tsx`）：先确认登录，再提供三个全局状态
+ * （visual-direction §4.3）：本人和团队、当前展会、同步状态；另加“待处理”数量。
+ *
+ * 失败语义：
+ * - 没有会话 → 跳到 `/login?next=当前路径`，登录后回来；
+ * - 读取 /me、/profile、/exhibitions 失败 → status=error，页面显示错误和“重新读取”，不显示“加载中”。
+ *
+ * 用户隔离：按用户 id 作为 key 重建状态，换账号时上一个账号的展会不会短暂显示给新账号。
+ */
+export function AppShellRoot({ children }: { children: ReactNode }) {
+  const { session, loading, error } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+  const signingOutRef = useRef(false);
+
+  useEffect(() => {
+    if (loading || session || error || signingOutRef.current) return;
+    router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+  }, [loading, session, error, pathname, router]);
+
+  if (loading || !session)
+    return (
+      <main className="grid min-h-dvh place-items-center bg-paper px-4 font-sans text-body text-ink-2">
+        <p role={error ? "alert" : "status"}>
+          {loading ? "正在恢复登录状态…" : error || "正在前往登录页面…"}
+        </p>
+      </main>
+    );
+  return (
+    <ShellStateProvider
+      key={session.user.id}
+      userId={session.user.id}
+      email={session.user.email ?? ""}
+      signingOutRef={signingOutRef}
+    >
+      {children}
+    </ShellStateProvider>
+  );
+}
+
+function ShellStateProvider({
+  userId,
+  email,
+  signingOutRef,
+  children,
+}: {
+  userId: string;
+  email: string;
+  signingOutRef: React.RefObject<boolean>;
+  children: ReactNode;
+}) {
+  const router = useRouter();
+  const [status, setStatus] = useState<ShellState["status"]>("loading");
+  const [error, setError] = useState("");
+  const [me, setMe] = useState<Me | null>(null);
+  const [exhibitions, setExhibitions] = useState<Exhibition[]>([]);
+  const [current, setCurrent] = useState<Exhibition | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  // 递增的“票号”：只接受最后一次读取或切换的结果，旧响应晚到时丢弃。
+  const generation = useRef(0);
+  // 切换展会单独计票：切换不能作废正在进行的首次读取，反之亦然。
+  const switchGeneration = useRef(0);
+
+  useEffect(() => {
+    const ticket = ++generation.current;
+    const stale = () => ticket !== generation.current;
+    (async () => {
+      try {
+        const [meBody, profile, page] = await Promise.all([
+          apiRequest("/me") as Promise<Me>,
+          apiRequest("/profile") as Promise<{ last_exhibition_id: string | null }>,
+          apiRequest(`/exhibitions?limit=${SHELL_EXHIBITION_LIMIT}`) as Promise<ExhibitionPage>,
+        ]);
+        if (stale()) return;
+        const lastId = profile.last_exhibition_id;
+        let candidates = page.items;
+        if (lastId && !candidates.some((item) => item.id === lastId)) {
+          // “最近打开”的展会不在第一页：先单独读取，选择规则第 1 条要看它是否在展期内。
+          // 读不到（已删除或无权限）时当作没打开过。
+          const last = await (apiRequest(`/exhibitions/${lastId}`) as Promise<Exhibition>).catch(
+            () => null,
+          );
+          if (stale()) return;
+          if (last) candidates = [...candidates, last];
+        }
+        const choice = chooseCurrentExhibition(
+          candidates,
+          candidates.some((item) => item.id === lastId) ? lastId : null,
+          new Date(),
+        );
+        const chosen = candidates.find((item) => item.id === choice.id) ?? null;
+        if (choice.changed && chosen) {
+          // 自动选择的结果写回服务器；失败不影响使用，下次打开会重新选择。
+          void apiRequest("/profile", {
+            method: "PATCH",
+            body: JSON.stringify({ last_exhibition_id: chosen.id }),
+          }).catch(() => undefined);
+        }
+        setMe(meBody);
+        setExhibitions(candidates);
+        setCurrent(chosen);
+        setError("");
+        setStatus("ready");
+      } catch (err) {
+        if (stale()) return;
+        setError(err instanceof Error ? err.message : "加载失败。");
+        setStatus("error");
+      }
+    })();
+    return () => {
+      generation.current += 1;
+    };
+  }, [userId, attempt]);
+
+  const reload = useCallback(() => {
+    setStatus("loading");
+    setAttempt((value) => value + 1);
+  }, []);
+
+  const switchExhibition = useCallback(
+    async (id: string) => {
+      if (current?.id === id) return true;
+      const ticket = ++switchGeneration.current;
+      try {
+        const row =
+          exhibitions.find((item) => item.id === id) ??
+          ((await apiRequest(`/exhibitions/${id}`)) as Exhibition);
+        await apiRequest("/profile", {
+          method: "PATCH",
+          body: JSON.stringify({ last_exhibition_id: row.id }),
+        });
+        if (ticket !== switchGeneration.current) return false;
+        setCurrent(row);
+        setError("");
+        return true;
+      } catch (err) {
+        if (ticket === switchGeneration.current)
+          setError(err instanceof Error ? err.message : "切换展会失败。");
+        return false;
+      }
+    },
+    [current, exhibitions],
+  );
+
+  const upsertExhibition = useCallback((row: Exhibition) => {
+    setExhibitions((old) =>
+      old.some((item) => item.id === row.id)
+        ? old.map((item) => (item.id === row.id ? row : item))
+        : [row, ...old],
+    );
+    setCurrent((old) => (old?.id === row.id ? row : old));
+  }, []);
+
+  const signOut = useCallback(async () => {
+    signingOutRef.current = true;
+    const { error: failure } = await getSupabase().auth.signOut({ scope: "local" });
+    if (failure) {
+      signingOutRef.current = false;
+      return "退出失败，请重试。";
+    }
+    resetMembership();
+    router.replace("/login");
+    return null;
+  }, [router, signingOutRef]);
+
+  const pendingCount = usePendingCount(loadPendingCount);
+
+  const value = useMemo<ShellState>(
+    () => ({
+      status,
+      error,
+      reload,
+      me,
+      email,
+      exhibitions,
+      current,
+      switchExhibition,
+      upsertExhibition,
+      sync: SYNC_STATUS,
+      pendingCount,
+      switcherOpen,
+      setSwitcherOpen,
+      signOut,
+    }),
+    [
+      status,
+      error,
+      reload,
+      me,
+      email,
+      exhibitions,
+      current,
+      switchExhibition,
+      upsertExhibition,
+      pendingCount,
+      switcherOpen,
+      signOut,
+    ],
+  );
+  return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;
+}

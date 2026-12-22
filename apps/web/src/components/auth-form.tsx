@@ -15,11 +15,17 @@ const titles = {
   callback: "确认你的邮箱",
 };
 
-/** 只接受已知站内路径，避免登录链接形成开放跳转；其他一律回到展会列表。 */
-function safeNext(next: string | null): string {
-  return next && /^\/(?:exhibitions(?:\/[0-9a-f-]+)?|leads\/[0-9a-f-]+|join|team)$/.test(next)
-    ? next
-    : "/exhibitions";
+/**
+ * 登录后回到哪里：只接受已知的站内已登录路径（白名单正则），避免登录链接形成开放跳转；
+ * 其他情况进入记录首页（backlog EA-16：已登录用户直接到记录首页）。
+ * 旧的 /exhibitions/... 仍接受：它们会设好当前展会再跳到新地址，旧书签登录后也能用。
+ * /join（接受邀请，EA-03）和 /team（团队成员）也在白名单里：邀请链接登录或注册后要回到 /join 继续加入。
+ */
+const NEXT_PATH =
+  /^\/(?:record|inbox|leads(?:\/[0-9a-f-]+)?|me(?:\/exhibitions(?:\/(?:new|[0-9a-f-]+))?)?|exhibitions(?:\/[0-9a-f-]+(?:\/notes)?)?|join|team)$/;
+
+export function safeNext(next: string | null): string {
+  return next && NEXT_PATH.test(next) ? next : "/record";
 }
 
 export function AuthForm({ mode }: { mode: Mode }) {
@@ -52,7 +58,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
       } else if (mode === "register") {
         // 从邀请页来注册时，确认邮件回到 /join 继续加入（令牌在本标签页的 sessionStorage 里）。
         const next = safeNext(new URLSearchParams(window.location.search).get("next"));
-        const callback = next === "/exhibitions" ? "" : `?next=${encodeURIComponent(next)}`;
+        const callback = next === "/record" ? "" : `?next=${encodeURIComponent(next)}`;
         const result = await auth.signUp({
           email,
           password,

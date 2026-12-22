@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { cleanupTestUsers } from "./support/cleanup-users";
 
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase Auth");
 test.use({
@@ -35,8 +36,14 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await page.getByLabel("邮箱", { exact: true }).fill(email);
     await page.getByLabel("密码", { exact: true }).fill(password);
     await page.getByRole("button", { name: "登录", exact: true }).click();
+    // 新账号没有展会：记录页提示先建展会（EA-16 外壳），新建后回到记录页。
+    await page.getByRole("link", { name: "新建展会" }).click();
     await page.getByLabel("展会名称").fill("一次性录音测试");
     await page.getByRole("button", { name: "创建展会" }).click();
+    await page
+      .getByRole("navigation", { name: "主导航" })
+      .getByRole("link", { name: "客户" })
+      .click();
     await page.getByRole("button", { name: "新建客户" }).click();
     await expect(page).toHaveURL(/\/leads\/[0-9a-f-]+$/);
     await page.getByLabel("刚才聊了什么？").waitFor();
@@ -94,8 +101,11 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     expect(calls).toBe(2);
     await expect(panel.getByLabel("录音回听")).toHaveCount(0);
     await expect(panel.getByRole("link", { name: "下载录音备份" })).toHaveCount(0);
-    await page.getByRole("link", { name: "返回展会" }).click();
-    await page.getByRole("link", { name: "展会随手记" }).click();
+    await page.getByRole("link", { name: "客户列表" }).click();
+    await page
+      .getByRole("navigation", { name: "主导航" })
+      .getByRole("link", { name: "记录" })
+      .click();
     const publicPanel = page.getByRole("region", { name: "展会公共记录" });
     await publicPanel.getByLabel("展会交流原文").fill("暂记：展台有人问样品。");
     await publicPanel.getByRole("button", { name: "保存到展会记录" }).click();
@@ -107,9 +117,7 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await page.reload();
     await expect(entry).toHaveCount(0);
   } finally {
-    const cleaned = await request.delete(`${status.API_URL}/auth/v1/admin/users/${user.id}`, {
-      headers: admin,
-    });
-    expect(cleaned.ok()).toBeTruthy();
+    // 先删团队再删账号（见 support/cleanup-users.ts）；失败会让测试失败。
+    cleanupTestUsers([user.id]);
   }
 });

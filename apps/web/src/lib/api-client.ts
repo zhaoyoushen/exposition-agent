@@ -106,9 +106,7 @@ export async function apiRequest(
       if (error?.code === "TEAM_MEMBERSHIP_REVOKED" || error?.code === "MEMBERSHIP_EPOCH_MISMATCH")
         resetMembership();
       const message =
-        typeof error?.message === "string"
-          ? error.message
-          : "暂时无法连接后端，请确认 Python 服务已启动后重试。";
+        typeof error?.message === "string" ? error.message : "网络不通，检查网络后再试一次。";
       throw new ApiError(
         message,
         response.status,
@@ -123,7 +121,7 @@ export async function apiRequest(
     if (controller.signal.aborted) {
       throw new ApiError("连接超时，请检查后端状态后重试。", 0);
     }
-    throw new ApiError("暂时无法连接后端，请确认 Python 服务已启动后重试。", 0);
+    throw new ApiError("网络不通，检查网络后再试一次。", 0);
   } finally {
     clearTimeout(timeout);
   }
