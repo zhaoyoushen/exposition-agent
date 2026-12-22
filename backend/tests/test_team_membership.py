@@ -20,6 +20,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from team_support import (
     Api,
@@ -35,6 +36,10 @@ from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
+from app.modules.identity.infrastructure.repository import (
+    SqlIdentityRepository,
+    begin_team_change,
+)
 from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
 from app.modules.leads.application.service import LeadService
 from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
@@ -491,3 +496,79 @@ def test_remove_first_then_upload_is_rejected(env):
     remover.execute("SELECT app.remove_member(%s)", [a3["id"]])
     outcome = run_blocked(world, remover, a3, "SELECT status FROM app.load_actor()")
     assert outcome["rows"][0]["status"] == "removed"
+
+
+def test_load_actor_then_team_change_is_the_deadlock_the_api_avoids(env):
+    """复核修复 1 的反例：先 load_actor() 再改团队设置，同一用户两个连接会死锁（40P01）。
+
+    这正是 PATCH /team 旧写法的加锁顺序；API 现在改用 begin_team_change，见下一个测试。
+    """
+    world, _, _ = env
+    first, second = connect(world, world.a1), connect(world, world.a1)
+    try:
+        for conn in (first, second):
+            conn.execute("SELECT * FROM app.load_actor()")
+        outcome: dict = {}
+
+        def save(conn, key):
+            try:
+                conn.execute("SELECT app.update_team_settings('并发', NULL, NULL, NULL)")
+                conn.commit()
+                outcome[key] = "ok"
+            except psycopg.Error as error:
+                outcome[key] = sqlstate(error)
+                conn.rollback()
+
+        threads = [threading.Thread(target=save, args=(c, k)) for c, k in ((first, 1), (second, 2))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(15)
+        assert sorted(outcome.values()) == ["40P01", "ok"], outcome
+    finally:
+        first.close()
+        second.close()
+
+
+def test_team_settings_saves_serialize_without_deadlock(env):
+    """复核修复 1：团队设置走 begin_team_change（团队行 → 成员行），并发保存只排队不死锁。"""
+    world, api, _ = env
+    a1 = world.a1
+
+    async def scenario():
+        engine = create_async_engine(world.settings.database_url.get_secret_value())
+        factory = async_sessionmaker(engine)
+        try:
+            async with factory() as first:
+                await first.begin()
+                actor = await begin_team_change(first, UUID(a1["id"]))
+                await SqlIdentityRepository(first).update_team_settings({"name": "第一次"})
+                assert actor.is_admin
+
+                async def second_save():
+                    async with factory() as second, second.begin():
+                        pid = (await second.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+                        started.set_result(pid)
+                        await begin_team_change(second, UUID(a1["id"]))
+                        await SqlIdentityRepository(second).update_team_settings({"name": "第二次"})
+
+                started = asyncio.get_running_loop().create_future()
+                task = asyncio.create_task(second_save())
+                pid = await started
+                await asyncio.to_thread(wait_until_blocked, world, pid)
+                await first.commit()
+                await asyncio.wait_for(task, 10)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+    assert api("GET", "/team", a1)["name"] == "第二次"
+    # 通过 API 并发保存（同一管理员，两个入口）：全部成功，不出现 500 或 RETRY。
+    for round_no in range(4):
+        calls = [
+            ("/team", {"company_name": f"A{round_no}"}),
+            ("/profile", {"product_glossary": f"G{round_no}"}),
+        ]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda call: api("PATCH", call[0], a1, call[1]), calls))
+        assert len(results) == 2

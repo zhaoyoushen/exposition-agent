@@ -251,3 +251,17 @@ def test_current_team_id_is_an_initplan(local_users):  # noqa: F811
             ).fetchall()
         )
     assert "InitPlan" in plan and "current_team_id" in plan, plan
+
+
+def test_no_app_function_is_executable_by_public(local_users):  # noqa: F811
+    """复核建议 (b)：app 中没有函数对 PUBLIC 可执行（proacl 为 NULL 也算开放）。"""
+    settings, _ = local_users
+    with as_admin(settings) as conn:
+        rows = conn.execute(
+            """SELECT p.oid::regprocedure::text AS signature
+               FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+               WHERE n.nspname = 'app'
+                 AND (p.proacl IS NULL
+                      OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0))"""
+        ).fetchall()
+    assert rows == []

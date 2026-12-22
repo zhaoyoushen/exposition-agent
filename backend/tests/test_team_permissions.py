@@ -8,7 +8,7 @@ AI 端口是明确的测试替身，不调用真实模型。
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -19,6 +19,9 @@ from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
 from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
+from app.modules.leads.application.service import LeadService
+from app.modules.leads.application.summaries import SummaryResult
+from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 
 pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
 
@@ -613,3 +616,102 @@ def test_derived_rows_only_point_at_customer_conversations(env):
         [a1["team_id"], notes["id"], note["id"], a1["id"]],
         "23503",
     )
+
+
+def test_inserts_cannot_bypass_confirm_trigger_or_draft_state_machine(env):
+    """复核修复 2：两个触发器都只管 UPDATE，INSERT 策略要求新客户空白、新草稿 pending。"""
+    world, api = env
+    a1 = world.a1
+    fair = api.exhibition(a1)
+    lead, _, draft = confirmed_lead(api, a1, fair["id"])
+    for columns, values in [
+        ("confirmed_data", "'{}'::jsonb"),
+        ("version", "1"),
+        ("confirmed_by", f"'{a1['id']}'::uuid"),
+        ("confirmed_at", "now()"),
+        ("confirmed_draft_id", f"'{draft['id']}'::uuid"),
+    ]:
+        sql_fails(
+            world,
+            a1,
+            f"INSERT INTO app.leads(id,team_id,created_by,exhibition_id,{columns}) "
+            f"VALUES (%s,%s,%s,%s,{values})",
+            [uuid4(), a1["team_id"], a1["id"], fair["id"]],
+            "42501",
+        )
+    for columns, values in [
+        ("status", "'confirmed'"),
+        ("status", "'superseded'"),
+        ("confirmed_at", "now()"),
+    ]:
+        sql_fails(
+            world,
+            a1,
+            "INSERT INTO app.lead_drafts(id,team_id,created_by,lead_id,base_version,candidate_data,"
+            f"confirmer_id,{columns}) VALUES (%s,%s,%s,%s,1,'{{}}'::jsonb,%s,{values})",
+            [uuid4(), a1["team_id"], a1["id"], lead["id"], a1["id"]],
+            "42501",
+        )
+
+
+def test_deleted_last_record_sequence_is_reused_with_correct_draft_and_summary(local_users):  # noqa: F811
+    """ADR 复核：删除最后一条后，下一条复用该序号；整理生成的草稿和滚动摘要仍然正确。"""
+    settings, (alice, _) = local_users
+    app = create_app(settings)
+    batches = []
+
+    class Summarizer:
+        model_id = "summary-test-only"
+
+        async def summarize(self, data):
+            batches.append([m["sequence"] for m in data.messages])
+            return SummaryResult("早期摘要", self.model_id, {})
+
+    with TestClient(app) as client:
+
+        async def verify():
+            unit = SqlLeadUnitOfWork(app.state.session_factory, UUID(alice["id"]))
+            service = LeadService(unit, Model(), Summarizer())
+            async with unit() as repo:
+                fair = await repo.one(
+                    "INSERT INTO app.exhibitions"
+                    "(id,team_id,created_by,name,timezone,created_at,updated_at) "
+                    "VALUES(:id,:team,:me,'复用序号','Europe/Paris',now(),now()) RETURNING *",
+                    id=uuid4(),
+                )
+                lead = await repo.create(fair["id"], uuid4())
+                for n in range(1, 13):
+                    last = await repo.one(
+                        "INSERT INTO app.messages(id,team_id,created_by,conversation_id,"
+                        "conversation_kind,client_message_id,content,sequence,captured_at) "
+                        "VALUES(:id,:team,:me,:conv,'lead',:key,:content,:seq,now()) RETURNING *",
+                        id=uuid4(),
+                        conv=lead["conversation_id"],
+                        key=uuid4(),
+                        content=f"记录{n}",
+                        seq=n,
+                    )
+            assert (await service.process(last["id"], uuid4()))["status"] == "succeeded"
+            assert batches == [[1]]
+            await service.delete_lead_message(last["id"])
+            async with unit() as repo:
+                assert await repo.summary(lead["conversation_id"]) is None
+            # 被删记录的运行随它级联删除，现在最新的第 11 条没有成功覆盖：
+            # 现有守卫要求先整理它（重复整理而非报错，EA-06 再细化），然后才能补记。
+            eleventh = (await service.messages(lead["conversation_id"]))[-1]
+            assert eleventh["sequence"] == 11
+            assert (await service.process(eleventh["id"], uuid4()))["status"] == "succeeded"
+            reused = await service.submit(lead["conversation_id"], uuid4(), "新的第十二条")
+            assert reused["sequence"] == 12
+            run = await service.process(reused["id"], uuid4())
+            assert run["status"] == "succeeded"
+            details = await service.details(lead["id"])
+            assert details["draft"]["trigger_message_id"] == reused["id"]
+            assert details["draft"]["candidate_data"]["notes"] == "新的第十二条"
+            assert [m["sequence"] for m in details["messages"]] == list(range(1, 13))
+            async with unit() as repo:
+                summary = await repo.summary(lead["conversation_id"])
+            assert summary["through_sequence"] == 1 and summary["covered_count"] == 1
+            assert all(batch == [1] for batch in batches)
+
+        client.portal.call(verify)
