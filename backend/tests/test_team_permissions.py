@@ -8,11 +8,13 @@ AI 端口是明确的测试替身，不调用真实模型。
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from team_support import Api, World, as_admin, sqlstate
 from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
@@ -274,10 +276,10 @@ def test_draft_confirmer_rules_and_state_machine(env):
     sql_fails(
         world,
         a1,
-        "INSERT INTO app.lead_drafts(id,team_id,created_by,lead_id,base_version,candidate_data,"
-        "trigger_message_id,trigger_message_kind,confirmer_id) "
-        "VALUES (%s,%s,%s,%s,3,'{}'::jsonb,%s,'lead',%s)",
-        [uuid4(), a1["team_id"], a1["id"], lead["id"], m3["id"], a1["id"]],
+        "INSERT INTO app.lead_drafts(id,team_id,created_by,lead_id,conversation_id,base_version,"
+        "candidate_data,trigger_message_id,trigger_message_kind,confirmer_id) "
+        "VALUES (%s,%s,%s,%s,%s,3,'{}'::jsonb,%s,'lead',%s)",
+        [uuid4(), a1["team_id"], a1["id"], lead["id"], lead["conversation_id"], m3["id"], a1["id"]],
         "23503",
     )
     # 手工草稿：a2 不能对 a3 创建的客户发起（API 403；SQL 被 INSERT 策略拒绝）。
@@ -285,9 +287,9 @@ def test_draft_confirmer_rules_and_state_machine(env):
     sql_fails(
         world,
         a2,
-        "INSERT INTO app.lead_drafts(id,team_id,created_by,lead_id,base_version,candidate_data,"
-        "confirmer_id) VALUES (%s,%s,%s,%s,3,'{}'::jsonb,%s)",
-        [uuid4(), a1["team_id"], a2["id"], lead["id"], a2["id"]],
+        "INSERT INTO app.lead_drafts(id,team_id,created_by,lead_id,conversation_id,base_version,"
+        "candidate_data,confirmer_id) VALUES (%s,%s,%s,%s,%s,3,'{}'::jsonb,%s)",
+        [uuid4(), a1["team_id"], a2["id"], lead["id"], lead["conversation_id"], a2["id"]],
         "42501",
     )
     manual = api("POST", f"/leads/{lead['id']}/drafts", a3, {"base_version": 3})
@@ -647,9 +649,10 @@ def test_inserts_cannot_bypass_confirm_trigger_or_draft_state_machine(env):
         sql_fails(
             world,
             a1,
-            "INSERT INTO app.lead_drafts(id,team_id,created_by,lead_id,base_version,candidate_data,"
-            f"confirmer_id,{columns}) VALUES (%s,%s,%s,%s,1,'{{}}'::jsonb,%s,{values})",
-            [uuid4(), a1["team_id"], a1["id"], lead["id"], a1["id"]],
+            "INSERT INTO app.lead_drafts(id,team_id,created_by,lead_id,conversation_id,"
+            f"base_version,candidate_data,confirmer_id,{columns}) "
+            f"VALUES (%s,%s,%s,%s,%s,1,'{{}}'::jsonb,%s,{values})",
+            [uuid4(), a1["team_id"], a1["id"], lead["id"], lead["conversation_id"], a1["id"]],
             "42501",
         )
 
@@ -715,3 +718,128 @@ def test_deleted_last_record_sequence_is_reused_with_correct_draft_and_summary(l
             assert all(batch == [1] for batch in batches)
 
         client.portal.call(verify)
+
+
+def test_draft_trigger_must_be_in_the_same_customer(env):
+    """QA EA-QA-06 D1：草稿的触发记录必须在同一客户的会话里，由外键保证（不靠策略子查询）。"""
+    world, api = env
+    a1, a3 = world.a1, world.a3
+    fair = api.exhibition(a1)
+    victim, _, _ = confirmed_lead(api, a1, fair["id"])
+    own = api.lead(a3, fair["id"])
+    my_msg = api.message(a3, own["conversation_id"], "a3 自己客户里的记录")
+    base = (
+        "INSERT INTO app.lead_drafts(id,team_id,created_by,lead_id,{conv}base_version,"
+        "candidate_data,confirmer_id,trigger_message_id,trigger_message_kind) "
+        "VALUES (%s,%s,%s,%s,{val}1,'{{\"company\":\"FORGED\"}}'::jsonb,%s,%s,'lead')"
+    )
+    # QA 原始复现（不带 conversation_id）：第一条 INSERT 就失败。
+    sql_fails(
+        world,
+        a3,
+        base.format(conv="", val=""),
+        [uuid4(), a1["team_id"], a3["id"], victim["id"], a3["id"], my_msg["id"]],
+        "23502",
+    )
+    # 带上受害客户的会话：触发记录不在这个会话里，五列外键拒绝。
+    sql_fails(
+        world,
+        a3,
+        base.format(conv="conversation_id,", val="%s,"),
+        [
+            uuid4(),
+            a1["team_id"],
+            a3["id"],
+            victim["id"],
+            victim["conversation_id"],
+            a3["id"],
+            my_msg["id"],
+        ],
+        "23503",
+    )
+    # 带上自己客户的会话：会话与草稿的客户不对应，三列外键拒绝。
+    sql_fails(
+        world,
+        a3,
+        base.format(conv="conversation_id,", val="%s,"),
+        [
+            uuid4(),
+            a1["team_id"],
+            a3["id"],
+            victim["id"],
+            own["conversation_id"],
+            a3["id"],
+            my_msg["id"],
+        ],
+        "23503",
+    )
+    detail = api("GET", f"/leads/{victim['id']}", a1)
+    assert detail["version"] == 1 and detail["confirmed_data"]["company"] is None
+    # 正常流程不受影响：同客户触发的 AI 草稿记下客户会话；删除触发记录后草稿被替代。
+    api.process(a3, my_msg["id"])
+    draft = api("GET", f"/leads/{own['id']}", a3)["draft"]
+    assert draft["conversation_id"] == own["conversation_id"]
+    api("DELETE", f"/lead-messages/{my_msg['id']}", a3, status=204)
+    with as_admin(world.settings) as conn:
+        row = conn.execute(
+            "SELECT status, trigger_message_id, conversation_id FROM app.lead_drafts WHERE id = %s",
+            [draft["id"]],
+        ).fetchone()
+    assert row["status"] == "superseded" and row["trigger_message_id"] is None
+    assert str(row["conversation_id"]) == own["conversation_id"]
+    sql_fails(
+        world,
+        a3,
+        "UPDATE app.lead_drafts SET conversation_id = %s WHERE id = %s",
+        [victim["conversation_id"], draft["id"]],
+        "42501",
+    )
+
+
+def test_malformed_confirmed_data_is_tolerated(env):
+    """QA EA-QA-06 D1 连带：数据库只保证是 JSON 对象；不合规的已存资料不让列表、详情、导出 500。"""
+    world, api = env
+    a1 = world.a1
+    fair = api.exhibition(a1)
+    good, _, _ = confirmed_lead(api, a1, fair["id"])
+    bad_id, conversation_id = uuid4(), uuid4()
+    # 用迁移角色直接写入（模拟绕过服务层的历史数据）：是 JSON 对象，但字段类型不对。
+    with as_admin(world.settings) as conn:
+        conn.execute(
+            "INSERT INTO app.leads(id,team_id,created_by,exhibition_id,confirmed_data,version) "
+            'VALUES (%s,%s,%s,%s,\'{"company": 123, "unknown": true}\'::jsonb,1)',
+            [bad_id, a1["team_id"], a1["id"], fair["id"]],
+        )
+        conn.execute(
+            "INSERT INTO app.conversations(id,team_id,created_by,kind,exhibition_id,lead_id) "
+            "VALUES (%s,%s,%s,'lead',%s,%s)",
+            [conversation_id, a1["team_id"], a1["id"], fair["id"], bad_id],
+        )
+        for statement in (
+            "UPDATE app.leads SET confirmed_data = '[1,2]'::jsonb WHERE id = %s",
+            "INSERT INTO app.lead_drafts(id,team_id,created_by,lead_id,conversation_id,"
+            "base_version,candidate_data,confirmer_id) VALUES (gen_random_uuid(),%s,%s,%s,%s,1,"
+            "'\"text\"'::jsonb,%s)",
+        ):
+            with pytest.raises(psycopg.Error) as error:
+                with conn.transaction():
+                    params = (
+                        [bad_id]
+                        if statement.startswith("UPDATE")
+                        else [a1["team_id"], a1["id"], bad_id, conversation_id, a1["id"]]
+                    )
+                    conn.execute(statement, params)
+            assert sqlstate(error.value) in ("23514", "EA409"), error.value
+    items = api("GET", f"/exhibitions/{fair['id']}/leads", a1)["items"]
+    assert {row["id"] for row in items} == {good["id"], str(bad_id)}
+    assert api("GET", f"/leads/{bad_id}", a1)["confirmed_data"]["company"] == 123
+    response = api.client.get(
+        f"/api/v1/exhibitions/{fair['id']}/export.xlsx", headers=a1["headers"]
+    )
+    assert response.status_code == 200 and response.headers["X-Export-Skipped-Rows"] == "1"
+    assert load_workbook(BytesIO(response.content)).active.max_row == 2  # 表头 + 正常客户
+    manual = api("POST", f"/leads/{bad_id}/drafts", a1, {"base_version": 1}, 409)
+    assert manual["error"]["code"] == "STORED_DATA_INVALID"
+    message = api.message(a1, str(conversation_id), "补记")
+    processed = api.process(a1, message["id"], status=409)
+    assert processed["error"]["code"] == "STORED_DATA_INVALID"

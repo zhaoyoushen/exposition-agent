@@ -13,10 +13,14 @@
 import asyncio
 import importlib.util
 import os
+import socket
+import threading
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 from team_support import Api, World, as_admin, as_user
 from test_lead_contracts import sample_fields
@@ -265,3 +269,93 @@ def test_no_app_function_is_executable_by_public(local_users):  # noqa: F811
                       OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0))"""
         ).fetchall()
     assert rows == []
+
+
+class TcpProxy:
+    """最小 TCP 转发：先只占一个端口号不监听（模拟数据库连不上），start() 后再转发到真实数据库。"""
+
+    def __init__(self, target_host: str, target_port: int):
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        self.port = probe.getsockname()[1]
+        probe.close()
+        self.target = (target_host, target_port)
+        self.server: socket.socket | None = None
+
+    def start(self) -> None:
+        self.server = socket.create_server(("127.0.0.1", self.port))
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        while self.server is not None:
+            try:
+                client, _ = self.server.accept()
+            except OSError:
+                return
+            upstream = socket.create_connection(self.target)
+            for src, dst in ((client, upstream), (upstream, client)):
+                threading.Thread(target=self._pipe, args=(src, dst), daemon=True).start()
+
+    @staticmethod
+    def _pipe(src: socket.socket, dst: socket.socket) -> None:
+        try:
+            while data := src.recv(65536):
+                dst.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for sock in (src, dst):
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def stop(self) -> None:
+        if self.server is not None:
+            server, self.server = self.server, None
+            server.close()
+
+
+@pytest.mark.parametrize("unsafe", [True, False])
+def test_role_guard_after_database_recovers(local_users, unsafe):  # noqa: F811
+    """QA EA-QA-06 D2：启动时数据库连不上（自检被跳过），恢复后每个新连接仍检查运行角色。
+
+    不安全角色：业务接口 503，一条业务语句都没执行，/ready 也是 503；
+    受限角色：同样的顺序，恢复后业务接口正常。
+    """
+    settings, (alice, _) = local_users
+    raw = (
+        settings.migration_database_url.get_secret_value().replace(
+            "postgresql+psycopg://", "postgresql+asyncpg://", 1
+        )
+        if unsafe
+        else settings.database_url.get_secret_value()
+    )
+    url = make_url(raw)
+    proxy = TcpProxy(url.host, url.port)
+    proxied = url.set(host="127.0.0.1", port=proxy.port).render_as_string(hide_password=False)
+    patched = settings.model_copy(update={"database_url": type(settings.database_url)(proxied)})
+    marker = f"role-guard-{uuid4().hex[:8]}"
+    try:
+        with TestClient(create_app(patched)) as client:  # 启动时连不上：自检被跳过，仍然启动
+            assert client.get("/api/v1/ready").status_code == 503
+            proxy.start()
+            ready = client.get("/api/v1/ready")
+            created = client.post(
+                "/api/v1/exhibitions", headers=alice["headers"], json={"name": marker}
+            )
+            listed = client.get("/api/v1/exhibitions", headers=alice["headers"])
+            if unsafe:
+                assert ready.status_code == 503
+                assert created.status_code == 503 and listed.status_code == 503
+                assert created.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+            else:
+                assert ready.status_code == 200
+                assert created.status_code == 201 and listed.status_code == 200
+    finally:
+        proxy.stop()
+    with as_admin(settings) as conn:
+        count = conn.execute(
+            "SELECT count(*) AS n FROM app.exhibitions WHERE name = %s", [marker]
+        ).fetchone()["n"]
+    assert count == (0 if unsafe else 1)
