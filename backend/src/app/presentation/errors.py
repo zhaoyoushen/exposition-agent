@@ -18,14 +18,18 @@ def error_response(
     message: str,
     retryable: bool = False,
     headers: dict[str, str] | None = None,
+    details: dict | None = None,
 ) -> JSONResponse:
-    """构造统一错误信封；request_id 用于把页面问题关联到服务日志。"""
+    """构造统一错误信封；request_id 用于把页面问题关联到服务日志。
+
+    ``details`` 只在领域异常带了给界面显示的附加字段时出现（例如切换团队被拒时的 ``team_name``）。
+    """
+    error: dict = {"code": code, "message": message, "retryable": retryable}
+    if details:
+        error["details"] = details
     return JSONResponse(
         status_code=status_code,
-        content={
-            "error": {"code": code, "message": message, "retryable": retryable},
-            "request_id": request.state.request_id,
-        },
+        content={"error": error, "request_id": request.state.request_id},
         headers=headers,
     )
 
@@ -52,6 +56,7 @@ def register_error_handlers(app: FastAPI) -> None:
             code=exc.code,
             message=str(exc),
             retryable=exc.code in ("RETRY", "TEAM_CHANGED"),
+            details=exc.details,
         )
 
     @app.exception_handler(DatabaseNotServable)
@@ -109,6 +114,14 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(NotFound)
     async def handle_not_found(request: Request, exc: NotFound) -> JSONResponse:
+        # 邀请无效时不区分过期、撤销还是乱写（ADR 0014 第 8 节），也不带团队名。
+        if exc.code == "INVITE_INVALID":
+            return error_response(
+                request,
+                status_code=404,
+                code="INVITE_INVALID",
+                message="这个邀请链接用不了。它可能已经过期，或者管理员生成了新链接。",
+            )
         return error_response(
             request, status_code=404, code="NOT_FOUND", message="请求的资源不存在。"
         )

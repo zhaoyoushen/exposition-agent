@@ -672,7 +672,7 @@ def test_databases_built_at_earlier_tb0003_get_locked_by_upgrade(local_users, bu
         assert result.returncode == 0, result.stderr[-2000:]
         with as_admin(settings) as conn:
             revision = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
-        assert revision["version_num"] == EXPECTED_SCHEMA_REVISION == "tb0004"
+        assert revision["version_num"] == EXPECTED_SCHEMA_REVISION == "tb0005"
         assert rest_alembic_version_failures(settings, alice) == []
         assert rpc_probe_failures(settings, alice) == []
     finally:

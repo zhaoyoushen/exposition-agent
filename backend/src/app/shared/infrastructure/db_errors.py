@@ -5,8 +5,10 @@
 
 映射规则（SQLSTATE 由 tb0001/tb0003 迁移中的函数和触发器抛出）：
 - ``EA401``/``EA402``/``EA403`` → Forbidden，错误码取异常消息（如 ``FORBIDDEN_NOT_ADMIN``）；
-- ``EA404`` → NotFound（邀请或成员不存在，不区分原因）；
+- ``EA404`` → NotFound（邀请或成员不存在，不区分原因）；邀请无效时错误码为 ``INVITE_INVALID``；
 - ``EA409`` → Conflict，错误码取异常消息（如 ``LAST_ADMIN``、``DRAFT_STATE_CHANGED``）；
+  ``TEAM_SWITCH_BLOCKED:<原因>`` 取冒号后的原因作错误码
+  （``HAS_OTHER_MEMBERS``/``HAS_CUSTOMER_DATA``），与服务层先判出的错误码一致；
 - ``42501``（缺少列权限，或 INSERT/UPDATE 违反 RLS WITH CHECK）→ Forbidden(``FORBIDDEN``)；
 - ``23505``（唯一约束）→ Conflict（沿用原有“操作标识已存在”的提示）；
 - ``40P01``（死锁）/``40001``（串行化失败）→ Conflict(``RETRY``)：安全网，正常加锁顺序下不应出现，
@@ -16,7 +18,7 @@
 
 from __future__ import annotations
 
-from app.shared.domain.errors import Conflict, Forbidden, NotFound
+from app.shared.domain.errors import TEAM_SWITCH_MESSAGES, Conflict, Forbidden, NotFound
 
 _CONFLICT_MESSAGES = {
     "TEAM_CHANGED": "团队成员关系刚刚发生变化，请刷新后重试。",
@@ -24,8 +26,6 @@ _CONFLICT_MESSAGES = {
     "CANNOT_REMOVE_SELF": "不能移除自己。",
     "DRAFT_STATE_CHANGED": "草稿已被确认或替代，请重新加载最新草稿。",
     "CONFIRMATION_INVALID": "确认内容与草稿不一致或版本已变化，请重新加载核对。",
-    "TEAM_SWITCH_BLOCKED:HAS_OTHER_MEMBERS": "你所在团队还有其他成员，需要先由管理员把你移除。",
-    "TEAM_SWITCH_BLOCKED:HAS_CUSTOMER_DATA": "你所在团队里还有客户数据，请先导出并删除这些客户。",
 }
 
 
@@ -52,7 +52,10 @@ def translate_db_error(error: BaseException) -> Exception | None:
     if sqlstate in ("EA401", "EA402", "EA403"):
         return Forbidden(message or "FORBIDDEN")
     if sqlstate == "EA404":
-        return NotFound()
+        return NotFound("INVITE_INVALID" if message == "INVITE_INVALID" else "NOT_FOUND")
+    if sqlstate == "EA409" and message.startswith("TEAM_SWITCH_BLOCKED:"):
+        reason = message.split(":", 1)[1]
+        return Conflict(TEAM_SWITCH_MESSAGES.get(reason, "暂时不能加入这个团队。"), reason)
     if sqlstate == "EA409":
         return Conflict(_CONFLICT_MESSAGES.get(message, "数据已变化，请重新加载后核对。"), message)
     if sqlstate == "42501":

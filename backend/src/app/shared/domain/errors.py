@@ -10,15 +10,30 @@ class InvalidInput(Exception):
 
 
 class NotFound(Exception):
-    """资源不存在、不属于当前团队或对当前用户不可见，三种情况对外保持一致（404）。"""
+    """资源不存在、不属于当前团队或对当前用户不可见，三种情况对外保持一致（404）。
+
+    ``code`` 默认 ``NOT_FOUND``；邀请链接无效时为 ``INVITE_INVALID``（过期、撤销、乱写不区分），
+    前端据此显示“这个邀请链接用不了”页面。
+    """
+
+    def __init__(self, code: str = "NOT_FOUND"):
+        super().__init__(code)
+        self.code = code
 
 
 class Conflict(Exception):
     """过时版本、幂等标识冲突或团队状态已变化，不能静默覆盖已有数据（409）。"""
 
-    def __init__(self, message: str = "数据已变化，请重新加载后核对。", code: str = "CONFLICT"):
+    def __init__(
+        self,
+        message: str = "数据已变化，请重新加载后核对。",
+        code: str = "CONFLICT",
+        details: dict | None = None,
+    ):
         super().__init__(message)
         self.code = code
+        # 给前端显示用的附加字段（例如切换团队被拒时的目标团队名）；不放内部标识或原始输入。
+        self.details = details
 
 
 class Forbidden(Exception):
@@ -31,3 +46,14 @@ class Forbidden(Exception):
     def __init__(self, code: str, message: str = "你没有权限执行此操作。"):
         super().__init__(message)
         self.code = code
+
+
+# 切换团队被拒的两种原因（ADR 0014 第 8 节）。HAS_CUSTOMER_DATA 的核心句“请先导出 Excel，
+# 再删除团队中的客户后重试”是 PO 指定的措辞；界面上的完整说明见 docs/ux/states.md 第 8 节。
+# 服务层在调用 accept_invite_commit 之前先判出这两种情况；数据库函数报同样的错误只是第二道防线，
+# 两条路径用同一份文案。
+TEAM_SWITCH_MESSAGES = {
+    "HAS_OTHER_MEMBERS": "你所在的团队还有其他成员，需要原团队管理员先把你移除。",
+    "HAS_CUSTOMER_DATA": "你现在的团队里还有客户资料。请先导出 Excel，再删除团队中的客户后重试。"
+    "只导出不会让你通过。",
+}

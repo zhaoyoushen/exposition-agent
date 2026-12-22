@@ -124,7 +124,12 @@ def sql_error(world, user, statement, params=()):
 
 
 def transfer_notes(conn, admin, removed_id):
-    """EA-03 将实现的转交步骤（第 5 节），这里以管理员身份在 RLS 下直接执行，返回更新行数。"""
+    """转交步骤（第 5 节）的 SQL 版，以管理员身份在 RLS 下直接执行，返回更新行数。
+
+    用来在数据库层单独验证策略（移除前 0 行、移除后能改、提交后再也匹配不到）。
+    应用里的实现是 ``leads/infrastructure/team_data.py`` 的 ``transfer_open_notes``，
+    由 ``DELETE /team/members/{id}`` 调用，HTTP 层的测试见 test_team_invites.py。
+    """
     rows = conn.execute(
         """SELECT m.id, c.exhibition_id FROM app.messages m
            JOIN app.conversations c ON c.id = m.conversation_id

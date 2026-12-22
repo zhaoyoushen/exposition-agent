@@ -124,7 +124,10 @@ class FakeOrig(Exception):
     [
         ("EA401", "FORBIDDEN_NOT_ADMIN", Forbidden, "FORBIDDEN_NOT_ADMIN"),
         ("EA402", "FORBIDDEN_NOT_CREATOR", Forbidden, "FORBIDDEN_NOT_CREATOR"),
-        ("EA404", "INVITE_INVALID", NotFound, None),
+        ("EA404", "INVITE_INVALID", NotFound, "INVITE_INVALID"),
+        ("EA404", "MEMBER_NOT_FOUND", NotFound, "NOT_FOUND"),
+        ("EA409", "TEAM_SWITCH_BLOCKED:HAS_CUSTOMER_DATA", Conflict, "HAS_CUSTOMER_DATA"),
+        ("EA409", "TEAM_SWITCH_BLOCKED:HAS_OTHER_MEMBERS", Conflict, "HAS_OTHER_MEMBERS"),
         ("EA409", "LAST_ADMIN", Conflict, "LAST_ADMIN"),
         ("42501", "new row violates row-level security policy", Forbidden, "FORBIDDEN"),
         ("23505", "duplicate key", Conflict, "CONFLICT"),

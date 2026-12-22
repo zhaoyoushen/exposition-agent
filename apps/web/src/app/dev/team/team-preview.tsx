@@ -1,0 +1,136 @@
+"use client";
+
+import Link from "next/link";
+import { JoinView, type JoinViewState } from "@/components/team/join-view";
+import { TeamView, type TeamActions, type TeamSheet } from "@/components/team/team-view";
+import type { InviteStatus, MemberList } from "@/lib/team-api";
+
+const expires = "2027-03-19T09:00:00Z";
+const admin = (overrides = {}) => ({
+  user_id: "u1",
+  display_name: "陈一",
+  role: "admin" as const,
+  is_me: true,
+  customer_count: 4,
+  can_promote: false,
+  can_demote: false,
+  can_remove: false,
+  ...overrides,
+});
+const people = [
+  { user_id: "u2", display_name: "王小雨", customer_count: 11 },
+  { user_id: "u3", display_name: "李强", customer_count: 23 },
+];
+
+function list(canManage: boolean): MemberList {
+  return {
+    can_manage: canManage,
+    admin_count: 1,
+    items: [
+      admin({ is_me: canManage }),
+      ...people.map((p) => ({
+        ...p,
+        role: "member" as const,
+        is_me: !canManage && p.user_id === "u2",
+        can_promote: canManage,
+        can_demote: false,
+        can_remove: canManage,
+      })),
+    ],
+  };
+}
+
+// 预览里的操作只模拟等待，不改数据。
+const wait = () => new Promise<void>((resolve) => setTimeout(resolve, 600));
+const actions: TeamActions = {
+  createInvite: async () => {
+    await wait();
+    return {
+      link: "https://app.example.com/join#t=Q2x4bF9yZWFsX3Rva2VuX2V4YW1wbGVfb25seQ",
+      expires_at: expires,
+    };
+  },
+  revokeInvite: wait,
+  setRole: wait,
+  remove: wait,
+};
+
+const teamStates: Record<string, { manage: boolean; invite: InviteStatus; sheet?: TeamSheet }> = {
+  "team-list": { manage: true, invite: { active: true, expires_at: expires } },
+  "team-invite-first": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "invite" },
+  },
+  "team-invite-created": {
+    manage: true,
+    invite: { active: true, expires_at: expires },
+    sheet: {
+      kind: "created",
+      link: "https://app.example.com/join#t=Q2x4bF9yZWFsX3Rva2VuX2V4YW1wbGVfb25seQ",
+      expires_at: expires,
+    },
+  },
+  "team-invite-active": {
+    manage: true,
+    invite: { active: true, expires_at: expires },
+    sheet: { kind: "invite" },
+  },
+  "team-member-detail": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "member", userId: "u3" },
+  },
+  "team-last-admin": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "member", userId: "u1" },
+  },
+  "team-confirm-remove": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "confirm-remove", userId: "u3" },
+  },
+  "team-member-readonly": { manage: false, invite: { active: false, expires_at: null } },
+};
+
+const joinStates: Record<string, JoinViewState> = {
+  "join-signed-out": { kind: "signed-out" },
+  "join-joining": { kind: "joining" },
+  "join-joined": { kind: "joined", teamName: "Nordwind 外贸" },
+  "join-invalid": { kind: "invalid" },
+  "join-no-token": { kind: "no-token" },
+  "join-has-customer-data": { kind: "has_customer_data", teamName: "Nordwind 外贸" },
+  "join-has-other-members": { kind: "has_other_members", teamName: "Nordwind 外贸" },
+  "join-failed": { kind: "failed", message: "没加入成功。网络断了或服务器暂时出错，请再试一次。" },
+};
+
+export const PREVIEW_STATES = [...Object.keys(teamStates), ...Object.keys(joinStates)];
+
+export function TeamPreview({ state }: { state: string }) {
+  if (state in joinStates)
+    return <JoinView state={joinStates[state]} onPaste={wait} onRetry={() => undefined} />;
+  const team = teamStates[state];
+  if (team)
+    return (
+      <TeamView
+        key={state}
+        members={list(team.manage)}
+        invite={team.invite}
+        actions={actions}
+        initialSheet={team.sheet}
+      />
+    );
+  return (
+    <main className="mx-auto grid max-w-xl gap-2 bg-paper p-4 font-sans">
+      <h1 className="m-0 text-title font-bold">EA-03 团队界面预览</h1>
+      <ul className="m-0 grid gap-1 p-0 pl-5">
+        {PREVIEW_STATES.map((name) => (
+          <li key={name}>
+            <Link href={`/dev/team?state=${name}`}>{name}</Link>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+}

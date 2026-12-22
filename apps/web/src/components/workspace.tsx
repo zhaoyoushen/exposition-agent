@@ -189,6 +189,7 @@ export function Workspace({
     <main className={current ? "diagnostic-main exhibition-workspace" : "diagnostic-main"}>
       <div className="workspace-top">
         <Link href="/exhibitions">我的展会</Link>
+        <Link href="/team">团队成员</Link>
         <span>{session.user.email}</span>
         <button className="text-button" onClick={signOut}>
           退出登录
