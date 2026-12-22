@@ -250,6 +250,15 @@ body {
   .checking { flex: 1; display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--ink-2); padding-bottom: 60px; }
   .checking .spin { width: 28px; height: 28px; border-width: 3px; color: var(--booth); }
   .empty-state.err { margin-top: 40px; }
+  /* 面板：标题 + 右上“关闭”（EA-15 Sheet 的写法），最高 85dvh，超出时面板内滚动。 */
+  .sheet.tall { max-height: 85dvh; overflow-y: auto; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  /* 选项：按钮和它的说明靠间距成组，组与组之间留大间距，不套卡片。 */
+  .opts { display: grid; gap: 22px; margin-top: 6px; }
+  .opt { display: grid; gap: 8px; }
+  .opt p { margin: 0; font-size: 14px; color: var(--ink-2); line-height: 1.6; }
   .today { display: flex; gap: 18px; padding: 6px 4px 14px; font-size: 14px; color: var(--muted); }
   .today b { font-family: var(--font-num); font-size: 26px; color: var(--ink); display: block; line-height: 1.1; }
   .capture { display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%; height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; box-shadow: inset 0 -6px 0 var(--booth-deep); }
@@ -258,7 +267,7 @@ body {
 </style>
 <div class="board-title">
   <h1>15 接受邀请前的确认（EA-03b）</h1>
-  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入“X”？”确认页，点“加入”才真正加入。第 10、11 屏是本机有没上传内容时的拦住和上传中（PO 定）。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
+  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入“X”？”确认页，点“加入”才真正加入。第 10–13 屏是本机有没上传内容时的拦住、上传中、选择面板和放弃前的二次确认（PO 定）。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
 </div>
 <div class="board">
 
@@ -283,7 +292,7 @@ body {
           <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
-            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
           </ul>
         </div>
@@ -330,7 +339,7 @@ body {
           <h1>加入“Nordwind Haus &amp; Garten 宁波进出口贸易有限公司 · 欧洲展会组”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
-            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
           </ul>
         </div>
@@ -354,7 +363,7 @@ body {
           <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
-            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
           </ul>
         </div>
@@ -366,7 +375,7 @@ body {
         </div>
       </section>
     </div>
-    <p class="frame-caption">加入中：主按钮转圈 +“正在加入”，宽度不变；“不加入”禁用（灰底，不降透明度）。期间页面不可离开：浏览器返回和关闭会先提醒（tokens.md §6 加载规则用在 ActionBar 上）。</p>
+    <p class="frame-caption">加入中：主按钮转圈 +“正在加入”，宽度不变；“不加入”禁用（灰底，不降透明度）。手机浏览器拦不住离开：浏览器支持时离开前给出系统的离开提示，不保证拦得住，离开也不会出错。离开后再打开邀请链接先核对：已经加入 → 15-08；没有加入 → 回到确认页。</p>
   </div>
 
   <!-- 06 网络失败（核对阶段） -->
@@ -390,12 +399,12 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
-        <div class="banner alert" role="alert" style="margin-top:12px"><p><b>没连上网络，没有加入。</b>你的资料没有变化。</p><button class="act" type="button">再试一次</button></div>
+        <div class="banner alert" role="alert" style="margin-top:12px"><p><b>没能确认是否加入成功</b>请再试一次。</p><button class="act" type="button">再试一次</button></div>
         <div class="confirm" style="padding-top:12px">
           <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
-            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
           </ul>
         </div>
@@ -407,7 +416,7 @@ body {
         </div>
       </section>
     </div>
-    <p class="frame-caption">加入失败（网络失败或服务器 5xx）：留在确认页，顶部一条红色横幅，两个按钮恢复可用。服务器出错时文案为“没加入成功。服务器暂时出错，你的资料没有变化。”，画面相同。暂时性失败都留在原页重试；确认后被业务拒绝或链接失效才转到 14-04 / 14-05。</p>
+    <p class="frame-caption">结果不明确（点“加入”后网络断了、超时或服务器 5xx）：请求可能已经成功，所以不说“没加入”“资料没有变化”。点“再试一次”或“不加入”都先重新核对：已经是成员 → 14-03；可以加入 → “再试一次”重新提交、“不加入”回到展会列表并显示提示条；核对也失败 → 留在本页，横幅不变。</p>
   </div>
 
   <!-- 08 已经是成员 -->
@@ -446,12 +455,12 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
-        <div class="banner warn" role="status" style="margin-top:12px"><p><b>这台手机上还有 <span class="num">3</span> 条没上传的内容</b>请先连上网络同步，再加入。</p><button class="act" type="button">去同步</button></div>
+        <div class="banner warn" role="status" style="margin-top:12px"><p><b>这台手机上还有 <span class="num">3</span> 条没上传的内容</b>加入“Nordwind 外贸”时带不过去，请先处理。</p></div>
         <div class="confirm" style="padding-top:12px">
           <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
-            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
           </ul>
         </div>
@@ -459,11 +468,11 @@ body {
       <section class="actionbar" aria-label="是否加入团队">
         <div class="pair">
           <button class="btn secondary" type="button">不加入</button>
-          <button class="btn primary" type="button" disabled>加入</button>
+          <button class="btn primary" type="button">处理这 3 条内容</button>
         </div>
       </section>
     </div>
-    <p class="frame-caption">本机有没上传的内容时不能加入（PO 决定“拦住”）：仍是确认页，后果照样看得清；标题上方一条黄色横幅，“加入”禁用（灰底、muted 字，不用半透明），原因就是横幅，不另写说明；“不加入”可用。“去同步”打开样稿 05 的同步面板，不离开这一页。只看这台手机的待上传数量。</p>
+    <p class="frame-caption">本机有没上传的内容时拦住：仍是确认页，后果照样看得清；顶部黄色横幅不带动作；主按钮换成“处理这 N 条内容”，不再显示禁用的“加入”。同步上去的内容会存进现在的团队，之后服务器会拒绝切换，所以要让用户自己选（15-12）。只看这台手机的待上传数量。</p>
   </div>
 
   <div class="frame-wrap">
@@ -475,7 +484,7 @@ body {
           <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
-            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料。</li>
+            <li>你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。</li>
             <li>加入后不能自己退出，需要管理员把你移出。</li>
           </ul>
         </div>
@@ -483,11 +492,61 @@ body {
       <section class="actionbar" aria-label="是否加入团队">
         <div class="pair">
           <button class="btn secondary" type="button">不加入</button>
-          <button class="btn primary" type="button" disabled>加入</button>
+          <button class="btn primary" type="button" disabled>处理这 2 条内容</button>
         </div>
       </section>
     </div>
-    <p class="frame-caption">上传进行中：横幅换成信息语气，没有动作；“加入”仍禁用。全部上传完后横幅消失、“加入”自动可用，不需要刷新或重新打开链接。</p>
+    <p class="frame-caption">选了“去同步，先不加入”之后：信息横幅，没有动作；主按钮位置显示禁用的“处理这 N 条内容”，“不加入”可用。上传完成后页面重新核对一次：团队里已经有记录，按现有流程显示拒绝页 14-05。这是预期结果，不是出错。</p>
+  </div>
+  <!-- 12 选择面板 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="banner warn" style="margin-top:12px"><p><b>这台手机上还有 <span class="num">3</span> 条没上传的内容</b>加入“Nordwind 外贸”时带不过去，请先处理。</p></div>
+        <div class="confirm" style="padding-top:12px"><h1>加入“Nordwind 外贸”？</h1></div>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="s12-t">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s12-t">这 <span class="num">3</span> 条内容怎么办？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <div class="opts">
+            <div class="opt">
+              <button class="btn secondary block" type="button">去同步，先不加入</button>
+              <p>内容会存进你现在的团队，之后不能直接加入“Nordwind 外贸”。还想加入的话，要先在原团队导出 Excel 留底，再删除这些客户和记录。</p>
+            </div>
+            <div class="opt">
+              <button class="btn danger-v2 block" type="button">放弃这 3 条并加入</button>
+              <p>这 <span class="num">3</span> 条录音和记录会从这台手机上删除，不能恢复。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">点“处理这 N 条内容”后的选择面板（PO 决定由用户选）：打开时焦点在右上“关闭”，危险按钮不是第一个可聚焦元素；按钮和说明靠间距成组，不套卡片。“去同步”之后见 15-11；“放弃”进入 15-13 二次确认。</p>
+  </div>
+
+  <!-- 13 二次确认 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="banner warn" style="margin-top:12px"><p><b>这台手机上还有 <span class="num">3</span> 条没上传的内容</b>加入“Nordwind 外贸”时带不过去，请先处理。</p></div>
+        <div class="confirm" style="padding-top:12px"><h1>加入“Nordwind 外贸”？</h1></div>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="s13-t" aria-describedby="s13-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s13-t">放弃这 <span class="num">3</span> 条内容并加入“Nordwind 外贸”？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s13-d">这 <span class="num">3</span> 条录音和记录会从这台手机上删除，不能恢复。加入后，你现在的个人团队也会被删除。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">放弃并加入</button>
+            <button class="btn ghost block" type="button">先不放弃</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">二次确认（同一个面板）：正文后半句只在会删除现有团队时显示。“先不放弃”回到 15-12。进行中：主按钮“正在加入”，面板不能关闭，其他按钮禁用。先放弃本机内容（EA-08 提供）再加入；放弃成功而加入结果不明确时按 15-07 的规则先重新核对。</p>
   </div>
 </div>
 

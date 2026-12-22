@@ -244,6 +244,7 @@ body {
   .join { padding: 24px 8px 0; display: grid; gap: 12px; }
   .join h1 { font-size: 22px; margin: 0; }
   .join p { margin: 0; color: var(--ink-2); }
+  .sheet .banner p { color: inherit; margin: 0; } /* 面板里的横幅保持横幅自己的文字色（同 EA-15 Banner），不被 .sheet p 覆盖 */
   .ro { background: #fff; border-radius: var(--radius-l); padding: 14px 16px; font-size: 15px; color: var(--ink-2); }
 </style>
 <div class="board-title">
@@ -333,8 +334,8 @@ body {
         <div class="join">
           <div class="state-icon local">!</div>
           <h1>还不能加入“Nordwind 外贸”</h1>
-          <p>你现在的团队里还有客户资料。一个账号只能在一个团队里。</p>
-          <div class="ro">要加入新团队：先在原团队导出 Excel 留底，再删除这些客户。<b>只导出不会让你通过。</b></div>
+          <p>你现在的团队里还有客户资料或记录。一个账号只能在一个团队里。</p>
+          <div class="ro">要加入新团队：先在原团队导出 Excel 留底，再删除这些客户和记录。<b>只导出不会让你通过。</b></div>
           <button class="btn primary block" type="button">回到我的展会</button>
         </div>
       </div>
@@ -403,7 +404,7 @@ body {
           <div class="grab"></div>
           <h2>移除 李强？</h2>
           <p>李强录入的 23 位客户会留在团队里，并保留录入人的名字。</p>
-          <div class="banner alert" role="alert" style="margin:0 0 14px"><p><b>没移除成功</b>网络断了或服务器暂时出错，请再试一次。</p></div>
+          <div class="banner alert" role="alert" style="margin:0 0 14px"><p><b>没移除成功，请再试一次。</b></p></div>
           <div style="display:grid;gap:8px">
             <button class="btn danger-solid block" type="button">再移除一次</button>
             <button class="btn ghost block" type="button">先不移除</button>
@@ -411,7 +412,27 @@ body {
         </div>
       </div>
     </div>
-    <p class="frame-caption">移除失败：红色横幅替换原来的黄色提醒（同一屏只一条横幅），主按钮改为“再移除一次”。移除进行中面板不能关闭、其他按钮禁用（tokens.md §6 加载规则）。</p>
+    <p class="frame-caption">移除失败 · 刷新后这个人还在：结果不明确时先刷新成员列表（主按钮“正在确认…”，面板不可关闭）；人还在才显示这一屏。人已经不在：关闭面板，提示条“已移除 李强”。明确的拒绝：红色横幅显示原因，按钮照旧。</p>
+  </div>
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>李强</h1></div>
+      <div class="scroll" style="filter:saturate(.7)"><ul class="menu"><li>角色<small>成员</small></li><li>录入的客户<small>23 位</small></li></ul></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-label="移除成员">
+          <div class="grab"></div>
+          <h2>移除 李强？</h2>
+          <p>李强录入的 23 位客户会留在团队里，并保留录入人的名字。</p>
+          <div class="banner alert" role="alert" style="margin:0 0 14px"><p><b>没能确认是否移除成功</b>请连上网络后重新确认。</p></div>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button" style="min-height:56px">重新确认</button>
+            <button class="btn ghost block" type="button">先不移除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">移除结果不明确、刷新成员列表也失败：不说“没移除成功”，主按钮“重新确认”只再刷新一次，不显示“再移除一次”。</p>
   </div>
 </div>
 
