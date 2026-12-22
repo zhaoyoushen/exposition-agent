@@ -147,17 +147,17 @@
   <div class="frame-wrap">
     <div class="phone">
       {{STATUS}}
-      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>公司背景与术语</h1></div>
+      <nav class="backbar" aria-label="返回"><a href="#" aria-label="返回我的">我的</a></nav>
       <div class="scroll">
+        <h1 class="page-h1">公司背景与术语</h1>
         <div class="lock-note">只有管理员能修改。AI 整理时会参考这里的内容。</div>
-        <div class="ro long"><b style="color:var(--ink)">公司英文名</b><br>Nordwind Trading Co., Ltd.<br><br><b style="color:var(--ink)">公司背景</b><br>宁波家居用品出口，主营硅胶厨具、竹制品、收纳。主要市场 EU、Nordics、Japan。</div>
+        <div class="ro long"><b style="color:var(--ink)">公司英文名</b><br>Nordwind Trading Co., Ltd.<br><br><b style="color:var(--ink)">公司介绍</b><br>宁波家居用品出口，主营硅胶厨具、竹制品、收纳。主要市场 EU、Nordics、Japan。<br><br><b style="color:var(--ink)">产品与常用术语</b><br>折叠硅胶收纳盒（foldable silicone storage box）、竹制砧板、FOB 宁波。</div>
         <div class="group-h">管理员</div>
         <ul class="menu"><li>陈一<small>管理员</small></li></ul>
         <p style="font-size:14px;color:var(--muted);margin:10px 4px">需要修改时，请联系管理员。</p>
       </div>
-      {{TABBAR:me:5}}
     </div>
-    <p class="frame-caption">权限只读（成员视角）：不显示输入框和保存按钮，只读文本加一行“只有管理员能修改”。管理员视角下，最后一个管理员的“降级”按钮禁用并写明原因。V1 没有自己退出团队的功能，只能被管理员移除。</p>
+    <p class="frame-caption">权限只读（成员视角，公司背景与术语页，states.md §0“公司背景与术语页”）：返回条“‹ 我的”，不显示底部导航；不显示输入框和保存按钮（没有 ActionBar），只读文本加一行“只有管理员能修改”。三个字段依次是公司英文名（团队级的单独字段，默认为空，不从公司介绍里取）、公司介绍、产品与常用术语。管理员视角下，最后一个管理员的“降级”按钮禁用并写明原因。V1 没有自己退出团队的功能，只能被管理员移除。</p>
   </div>
   <div class="frame-wrap">
     <div class="phone">

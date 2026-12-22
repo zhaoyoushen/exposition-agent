@@ -429,17 +429,17 @@ body {
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
-      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>公司背景与术语</h1></div>
+      <nav class="backbar" aria-label="返回"><a href="#" aria-label="返回我的">我的</a></nav>
       <div class="scroll">
+        <h1 class="page-h1">公司背景与术语</h1>
         <div class="lock-note">只有管理员能修改。AI 整理时会参考这里的内容。</div>
-        <div class="ro long"><b style="color:var(--ink)">公司英文名</b><br>Nordwind Trading Co., Ltd.<br><br><b style="color:var(--ink)">公司背景</b><br>宁波家居用品出口，主营硅胶厨具、竹制品、收纳。主要市场 EU、Nordics、Japan。</div>
+        <div class="ro long"><b style="color:var(--ink)">公司英文名</b><br>Nordwind Trading Co., Ltd.<br><br><b style="color:var(--ink)">公司介绍</b><br>宁波家居用品出口，主营硅胶厨具、竹制品、收纳。主要市场 EU、Nordics、Japan。<br><br><b style="color:var(--ink)">产品与常用术语</b><br>折叠硅胶收纳盒（foldable silicone storage box）、竹制砧板、FOB 宁波。</div>
         <div class="group-h">管理员</div>
         <ul class="menu"><li>陈一<small>管理员</small></li></ul>
         <p style="font-size:14px;color:var(--muted);margin:10px 4px">需要修改时，请联系管理员。</p>
       </div>
-      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
     </div>
-    <p class="frame-caption">权限只读（成员视角）：不显示输入框和保存按钮，只读文本加一行“只有管理员能修改”。管理员视角下，最后一个管理员的“降级”按钮禁用并写明原因。V1 没有自己退出团队的功能，只能被管理员移除。</p>
+    <p class="frame-caption">权限只读（成员视角，公司背景与术语页，states.md §0“公司背景与术语页”）：返回条“‹ 我的”，不显示底部导航；不显示输入框和保存按钮（没有 ActionBar），只读文本加一行“只有管理员能修改”。三个字段依次是公司英文名（团队级的单独字段，默认为空，不从公司介绍里取）、公司介绍、产品与常用术语。管理员视角下，最后一个管理员的“降级”按钮禁用并写明原因。V1 没有自己退出团队的功能，只能被管理员移除。</p>
   </div>
   <div class="frame-wrap">
     <div class="phone">
