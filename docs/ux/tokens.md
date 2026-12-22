@@ -154,7 +154,7 @@
 | Button · secondary | `surface` 底、1.5px `booth` 边框、`booth-deep` 字 | `active:bg-booth-tint` | 同上 | 同上（边框同底色） | 同上 | — |
 | Button · ghost / text | 透明底、`ink-2` 或 `booth-deep` 字；最小 `min-h-11 min-w-11` | `active:bg-neutral-tint` | 同上 | `muted` 字 | — | — |
 | Button · danger | `surface` 底、1.5px `alert` 实线边框、`alert` 字 | `active:bg-alert-tint` | 同上 | 同 secondary | 同上 | — |
-| Button · danger-solid | `alert` 底、`white` 字 5.20:1 | `active:bg-alert-ink` | 同上 | 同上 | 同上 | 只用于**二次确认里不能自己撤销的最终动作**。现有四处：仍然移除（14-06）、放弃并加入（15-13）、作废链接（14-11）、把自己降为成员（14-13）。可以随时改回来的动作（例如给别人改角色）和不是危险的确认（例如生成新链接 14-12，用实心主按钮）不用（EA-03b 补充，PO 2026-12-22） |
+| Button · danger-solid | `alert` 底、`white` 字 5.20:1 | `active:bg-alert-ink` | 同上 | 同上 | 同上 | 只用于**二次确认里不能自己撤销的最终动作**。现有六处：仍然移除（14-06）、放弃并加入（15-13）、作废链接（14-11）、把自己降为成员（14-13）、放弃这 N 条并退出（或并换账号，16-03、16-04）、被移除成员的删除这 N 条并退出 / 放弃这 N 条（16-05、states.md §8）。可以随时改回来的动作（例如给别人改角色）和不是危险的确认（例如生成新链接 14-12，用实心主按钮）不用（EA-03b 补充，PO 2026-12-22） |
 | StatusChip | `text-label` 600、`rounded-full`、颜色 + 图形 + 文字（见 ia-and-flows §4），统一高 24px | 不可点 | — | — | “处理中”类带旋转圈 | 失败类：`alert-tint` 底、`alert-ink` 字 |
 | Card / List | `surface` 底、`rounded-lg`、无阴影；行高 ≥56，行间 `line` 分隔 | 可点行：`active:bg-neutral-tint` | 整行焦点环（内偏移） | 文字 `muted`，并写明原因 | 用 Skeleton 行代替 | — |
 | ActionBar | `surface` 底、上边线 `line`、内边距 10/16、底部加 `env(safe-area-inset-bottom)`；两按钮用 `grid-cols-[8rem_1fr]`：次按钮固定 8rem（128px），主按钮占其余 | — | — | 整栏禁用：两按钮都禁用 | 主按钮加载时次按钮禁用（见下方“加载规则”） | 错误放内容区顶部横幅，操作栏不变 |
