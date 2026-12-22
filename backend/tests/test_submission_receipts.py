@@ -42,7 +42,11 @@ from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
 from app.modules.exhibitions.infrastructure.repository import SqlWorkspaceRepository
-from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
+from app.modules.leads.application.contracts import (
+    ExtractionFailed,
+    ExtractionResult,
+    LeadFieldsV1,
+)
 from app.modules.leads.infrastructure.repository import SqlLeadRepository
 from app.shared.infrastructure.role_check import EXPECTED_SCHEMA_REVISION
 
@@ -56,9 +60,13 @@ class CountingModel:
 
     def __init__(self) -> None:
         self.count = 0
+        self.fail_next = False
 
     async def extract(self, source):
         self.count += 1
+        if self.fail_next:
+            self.fail_next = False
+            raise ExtractionFailed("EXTRACTION_FAILED", calls=1)
         fields = {**sample_fields(), "notes": source.content}
         changed = tuple(LeadFieldsV1.model_fields) if source.baseline is not None else None
         return ExtractionResult(LeadFieldsV1.model_validate(fields), self.model_id, {}, 1, changed)
@@ -312,8 +320,145 @@ def test_process_receipts(env, monkeypatch):
     assert model.count == calls + 1
 
 
-def wait_for_lock_waiters(world, timeout: float = 10.0) -> None:
-    """等到两个请求都在锁上：一个停在回执主键（后到的），另一个停在测试持有的业务锁上。"""
+def runs_with_attempt(world, attempt_id: str) -> list[dict]:
+    with as_admin(world.settings) as conn:
+        return conn.execute(
+            "SELECT id, message_id, status FROM app.processing_runs WHERE attempt_id = %s",
+            [attempt_id],
+        ).fetchall()
+
+
+def test_process_id_first_used_without_a_new_run(env):
+    """QA EA-QA-11 D1：第一次使用直接返回了已有的成功运行（没新建运行）时不写回执；
+    这个编号之后用到另一条记录上按第一次请求正常整理，不是 404，也不返回别的记录的结果。"""
+    world, api, model = env
+    a1 = world.a1
+    fair = api.exhibition(a1)
+    lead_a = api.lead(a1, fair["id"])
+    message_a = api.message(a1, lead_a["conversation_id"], "A 客户")
+    done = api.process(a1, message_a["id"])
+    assert done["status"] == "succeeded"
+    calls = model.count
+    k = new_id()
+    path_a = f"/messages/{message_a['id']}/process"
+    # 第一次使用：返回 A 已有的运行，不调用模型，不写回执（没有用 K 新建运行）。
+    assert api("POST", path_a, a1, {"attempt_id": k})["id"] == done["id"]
+    assert model.count == calls and receipt_kind(world, a1, k) is None
+    # 回应丢了、对 A 重发同一个 K：仍是已有结果，不调用模型——前端按成功处理。
+    assert api("POST", path_a, a1, {"attempt_id": k})["id"] == done["id"]
+    assert model.count == calls and runs_with_attempt(world, k) == []
+    # 同一个 K 用到从没整理过的记录 B：正常整理，新建运行，调用模型一次，写回执。
+    lead_b = api.lead(a1, fair["id"])
+    message_b = api.message(a1, lead_b["conversation_id"], "B 客户")
+    run_b = api("POST", f"/messages/{message_b['id']}/process", a1, {"attempt_id": k})
+    assert run_b["status"] == "succeeded" and run_b["message_id"] == message_b["id"]
+    assert model.count == calls + 1 and receipt_kind(world, a1, k) == "process"
+    assert [row["message_id"] for row in runs_with_attempt(world, k)] == [UUID(message_b["id"])]
+    # K 已绑定到 B：再用到 A → 409，不调用模型。
+    taken = api("POST", path_a, a1, {"attempt_id": k}, 409)
+    assert taken["error"]["message"] == "处理标识已用于另一条消息。"
+    assert model.count == calls + 1
+    # 记录 C 只有一次失败的运行：先拿新编号 K2 在 A 上空用一次，再用到 C → 新建运行并整理，
+    # 不返回 C 那条失败的运行。
+    lead_c = api.lead(a1, fair["id"])
+    message_c = api.message(a1, lead_c["conversation_id"], "C 客户")
+    model.fail_next = True
+    failed = api.process(a1, message_c["id"])
+    assert failed["status"] == "failed"
+    k2 = new_id()
+    assert api("POST", path_a, a1, {"attempt_id": k2})["id"] == done["id"]
+    assert receipt_kind(world, a1, k2) is None
+    calls = model.count
+    run_c = api("POST", f"/messages/{message_c['id']}/process", a1, {"attempt_id": k2})
+    assert run_c["status"] == "succeeded" and run_c["id"] != failed["id"]
+    assert model.count == calls + 1 and receipt_kind(world, a1, k2) == "process"
+
+
+def test_process_id_retried_after_an_in_lease_run_expired(env):
+    """第一次使用时这条记录有别人租约内的运行：返回它、不写回执；租约过期后对同一条记录
+    重发同一个编号 → 那条运行标为失败，新建运行并整理，回执出现。"""
+    world, api, model = env
+    a1, a2 = world.a1, world.a2
+    fair = api.exhibition(a1)
+    lead = api.lead(a1, fair["id"])
+    message = api.message(a1, lead["conversation_id"])
+    others = uuid4()
+    with world.sql(a2) as conn:
+        conn.execute(
+            """INSERT INTO app.processing_runs(id, team_id, created_by, message_id, attempt_id,
+                   status, model_id, prompt_version)
+               VALUES (%s, %s, %s, %s, %s, 'running', 'other-device', 'lead-extraction-v1')""",
+            [others, a1["team_id"], a2["id"], message["id"], uuid4()],
+        )
+    k = new_id()
+    path = f"/messages/{message['id']}/process"
+    calls = model.count
+    first = api("POST", path, a1, {"attempt_id": k})
+    assert first["id"] == str(others) and first["status"] == "running"
+    assert model.count == calls and receipt_kind(world, a1, k) is None
+    with as_admin(world.settings) as conn:
+        conn.execute(
+            "UPDATE app.processing_runs SET started_at = now() - interval '121 seconds' "
+            "WHERE id = %s",
+            [others],
+        )
+    retried = api("POST", path, a1, {"attempt_id": k})
+    assert retried["status"] == "succeeded" and retried["id"] != str(others)
+    assert model.count == calls + 1 and receipt_kind(world, a1, k) == "process"
+    expired = admin_scalar(
+        world, "SELECT error_code FROM app.processing_runs WHERE id = %s", [others]
+    )
+    assert expired == "RUN_EXPIRED"
+
+
+def raw(api, method: str, path: str, user: dict, body: dict) -> tuple[int, dict]:
+    """不断言状态码的请求：并发测试里两个请求谁先谁后不确定。"""
+    response = api.client.request(method, "/api/v1" + path, headers=user["headers"], json=body)
+    return response.status_code, response.json()
+
+
+def test_same_process_id_on_two_leads_concurrently(env):
+    """同一个编号同时用在两个客户的记录上：两边锁的是不同的客户行，都走到占用回执；
+    后到的停在回执主键上，先到的提交后它重新按运行判断 → 409。只建一个运行、模型调用一次。"""
+    world, api, model = env
+    a1 = world.a1
+    fair = api.exhibition(a1)
+    messages = []
+    for content in ("甲客户", "乙客户"):
+        lead = api.lead(a1, fair["id"])
+        messages.append(api.message(a1, lead["conversation_id"], content))
+    k = new_id()
+    calls = model.count
+    holder = psycopg.connect(admin_url(world.settings))
+    try:
+        # 先到的占用回执后停在新建运行上（表锁），后到的停在回执主键上。
+        holder.execute("LOCK TABLE app.processing_runs IN SHARE MODE")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(raw, api, "POST", f"/messages/{m['id']}/process", a1, {"attempt_id": k})
+                for m in messages
+            ]
+            wait_for_lock_waiters(world)
+            holder.commit()
+            outcomes = [future.result(timeout=30) for future in futures]
+    finally:
+        holder.rollback()
+        holder.close()
+    assert sorted(status for status, _ in outcomes) == [200, 409]
+    winner = next(body for status, body in outcomes if status == 200)
+    loser = next(body for status, body in outcomes if status == 409)
+    assert winner["status"] == "succeeded"
+    assert loser["error"]["message"] == "处理标识已用于另一条消息。"
+    assert len(runs_with_attempt(world, k)) == 1 and model.count == calls + 1
+    assert receipt_kind(world, a1, k) == "process"
+
+
+def wait_for_lock_waiters(world, timeout: float = 10.0, *, on_receipt: bool = True) -> None:
+    """等到两个请求都在锁上：一个停在回执主键（后到的），另一个停在测试持有的业务锁上。
+
+    ``on_receipt=False``：AI 整理先锁客户、新建运行前才占用回执，相同编号的两个请求
+    都停在测试持有的客户行锁上，没有人停在回执主键上。
+    """
     queries: list[str] = []
     with psycopg.connect(runtime_url(world.settings), autocommit=True) as probe:
         deadline = time.monotonic() + timeout
@@ -323,7 +468,8 @@ def wait_for_lock_waiters(world, timeout: float = 10.0) -> None:
                 "AND pid <> pg_backend_pid()"
             ).fetchall()
             queries = [row[0] for row in rows]
-            if len(queries) >= 2 and any("INSERT INTO app.sync_receipts" in q for q in queries):
+            receipt_wait = any("INSERT INTO app.sync_receipts" in q for q in queries)
+            if len(queries) >= 2 and (receipt_wait or not on_receipt):
                 return
             time.sleep(0.05)
     raise AssertionError(f"requests did not overlap on locks: {queries}")
@@ -364,7 +510,7 @@ def test_concurrent_identical_requests_take_effect_once(env, endpoint):
         holder.execute(hold, params)
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(api, method, path, a1, body, status) for _ in range(2)]
-            wait_for_lock_waiters(world)
+            wait_for_lock_waiters(world, on_receipt=endpoint != "process")
             holder.commit()
             first, second = (future.result(timeout=30) for future in futures)
     finally:

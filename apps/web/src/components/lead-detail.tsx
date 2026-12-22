@@ -44,7 +44,8 @@ function Editor({ leadId }: { leadId: string }) {
   const [draftDirty, setDraftDirty] = useState(false);
   const draftDirtyRef = useRef(false);
   const messageId = useRef<string | null>(null);
-  const attemptId = useRef<string | null>(null);
+  // 整理的提交编号绑定到记录：同一条记录的重试复用，换了记录就用新编号（EA-22）。
+  const attemptId = useRef<{ messageId: string; key: string } | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -103,8 +104,8 @@ function Editor({ leadId }: { leadId: string }) {
   }
 
   async function process(id: string): Promise<Run> {
-    const key = attemptId.current ?? crypto.randomUUID();
-    attemptId.current = key;
+    const key = attemptId.current?.messageId === id ? attemptId.current.key : crypto.randomUUID();
+    attemptId.current = { messageId: id, key };
     const run = (await apiRequest(
       `/messages/${id}/process`,
       { method: "POST", body: JSON.stringify({ attempt_id: key }) },

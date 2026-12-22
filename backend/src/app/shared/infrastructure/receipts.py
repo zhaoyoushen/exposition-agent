@@ -29,6 +29,23 @@ from app.shared.domain.receipts import ReceiptKind
 REUSED_MESSAGE = "这个提交标识已用于另一个操作，原操作保持不变。请重新操作。"
 
 
+async def require_unused_by_other_kind(
+    session: AsyncSession, user_id: UUID, client_id: UUID, kind: ReceiptKind
+) -> None:
+    """只读检查：这个编号已有别的种类的回执时抛 ``Conflict``（409）；没有回执或种类相同时不做事。
+
+    AI 整理用它代替开头的 ``claim_receipt``（ADR 0014 第 7 节 EA-22 第 5 条）：整理的回执
+    要等真的新建运行时才写，但“编号已用于另一种操作”仍要在最前面拒绝。
+    """
+    existing = await session.execute(
+        text("SELECT kind FROM app.sync_receipts WHERE user_id=:me AND client_id=:client"),
+        {"me": user_id, "client": client_id},
+    )
+    found = existing.scalar_one_or_none()
+    if found is not None and found != kind.value:
+        raise Conflict(REUSED_MESSAGE)
+
+
 async def claim_receipt(
     session: AsyncSession, user_id: UUID, client_id: UUID, kind: ReceiptKind
 ) -> bool:

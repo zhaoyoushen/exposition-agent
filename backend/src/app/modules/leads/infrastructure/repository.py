@@ -31,7 +31,7 @@ from app.modules.leads.domain.entities import Conflict
 from app.shared.domain.errors import NotFound
 from app.shared.domain.receipts import ReceiptKind
 from app.shared.infrastructure.db_errors import translate_db_error
-from app.shared.infrastructure.receipts import claim_receipt
+from app.shared.infrastructure.receipts import claim_receipt, require_unused_by_other_kind
 
 MAX_RECEIPT_IDS = 200
 
@@ -203,6 +203,10 @@ class SqlLeadRepository:
         ``receipt`` 是新建客户/提交记录在业务行写好后补写回执，重放靠业务表自己的唯一键。
         """
         return await claim_receipt(self.session, self.actor.user_id, client_id, kind)
+
+    async def require_unused_by_other_kind(self, client_id: UUID, kind: ReceiptKind) -> None:
+        """只读：编号已是别的种类的回执时 409（AI 整理在开头调用，回执稍后才占用）。"""
+        await require_unused_by_other_kind(self.session, self.actor.user_id, client_id, kind)
 
     async def receipt(self, client_id: UUID, kind: ReceiptKind) -> None:
         await self.rows(
