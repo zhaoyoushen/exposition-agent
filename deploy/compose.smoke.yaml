@@ -26,7 +26,7 @@ services:
       timeout: 5s
       retries: 20
   gateway:
-    image: caddy:2
+    image: caddy:2.11.9  # 固定版本；升级后重新运行 scripts/test-lan-gateway.py 和容器冒烟
     tmpfs: ["/data:size=16m,mode=1777", "/config:size=16m,mode=1777"]
     environment:
       SITE_ADDRESS: ":80"

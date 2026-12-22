@@ -1,12 +1,12 @@
 # 单机容器部署
 
-本机日常测试优先使用根目录 `compose.yaml` 和 `scripts/start-compose.ps1`，见 [README 本地启动](../README.md#现在启动)。这里的配置用于公网部署，独立于本地测试项目。
+本机日常测试优先使用根目录 `compose.yaml` 和 `scripts/start-compose.ps1`，见 [README 本地启动](../README.md#现在启动)。手机真机测试用局域网 HTTPS：`compose.lan.yaml` + `Caddyfile.lan`，由 `scripts/start-lan-https.ps1` 启动，见[局域网 HTTPS 与证书](../docs/真机测试/局域网HTTPS与证书.md)；它只用于开发机，不是公网部署。这里的配置用于公网部署，独立于本地测试项目。
 
 这些文件用于 Linux Docker Engine/Compose 部署准备，Supabase 为外部服务。当前没有创建云资源、配置真实域名/凭证或部署生产定时器，不能将本地容器验证当作 M5 完成。
 
 ## 结构与配置
 
-Caddy 暴露 80/443，`/api/v1/*` 保留原路径转发 FastAPI，其他请求转给 Next.js。API/web 不发布宿主机端口。生产 Compose 等待 API 数据库就绪、web 登录页健康后再启动网关；运行中的 unhealthy 不会自动重启，restart 策略处理的是进程退出，不代替监控。
+Caddy 暴露 80/443，镜像固定为 `caddy:2.11.9`（升级时同步修改 `compose.yaml`、`compose.smoke.yaml`、`compose.lan.yaml`，并重新运行容器冒烟和 `scripts/test-lan-gateway.py`），`/api/v1/*` 保留原路径转发 FastAPI，其他请求转给 Next.js。API/web 不发布宿主机端口。生产 Compose 等待 API 数据库就绪、web 登录页健康后再启动网关；运行中的 unhealthy 不会自动重启，restart 策略处理的是进程退出，不代替监控。
 
 API 使用非 root 用户和只读根文件系统，/tmp 为临时盘；web 使用 node 用户。迁移使用单独 maintenance profile，管理数据库凭证不进入 API/web。镜像不复制 .env、开发凭证或测试数据。基础镜像目前固定大版本，正式发布前记录实际 digest 和应用 IMAGE_TAG，以便追溯，而非每次覆盖唯一镜像。
 
@@ -40,7 +40,7 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 
-录音只走一次性转写，服务端不保存音频（产品规则 R5），不需要音频 bucket，也没有录音清理定时任务。旧部署如曾创建私有 `exhibition-audio` bucket，应先在 Supabase 管理端确认对象已清空再删除 bucket；旧清理/清除脚本已移除，需要时从 Git 历史（提交 `5d21680` 及更早）取回。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址，配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
+录音只走一次性转写，服务端不保存音频（产品规则 R5），不需要音频 bucket，也没有录音清理定时任务。旧部署如曾创建私有 `exhibition-audio` bucket，应先在 Supabase 管理端确认对象已清空再删除 bucket；旧清理/清除脚本已移除，需要时从 Git 历史（提交 `5d21680` 及更早）取回。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址；生产项目的跳转白名单只含精确 URL（不用 `*`/`**` 通配主机），在控制台单独维护，绝不从仓库的 `supabase/config.toml`（仅本地开发用）推送到云端项目。配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
 
 ## 构建、迁移、启动
 
