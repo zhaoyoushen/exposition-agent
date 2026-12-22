@@ -199,11 +199,7 @@ async function shoot(page: Page, name: string, prepare?: () => Promise<void>) {
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize(viewport);
     await prepare?.();
-    await page.evaluate(async () => {
-      await document.fonts.ready;
-      // 开发服务器左下角的 Next.js 指示器盖住底部导航，生产构建没有，截图前移除。
-      document.querySelector("nextjs-portal")?.remove();
-    });
+    await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: `${SHOT_DIR}/${name}-${viewport.width}x${viewport.height}.png` });
   }
   if (original) await page.setViewportSize(original);

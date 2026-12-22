@@ -276,6 +276,8 @@ npm.cmd run test:e2e
 
 `test:unit` 用 Vitest + jsdom 运行 `src/**/*.test.ts(x)`：基础组件（`src/components/ui/`）的结构和可访问性，以及设计令牌的对比度守护，不需要后端。基础组件预览页在开发服务器的 `/dev/ui`（`npm.cmd run dev` 后打开 http://127.0.0.1:3000/dev/ui，生产构建返回 404）；`tests/ui-preview.spec.ts` 在 Edge 里检查它的模态焦点、Esc、焦点环和 axe 扫描。
 
+已登录外壳（EA-16）的布局、导航、当前展会规则和跳转用 `npx.cmd playwright test -c playwright.shell.config.ts` 检查：只启动 Next.js 开发服务器（3101 端口），`/api/v1` 和 `/auth/v1` 都在浏览器里用替身数据拦截，不需要后端和 Supabase，也就不验证真实接口。加 `$env:SHELL_SCREENSHOTS='1'` 时在 `docs/ux/screenshots/ea-16/` 生成 360×640、390×844 截图供视觉验收。
+
 M2 页面全流程测试另外执行 `npx.cmd playwright test --config=playwright.workflow.config.ts`（同样要求 `TEST_LOCAL_SUPABASE=1`）。它在独立测试进程中替换 AI 端口，账号、数据库、确认和 Excel 仍使用实际实现；正式 `app.main` 不包含测试 AI 开关。请勿同时运行两个浏览器测试命令，它们使用相同独立端口。
 
 浏览器测试使用已安装的 **Microsoft Edge**，自动在 3100/8100 启动独立前后端并在结束后关闭，不复用你的 3000/8000 服务。无需下载 Playwright Chromium。需要让 `python` 指向已安装后端依赖的 Python 3.13 环境。测试配置见 [playwright.config.ts](apps/web/playwright.config.ts)。
