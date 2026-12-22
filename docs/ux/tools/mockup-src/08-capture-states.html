@@ -1,0 +1,166 @@
+<!-- title: 08 记录与录音的补充状态 -->
+<style>
+  .capture { position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%; height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; box-shadow: inset 0 -6px 0 var(--booth-deep); }
+  .capture::before { content: ""; position: absolute; top: 14px; width: 56px; height: 10px; border-radius: 6px; background: var(--paper); opacity: 0.9; }
+  .capture .mic { width: 72px; height: 72px; border-radius: 50%; background: #fff; color: var(--booth); display: grid; place-items: center; margin-top: 8px; }
+  .capture .mic svg { width: 34px; height: 34px; }
+  .capture strong { font-size: 24px; }
+  .capture .sub { font-size: 15px; color: #e3efe8; }
+  .capture:disabled { background: var(--disabled-bg); color: var(--disabled-ink); box-shadow: none; }
+  .capture:disabled .mic { background: #fff; color: var(--disabled-ink); }
+  .capture:disabled .sub { color: var(--disabled-ink); }
+  .alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 4px; }
+  .alt .btn { min-height: 64px; flex-direction: column; gap: 2px; }
+  .alt .btn small { font-weight: 400; font-size: 13px; color: var(--muted); }
+  /* 修订后的录音屏：停止区固定在底部，中间内容可压缩，矮屏也能看到停止键和“放弃” */
+  .rec { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--ink); color: #fff; }
+  .rec-body { flex: 1; min-height: 0; overflow: hidden; padding: 8px 20px 0; display: grid; align-content: start; gap: 6px; }
+  .rec-top { display: flex; justify-content: space-between; align-items: center; font-size: 15px; color: var(--on-dark-2); }
+  .rec-top .live { color: #ff8a80; font-weight: 700; display: inline-flex; gap: 6px; align-items: center; }
+  .timer { font-family: var(--font-num); font-size: clamp(52px, 11vh, 72px); font-weight: 700; text-align: center; margin: 12px 0 0; line-height: 1.1; }
+  .limit { text-align: center; color: var(--on-dark-2); font-size: 14px; }
+  .rec-msg { background: rgba(255,255,255,.08); border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: #fff; margin-top: 10px; }
+  .rec-msg b { display: block; color: #ffd27a; }
+  .stop-zone { flex-shrink: 0; display: grid; justify-items: center; gap: 4px; padding: 10px 0 24px; }
+  .stop { width: 96px; height: 96px; border-radius: 50%; border: 6px solid #fff; background: var(--alert); display: grid; place-items: center; }
+  .stop i { width: 30px; height: 30px; border-radius: 6px; background: #fff; }
+  .stop-label { font-size: 18px; font-weight: 700; }
+  .rec .btn.ghost { color: var(--on-dark-2); min-height: 44px; }
+  .wave { display: flex; gap: 4px; align-items: center; justify-content: center; height: 56px; margin: 10px 0; }
+  .wave i { width: 5px; border-radius: 3px; background: #9fe0c3; }
+  .wave.dead i { background: #4b6260; height: 6px !important; }
+  .steps-list { margin: 0; padding-left: 20px; font-size: 15px; color: var(--ink-2); display: grid; gap: 6px; }
+</style>
+<div class="board-title">
+  <h1>08 记录与录音的补充状态</h1>
+  <p>补齐 01、02 没画的状态：没有当前展会、录音权限被拒、麦克风没声音、录到上限、手机存储写不进去、存储空间快满。录音屏按评审 P0-1 修订：停止区固定在底部，矮屏（360×640）也能看到停止键和“放弃”。</p>
+</div>
+<div class="board">
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="context-bar"><button class="show-chip" type="button"><strong>还没有进行中的展会</strong><span>点这里选择或新建</span></button></div>
+      <div class="scroll">
+        <div class="empty-state">
+          <h2>先选一个展会</h2>
+          <p>记下的客户都会归到当前展会里，导出 Excel 也按展会分。</p>
+          <button class="btn primary block" type="button">新建展会</button>
+          <button class="btn secondary block" type="button">从已有展会里选</button>
+        </div>
+      </div>
+      {{TABBAR:record:0}}
+    </div>
+    <p class="frame-caption">空状态 · 没有当前展会：不让用户先录再说，因为客户必须属于某个展会。两个出口：新建、从已有里选。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="banner alert" role="alert"><p><b>浏览器不让用麦克风</b>可以先打字或拍名片。要录音，请按下面的步骤打开权限。</p></div>
+        <button class="capture" type="button" disabled>
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path d="M3 3l18 18"/></svg></span>
+          <strong>说一位客户</strong><span class="sub">麦克风未授权</span>
+        </button>
+        <div class="alt">
+          <button class="btn primary" type="button">打字记录<small style="color:#e3efe8">现在就能用</small></button>
+          <button class="btn secondary" type="button">拍名片<small>现在就能用</small></button>
+        </div>
+        <div class="group-h">怎么打开麦克风</div>
+        <ol class="steps-list">
+          <li>点地址栏左边的“锁”或“aA”。</li>
+          <li>把“麦克风”改成“允许”。</li>
+          <li>回到这里点“再试一次”。</li>
+        </ol>
+        <button class="btn secondary block" type="button" style="margin-top:12px">再试一次</button>
+      </div>
+      {{TABBAR:record:0}}
+    </div>
+    <p class="frame-caption">出错 · 录音权限被拒：录音入口变灰但仍显示原因；打字升为主按钮，现场不被卡住。恢复：按步骤开权限后“再试一次”。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="rec">
+        <div class="rec-body">
+          <div class="rec-top"><span class="live"><span class="dot pulse" style="width:10px;height:10px"></span>正在录音</span><span>法兰克福春季家居展</span></div>
+          <div class="timer">00:09</div>
+          <div class="wave dead" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="rec-msg" role="status"><b>没听到声音</b>请靠近手机说话，或检查是否连着耳机。还在录。</div>
+        </div>
+        <div class="stop-zone">
+          <button class="stop" type="button" aria-label="说完了，停止并保存"><i></i></button>
+          <span class="stop-label">说完了</span>
+          <button class="btn ghost" type="button">放弃这段录音</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">出错 · 麦克风没声音（连续 5 秒电平为零）：只提示，不自动停止。修订版布局：计时字号随屏高在 52–72px 之间，停止区固定在底部。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="rec">
+        <div class="rec-body">
+          <div class="rec-top"><span class="live"><span class="dot pulse" style="width:10px;height:10px"></span>正在录音</span><span>法兰克福春季家居展</span></div>
+          <div class="timer">02:50</div>
+          <div class="limit" style="color:#ffd27a;font-weight:700">还剩 10 秒，到时自动停止并保存</div>
+          <div class="wave" aria-hidden="true"><i style="height:18px"></i><i style="height:34px"></i><i style="height:48px"></i><i style="height:28px"></i><i style="height:52px"></i><i style="height:40px"></i><i style="height:22px"></i><i style="height:36px"></i><i style="height:50px"></i><i style="height:30px"></i></div>
+          <p style="text-align:center;color:#d6e0dd;font-size:15px;margin:0">要说的还多？停下后可以在这位客户下“补充一条”。</p>
+        </div>
+        <div class="stop-zone">
+          <button class="stop" type="button" aria-label="说完了，停止并保存"><i></i></button>
+          <span class="stop-label">说完了</span>
+          <button class="btn ghost" type="button">放弃这段录音</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">接近上限（最后 10 秒）：计时下方的提示改为黄色文字。到时自动停止，按“已存到手机”处理，不丢内容。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:1 条未上传}}
+      <div class="scroll" style="opacity:.55"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-label="没存进手机">
+          <div class="grab"></div>
+          <div class="state-icon alert" style="margin-bottom:8px">!</div>
+          <h2>这段录音没存进手机</h2>
+          <p>手机存储写入失败，录音还在这一页上。请先别关掉页面。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">再存一次</button>
+            <button class="btn secondary block" type="button">改为打字记下要点</button>
+          </div>
+          <p style="font-size:14px;margin:10px 0 0;color:var(--muted)">一直失败时，通常是手机存储满了或浏览器在无痕模式。</p>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">出错 · 写入本地失败（EA-08）：这是唯一会真丢数据的时刻，所以用面板拦住，不用一闪而过的提示。“再存一次”用内存里的录音重试。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:9 条未上传}}
+      <div class="scroll">
+        <div class="banner warn" role="status"><p><b>手机存储快满了</b>还能存大约 4 分钟录音。联网同步后会自动腾出空间。</p><button class="act" type="button" style="min-height:44px">立即同步</button></div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong><span class="sub">点一下开始，说完再点一下</span>
+        </button>
+        <div class="alt">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+          <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
+        </div>
+      </div>
+      {{TABBAR:record:5}}
+    </div>
+    <p class="frame-caption">警告 · 存储空间不足（QA 细则“存储空间不足时提示”）：录音入口不关，只提示剩余量和“立即同步”。同一时间首页只显示一条横幅（评审 P0-2）。</p>
+  </div>
+</div>

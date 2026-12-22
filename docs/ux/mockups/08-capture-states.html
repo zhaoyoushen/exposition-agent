@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>08 记录与录音的补充状态 · 展位信号样稿</title>
+<!-- 可选网络字体；离线时回退到系统中文字体，不影响阅读。 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+/* 方向 A「展位信号」设计令牌与组件。仅用于静态样稿，实现时映射到 apps/web/src/app/globals.css 的 @theme。 */
+:root {
+  --ink: #15282a;
+  --ink-2: #3d5150;
+  --muted: #5a6b66;
+  --paper: #eef2ee;
+  --surface: #ffffff;
+  --line: #d6ddd6;
+  --booth: #1d6b52;
+  --booth-deep: #0f4a38;
+  --booth-tint: #e3efe8;
+  --signal: #f2b705;
+  --signal-ink: #6b4e00;
+  --signal-tint: #fff4cc;
+  --flow: #2f6fb0;
+  --flow-tint: #e4eef8;
+  --alert: #c8372d;
+  --alert-tint: #fbe7e4;
+  --alert-ink: #a3271f;
+  --radius-s: 8px;
+  --radius-m: 14px;
+  --radius-l: 22px;
+  --font: "Barlow", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "Barlow Semi Condensed", "Barlow", var(--font);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  color: var(--ink);
+  background: #c9d2cc;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.board { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 32px 16px 64px; }
+.board-title { width: 100%; max-width: 1280px; margin: 0 auto; padding: 28px 16px 0; }
+.board-title h1 { font-size: 22px; margin: 0 0 6px; }
+.board-title p { margin: 0; color: var(--ink-2); max-width: 70ch; }
+.frame-wrap { display: grid; gap: 10px; justify-items: center; }
+.frame-caption { font-size: 14px; color: var(--ink-2); max-width: 390px; text-align: center; }
+.phone {
+  width: 390px; height: 844px; background: var(--paper); border-radius: 36px; overflow: hidden;
+  position: relative; display: flex; flex-direction: column;
+  box-shadow: 0 0 0 10px #15282a, 0 24px 60px rgba(21, 40, 42, 0.35);
+}
+.statusbar { height: 44px; display: flex; justify-content: space-between; align-items: center; padding: 0 26px; font-size: 14px; font-weight: 600; font-family: var(--font-num); }
+.scroll { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
+.scroll::-webkit-scrollbar { display: none; }
+
+/* 顶部上下文条：当前展会 + 同步状态，所有业务页一致 */
+.context-bar { display: flex; align-items: center; gap: 8px; padding: 6px 16px 10px; }
+.show-chip {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 6px 12px; border-radius: var(--radius-m);
+  background: var(--surface); border: 1px solid var(--line); text-align: left; font: inherit; color: inherit;
+}
+.show-chip strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.show-chip span { font-size: 13px; color: var(--muted); }
+.sync-pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600; border: none; font-family: inherit; white-space: nowrap; }
+.sync-pill.ok { background: var(--booth-tint); color: var(--booth-deep); }
+.sync-pill.local { background: var(--signal-tint); color: var(--signal-ink); }
+.sync-pill.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.sync-pill.offline { background: #e2e6e3; color: var(--ink-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+/* 横幅：只用于需要行动的系统状态 */
+.banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius-m); margin: 4px 0 12px; font-size: 15px; }
+.banner p { margin: 0; flex: 1; }
+.banner b { display: block; }
+.banner.warn { background: var(--signal-tint); color: var(--signal-ink); border-left: 5px solid var(--signal); }
+.banner.alert { background: var(--alert-tint); color: #7d1f18; border-left: 5px solid var(--alert); }
+.banner.info { background: var(--flow-tint); color: #1d4874; border-left: 5px solid var(--flow); }
+.banner .act { font-weight: 700; color: inherit; background: none; border: none; font: inherit; font-weight: 700; text-decoration: underline; padding: 10px 0 10px 8px; margin: -10px 0; }
+
+/* 按钮：最小 48px 触控高度 */
+.btn { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; border-radius: var(--radius-m); font: inherit; font-weight: 600; border: none; cursor: pointer; text-decoration: none; }
+.btn.primary { background: var(--booth); color: #fff; }
+.btn.secondary { background: var(--surface); color: var(--booth-deep); border: 1.5px solid var(--booth); }
+.btn.ghost { background: transparent; color: var(--ink-2); }
+.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid #e4a59f; }
+.btn.block { width: 100%; }
+.btn:focus-visible, .tab:focus-visible, .capture:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+
+/* 状态标签：颜色 + 图形 + 文字，三者同时出现，不只靠颜色 */
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.chip.local { background: var(--signal-tint); color: var(--signal-ink); }
+.chip.flow { background: var(--flow-tint); color: #1d4874; }
+.chip.review { background: #fff; color: var(--signal-ink); border: 1.5px solid var(--signal); }
+.chip.done { background: var(--booth-tint); color: var(--booth-deep); }
+.chip.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.chip.muted { background: #e6eae7; color: var(--ink-2); }
+.spin { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+
+/* 列表行 */
+.list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); align-items: center; color: inherit; text-decoration: none; }
+.row:last-child { border-bottom: none; }
+.row .title { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .meta { grid-column: 1 / -1; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.row .excerpt { grid-column: 1 / -1; font-size: 15px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.section-h { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 4px 8px; }
+.section-h h2 { font-size: 17px; margin: 0; }
+.section-h span { font-size: 14px; color: var(--muted); }
+
+/* 底部导航：四个固定入口，拇指区 */
+.tabbar { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px 22px; }
+.tab { display: grid; justify-items: center; gap: 2px; padding: 6px 0; font-size: 13px; color: var(--muted); text-decoration: none; position: relative; border-radius: var(--radius-s); }
+.tab svg { width: 24px; height: 24px; }
+.tab[aria-current="page"] { color: var(--booth-deep); font-weight: 700; }
+.tab[aria-current="page"]::before { content: ""; position: absolute; top: -7px; left: 30%; right: 30%; height: 3px; border-radius: 3px; background: var(--booth); }
+.badge { position: absolute; top: 0; left: 54%; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--signal); color: var(--ink); font-size: 12px; font-weight: 700; display: grid; place-items: center; font-family: var(--font-num); }
+
+/* 表单字段 */
+.field { display: grid; gap: 4px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.field:last-child { border-bottom: none; }
+.field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field input, .field textarea { font: inherit; font-size: 16px; border: none; padding: 2px 0; color: var(--ink); background: transparent; width: 100%; }
+.field textarea { resize: none; }
+.card { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.group-h { font-size: 15px; margin: 18px 4px 8px; display: flex; justify-content: space-between; }
+.group-h small { color: var(--muted); font-weight: 400; font-size: 14px; }
+
+/* 底部固定操作区 */
+.actionbar { padding: 10px 16px 26px; background: var(--surface); border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.topbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
+.topbar h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-btn { width: 48px; height: 48px; display: grid; place-items: center; border: none; background: none; border-radius: 50%; color: var(--ink); font: inherit; font-size: 30px; line-height: 1; }
+.icon-btn svg { width: 24px; height: 24px; }
+.sheet-scrim { position: absolute; inset: 0; background: rgba(21, 40, 42, 0.45); display: flex; align-items: flex-end; }
+.sheet { background: var(--surface); width: 100%; border-radius: var(--radius-l) var(--radius-l) 0 0; padding: 10px 18px 30px; }
+.sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 14px; }
+.sheet h2 { font-size: 20px; margin: 0 0 8px; }
+.sheet p { margin: 0 0 14px; color: var(--ink-2); }
+.toast { position: absolute; left: 16px; right: 16px; bottom: 100px; background: var(--ink); color: #fff; border-radius: var(--radius-m); padding: 14px 16px; display: flex; gap: 10px; align-items: center; font-size: 15px; box-shadow: 0 10px 30px rgba(21, 40, 42, 0.3); }
+.toast b { color: #9fe0c3; }
+@media (prefers-reduced-motion: no-preference) {
+  .pulse { animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(200, 55, 45, 0.45); } 100% { box-shadow: 0 0 0 22px rgba(200, 55, 45, 0); } }
+  .spin { animation: rot 0.9s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+}
+
+/* ---- EA-UX-02 新增：状态样式与修订后的令牌（只新增，不改上面已批准的值） ---- */
+:root {
+  --line-strong: #7c8c86;   /* 输入框边框：对白 3.53:1，满足 WCAG 1.4.11 非文字 3:1 */
+  --flow-ink: #1d4874;      /* 浅蓝底上的文字：对 flow-tint 8.01:1 */
+  --disabled-bg: #e6eae7;
+  --disabled-ink: #5a6b66;  /* 对 disabled-bg 4.64:1，禁用文字仍可读 */
+  --on-dark-2: #b9c6c2;     /* 深色录音屏次要文字：对 ink 8.71:1 */
+}
+.input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 10px 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.input.error { border: 2px solid var(--alert); }
+.err-text { display: flex; gap: 6px; align-items: flex-start; color: var(--alert-ink); font-size: 14px; margin: 6px 2px 0; }
+.err-text::before { content: "!"; flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%; background: var(--alert); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
+.btn.danger-solid { background: var(--alert); color: #fff; }
+.btn.danger-v2 { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); }
+.btn:disabled, .btn[aria-disabled="true"] { background: var(--disabled-bg); color: var(--disabled-ink); border-color: var(--disabled-bg); cursor: not-allowed; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"] .spin { width: 16px; height: 16px; border-width: 2.5px; }
+.btn.text { min-height: 44px; min-width: 44px; padding: 0 8px; background: none; color: var(--booth-deep); font-weight: 600; }
+.skel { background: #dfe5e0; border-radius: 6px; height: 14px; }
+.skel.w40 { width: 40%; } .skel.w60 { width: 60%; } .skel.w80 { width: 80%; } .skel.h20 { height: 20px; }
+.skel-row { display: grid; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line); }
+@media (prefers-reduced-motion: no-preference) {
+  .skel { animation: skel 1.4s ease-in-out infinite; }
+  @keyframes skel { 50% { opacity: 0.55; } }
+}
+.empty-state { text-align: center; padding: 36px 20px 20px; display: grid; gap: 10px; justify-items: center; }
+.empty-state h2 { font-size: 18px; margin: 0; }
+.empty-state p { margin: 0; color: var(--ink-2); font-size: 15px; max-width: 30ch; }
+.empty-state .btn { margin-top: 6px; }
+.state-block { background: var(--surface); border-radius: var(--radius-l); padding: 20px 18px; display: grid; gap: 10px; }
+.state-block h2 { font-size: 18px; margin: 0; }
+.state-block p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.state-icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 20px; }
+.state-icon.alert { background: var(--alert-tint); color: var(--alert-ink); }
+.state-icon.done { background: var(--booth-tint); color: var(--booth-deep); }
+.state-icon.flow { background: var(--flow-tint); color: var(--flow-ink); }
+.state-icon.local { background: var(--signal-tint); color: var(--signal-ink); }
+.toast.ok b { color: #9fe0c3; }
+.toast.fail { background: var(--alert-ink); }
+.toast.fail b { color: #fff; }
+.toast .btn.text { color: #fff; text-decoration: underline; margin-left: auto; }
+.lock-note { display: flex; gap: 8px; align-items: flex-start; background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
+.lock-note::before { content: ""; flex-shrink: 0; width: 14px; height: 16px; margin-top: 3px; border: 2px solid var(--ink-2); border-radius: 3px; border-top-width: 6px; }
+.long { overflow-wrap: anywhere; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin-bottom: 8px; display: grid; gap: 4px; }
+.timeline .t-h { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
+.timeline p { margin: 0; font-size: 15px; color: var(--ink-2); }
+.kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; padding: 14px 16px; font-size: 15px; }
+.kv dt { color: var(--muted); font-size: 14px; }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.steps { display: flex; gap: 6px; margin: 4px 0 14px; }
+.steps i { flex: 1; height: 4px; border-radius: 2px; background: #d6ddd6; }
+.steps i.on { background: var(--booth); }
+.meter { display: flex; gap: 4px; align-items: center; justify-content: center; height: 48px; }
+.meter i { width: 6px; border-radius: 3px; background: var(--booth); }
+.meter.dead i { background: #c3ccc6; height: 6px !important; }
+.banner .act { min-height: 44px; min-width: 44px; } /* 修订：原 43px，补足 44px 触控高度 */
+
+</style>
+</head>
+<body>
+<!-- title: 08 记录与录音的补充状态 -->
+<style>
+  .capture { position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%; height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; box-shadow: inset 0 -6px 0 var(--booth-deep); }
+  .capture::before { content: ""; position: absolute; top: 14px; width: 56px; height: 10px; border-radius: 6px; background: var(--paper); opacity: 0.9; }
+  .capture .mic { width: 72px; height: 72px; border-radius: 50%; background: #fff; color: var(--booth); display: grid; place-items: center; margin-top: 8px; }
+  .capture .mic svg { width: 34px; height: 34px; }
+  .capture strong { font-size: 24px; }
+  .capture .sub { font-size: 15px; color: #e3efe8; }
+  .capture:disabled { background: var(--disabled-bg); color: var(--disabled-ink); box-shadow: none; }
+  .capture:disabled .mic { background: #fff; color: var(--disabled-ink); }
+  .capture:disabled .sub { color: var(--disabled-ink); }
+  .alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 4px; }
+  .alt .btn { min-height: 64px; flex-direction: column; gap: 2px; }
+  .alt .btn small { font-weight: 400; font-size: 13px; color: var(--muted); }
+  /* 修订后的录音屏：停止区固定在底部，中间内容可压缩，矮屏也能看到停止键和“放弃” */
+  .rec { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--ink); color: #fff; }
+  .rec-body { flex: 1; min-height: 0; overflow: hidden; padding: 8px 20px 0; display: grid; align-content: start; gap: 6px; }
+  .rec-top { display: flex; justify-content: space-between; align-items: center; font-size: 15px; color: var(--on-dark-2); }
+  .rec-top .live { color: #ff8a80; font-weight: 700; display: inline-flex; gap: 6px; align-items: center; }
+  .timer { font-family: var(--font-num); font-size: clamp(52px, 11vh, 72px); font-weight: 700; text-align: center; margin: 12px 0 0; line-height: 1.1; }
+  .limit { text-align: center; color: var(--on-dark-2); font-size: 14px; }
+  .rec-msg { background: rgba(255,255,255,.08); border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: #fff; margin-top: 10px; }
+  .rec-msg b { display: block; color: #ffd27a; }
+  .stop-zone { flex-shrink: 0; display: grid; justify-items: center; gap: 4px; padding: 10px 0 24px; }
+  .stop { width: 96px; height: 96px; border-radius: 50%; border: 6px solid #fff; background: var(--alert); display: grid; place-items: center; }
+  .stop i { width: 30px; height: 30px; border-radius: 6px; background: #fff; }
+  .stop-label { font-size: 18px; font-weight: 700; }
+  .rec .btn.ghost { color: var(--on-dark-2); min-height: 44px; }
+  .wave { display: flex; gap: 4px; align-items: center; justify-content: center; height: 56px; margin: 10px 0; }
+  .wave i { width: 5px; border-radius: 3px; background: #9fe0c3; }
+  .wave.dead i { background: #4b6260; height: 6px !important; }
+  .steps-list { margin: 0; padding-left: 20px; font-size: 15px; color: var(--ink-2); display: grid; gap: 6px; }
+</style>
+<div class="board-title">
+  <h1>08 记录与录音的补充状态</h1>
+  <p>补齐 01、02 没画的状态：没有当前展会、录音权限被拒、麦克风没声音、录到上限、手机存储写不进去、存储空间快满。录音屏按评审 P0-1 修订：停止区固定在底部，矮屏（360×640）也能看到停止键和“放弃”。</p>
+</div>
+<div class="board">
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar"><button class="show-chip" type="button"><strong>还没有进行中的展会</strong><span>点这里选择或新建</span></button></div>
+      <div class="scroll">
+        <div class="empty-state">
+          <h2>先选一个展会</h2>
+          <p>记下的客户都会归到当前展会里，导出 Excel 也按展会分。</p>
+          <button class="btn primary block" type="button">新建展会</button>
+          <button class="btn secondary block" type="button">从已有展会里选</button>
+        </div>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">空状态 · 没有当前展会：不让用户先录再说，因为客户必须属于某个展会。两个出口：新建、从已有里选。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 柏林时间</span></button>
+  <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
+</div>
+      <div class="scroll">
+        <div class="banner alert" role="alert"><p><b>浏览器不让用麦克风</b>可以先打字或拍名片。要录音，请按下面的步骤打开权限。</p></div>
+        <button class="capture" type="button" disabled>
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path d="M3 3l18 18"/></svg></span>
+          <strong>说一位客户</strong><span class="sub">麦克风未授权</span>
+        </button>
+        <div class="alt">
+          <button class="btn primary" type="button">打字记录<small style="color:#e3efe8">现在就能用</small></button>
+          <button class="btn secondary" type="button">拍名片<small>现在就能用</small></button>
+        </div>
+        <div class="group-h">怎么打开麦克风</div>
+        <ol class="steps-list">
+          <li>点地址栏左边的“锁”或“aA”。</li>
+          <li>把“麦克风”改成“允许”。</li>
+          <li>回到这里点“再试一次”。</li>
+        </ol>
+        <button class="btn secondary block" type="button" style="margin-top:12px">再试一次</button>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">出错 · 录音权限被拒：录音入口变灰但仍显示原因；打字升为主按钮，现场不被卡住。恢复：按步骤开权限后“再试一次”。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="rec">
+        <div class="rec-body">
+          <div class="rec-top"><span class="live"><span class="dot pulse" style="width:10px;height:10px"></span>正在录音</span><span>法兰克福春季家居展</span></div>
+          <div class="timer">00:09</div>
+          <div class="wave dead" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="rec-msg" role="status"><b>没听到声音</b>请靠近手机说话，或检查是否连着耳机。还在录。</div>
+        </div>
+        <div class="stop-zone">
+          <button class="stop" type="button" aria-label="说完了，停止并保存"><i></i></button>
+          <span class="stop-label">说完了</span>
+          <button class="btn ghost" type="button">放弃这段录音</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">出错 · 麦克风没声音（连续 5 秒电平为零）：只提示，不自动停止。修订版布局：计时字号随屏高在 52–72px 之间，停止区固定在底部。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="rec">
+        <div class="rec-body">
+          <div class="rec-top"><span class="live"><span class="dot pulse" style="width:10px;height:10px"></span>正在录音</span><span>法兰克福春季家居展</span></div>
+          <div class="timer">02:50</div>
+          <div class="limit" style="color:#ffd27a;font-weight:700">还剩 10 秒，到时自动停止并保存</div>
+          <div class="wave" aria-hidden="true"><i style="height:18px"></i><i style="height:34px"></i><i style="height:48px"></i><i style="height:28px"></i><i style="height:52px"></i><i style="height:40px"></i><i style="height:22px"></i><i style="height:36px"></i><i style="height:50px"></i><i style="height:30px"></i></div>
+          <p style="text-align:center;color:#d6e0dd;font-size:15px;margin:0">要说的还多？停下后可以在这位客户下“补充一条”。</p>
+        </div>
+        <div class="stop-zone">
+          <button class="stop" type="button" aria-label="说完了，停止并保存"><i></i></button>
+          <span class="stop-label">说完了</span>
+          <button class="btn ghost" type="button">放弃这段录音</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">接近上限（最后 10 秒）：计时下方的提示改为黄色文字。到时自动停止，按“已存到手机”处理，不丢内容。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 柏林时间</span></button>
+  <button class="sync-pill local" type="button"><span class="dot"></span>1 条未上传</button>
+</div>
+      <div class="scroll" style="opacity:.55"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-label="没存进手机">
+          <div class="grab"></div>
+          <div class="state-icon alert" style="margin-bottom:8px">!</div>
+          <h2>这段录音没存进手机</h2>
+          <p>手机存储写入失败，录音还在这一页上。请先别关掉页面。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">再存一次</button>
+            <button class="btn secondary block" type="button">改为打字记下要点</button>
+          </div>
+          <p style="font-size:14px;margin:10px 0 0;color:var(--muted)">一直失败时，通常是手机存储满了或浏览器在无痕模式。</p>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">出错 · 写入本地失败（EA-08）：这是唯一会真丢数据的时刻，所以用面板拦住，不用一闪而过的提示。“再存一次”用内存里的录音重试。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 柏林时间</span></button>
+  <button class="sync-pill local" type="button"><span class="dot"></span>9 条未上传</button>
+</div>
+      <div class="scroll">
+        <div class="banner warn" role="status"><p><b>手机存储快满了</b>还能存大约 4 分钟录音。联网同步后会自动腾出空间。</p><button class="act" type="button" style="min-height:44px">立即同步</button></div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong><span class="sub">点一下开始，说完再点一下</span>
+        </button>
+        <div class="alt">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+          <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
+        </div>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">警告 · 存储空间不足（QA 细则“存储空间不足时提示”）：录音入口不关，只提示剩余量和“立即同步”。同一时间首页只显示一条横幅（评审 P0-2）。</p>
+  </div>
+</div>
+
+</body>
+</html>
