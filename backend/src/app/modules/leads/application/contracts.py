@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from app.shared.domain.errors import Conflict
 
 Text = Annotated[str, Field(max_length=2000)]
 
@@ -54,6 +56,22 @@ class LeadFieldsV1(BaseModel):
     follow_up_date: date | None
     follow_up_date_raw: Text | None
     notes: Text | None
+
+
+def stored_fields(data: object) -> dict:
+    """校验并规范化数据库里已存的字段（确认资料或草稿），返回 ``model_dump`` 结果。
+
+    数据库只检查“是 JSON 对象”，字段清单只在 LeadFieldsV1 维护（ADR 0014，QA EA-QA-06）。
+    存量数据不合规（例如被绕过服务层写入）时返回 409 ``STORED_DATA_INVALID``，而不是 500；
+    异常消息不包含字段内容。
+    """
+    try:
+        return LeadFieldsV1.model_validate(data).model_dump(mode="json")
+    except ValidationError:
+        raise Conflict(
+            "这个客户已保存的资料格式不正确，暂时无法整理或修改，请联系管理员处理。",
+            "STORED_DATA_INVALID",
+        ) from None
 
 
 class LeadPatchV1(LeadFieldsV1):

@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from team_support import as_admin
 from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
 
@@ -126,8 +127,8 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
             async with unit() as repo:
                 exhibition = await repo.one(
                     """INSERT INTO app.exhibitions
-                    (id,owner_id,name,timezone,created_at,updated_at)
-                    VALUES(:id,:owner,'跨天展会','Europe/Paris',now(),now()) RETURNING *""",
+                    (id,team_id,created_by,name,timezone,created_at,updated_at)
+                    VALUES(:id,:team,:me,'跨天展会','Europe/Paris',now(),now()) RETURNING *""",
                     id=uuid4(),
                 )
             lead = await service.create(exhibition["id"], lead_id)
@@ -135,12 +136,12 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
 
             async def message(content, day):
                 saved = await service.submit(conversation, uuid4(), content)
-                async with unit() as repo:
-                    await repo.rows(
-                        """UPDATE app.messages SET recorded_at=:date
-                        WHERE owner_id=:owner AND id=:id RETURNING id""",
-                        date=datetime(2026, 9, day, 10, tzinfo=UTC),
-                        id=saved["id"],
+                # app_runtime 没有 messages.recorded_at 的 UPDATE 权限（ADR 0014 授权矩阵），
+                # 测试用迁移角色改写接收时间来模拟跨天录入。
+                with as_admin(settings) as conn:
+                    conn.execute(
+                        "UPDATE app.messages SET recorded_at=%s WHERE id=%s",
+                        [datetime(2026, 9, day, 10, tzinfo=UTC), saved["id"]],
                     )
                 return saved
 

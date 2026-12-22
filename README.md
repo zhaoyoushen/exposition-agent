@@ -181,7 +181,7 @@ npm.cmd ci
 
 M1 必须先运行上面的 `start-infra.ps1`。前端只持有 `NEXT_PUBLIC_SUPABASE_URL` 和可公开的 publishable key；后端 `DATABASE_URL` 使用受限 `app_runtime` 角色和 `postgresql+asyncpg` 驱动，`MIGRATION_DATABASE_URL` 使用独立迁移凭证和 `postgresql+psycopg`。环境示例列出具体变量，真实秘密不提交。Auth/数据库连接失败时业务请求报错，健康检查只表示 API 进程存活。
 
-修改表结构后，在 `backend/` 执行 `python -m alembic upgrade head`。本地 Auth 地址为 54321，数据库为 54322；它们属于开发环境。根目录执行 `npm.cmd run infra:stop` 停止本地基础设施，正常停止保留数据；不要为日常启动执行数据库 reset 或删除 Docker 卷。若找不到 Docker 命令，使用 Docker Desktop 自带 CLI 或先将其目录加入当前终端 PATH。
+数据库结构由 `backend/alembic/versions` 中的迁移定义。拉取新代码后，在 `backend/` 执行 `python -m alembic upgrade head`：库的 revision 在当前迁移链上时按增量迁移升级。**基线规则**：EA-02a 把迁移链重置为团队基线 `tb0001`–`tb0003`（见 [ADR 0014](docs/adr/0014-团队数据空间与成员权限.md)），库的 revision 不在当前链上时（团队化之前的 `0001`–`0009`，或 **PR #9 分支任一提交建过的第一版团队基线 `t0001`–`t0003`**），升级会以非零退出码失败并提示重置；API 启动自检和 `/api/v1/ready` 也会拒绝 revision 不是当前 head（`tb0004`）的库。此时在仓库根目录执行一次 `uv run --project backend python scripts/reset-app-schema.py --yes`（只接受 127.0.0.1:54322，删除 app schema 后重新迁移，Auth 账号保留；下次打开应用时 `GET /api/v1/me` 自动建个人团队）。用 PR #9 的 `de6c8f7`、`aa21f42` 等提交（迁移 id 已是 `tb0001`–`tb0003`）建过的库在当前链上，直接执行 `alembic upgrade head` 会运行 `tb0004`，结构和权限与新库相同，**不需要重置**（已用这两个提交的真实代码建库验证）；只有 `t0001`–`t0003` 或 `0001`–`0009` 的库需要重置。**迁移不可修改规则**：迁移文件一旦推送到任何远端分支，就按字节冻结（包括注释和格式），本地从未推送的才可以修改，结构或权限变化一律写新的 revision（例如 `tb0004_lock_public_schema` 收紧 public 权限，而不是改 `tb0003`）；`backend/alembic/versions.sha256` 和单元测试 `tests/test_migration_rules.py` 阻止分支内修改已推送的迁移，CI 的 `scripts/check_migrations_immutable.py` 拒绝修改、删除或改名主干上已有迁移的 PR；迁移文件只能导入 alembic 和标准库。详见 [backend/alembic/README.md](backend/alembic/README.md)。API 期望的 revision 是 `tb0004`。本地 Auth 地址为 54321，数据库为 54322；它们属于开发环境。根目录执行 `npm.cmd run infra:stop` 停止本地基础设施，正常停止保留数据；不要为日常启动执行数据库 reset 或删除 Docker 卷。若找不到 Docker 命令，使用 Docker Desktop 自带 CLI 或先将其目录加入当前终端 PATH。
 
 M0 有可运行的默认值，不创建环境文件也能启动。需要修改时，在文件不存在的情况下复制示例：
 
@@ -212,7 +212,7 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 ### M2 文字录入与模型配置
 
-已有用户先按上方锁文件步骤安装新增 PyAV（当前 18.1.1；18.1.0 因 double-free 被上游撤回），再在 `backend/` 执行 `python -m alembic upgrade head`（也可以重跑基础设施脚本），当前增量迁移到 0007；不会清空旧数据。PyAV 二进制包自带 FFmpeg，无需额外安装 ffmpeg 命令。本机 Anaconda 中 zstandard 二进制被其他程序占用，暂固定兼容版本 0.24.0；不要为升级依赖删除环境目录。拉取排除 orjson 的变更（EA-SEC-01）后，已有开发环境须在 `backend/` 执行一次 `uv sync --frozen`，否则旧虚拟环境里仍有 orjson，`tests/test_no_orjson.py` 会失败。
+已有用户先按上方锁文件步骤安装新增 PyAV（当前 18.1.1；18.1.0 因 double-free 被上游撤回），再在 `backend/` 执行 `python -m alembic upgrade head`（也可以重跑基础设施脚本）。（历史说明：此处原为增量迁移到 0007；EA-02a 起迁移链已重置为团队基线，见上方“可选配置”。）PyAV 二进制包自带 FFmpeg，无需额外安装 ffmpeg 命令。本机 Anaconda 中 zstandard 二进制被其他程序占用，暂固定兼容版本 0.24.0；不要为升级依赖删除环境目录。拉取排除 orjson 的变更（EA-SEC-01）后，已有开发环境须在 `backend/` 执行一次 `uv sync --frozen`，否则旧虚拟环境里仍有 orjson，`tests/test_no_orjson.py` 会失败。
 
 进入展会 → 新建客户 → 输入一段交流 → 保存原文并整理。当前缺 OpenRouter 配置会显示“原文已保存”；稍后填写 `backend/.env` 的 `OPENROUTER_API_KEY` 和 `EXTRACTION_MODEL`，重启后端，再打开同一客户重试。密钥仅放后端，模型需支持 JSON Schema。
 

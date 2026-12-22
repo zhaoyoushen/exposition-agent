@@ -1,0 +1,133 @@
+"""运行数据库角色自检（ADR 0014 第 1 节）：防止把迁移账号误配成 API 的运行账号。
+
+RLS 对超级用户、带 BYPASSRLS 的角色和（未 FORCE 的）表 owner 不生效。
+API 只要用了这样的角色，所有团队隔离都会静默失效，所以启动时和 ``/ready`` 都要检查，
+不满足就拒绝提供服务。
+
+同一处还核对数据库的迁移 revision 等于代码期望的 ``EXPECTED_SCHEMA_REVISION``：
+用更早的基线建过的库（PR #9 审查期间的 t0001–t0003，或团队化之前的 0001–0009）结构不同，
+不能让它看起来健康（QA EA-QA-06 复核）。新增迁移时必须同步修改这个常量，
+``tests/test_team_structure.py`` 断言它等于 alembic 的 head。
+
+.NET 类比：类似在 ``Program.cs`` 启动时校验连接字符串用的不是 ``sa``，
+区别是这里查询的是数据库实际授予的属性，而不是配置文本。
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
+
+ROLE_CHECK_QUERY = """
+    SELECT r.rolsuper, r.rolbypassrls,
+           EXISTS (
+               SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname = 'app' AND c.relkind = 'r'
+                 AND pg_has_role(current_user, c.relowner, 'MEMBER')
+           ) AS owns_app_tables
+    FROM pg_roles r WHERE r.rolname = current_user
+"""
+ROLE_CHECK_SQL = text(ROLE_CHECK_QUERY)
+ROLE_FLAGS = ("superuser", "bypassrls", "table owner")
+
+EXPECTED_SCHEMA_REVISION = "tb0004"
+# 先判断版本表存在且可读，再读取：直接 SELECT 不存在或无权限的表会让整个连接报错。
+REVISION_READABLE_QUERY = """
+    SELECT CASE WHEN to_regclass('public.alembic_version') IS NULL THEN false
+                ELSE has_table_privilege('public.alembic_version', 'SELECT') END
+"""
+REVISION_QUERY = "SELECT version_num FROM public.alembic_version"
+RESET_HINT = "uv run --project backend python scripts/reset-app-schema.py --yes"
+
+
+class DatabaseNotServable(RuntimeError):
+    """数据库连接可用但不能提供服务（角色不安全或结构不是期望的版本）；映射为 503。"""
+
+
+class UnsafeDatabaseRole(DatabaseNotServable):
+    """运行账号能绕过 RLS；消息只含属性名，不含连接串或密码。"""
+
+
+class StaleSchema(DatabaseNotServable):
+    """数据库 revision 不是代码期望的 head：旧基线建的库必须重置，未迁移的库必须先迁移。
+
+    ``reason_zh`` 是给用户看的具体原因（版本表不可读、为空、多行或修订号不对），不含连接信息。
+    """
+
+    def __init__(self, message: str, reason_zh: str):
+        super().__init__(message)
+        self.reason_zh = reason_zh
+
+
+async def assert_runtime_role(connection: AsyncConnection | AsyncSession) -> None:
+    """角色能绕过 RLS（超级用户、BYPASSRLS、app 表 owner）或库 revision 不是期望值时抛出。"""
+    row = (await connection.execute(ROLE_CHECK_SQL)).one()
+    _raise_if_unsafe(tuple(row))
+    readable = (await connection.execute(text(REVISION_READABLE_QUERY))).scalar_one()
+    revisions = (
+        [row[0] for row in await connection.execute(text(REVISION_QUERY))] if readable else None
+    )
+    _raise_if_stale(revisions)
+
+
+def _raise_if_stale(revisions: list[str] | None) -> None:
+    """``revisions`` 为 None 表示版本表不存在或不可读。只有“恰好一行且等于期望值”才通过；
+    连接检查、启动自检和 /ready 共用这一个判断，所以对多行、空表的结论一致。"""
+    if revisions is None:
+        reason = "public.alembic_version is missing or not readable by this role (not migrated)"
+        reason_zh = "数据库版本表不存在或不可读（尚未迁移）"
+    elif not revisions:
+        reason = "public.alembic_version is empty (not migrated)"
+        reason_zh = "数据库版本表为空（尚未迁移）"
+    elif len(revisions) > 1:
+        reason = f"public.alembic_version has {len(revisions)} rows {sorted(revisions)!r}"
+        reason_zh = f"数据库版本表有 {len(revisions)} 行，应只有 1 行"
+    elif revisions[0] != EXPECTED_SCHEMA_REVISION:
+        reason = f"database revision is {revisions[0]!r}"
+        reason_zh = f"数据库修订号为 {revisions[0]}，程序需要 {EXPECTED_SCHEMA_REVISION}"
+    else:
+        return
+    raise StaleSchema(
+        f"Database schema is not at the expected revision {EXPECTED_SCHEMA_REVISION!r}: {reason}. "
+        "Run the migrations; if the schema was built from an earlier baseline, reset it with: "
+        + RESET_HINT,
+        reason_zh,
+    )
+
+
+def _raise_if_unsafe(flags: tuple) -> None:
+    problems = [name for name, flag in zip(ROLE_FLAGS, flags, strict=True) if flag]
+    if problems:
+        raise UnsafeDatabaseRole(
+            "DATABASE_URL role bypasses row level security: " + ", ".join(problems)
+        )
+
+
+def install_role_guard(engine: AsyncEngine) -> None:
+    """连接池每建立一个新的物理连接就检查一次角色；不安全时这个连接直接失败。
+
+    这样启动时数据库暂时连不上、自检被跳过的情况也被覆盖（QA EA-QA-06 D2）：
+    之后任何入口（请求依赖、整理用的 UnitOfWork、回执查询）拿到的都是检查过的连接，
+    一条业务语句都不会在不安全的角色上执行。只在建连时查一次，开销可忽略。
+
+    实现：SQLAlchemy 连接池的 ``connect`` 事件是同步回调，异步驱动通过
+    ``run_async`` 在同一个连接上执行查询（asyncpg 的 ``fetchrow``）。
+    失败时先关闭这个原始连接（事件里抛错时连接池不会替我们关闭），再抛 UnsafeDatabaseRole
+    或 StaleSchema（库 revision 不是期望的 head），presentation/errors.py 把它们映射为 503。
+    """
+
+    async def probe(conn) -> tuple[tuple, str | None]:
+        flags = tuple(await conn.fetchrow(ROLE_CHECK_QUERY))
+        readable = await conn.fetchval(REVISION_READABLE_QUERY)
+        rows = await conn.fetch(REVISION_QUERY) if readable else None
+        return flags, ([row[0] for row in rows] if rows is not None else None)
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def check_new_connection(dbapi_connection, _record) -> None:
+        flags, revisions = dbapi_connection.run_async(probe)
+        try:
+            _raise_if_unsafe(flags)
+            _raise_if_stale(revisions)
+        except DatabaseNotServable:
+            dbapi_connection.close()
+            raise

@@ -36,7 +36,7 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 
 ## Supabase 准备
 
-使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。业务迁移由项目管理员执行，0001–0009 会建立 app schema、表、授权与 RLS。不要在生产运行 scripts/configure-local.py。
+使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。上线前（迁移完成、对外开放之前）须核对 Data API 暴露（ADR 0014 第 4 节）：对 public 及其他 Data API 暴露的 schema 中的每个表和函数，分别用 publishable key、登录用户的 JWT、service key 请求 `https://<项目>/rest/v1/<表>`（读、插入、修改、删除）和 `https://<项目>/rest/v1/rpc/<函数>`（调用），必须全部被权限拒绝（42501，不能只是“找不到”）；并对该库运行 `tests/test_team_structure.py` 中的行为元测试、清单断言和授权检查。Supabase 管理角色 `supabase_admin` 在 public 中创建的对象仍会自动授予三个 API 角色，本项目迁移管不到，这些检查会发现它们，必须处理。云端项目的默认权限可能与本地 CLI 栈不同。业务迁移由项目管理员执行，团队基线 tb0001–tb0003（ADR 0014）会建立 app schema、身份表与 SECURITY DEFINER 函数、业务表、逐表逐命令授权、FORCE RLS 和触发器。迁移链已于 EA-02a 重置：曾按旧 0001–0009 迁移的库没有真实数据时新建空库再迁移；不要对有数据的库执行。不要在生产运行 scripts/configure-local.py。
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 
@@ -53,11 +53,11 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps 
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api web gateway
 ```
 
-先迁移，成功后再启动服务。生产迁移前须有经过验证的备份，当前尚未做云端恢复演练。迁移不是 API 启动的隐式副作用，不给 HTTP 进程管理连接。
+先迁移，成功后再启动服务。API 在启动时、`/ready` 和每个新数据库连接上都核对迁移 revision 等于代码期望的 head（ADR 0014），所以部署顺序固定为“先迁移、再重启 API”：迁移完成到新 API 启动之间，旧进程新建的数据库连接会因 revision 不匹配被拒绝，相关请求返回 503（已建立的连接不受影响）；单机部署下这是预期的短暂中断，重启新版本后恢复。生产迁移前须有经过验证的备份，当前尚未做云端恢复演练。迁移不是 API 启动的隐式副作用，不给 HTTP 进程管理连接。
 
 SITE_ADDRESS 填真实域名，A/AAAA 记录指向服务器，80/443 可达，Caddy 数据卷持久保存。满足条件后 Caddy 自动申请、续期并将 HTTP 重定向 HTTPS；当前没有验证实际证书签发。依据：[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)。不要执行带 `-v` 的 down 来清除证书卷。
 
-API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接和 0009 摘要表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
+API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接、运行角色（超级用户、BYPASSRLS 或 app 表 owner 时返回 503，API 启动时也会拒绝启动）、数据库迁移 revision（不是代码期望的 head `tb0004` 时同样返回 503 并拒绝启动，所以必须先迁移再启动）和团队基线表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
 
 ```powershell
 docker compose --env-file deploy/.env -f deploy/compose.yaml ps

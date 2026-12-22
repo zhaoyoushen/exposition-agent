@@ -1,10 +1,16 @@
-"""客户 HTTP 边界：验证 DTO 并装配用例，处理期间没有请求级长事务。"""
+"""客户 HTTP 边界：验证 DTO 并装配用例，处理期间没有请求级长事务。
+
+创建内容的写接口（新建客户、提交记录、分配随手记）必须带 ``X-Membership-Epoch``：
+手机暂存内容时记下的 /me epoch；与本事务加锁后读到的 epoch 不一致时返回
+409 ``MEMBERSHIP_EPOCH_MISMATCH``（ADR 0014 第 7 节）。
+"""
 
 import logging
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -12,7 +18,11 @@ from app.modules.identity.application.ports import Principal
 from app.modules.leads.application.contracts import LeadFieldsV1
 from app.modules.leads.application.service import LeadService
 from app.modules.leads.infrastructure.export import export_workbook
-from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
+from app.modules.leads.infrastructure.repository import (
+    MAX_RECEIPT_IDS,
+    SqlLeadUnitOfWork,
+    accepted_client_ids,
+)
 from app.presentation.dependencies import current_user
 
 router = APIRouter(prefix="/api/v1", tags=["leads"])
@@ -32,6 +42,7 @@ def lead_service(
 
 
 Service = Annotated[LeadService, Depends(lead_service)]
+Epoch = Annotated[UUID, Header(alias="X-Membership-Epoch")]
 
 
 class RequestBody(BaseModel):
@@ -43,8 +54,21 @@ class CreateLead(RequestBody):
 
 
 class SubmitMessage(RequestBody):
+    """client_captured_at：手机首次暂存的时间（带时区）；超出 [-7 天, +5 分钟] 时服务端校正。"""
+
     client_message_id: UUID
     content: str = Field(min_length=1, max_length=12000, pattern=r"\S")
+    client_captured_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def aware_capture_time(self):
+        if self.client_captured_at is not None and self.client_captured_at.tzinfo is None:
+            raise ValueError("client_captured_at must include a timezone offset")
+        return self
+
+
+class ReceiptQuery(RequestBody):
+    client_ids: list[UUID] = Field(max_length=MAX_RECEIPT_IDS)
 
 
 class ProcessMessage(RequestBody):
@@ -78,8 +102,10 @@ class ConfirmDraft(BaseVersion):
 
 
 @router.post("/exhibitions/{exhibition_id}/leads", status_code=201)
-async def create_lead(exhibition_id: UUID, body: CreateLead, service: Service) -> dict:
-    return await service.create(exhibition_id, body.client_lead_id)
+async def create_lead(
+    exhibition_id: UUID, body: CreateLead, service: Service, membership_epoch: Epoch
+) -> dict:
+    return await service.create(exhibition_id, body.client_lead_id, membership_epoch)
 
 
 @router.get("/exhibitions/{exhibition_id}/leads")
@@ -98,13 +124,22 @@ async def public_conversation(exhibition_id: UUID, service: Service) -> dict:
 
 
 @router.post("/messages/{message_id}/resolve")
-async def resolve_message(message_id: UUID, body: ResolveMessage, service: Service) -> dict:
-    return await service.resolve(message_id, body.target, body.lead_id)
+async def resolve_message(
+    message_id: UUID, body: ResolveMessage, service: Service, membership_epoch: Epoch
+) -> dict:
+    return await service.resolve(message_id, body.target, body.lead_id, membership_epoch)
 
 
 @router.delete("/public-messages/{message_id}", status_code=204)
 async def delete_public_message(message_id: UUID, service: Service) -> Response:
     await service.delete_public_message(message_id)
+    return Response(status_code=204)
+
+
+@router.delete("/lead-messages/{message_id}", status_code=204)
+async def delete_lead_message(message_id: UUID, service: Service) -> Response:
+    """删除客户会话中的一条记录：录入人或管理员（Q1）。"""
+    await service.delete_lead_message(message_id)
     return Response(status_code=204)
 
 
@@ -124,15 +159,36 @@ async def get_messages(
     conversation_id: UUID, service: Service, before: int | None = Query(None, ge=1)
 ) -> dict:
     items = await service.messages(conversation_id, before)
-    return {
-        "items": items,
-        "next_before": items[0]["sequence"] if items and items[0]["sequence"] > 1 else None,
-    }
+    older = bool(items) and await service.has_older(conversation_id, items[0]["sequence"])
+    return {"items": items, "next_before": items[0]["sequence"] if older else None}
 
 
 @router.post("/conversations/{conversation_id}/messages", status_code=201)
-async def submit_message(conversation_id: UUID, body: SubmitMessage, service: Service) -> dict:
-    return await service.submit(conversation_id, body.client_message_id, body.content)
+async def submit_message(
+    conversation_id: UUID, body: SubmitMessage, service: Service, membership_epoch: Epoch
+) -> dict:
+    return await service.submit(
+        conversation_id,
+        body.client_message_id,
+        body.content,
+        membership_epoch,
+        body.client_captured_at,
+    )
+
+
+@router.post("/sync/receipts")
+async def sync_receipts(
+    body: ReceiptQuery,
+    request: Request,
+    principal: Annotated[Principal, Depends(current_user)],
+) -> dict:
+    """只回答哪些客户端 ID 已入库（不返回内容）；被移除的成员也能查询自己的回执。"""
+    if request.app.state.session_factory is None:
+        raise HTTPException(503)
+    accepted = await accepted_client_ids(
+        request.app.state.session_factory, principal.user_id, body.client_ids
+    )
+    return {"accepted": accepted}
 
 
 @router.post("/messages/{message_id}/process")
@@ -175,11 +231,15 @@ async def confirm_draft(draft_id: UUID, body: ConfirmDraft, service: Service) ->
 
 @router.get("/exhibitions/{exhibition_id}/export.xlsx")
 async def export_leads(exhibition_id: UUID, service: Service) -> Response:
-    rows = await service.export_rows(exhibition_id)
+    rows, skipped = await service.export_rows(exhibition_id)
     # 文件生成是同步 CPU/内存工作，转入线程避免阻塞 API 的事件循环。
     content = await run_in_threadpool(export_workbook, rows)
     return Response(
         content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="confirmed-leads.xlsx"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="confirmed-leads.xlsx"',
+            # 格式不合规而跳过的客户数；界面提示在 EA-19 实现。
+            "X-Export-Skipped-Rows": str(skipped),
+        },
     )

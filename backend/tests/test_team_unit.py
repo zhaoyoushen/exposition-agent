@@ -1,0 +1,174 @@
+"""团队权限的纯单元测试（ADR 0014 第 12 节末尾）：不连数据库。
+
+覆盖 require_creator_or_admin / require_admin 的真值表、load_actor 三种结果到 HTTP 错误的映射、
+采集时间边界值（正好 7 天、正好 5 分钟）、数据库错误码映射。
+"""
+
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.modules.identity.domain.actor import (
+    Actor,
+    actor_status_error,
+    require_admin,
+    require_creator_or_admin,
+    require_epoch,
+)
+from app.modules.leads.domain.capture_time import resolve_captured_at
+from app.presentation.errors import register_error_handlers
+from app.shared.domain.errors import Conflict, Forbidden, NotFound
+from app.shared.infrastructure.db_errors import translate_db_error
+
+ME, OTHER = uuid4(), uuid4()
+
+
+def actor(role: str) -> Actor:
+    return Actor(ME, uuid4(), role, uuid4(), "me")
+
+
+@pytest.mark.parametrize(
+    "role,owner,allowed",
+    [
+        ("member", ME, True),
+        ("member", OTHER, False),
+        ("member", None, False),
+        ("admin", ME, True),
+        ("admin", OTHER, True),
+        ("admin", None, True),
+    ],
+)
+def test_require_creator_or_admin_truth_table(role, owner, allowed):
+    if allowed:
+        require_creator_or_admin(actor(role), owner)
+    else:
+        with pytest.raises(Forbidden) as error:
+            require_creator_or_admin(actor(role), owner)
+        assert error.value.code == "FORBIDDEN_NOT_CREATOR"
+
+
+@pytest.mark.parametrize("role,allowed", [("admin", True), ("member", False)])
+def test_require_admin_truth_table(role, allowed):
+    if allowed:
+        require_admin(actor(role))
+    else:
+        with pytest.raises(Forbidden) as error:
+            require_admin(actor(role))
+        assert error.value.code == "FORBIDDEN_NOT_ADMIN"
+
+
+def test_epoch_mismatch_is_conflict_and_none_is_internal():
+    me = actor("member")
+    require_epoch(me, me.membership_epoch)
+    require_epoch(me, None)
+    with pytest.raises(Conflict) as error:
+        require_epoch(me, uuid4())
+    assert error.value.code == "MEMBERSHIP_EPOCH_MISMATCH"
+
+
+@pytest.mark.parametrize(
+    "status,code", [("removed", "TEAM_MEMBERSHIP_REVOKED"), ("none", "TEAM_REQUIRED")]
+)
+def test_load_actor_status_maps_to_403(status, code):
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/probe")
+    async def probe():
+        raise actor_status_error(status)
+
+    @app.middleware("http")
+    async def request_id(request, call_next):
+        request.state.request_id = "test"
+        return await call_next(request)
+
+    response = TestClient(app).get("/probe")
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == code
+
+
+RECEIVED = datetime(2026, 12, 21, 12, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "client,expected,corrected",
+    [
+        (None, RECEIVED, False),
+        (RECEIVED - timedelta(days=7), RECEIVED - timedelta(days=7), False),
+        (RECEIVED - timedelta(days=7, microseconds=1), RECEIVED, True),
+        (RECEIVED + timedelta(minutes=5), RECEIVED + timedelta(minutes=5), False),
+        (RECEIVED + timedelta(minutes=5, microseconds=1), RECEIVED, True),
+        (RECEIVED - timedelta(hours=3), RECEIVED - timedelta(hours=3), False),
+    ],
+)
+def test_captured_at_boundaries(client, expected, corrected):
+    assert resolve_captured_at(client, RECEIVED) == (expected, corrected)
+
+
+def test_captured_at_requires_timezone():
+    with pytest.raises(ValueError):
+        resolve_captured_at(datetime(2026, 12, 21), RECEIVED)
+
+
+class FakeOrig(Exception):
+    def __init__(self, sqlstate, message):
+        super().__init__(message)
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    "state,message,kind,code",
+    [
+        ("EA401", "FORBIDDEN_NOT_ADMIN", Forbidden, "FORBIDDEN_NOT_ADMIN"),
+        ("EA402", "FORBIDDEN_NOT_CREATOR", Forbidden, "FORBIDDEN_NOT_CREATOR"),
+        ("EA404", "INVITE_INVALID", NotFound, None),
+        ("EA409", "LAST_ADMIN", Conflict, "LAST_ADMIN"),
+        ("42501", "new row violates row-level security policy", Forbidden, "FORBIDDEN"),
+        ("23505", "duplicate key", Conflict, "CONFLICT"),
+    ],
+)
+def test_db_errors_map_to_domain(state, message, kind, code):
+    translated = translate_db_error(FakeOrig(state, message))
+    assert isinstance(translated, kind)
+    if code:
+        assert translated.code == code
+    assert translate_db_error(FakeOrig("22001", "too long")) is None
+
+
+def test_expected_schema_revision_is_the_alembic_head():
+    """新增迁移时必须同步 EXPECTED_SCHEMA_REVISION，否则启动自检和 /ready 会拒绝新库。"""
+    from pathlib import Path
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from app.shared.infrastructure.role_check import EXPECTED_SCHEMA_REVISION
+
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    assert ScriptDirectory.from_config(config).get_heads() == [EXPECTED_SCHEMA_REVISION]
+
+
+@pytest.mark.parametrize(
+    "revisions,fragment",
+    [
+        (None, "不存在或不可读"),
+        ([], "为空"),
+        (["tb0004", "tb0003"], "有 2 行"),
+        (["t0003"], "修订号为 t0003"),
+    ],
+)
+def test_stale_schema_reasons_are_specific(revisions, fragment):
+    """连接检查、启动自检和 /ready 共用同一个判断；多行和空表都算不正确，原因写清楚。"""
+    from app.shared.infrastructure.role_check import (
+        EXPECTED_SCHEMA_REVISION,
+        StaleSchema,
+        _raise_if_stale,
+    )
+
+    _raise_if_stale([EXPECTED_SCHEMA_REVISION])
+    with pytest.raises(StaleSchema) as error:
+        _raise_if_stale(revisions)
+    assert fragment in error.value.reason_zh
