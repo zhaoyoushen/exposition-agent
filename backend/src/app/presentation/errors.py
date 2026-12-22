@@ -5,7 +5,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from app.modules.capture.application.contracts import InspectionUnavailable, StorageUnavailable
+from app.modules.capture.application.contracts import InspectionUnavailable
 from app.modules.leads.domain.entities import Conflict
 from app.shared.domain.errors import InvalidInput, NotFound
 
@@ -43,16 +43,6 @@ def register_error_handlers(app: FastAPI) -> None:
             retryable=True,
         )
 
-    @app.exception_handler(StorageUnavailable)
-    async def handle_storage_error(request: Request, exc: StorageUnavailable) -> JSONResponse:
-        return error_response(
-            request,
-            status_code=503,
-            code="STORAGE_UNAVAILABLE",
-            message="音频存储尚未配置或暂时不可用，录音未确认保存，请保留原文件后重试。",
-            retryable=True,
-        )
-
     @app.exception_handler(Conflict)
     async def handle_conflict(request: Request, exc: Conflict) -> JSONResponse:
         return error_response(request, status_code=409, code="CONFLICT", message=str(exc))
@@ -64,7 +54,6 @@ def register_error_handlers(app: FastAPI) -> None:
             403: ("FORBIDDEN", "无法访问此资源。"),
             404: ("NOT_FOUND", "请求的资源不存在。"),
             405: ("METHOD_NOT_ALLOWED", "此接口不支持该请求方式。"),
-            410: ("GONE", "旧录音存储接口已关闭，请刷新网页后重试。"),
             413: ("AUDIO_TOO_LARGE", "录音不能超过 10 MB。"),
             503: ("SERVICE_UNAVAILABLE", "认证或数据库服务尚未就绪，请稍后重试。"),
         }

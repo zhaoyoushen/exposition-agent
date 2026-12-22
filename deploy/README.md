@@ -8,7 +8,7 @@
 
 Caddy 暴露 80/443，`/api/v1/*` 保留原路径转发 FastAPI，其他请求转给 Next.js。API/web 不发布宿主机端口。生产 Compose 等待 API 数据库就绪、web 登录页健康后再启动网关；运行中的 unhealthy 不会自动重启，restart 策略处理的是进程退出，不代替监控。
 
-API 使用非 root 用户和只读根文件系统，/tmp 为临时盘；web 使用 node 用户。迁移/清理使用单独 maintenance profile，管理数据库凭证不进入 API/web。镜像不复制 .env、开发凭证或测试数据。基础镜像目前固定大版本，正式发布前记录实际 digest 和应用 IMAGE_TAG，以便追溯，而非每次覆盖唯一镜像。
+API 使用非 root 用户和只读根文件系统，/tmp 为临时盘；web 使用 node 用户。迁移使用单独 maintenance profile，管理数据库凭证不进入 API/web。镜像不复制 .env、开发凭证或测试数据。基础镜像目前固定大版本，正式发布前记录实际 digest 和应用 IMAGE_TAG，以便追溯，而非每次覆盖唯一镜像。
 
 在仓库根目录、三个目标文件尚不存在时复制模板：
 
@@ -23,8 +23,8 @@ Copy-Item deploy/.env.maintenance.example deploy/.env.maintenance
 | 文件 | 内容 | 修改后操作 |
 |---|---|---|
 | .env | 域名、端口、镜像标签、公开 Supabase URL/key | 公开配置需重建 web，域名需重建 gateway |
-| .env.api | 受限 DATABASE_URL、Auth/Storage 和模型密钥 | 重建 API 容器 |
-| .env.maintenance | 管理连接与 Storage 清理凭证 | 下次一次性命令读取 |
+| .env.api | 受限 DATABASE_URL、Auth 和模型密钥 | 重建 API 容器 |
+| .env.maintenance | 迁移用管理数据库连接 | 下次一次性命令读取 |
 
 ### 禁止启用 LangSmith/LangChain 追踪
 
@@ -40,7 +40,7 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 
-新录音只走一次性本地转写，不需要音频 bucket。旧部署如曾创建私有 `exhibition-audio` bucket，应保留管理访问直到历史对象清理完毕，不为浏览器角色增加公开对象策略。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址，配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
+录音只走一次性转写，服务端不保存音频（产品规则 R5），不需要音频 bucket，也没有录音清理定时任务。旧部署如曾创建私有 `exhibition-audio` bucket，应先在 Supabase 管理端确认对象已清空再删除 bucket；旧清理/清除脚本已移除，需要时从 Git 历史（提交 `5d21680` 及更早）取回。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址，配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
 
 ## 构建、迁移、启动
 
@@ -65,17 +65,6 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml logs --tail 100 api
 ```
 
 API 自定义请求日志只记录 request_id、方法、状态和耗时，容器关闭 uvicorn access log，避免默认记录带查询参数的 URL。网关未启用访问日志。未知异常日志仍可能包含技术异常，生产日志访问应受控；本轮未实现按账号调用限额或完整 run_id 关联日志。
-
-## 历史音频清理
-
-部署关闭旧上传入口的版本后，先预览，再一次性删除此环境的旧 bucket 对象和活跃音频元数据；只读预览不会删除对象：
-
-```powershell
-docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/purge_legacy_audio.py --allow-remote
-docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python scripts/purge_legacy_audio.py --allow-remote --apply
-```
-
-确认命令输出的 `remaining_storage_objects` 与 `active_audio_rows` 均为 0。旧 systemd 清理定时器模板不再用于新录音；其他环境、外部备份及已导出录音应另行检查。脚本需要 maintenance 容器的管理数据库连接与 Storage service-role key。对远程环境的命令仅为操作说明，本轮未执行。
 
 ## 无凭证的本地镜像冒烟
 

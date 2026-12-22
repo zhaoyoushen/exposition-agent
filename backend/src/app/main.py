@@ -15,7 +15,6 @@ from fastapi import FastAPI, Request, Response
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.modules.capture.infrastructure.inspector import ProcessAudioInspector
-from app.modules.capture.infrastructure.storage import SupabaseAudioStorage
 from app.modules.capture.infrastructure.transcriber_factory import create_transcriber
 from app.modules.capture.presentation.router import router as audio_router
 from app.modules.exhibitions.presentation.router import router as workspace_router
@@ -51,9 +50,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         async with httpx.AsyncClient(timeout=10) as client:
             application.state.transcriber = create_transcriber(settings, client)
-            application.state.audio_storage = SupabaseAudioStorage(
-                client, settings.supabase_url, settings.supabase_storage_key.get_secret_value()
-            )
             application.state.verifier = SupabaseTokenVerifier(
                 client, settings.supabase_url, settings.supabase_publishable_key.get_secret_value()
             )

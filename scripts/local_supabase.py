@@ -5,7 +5,7 @@
 - 读取 ``supabase status`` 的连接信息（含本地密钥，只在内存里使用，不打印）；
 - 创建/更新最小权限的 ``app_runtime`` 数据库角色；
 - 生成后端运行所需的环境变量；
-- 执行 Alembic 迁移并创建私有音频 bucket。
+- 执行 Alembic 迁移（服务端不保存录音，因此不再创建音频 bucket）。
 
 所有函数只接受 127.0.0.1/localhost 地址，拒绝云端连接，避免误改真实数据。
 失败时抛出 ``RuntimeError`` 或 ``subprocess.CalledProcessError``，由调用脚本终止流程。
@@ -23,13 +23,11 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
-import httpx
 import psycopg
 from psycopg import sql
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
-AUDIO_BUCKET = "exhibition-audio"
 
 
 def supabase_cli() -> str:
@@ -108,7 +106,6 @@ def backend_env(status: dict[str, str], password: str) -> dict[str, str]:
         ),
         "SUPABASE_URL": status["API_URL"],
         "SUPABASE_PUBLISHABLE_KEY": status.get("PUBLISHABLE_KEY") or status["ANON_KEY"],
-        "SUPABASE_STORAGE_KEY": status["SERVICE_ROLE_KEY"],
     }
 
 
@@ -122,38 +119,3 @@ def apply_migrations(
         env={**os.environ, **(env or {})},
         check=True,
     )
-
-
-def ensure_audio_bucket(api_url: str, service_key: str) -> None:
-    """只创建固定的私有音频 bucket，不为浏览器角色增加 Storage 策略；已公开则拒绝。"""
-    headers = {"apikey": service_key, "Authorization": "Bearer " + service_key}
-    bucket_url = api_url + "/storage/v1/bucket"
-    with httpx.Client(headers=headers, timeout=30) as client:
-        existing = client.get(f"{bucket_url}/{AUDIO_BUCKET}")
-        if existing.status_code == 200:
-            if existing.json().get("public") is not False:
-                raise RuntimeError(
-                    "Audio bucket is public; refusing unsafe configuration"
-                )
-        elif existing.status_code in (400, 404) and existing.json().get(
-            "statusCode"
-        ) in (
-            "404",
-            404,
-        ):
-            created = client.post(
-                bucket_url,
-                json={
-                    "id": AUDIO_BUCKET,
-                    "name": AUDIO_BUCKET,
-                    "public": False,
-                    "file_size_limit": 10485760,
-                    "allowed_mime_types": ["audio/webm", "audio/mp4", "audio/ogg"],
-                },
-            )
-            if not created.is_success:
-                raise RuntimeError("Cannot create private audio bucket")
-        else:
-            raise RuntimeError(
-                "Storage unavailable; enable storage-api and postgrest first"
-            )
