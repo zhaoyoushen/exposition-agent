@@ -1,5 +1,5 @@
 # CI：保持在 GitHub Actions 免费额度内（只用 ubuntu-latest、依赖缓存、取消过时运行、按路径跳过）。
-# - web：ESLint、TypeScript、Prettier、next build（Playwright 端到端需要浏览器和后端，暂不在 CI 运行）。
+# - web：ESLint、TypeScript、Prettier、Vitest 组件单元测试、next build（Playwright 端到端需要浏览器和后端，暂不在 CI 运行）。
 # - backend：Ruff、pip-audit（Critical 失败），加上一次性本地 Supabase 中的全部 pytest（含数据库集成与用户隔离测试，
 #   scripts/test-integration.py 会在被跳过时让任务失败）。
 # 只在 push 到 main 和 pull_request 时触发，因此较重的数据库任务也只在这两种场景运行。
@@ -64,6 +64,7 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run format:check
+      - run: npm run test:unit
       - run: npm audit --audit-level=critical
       - run: npm run build
 
