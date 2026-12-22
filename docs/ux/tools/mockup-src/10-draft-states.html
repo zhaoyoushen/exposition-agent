@@ -1,0 +1,161 @@
+<!-- title: 10 核对并确认资料的补充状态 -->
+<style>
+  .lead-h { padding: 0 4px 8px; }
+  .lead-h h2 { font-size: 24px; margin: 0; line-height: 1.25; overflow-wrap: anywhere; }
+  .lead-h p { margin: 2px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
+  /* 修订：字段整行可点（label 包住输入），行高 ≥ 56px；只标“你改过”，不再逐个标“AI 填写” */
+  .f { display: grid; gap: 2px; padding: 8px 14px; min-height: 60px; border-bottom: 1px solid var(--line); }
+  .f:last-child { border-bottom: none; }
+  .f > span:first-child { font-size: 13px; color: var(--muted); font-weight: 600; }
+  .f .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
+  .f.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
+  .f.error { background: var(--alert-tint); }
+  .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
+</style>
+<div class="board-title">
+  <h1>10 核对并确认资料的补充状态</h1>
+  <p>补齐 04 没画的状态：读取中、确认中、确认成功、版本冲突、确认失败、未保存离开（EA-14 D-01）、超长输入（D-05）、长公司名和中英混排。修订：字段不再逐个标“AI 填写”，只标“你改过”（评审 P1-3）。</p>
+</div>
+<div class="board">
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1></div>
+      <div class="scroll" aria-busy="true">
+        <div class="lead-h"><span class="skel h20 w60" style="display:block;height:28px;margin-bottom:8px"></span><span class="skel w40" style="display:block"></span></div>
+        <div class="group-h">客户是谁</div>
+        <div class="card"><div class="skel-row"><span class="skel w40"></span><span class="skel w80 h20"></span></div><div class="skel-row"><span class="skel w40"></span><span class="skel w60 h20"></span></div></div>
+        <div class="group-h">要什么</div>
+        <div class="card"><div class="skel-row"><span class="skel w40"></span><span class="skel w80 h20"></span></div></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button" disabled>存草稿</button><button class="btn primary" type="button" disabled>确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">读取中：占位块保持和真实布局一样的分组，底部按钮先禁用，避免读到一半就确认。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
+      <div class="scroll">
+        <div class="lead-h"><h2>陈志强 Chen Zhiqiang</h2><p>Guangzhou Hengxin Kitchenware Import &amp; Export Co., Ltd.</p></div>
+        <p class="ai-note">以下由 AI 从录音整理，请逐项看一遍。</p>
+        <div class="group-h">客户是谁</div>
+        <div class="card">
+          <label class="f"><span>公司</span><span class="v">Guangzhou Hengxin Kitchenware Import &amp; Export Co., Ltd.</span></label>
+          <label class="f"><span>联系方式</span><span class="v">procurement.dept.hengxin-kitchenware@example-company-mail.com · +86 20 0000 0000</span></label>
+          <label class="f"><span>国家 / 城市</span><span class="v">China · Guangzhou</span></label>
+        </div>
+        <div class="group-h">要什么</div>
+        <div class="card">
+          <label class="f edited"><span>产品</span><span class="v">silicone spatula（硅胶铲）、bamboo cutting board 竹砧板 3 种尺寸</span></label>
+          <label class="f"><span>目标价格</span><span class="v">USD 0.85 / pc, FOB Ningbo</span></label>
+        </div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">长文本：客户名、公司名、邮箱在任意位置可折行，不用省略号（核对时必须看全）。中英混排之间留空格，价格和贸易术语保持在一行内的原样。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
+      <div class="scroll">
+        <div class="lead-h"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
+        <div class="group-h">要什么</div>
+        <div class="card">
+          <label class="f edited error"><span>需求</span><textarea class="input error" style="min-height:96px;margin-top:4px">3 种颜色，外箱印客户 logo，内盒印德文说明……</textarea><span class="err-text">这一项超出上限 86 字。请删掉重复内容，或把细节放到“备注”。</span></label>
+          <label class="f"><span>数量</span><span class="v">每色 2000 个</span></label>
+        </div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button" disabled>确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">出错 · 超长（EA-14 D-05）：就地标红并说明超出字数；不截断。各字段上限以接口契约为准，样稿不写具体数字。确认按钮禁用，但“存草稿”仍可用，改到一半的内容不丢。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
+      <div class="scroll" aria-busy="true">
+        <div class="lead-h"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
+        <div class="card"><label class="f"><span>公司</span><span class="v">Nordlicht Haushalt GmbH</span></label><label class="f"><span>联系人</span><span class="v">Lena Vogt</span></label></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button" disabled>存草稿</button><button class="btn primary" type="button" aria-busy="true" disabled style="background:var(--booth);color:#fff;opacity:.85"><span class="spin"></span>正在确认…</button></div></div>
+    </div>
+    <p class="frame-caption">保存中：内容保持原对比度（不整体变淡，变淡会让文字低于 4.5:1），输入锁住，两个按钮都禁用，主按钮显示“正在确认…”。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="section-h"><h2>确认资料</h2><span>1</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">Jonas Berg · Hemma AB</span><span class="chip review">待确认</span><span class="meta"><span class="num">09:12</span><span>打字</span></span></li>
+        </ul>
+      </div>
+      <div class="toast ok" role="status" style="bottom:100px"><span style="font-size:22px">✓</span><span><b>Lena Vogt 已确认</b><br><span style="color:#b9c6c2;font-size:14px">会出现在导出的 Excel 里。</span></span><button class="btn text" type="button">查看</button></div>
+      {{TABBAR:inbox:1}}
+    </div>
+    <p class="frame-caption">成功：确认后回到待处理，下一条顶上来；提示 4 秒后消失，“查看”可进客户详情。不弹需要再点一下才能关的对话框。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)"><div class="lead-h"><h2>Lena Vogt</h2></div><div class="card" style="height:420px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-label="资料已被修改">
+          <div class="grab"></div>
+          <h2>这份资料刚被别人改过</h2>
+          <p>管理员 陈一 在 10:32 改了“数量”和“跟进日期”。你的修改还没丢。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">看看改了什么</button>
+            <button class="btn ghost block" type="button">放弃我的修改，用最新的</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">出错 · 版本冲突（EA-02 验收）：说清楚谁、什么时候、改了哪几项；默认去看差异（沿用现有“变更对照”），不让用户盲目覆盖。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)"><div class="lead-h"><h2>Lena Vogt</h2></div><div class="card" style="height:420px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-label="还没保存">
+          <div class="grab"></div>
+          <h2>改了 2 处，还没保存</h2>
+          <p>离开后这 2 处修改会丢掉。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">存草稿再离开</button>
+            <button class="btn danger-v2 block" type="button">不保存，离开</button>
+            <button class="btn ghost block" type="button">留在这里</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">未保存离开（EA-14 D-01）：点返回或底部导航时出现。刷新或关标签页时只能用浏览器自带的确认框，文案不可定制。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
+      <div class="scroll">
+        <div class="banner alert" role="alert"><p><b>没确认成功</b>网络连接不上。你的修改还在这一页，联网后再点“确认客户资料”。</p></div>
+        <div class="lead-h"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
+        <div class="card"><label class="f edited"><span>需求</span><span class="v">3 种颜色，外箱印客户 logo</span></label><label class="f"><span>数量</span><span class="v">每色 2000 个</span></label><label class="f"><span>跟进日期</span><span class="v">2027-03-16（周二）</span><span style="font-size:14px;color:var(--signal-ink);font-weight:600">记录时间已校正，请核对这个日期</span></label></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">出错 · 确认失败（离线或服务器错误）：修改留在页面；不显示技术原因。“时间已校正”（EA-08）就近写在“跟进日期”下面，不再加第二条横幅。</p>
+  </div>
+</div>

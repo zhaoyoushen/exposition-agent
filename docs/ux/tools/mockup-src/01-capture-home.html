@@ -4,14 +4,14 @@
   .today b { font-family: var(--font-num); font-size: 26px; color: var(--ink); display: block; line-height: 1.1; }
   .capture {
     position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%;
-    height: 220px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; cursor: pointer;
+    height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; cursor: pointer;
     box-shadow: inset 0 -6px 0 var(--booth-deep);
   }
   .capture::before { content: ""; position: absolute; top: 14px; width: 56px; height: 10px; border-radius: 6px; background: var(--paper); opacity: 0.9; }
   .capture .mic { width: 76px; height: 76px; border-radius: 50%; background: #fff; color: var(--booth); display: grid; place-items: center; margin-top: 8px; }
   .capture .mic svg { width: 36px; height: 36px; }
-  .capture strong { font-size: 24px; letter-spacing: 0.02em; }
-  .capture span { font-size: 15px; opacity: 0.85; }
+  .capture strong { font-size: 24px; }
+  .capture > span:not(.mic) { font-size: 15px; color: #e3efe8; } /* P2-1：不用不透明度，避免把白色麦克风圆一起调淡 */
   .alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 4px; }
   .alt .btn { min-height: 64px; flex-direction: column; gap: 2px; font-size: 16px; }
   .alt .btn small { font-weight: 400; font-size: 13px; color: var(--muted); }
@@ -41,7 +41,7 @@
           <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
           <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
         </div>
-        <div class="section-h"><h2>刚刚记的</h2><a href="#" style="color:var(--booth-deep);font-weight:600">全部待处理 5</a></div>
+        <div class="section-h"><h2>刚刚记的</h2><a href="#" style="color:var(--booth-deep);font-weight:600;display:inline-flex;align-items:center;min-height:44px;min-width:44px">全部待处理 5</a></div>
         <ul class="list">
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
             <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span><span>联网后自动上传</span></span></li>
@@ -62,7 +62,6 @@
       {{CTX:offline:离线}}
       <div class="scroll">
         <div class="banner alert" role="alert"><p><b>1 条记录明天 16:20 会被删除</b>它在手机上已经存了 6 天，还没上传。</p><button class="act" type="button">立即同步</button></div>
-        <div class="banner info"><p>网络连接不上。新的记录会先存在这台手机上，联网后自动上传。</p></div>
         <button class="capture" type="button">
           <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
           <strong>说一位客户</strong>
@@ -85,6 +84,6 @@
       </div>
       {{TABBAR:record:5}}
     </div>
-    <p class="frame-caption">断网与到期前 24 小时（EA-08）：红色警告置顶并给出“立即同步”；录音入口不受影响。“联网后识别”只是名片的说法，照片同样先存在手机上。</p>
+    <p class="frame-caption">断网与到期前 24 小时（EA-08）：同一屏只显示一条横幅，“即将删除”优先；离线只由顶部胶囊和大按钮副文案“离线也能录”表达（EA-UX-02 P0-2）。录音入口不受影响。</p>
   </div>
 </div>

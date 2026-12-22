@@ -1,10 +1,6 @@
 <!-- title: 05 客户列表与同步状态 -->
 <style>
-  .search { display: flex; gap: 8px; margin: 4px 0 8px; }
-  .search input { flex: 1; min-height: 48px; border: 1.5px solid var(--line); border-radius: var(--radius-m); padding: 0 14px; font: inherit; background: #fff; }
-  .filters { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 6px; }
-  .filters button { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; font: inherit; font-size: 15px; white-space: nowrap; }
-  .filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+  .search { margin: 4px 0 8px; }
   .lead-row .title small { font-weight: 400; color: var(--muted); font-size: 14px; }
   .who { display: inline-flex; align-items: center; gap: 4px; }
   .who i { width: 18px; height: 18px; border-radius: 50%; background: var(--booth-tint); color: var(--booth-deep); font-style: normal; font-size: 11px; display: grid; place-items: center; font-weight: 700; }
@@ -23,11 +19,10 @@
       {{STATUS}}
       {{CTX:local:2 条未上传}}
       <div class="scroll">
-        <div class="search"><input placeholder="搜公司、联系人" aria-label="搜索客户"><button class="btn secondary" type="button" style="min-width:96px">导出 Excel</button></div>
-        <div class="filters" role="group" aria-label="筛选">
-          <button aria-pressed="true">全部 23</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认 18</button><button aria-pressed="false">我录的 11</button>
-        </div>
-        <div class="count"><span>按最近记录排序</span><span>导出只含已确认的 18 位</span></div>
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <div class="count"><span>共 23 位 · 按最近记录排序</span></div>
         <ul class="list">
           <li class="row lead-row"><span class="title">Lena Vogt <small>Nordlicht Haushalt</small></span><span class="chip review">待确认</span>
             <span class="meta"><span>Germany · 硅胶收纳盒</span></span><span class="meta"><span class="who"><i>王</i>王小雨</span><span class="num">03-12 10:14</span></span></li>
@@ -43,7 +38,7 @@
       </div>
       {{TABBAR:leads:5}}
     </div>
-    <p class="frame-caption">客户列表：未确认的客户显示草稿里的姓名和公司（EA-14 D-04），没有就显示“未命名客户 + 时间 + 类型”，不显示 ID。</p>
+    <p class="frame-caption">客户列表：搜索占满一行；导出单独一行；筛选只有“待确认”带数量（PO 2026-12-22），四个筛选 360 宽可并排。未确认的客户显示草稿里的姓名和公司，没有就显示“未命名客户 + 时间 + 类型”，不显示 ID。</p>
   </div>
 
   <div class="frame-wrap">
@@ -93,6 +88,6 @@
         </div>
       </div>
     </div>
-    <p class="frame-caption">背景：被移除成员看到“无法上传”（EA-03）。前景：有未同步内容时退出登录，必须选“同步”或明确放弃（EA-08）。退出时放弃的内容是否立即删除需 PO 确认。</p>
+    <p class="frame-caption">背景：被移除成员看到“无法上传”（EA-03）。前景：有未同步内容时退出登录，必须选“同步”或明确放弃（EA-08）。按 PO 决定，选“放弃”时本地内容立即删除。</p>
   </div>
 </div>
