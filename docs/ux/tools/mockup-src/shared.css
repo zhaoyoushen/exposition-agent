@@ -257,3 +257,4 @@ body {
 .row:has(> .chip.due, > .chip.fail), .sync-item:has(> .chip.due, > .chip.fail) { grid-template-columns: minmax(7.5em, 1fr) auto; }
 /* 同一行里的客户名称优先在空格处折行（“未命名客户 ·”/“录音”），单个词放不下时仍任意折行。 */
 .row:has(> .chip.due, > .chip.fail) > .title, .sync-item:has(> .chip.due, > .chip.fail) > span:first-child { word-break: keep-all; overflow-wrap: anywhere; }
+.sync-pill.flow { background: var(--flow-tint); color: var(--flow-ink); } /* “上传中”：带转圈（tokens.md §6 SyncPill） */
