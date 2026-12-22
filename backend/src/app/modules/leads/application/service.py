@@ -33,6 +33,7 @@ from app.modules.leads.application.summaries import (
     update_summary,
 )
 from app.modules.leads.domain.entities import Conflict, LeadVersion
+from app.shared.domain.receipts import ReceiptKind
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -186,16 +187,27 @@ class LeadService:
 
         同 attempt_id 重放返回原运行。显式重试需新 attempt_id；成功消息不会再次收费。
         进程崩溃遗留的运行在 120 秒后允许新尝试，晚到的旧响应不能写入草稿。
+
+        提交回执（EA-22，架构师 D1 决定选 A）：整理的回执表示“用这个 attempt_id 新建了运行”，
+        编号属于哪条记录由运行行决定（attempt_id 唯一）。顺序与其他四个接口不同：
+
+        1. 只读检查编号没有被别的种类用过（否则 409）；
+        2. 读记录、锁客户；
+        3. 已有这个 attempt_id 的运行：属于这条记录 → 原样返回（不调用模型）；属于另一条 → 409；
+        4. 提前返回已成功或租约内的运行时**不写回执**——这次没有新建运行，编号也就没被绑定；
+        5. 新建运行之前在同一事务里占用回执；第一段事务失败时回执和运行一起消失。
+
+        为什么不在最前面占用：最前面占用后若走第 4 步，会留下一张没有运行的回执，之后这个编号
+        用到别的记录上就分不清（QA EA-QA-11 D1）。相同编号的并发请求在同一客户行锁上排队；
+        不同客户的两条记录用同一个编号时，后到的在回执主键上等待，见 ``_attempt_taken``。
         """
         async with self.unit() as repo:
+            await repo.require_unused_by_other_kind(attempt_id, ReceiptKind.PROCESS)
             message = await repo.message(message_id)
             if message["lead_id"] is None:
                 raise Conflict("请先为这条展会记录选择客户，再进入客户页面整理。")
             lead = await repo.lead(message["lead_id"], lock=True)
-            existing = await repo.attempt(attempt_id)
-            if existing:
-                if existing["message_id"] != message_id:
-                    raise Conflict("处理标识已用于另一条消息。")
+            if existing := await self._run_for_attempt(repo, message_id, attempt_id):
                 return existing
             runs = await repo.runs(message_id)
             for previous in runs:
@@ -232,6 +244,9 @@ class LeadService:
                 await repo.count_before(message["conversation_id"], message["sequence"]),
             )
             source, summary_plan = await prepare_summary(repo, message["conversation_id"], source)
+            if not await repo.claim(attempt_id, ReceiptKind.PROCESS):
+                # 别的请求刚用这个编号新建了运行（另一个客户的记录，没在同一行锁上排队）。
+                return await self._attempt_taken(repo, message_id, attempt_id)
             run = await repo.start_run(
                 message_id,
                 attempt_id,
@@ -313,6 +328,23 @@ class LeadService:
                 )
             return await repo.finish_run(run["id"], values)
 
+    @staticmethod
+    async def _run_for_attempt(repo, message_id: UUID, attempt_id: UUID) -> dict | None:
+        """这个 attempt_id 已建的运行：属于这条记录就返回它，属于另一条记录 409，没有返回 None。"""
+        existing = await repo.attempt(attempt_id)
+        if existing and existing["message_id"] != message_id:
+            raise Conflict("处理标识已用于另一条消息。")
+        return existing
+
+    async def _attempt_taken(self, repo, message_id: UUID, attempt_id: UUID) -> dict:
+        """占用回执时发现它已存在：不当作成功，也不撞唯一约束变成 500，重新按运行判断。
+
+        回执和运行在同一事务写入，所以回执已提交就一定有运行；万一没有（不应出现）也按 409。
+        """
+        if existing := await self._run_for_attempt(repo, message_id, attempt_id):
+            return existing
+        raise Conflict("处理标识已用于另一条消息。")
+
     async def manual_draft(self, lead_id: UUID, base_version: int) -> dict:
         """修改已确认资料（手工草稿）：只有客户创建人或管理员能发起（Q2），确认人是发起人。"""
         async with self.unit() as repo:
@@ -326,9 +358,17 @@ class LeadService:
                 raise Conflict("尚无已确认记录，请先完成原文整理。")
             return draft_view(repo.actor, await repo.new_draft(lead, lead["confirmed_data"]), names)
 
-    async def edit(self, draft_id: UUID, revision: int, fields: LeadFieldsV1) -> dict:
-        """编辑草稿：草稿的确认人或管理员（Q2）；其他成员要更正就补记。"""
+    async def edit(
+        self, draft_id: UUID, revision: int, fields: LeadFieldsV1, request_id: UUID
+    ) -> dict:
+        """编辑草稿：草稿的确认人或管理员（Q2）；其他成员要更正就补记。
+
+        ``request_id`` 是提交回执 ID（EA-22）：重放时返回草稿当前状态，不再检查 revision、
+        不再递增 revision；草稿已删除或不可见 → 404。
+        """
         async with self.unit() as repo:
+            if not await repo.claim(request_id, ReceiptKind.DRAFT_EDIT):
+                return draft_view(repo.actor, await repo.draft(draft_id), await repo.member_names())
             draft = await repo.draft(draft_id)
             await repo.lead(draft["lead_id"], lock=True)
             draft = await repo.draft(draft_id)
@@ -338,9 +378,22 @@ class LeadService:
             saved = await repo.edit_draft(draft_id, fields.model_dump(mode="json"))
             return draft_view(repo.actor, saved, await repo.member_names())
 
-    async def confirm(self, draft_id: UUID, revision: int, base_version: int) -> dict:
-        """确认草稿：草稿的确认人（触发记录的录入人）或管理员（Q1）。"""
+    async def confirm(
+        self, draft_id: UUID, revision: int, base_version: int, request_id: UUID
+    ) -> dict:
+        """确认草稿：草稿的确认人（触发记录的录入人）或管理员（Q1）。
+
+        ``request_id`` 是提交回执 ID（EA-22）。回执检查必须在任何版本检查之前：第一次确认
+        成功后客户版本已经 +1，重放如果先比版本就会误报 409。重放返回客户当前状态，
+        不递增版本；草稿或客户已删除/不可见 → 404。
+
+        不是重放、草稿却已确认（别人或我用另一个 ID 确认过）：返回 409，而不是成功——
+        网络重试已经由回执处理，这里返回成功会让“别人确认的”被当成“我确认的”，并给我写下回执。
+        """
         async with self.unit() as repo:
+            if not await repo.claim(request_id, ReceiptKind.DRAFT_CONFIRM):
+                draft = await repo.draft(draft_id)
+                return lead_view(repo.actor, await repo.lead(draft["lead_id"]))
             draft = await repo.draft(draft_id)
             lead = await repo.lead(draft["lead_id"], lock=True)
             draft = await repo.draft(draft_id)
@@ -348,8 +401,7 @@ class LeadService:
             if draft["revision"] != revision or draft["base_version"] != base_version:
                 raise Conflict("草稿版本已变化，请重新加载核对。")
             if draft["status"] == "confirmed":
-                # 网络重试同一确认，不重复递增版本，也不覆盖后来的版本。
-                return lead_view(repo.actor, lead)
+                raise Conflict("草稿已被确认或替代，请重新加载最新草稿。", "DRAFT_STATE_CHANGED")
             if draft["status"] != "pending":
                 raise Conflict("此草稿已被后续记录替代，请重新加载最新草稿。")
             LeadVersion(lead["id"], lead["version"]).require_version(base_version)

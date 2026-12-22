@@ -109,10 +109,18 @@ export type ExhibitionValues = {
   default_owner_name: string | null;
 };
 
-/** 新建（POST，需要成员 epoch，由 api-client 自动加）或修改（PATCH）展会，返回保存后的展会。 */
+/**
+ * 新建（POST，需要成员 epoch，由 api-client 自动加）或修改（PATCH）展会，返回保存后的展会。
+ *
+ * 提交编号（EA-22）：新建时是展会 id（`id`），修改时是 `request_id`。结果不明确时按编号查询的
+ * 交互（src/lib/submission.ts）在 EA-20 接入；这里每次保存用一个新编号。
+ */
 export async function saveExhibition(values: ExhibitionValues, id?: string): Promise<Exhibition> {
+  const submissionId = crypto.randomUUID();
   return (await apiRequest(id ? `/exhibitions/${id}` : "/exhibitions", {
     method: id ? "PATCH" : "POST",
-    body: JSON.stringify(values),
+    body: JSON.stringify(
+      id ? { ...values, request_id: submissionId } : { ...values, id: submissionId },
+    ),
   })) as Exhibition;
 }

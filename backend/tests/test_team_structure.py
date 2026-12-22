@@ -353,7 +353,9 @@ def test_role_guard_after_database_recovers(local_users, unsafe):  # noqa: F811
             proxy.start()
             ready = client.get("/api/v1/ready")
             created = client.post(
-                "/api/v1/exhibitions", headers=alice["headers"], json={"name": marker}
+                "/api/v1/exhibitions",
+                headers=alice["headers"],
+                json={"name": marker, "id": str(uuid4())},
             )
             listed = client.get("/api/v1/exhibitions", headers=alice["headers"])
             if unsafe:

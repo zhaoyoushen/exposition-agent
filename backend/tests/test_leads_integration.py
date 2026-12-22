@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from submission_ids import with_ids
 from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
 
@@ -74,8 +75,11 @@ def test_processing_lease_and_parallel_confirmation(local_users):  # noqa: F811
                 details = await service.details(lead["id"])
                 draft = details["draft"]
                 assert draft["candidate_data"]["notes"] == "attempt-2"
+                # 同一次确认的两次并发重试（同一个 request_id）：只生效一次，两次都成功（EA-22）。
+                same = uuid4()
                 results = await asyncio.gather(
-                    service.confirm(draft["id"], 1, 0), service.confirm(draft["id"], 1, 0)
+                    service.confirm(draft["id"], 1, 0, same),
+                    service.confirm(draft["id"], 1, 0, same),
                 )
                 assert [row["version"] for row in results] == [1, 1]
                 assert len(details["runs"]) == 2
@@ -97,6 +101,7 @@ def test_text_failure_retry_confirm_export_and_isolation(local_users):  # noqa: 
     with TestClient(app) as client:
 
         def post(path, data, user=alice):
+            data = with_ids("POST", path, data)
             response = client.post("/api/v1" + path, json=data, headers=user["headers"])
             assert response.status_code in (200, 201), response.text
             return response.json()
@@ -161,10 +166,14 @@ def test_text_failure_retry_confirm_export_and_isolation(local_users):  # noqa: 
         draft_path = f"/lead-drafts/{draft['id']}"
         fields = {**draft["candidate_data"], "company": "=1+1", "notes": "人工核对"}
         edit = {"revision": 1, "fields": fields}
-        saved = client.patch("/api/v1" + draft_path, headers=alice["headers"], json=edit)
+        # 不带 request_id 的请求体每次补一个新 ID：两次是两次不同的保存，第二次 revision 已过时。
+        patch_body = lambda: with_ids("PATCH", draft_path, edit)  # noqa: E731
+        saved = client.patch("/api/v1" + draft_path, headers=alice["headers"], json=patch_body())
         assert saved.status_code == 200, saved.text
         assert (
-            client.patch("/api/v1" + draft_path, headers=alice["headers"], json=edit).status_code
+            client.patch(
+                "/api/v1" + draft_path, headers=alice["headers"], json=patch_body()
+            ).status_code
             == 409
         )
         assert load_workbook(BytesIO(get(export).content)).active.max_row == 1
@@ -172,11 +181,12 @@ def test_text_failure_retry_confirm_export_and_isolation(local_users):  # noqa: 
             client.post(
                 "/api/v1" + draft_path + "/confirm",
                 headers=alice["headers"],
-                json={"revision": 2, "base_version": 99},
+                json={"revision": 2, "base_version": 99, "request_id": str(uuid4())},
             ).status_code
             == 409
         )
-        confirmation = {"revision": 2, "base_version": 0}
+        # 同一个 request_id 重发：重放返回成功，版本不再递增（EA-22）。
+        confirmation = {"revision": 2, "base_version": 0, "request_id": str(uuid4())}
         confirmed = post(draft_path + "/confirm", confirmation)
         assert confirmed["version"] == 1
         assert post(draft_path + "/confirm", confirmation)["version"] == 1
@@ -205,7 +215,9 @@ def test_text_failure_retry_confirm_export_and_isolation(local_users):  # noqa: 
         for forbidden in (path, message_path, export, f"/processing-runs/{run['id']}"):
             assert get(forbidden, bob).status_code == 404
         assert (
-            client.patch("/api/v1" + draft_path, headers=bob["headers"], json=edit).status_code
+            client.patch(
+                "/api/v1" + draft_path, headers=bob["headers"], json=patch_body()
+            ).status_code
             == 404
         )
         assert (
