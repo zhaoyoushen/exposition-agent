@@ -66,7 +66,7 @@
   <div class="frame-wrap">
     <div class="phone">
       {{STATUS}}
-      {{CTX:fail:2 条无法上传}}
+      <div class="context-bar"><button class="show-chip" type="button" aria-label="还没有当前展会，点这里新建展会"><strong>还没有当前展会</strong><span>点这里新建展会</span></button><button class="sync-pill fail" type="button"><span class="dot"></span>2 条无法上传</button></div>
       <div class="scroll">
         <div class="banner alert"><p><b>有 2 条内容无法上传</b>你已不在“Nordwind 外贸”团队里，这些内容不能再进入该团队。它们会在 03-19 自动删除。</p></div>
         <div class="card" style="padding:0 14px">
@@ -77,6 +77,6 @@
         <button class="btn danger-v2 block" type="button">放弃这 2 条</button>
       </div>
     </div>
-    <p class="frame-caption">被移除成员 · 无法上传（EA-08，规则见 states.md §8）：首页和同步面板显示“有 N 条内容无法上传”，写明到期删除的日期；不提供导出。“放弃这 2 条”先二次确认（标题“放弃这 N 条内容？”，只写规则不画）。原来叠在这一屏上的退出登录面板已移到 16（被移除成员退出见 16-05，有网络的成员见 16-01 至 16-04）。</p>
+    <p class="frame-caption">被移除成员 · 无法上传（EA-08，规则见 states.md §8）：首页和同步面板显示“有 N 条内容无法上传”，写明到期删除的日期；不提供导出。“放弃这 2 条”先二次确认（标题“放弃这 N 条内容？”，只写规则不画）。被移除的人一联网就自动得到一个新的个人团队，所以背景是空的个人团队（顶部条“还没有当前展会 / 点这里新建展会”，states.md §0），看不到原团队的展会。“Nordwind 外贸”是存这些内容时记下的团队名。这里画的是“现在不在那个团队里”的写法；被移除后又重新加入的，正文换成“这些内容是你上次离开“X”团队之前存的，不能再进入团队。它们会在 M-D 自动删除。”。原来叠在这一屏上的退出登录面板已移到 16（被移除成员退出见 16-05，有网络的成员见 16-01 至 16-04）。</p>
   </div>
 </div>
