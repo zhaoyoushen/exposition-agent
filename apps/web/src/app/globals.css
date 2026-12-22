@@ -87,6 +87,18 @@
  * 迁移前的手写样式。整体放进 components 层，优先级低于 Tailwind 工具类，
  * 页面逐个迁移时新旧样式可以共存而不互相覆盖。不要再往这里新增类名。
  */
+/*
+ * 键盘焦点不被贴边栏盖住（EA-16，tokens.md §7.3 条件 4）：页面由整个文档滚动，所以 scroll-padding 设在 html 上。
+ * 两个变量由已登录外壳按顶部条、底部导航或 ActionBar 的实际高度设置（栏高已含安全区），
+ * 见 src/components/shell/use-sticky-scroll-padding.ts；未登录页面没有设置，回到 0。
+ */
+@layer base {
+  html {
+    scroll-padding-top: var(--shell-top-bar-height, 0px);
+    scroll-padding-bottom: var(--shell-bottom-bar-height, 0px);
+  }
+}
+
 @layer components {
   .auth-main {
     max-width: 520px;

@@ -85,27 +85,43 @@ export function chooseCurrentExhibition(
 export function exhibitionDay(exhibition: Exhibition, now: Date): number | null {
   if (!isInDates(exhibition, now) || !exhibition.start_date) return null;
   const today = exhibitionToday(exhibition.timezone, now);
-  // 两个日期都按 UTC 零点解析，相减得到整天数，不受夏令时影响。
-  const days = (Date.parse(today) - Date.parse(exhibition.start_date)) / 86_400_000;
-  return Math.round(days) + 1;
+  return calendarDaysBetween(exhibition.start_date, today) + 1;
 }
 
 /**
- * 时区的中文简称，例如 Europe/Berlin → “中欧时间”。浏览器不认识的时区原样返回 IANA 名。
- * 用 longGeneric（不区分冬夏令时）是因为顶部条只需要让用户认出“哪里的时间”。
+ * 两个日历日期（YYYY-MM-DD）相差几天，b 减 a。
+ *
+ * 展会日期是日历日期，不是某个时刻：不能 `new Date("2026-09-12")` 再按本地时间算或显示
+ * （美洲时区会显示成前一天）。这里拆出年月日数字，用 Date.UTC 换成同一基准上的整天数再相减，
+ * 不受本机时区和夏令时影响。
+ */
+export function calendarDaysBetween(a: string, b: string): number {
+  const days = (value: string) => {
+    const [year, month, day] = value.split("-").map(Number);
+    return Date.UTC(year, month - 1, day) / 86_400_000;
+  };
+  return days(b) - days(a);
+}
+
+/**
+ * 时区的中文通称，例如 Europe/Berlin → “中欧时间”（具体文字来自浏览器的 ICU 数据，各引擎可能不同）。
+ *
+ * 依次尝试：longGeneric（不区分冬夏令时，顶部条只需要让用户认出“哪里的时间”）→ long
+ * （不支持 longGeneric 的旧引擎会抛 RangeError）→ 原样返回 IANA 名（时区名无效也会抛错）。
+ * 只在浏览器里渲染（外壳在登录恢复后才渲染）：Node 和浏览器的 ICU 数据不同，服务端渲染会导致 hydration 不一致。
  */
 export function timezoneLabel(timezone: string, now: Date): string {
-  try {
-    const part = new Intl.DateTimeFormat("zh-CN", {
-      timeZone: timezone,
-      timeZoneName: "longGeneric",
-    })
-      .formatToParts(now)
-      .find((item) => item.type === "timeZoneName");
-    return part?.value || timezone;
-  } catch {
-    return timezone;
+  for (const timeZoneName of ["longGeneric", "long"] as const) {
+    try {
+      const part = new Intl.DateTimeFormat("zh-CN", { timeZone: timezone, timeZoneName })
+        .formatToParts(now)
+        .find((item) => item.type === "timeZoneName");
+      if (part?.value) return part.value;
+    } catch {
+      // 换下一种写法。
+    }
   }
+  return timezone;
 }
 
 /** 顶部条第二行：“第 2 天 · 中欧时间”；不在展期内显示日期或“日期待定”。 */

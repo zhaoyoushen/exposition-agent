@@ -50,30 +50,19 @@ export function ShellGate({ children }: { children: ReactNode }) {
 }
 
 /**
- * 需要当前展会的页面（记录、客户）：没有展会时给一句说明和“新建展会”按钮，
- * 有展会时把当前展会传给页面。
+ * 需要当前展会的页面（记录、客户）：没有当前展会时给一句说明和“新建展会”按钮
+ * （states.md §0：有展会但没有当前展会时正文“同上”，选展会靠顶部条），有当前展会时传给页面。
  */
 export function WithCurrentExhibition({
   children,
 }: {
   children: (exhibition: Exhibition) => ReactNode;
 }) {
-  const { current, exhibitions } = useShell();
+  const { current } = useShell();
   return (
     <ShellGate>
       {current ? (
         children(current)
-      ) : exhibitions.length ? (
-        // 有展会但没有当前展会（例如上次打开的已读不到）：让用户选一个，而不是再建一个。
-        <EmptyState
-          title="先选一个展会"
-          description="记录和客户都按展会归档。选好后，这里显示该展会的内容。"
-          action={
-            <Link href="/me/exhibitions" className={buttonClassName()}>
-              选择展会
-            </Link>
-          }
-        />
       ) : (
         <EmptyState
           title="先建一个展会"

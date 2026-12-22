@@ -389,7 +389,7 @@ test("有展会但没有当前展会时，顶部条提示选择并打开切换�
   await page.goto("/leads");
   const top = page.getByRole("button", { name: "还没有当前展会 点这里选择展会" });
   await expect(top).toBeVisible();
-  await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "先建一个展会" })).toBeVisible();
   await shoot(page, "12-no-current-with-exhibitions");
   await top.click();
   await expect(page.getByRole("dialog", { name: "切换展会" })).toBeVisible();
@@ -475,4 +475,53 @@ test("退出登录回到登录页", async ({ page }) => {
   await page.evaluate(() => sessionStorage.setItem("shell-signed-out", "1"));
   await page.getByRole("button", { name: "退出登录" }).click();
   await expect(page).toHaveURL(/\/login$/);
+});
+
+/**
+ * 架构师验收第 8 点（tokens.md §7.6）：每个外壳页面聚焦第一个和最后一个可聚焦控件，
+ * 两者都不能和顶部栏或底部栏重叠。栏取 AppPage 容器的第一个和最后一个子元素。
+ */
+test("每个外壳页面的第一个和最后一个可聚焦控件都不被栏挡住（360×640）", async ({ page }) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  await page.setViewportSize({ width: 360, height: 640 });
+  for (const url of [
+    "/record",
+    "/inbox",
+    "/leads",
+    "/me",
+    "/me/exhibitions",
+    "/me/exhibitions/new",
+    `/me/exhibitions/${FRANKFURT}`,
+    `/leads/${LEAD_ID}`,
+  ]) {
+    await page.goto(url);
+    await expect(page.locator("main").getByRole("heading").first()).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    const controls = page.locator(
+      "main :is(a[href], button, input, select, textarea, summary):not([disabled]):visible",
+    );
+    const count = await controls.count();
+    // /inbox 的正文只有说明文字，没有可聚焦控件。
+    if (url !== "/inbox") expect(count, url).toBeGreaterThan(0);
+    for (const index of count ? [0, count - 1] : []) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await controls.nth(index).focus();
+      const overlap = await controls.nth(index).evaluate((element) => {
+        const main = element.closest("main")!;
+        const shell = main.parentElement!;
+        const rect = element.getBoundingClientRect();
+        const top = main.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
+        const bottom = main.nextElementSibling?.getBoundingClientRect().top ?? innerHeight;
+        return {
+          hidden: rect.top < top - 1 || rect.bottom > bottom + 1,
+          name: (element.textContent || element.getAttribute("name") || element.tagName).trim(),
+          tall: rect.height > bottom - top,
+          shellOk: shell.className.includes("min-h-dvh"),
+        };
+      });
+      // 比可视区域还高的控件（例如长文本框）不可能完整露出，跳过。
+      if (!overlap.tall) expect(overlap.hidden, `${url} 的“${overlap.name}”被栏挡住`).toBe(false);
+      expect(overlap.shellOk).toBe(true);
+    }
+  }
 });

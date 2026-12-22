@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  calendarDaysBetween,
   chooseCurrentExhibition,
   exhibitionDay,
   exhibitionSubtitle,
   exhibitionToday,
   isInDates,
+  timezoneLabel,
   type Exhibition,
 } from "./exhibition-context";
 
@@ -102,5 +104,58 @@ describe("顶部条文案", () => {
     );
     expect(exhibitionSubtitle(show("a", "2026-05-01", null), NOW)).toMatch(/^2026-05-01 · /);
     expect(exhibitionSubtitle(show("a", null, null), NOW)).toMatch(/^日期待定 · /);
+  });
+});
+
+describe("calendarDaysBetween：日历日期相减，不经过本地时区", () => {
+  it("同月、跨月、跨年、跨夏令时切换", () => {
+    expect(calendarDaysBetween("2026-09-12", "2026-09-12")).toBe(0);
+    expect(calendarDaysBetween("2026-09-12", "2026-09-15")).toBe(3);
+    expect(calendarDaysBetween("2026-02-27", "2026-03-02")).toBe(3);
+    expect(calendarDaysBetween("2026-12-30", "2027-01-02")).toBe(3);
+    expect(calendarDaysBetween("2026-03-28", "2026-03-30")).toBe(2);
+  });
+
+  it("美洲时区的展会：当地已是第 2 天时显示第 2 天（UTC 已是第 3 天）", () => {
+    const ny = show("ny", "2026-09-12", "2026-09-15", "America/New_York");
+    // UTC 9 月 14 日 02:00 = 纽约 9 月 13 日 22:00。
+    expect(exhibitionDay(ny, new Date("2026-09-14T02:00:00Z"))).toBe(2);
+  });
+});
+
+describe("timezoneLabel 的回退", () => {
+  const RealFormat = Intl.DateTimeFormat;
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("时区名无效时返回原值", () => {
+    expect(timezoneLabel("Not/AZone", NOW)).toBe("Not/AZone");
+  });
+
+  it("有效时区返回非空文字（具体文字取决于 ICU 数据，不断言）", () => {
+    expect(timezoneLabel("Europe/Berlin", NOW)).not.toBe("");
+  });
+
+  it("引擎不支持 longGeneric 时退到 long", () => {
+    // 构造函数的替身必须用 function（会被 new 调用），箭头函数不行。
+    vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (
+      locale?: string | string[],
+      options?: Intl.DateTimeFormatOptions,
+    ) {
+      if (options?.timeZoneName === "longGeneric") throw new RangeError("unsupported");
+      return new RealFormat(locale, options);
+    } as unknown as typeof Intl.DateTimeFormat);
+    const expected = new RealFormat("zh-CN", { timeZone: "Europe/Berlin", timeZoneName: "long" })
+      .formatToParts(NOW)
+      .find((part) => part.type === "timeZoneName")?.value;
+    expect(timezoneLabel("Europe/Berlin", NOW)).toBe(expected);
+  });
+
+  it("两种写法都不支持时返回 IANA 名", () => {
+    vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function () {
+      throw new RangeError("unsupported");
+    } as unknown as typeof Intl.DateTimeFormat);
+    expect(timezoneLabel("Europe/Berlin", NOW)).toBe("Europe/Berlin");
   });
 });
