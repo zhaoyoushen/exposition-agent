@@ -1,0 +1,275 @@
+<!-- title: 17 没上传的内容 · 7 天到期 -->
+<style>
+  /* 记录首页（同 01）。所有画面统一设定“现在”是 03-12 10:24（手机本地时间，展会第 2 天）。 */
+  .capture {
+    position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%;
+    height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; cursor: pointer;
+    box-shadow: inset 0 -6px 0 var(--booth-deep);
+  }
+  .capture::before { content: ""; position: absolute; top: 14px; width: 56px; height: 10px; border-radius: 6px; background: var(--paper); opacity: 0.9; }
+  .capture .mic { width: 76px; height: 76px; border-radius: 50%; background: #fff; color: var(--booth); display: grid; place-items: center; margin-top: 8px; }
+  .capture .mic svg { width: 36px; height: 36px; }
+  .capture strong { font-size: 24px; }
+  .capture > span:not(.mic) { font-size: 15px; color: #e3efe8; }
+  .alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 4px; }
+  .alt .btn { min-height: 64px; flex-direction: column; gap: 2px; font-size: 16px; }
+  .alt .btn small { font-weight: 400; font-size: 13px; color: var(--muted); }
+  /* 客户列表（同 05-01） */
+  .search { margin: 4px 0 8px; }
+  .lead-row .title small { font-weight: 400; color: var(--muted); font-size: 14px; }
+  .who { display: inline-flex; align-items: center; gap: 4px; }
+  .who i { width: 18px; height: 18px; border-radius: 50%; background: var(--booth-tint); color: var(--booth-deep); font-style: normal; font-size: 11px; display: grid; place-items: center; font-weight: 700; }
+  .count { display: flex; justify-content: space-between; align-items: center; margin: 12px 4px 8px; font-size: 14px; color: var(--muted); }
+  /* 同步面板（同 05-02） */
+  .sync-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .sync-item:last-child { border-bottom: none; }
+  .sync-item small { color: var(--muted); font-size: 14px; grid-column: 1 / -1; }
+  /* 条目多、屏幕矮时只有列表在面板里滚动，“立即同步”不动 */
+  .sync-list { min-height: 0; overflow-y: auto; }
+  .sync-list:focus-visible { outline: 3px solid var(--flow); outline-offset: 2px; }
+  /* 面板：标题 + 右上“关闭”（同 16），最高 85dvh。删除后告知的列表在面板里滚动，标题和“知道了”不动。 */
+  .sheet.tall { max-height: 85dvh; display: flex; flex-direction: column; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; flex-shrink: 0; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  .sheet .grab, .sheet > p, .sheet > .btn { flex-shrink: 0; }
+  /* 已删除的清单：纯文字行，不套卡片；行间细线。超过 5 条时列表区域滚动（上下边线提示边界）。 */
+  .gone { list-style: none; margin: 0 0 16px; padding: 0; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .gone li { padding: 10px 2px; border-bottom: 1px solid var(--line); font-size: 15px; color: var(--ink); overflow-wrap: anywhere; }
+  .gone li:last-child { border-bottom: none; }
+  .gone .t { color: var(--ink-2); }
+  .gone:focus-visible { outline: 3px solid var(--flow); outline-offset: 2px; }
+  /* “已删除的内容”页 */
+  .page-intro { font-size: 15px; color: var(--ink-2); margin: 0 4px 6px; }
+  .page-list { list-style: none; margin: 0; padding: 0 16px; background: var(--surface); border-radius: var(--radius-l); }
+  .page-list li { padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 15px; overflow-wrap: anywhere; }
+  .page-list li:last-child { border-bottom: none; }
+  .page-list .t { color: var(--ink-2); }
+</style>
+<div class="board-title">
+  <h1>17 没上传的内容 · 7 天到期（EA-08）</h1>
+  <p>没上传的内容在这台手机上最多保留 7 天（从第一次存到手机起算），到期自动删除。第 5 天起每天提醒一次（黄色横幅），删除前 24 小时一直警告（红色横幅 + “记录”标签红点），删除后告知删了哪些。删除时间一律写具体时间，按这台手机的本地时间。所有画面的“现在”都是 03-12 10:24。被移除出团队的成员没有前两种提醒，只在“无法上传”横幅里写删除时间（05-03），删除后同样告知。规则见 states.md §1.1。</p>
+</div>
+<div class="board">
+
+  <!-- 01 第 5 天起的提醒（有网络） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:4 条未上传}}
+      <div class="scroll">
+        <div class="banner warn" role="status"><p><b>2 条内容还没上传</b>最早的一条 <span class="num when">3月14日 16:20</span> 删除。点“立即同步”现在上传。</p><button class="act" type="button">立即同步</button></div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong>
+          <span>点一下开始，说完再点一下</span>
+        </button>
+        <div class="alt">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+          <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
+        </div>
+        <div class="section-h"><h2>还在手机上</h2><span>4 条</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户</span><span class="chip due">3月14日 16:20 删除</span>
+            <span class="meta"><span class="num">03-07 16:20</span><span>录音</span></span></li>
+          <li class="row"><span class="title">Hemma AB</span><span class="chip due">3月15日 09:40 删除</span>
+            <span class="meta"><span class="num">03-08 09:40</span><span>文字</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:19</span><span>名片</span></span></li>
+        </ul>
+      </div>
+      {{TABBAR:record:5}}
+    </div>
+    <p class="frame-caption">第 5 天起的提醒：有内容在手机上存满 4 天、还没进入最后 24 小时。每天第一次打开应用或回到前台时出现在记录首页；点了“立即同步”或离开记录首页后，当天不再出现。不带关闭按钮。N 是存满 4 天的条数；顶部胶囊照常显示全部未上传的条数。列表里这些条目的标签写删除时间（黄色），刚存的照常写“在手机上”。没有网络时正文第二句换成“现在没有网络，请尽快连上。”同一屏有横幅时，录音大按钮从 200px 降到 160px（字号和麦克风圆不变），保证“打字记录 / 拍名片”在首屏内。</p>
+  </div>
+
+  <!-- 02 删除前 24 小时 · 只有一条 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:3 条未上传}}
+      <div class="scroll">
+        <div class="banner alert" role="alert"><p><b>1 条内容今天 <span class="num">16:20</span> 删除</b>存了快 7 天，还没上传。</p><button class="act" type="button">立即同步</button></div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong>
+          <span>点一下开始，说完再点一下</span>
+        </button>
+        <div class="alt">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+          <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
+        </div>
+        <div class="section-h"><h2>还在手机上</h2><span>3 条</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail">今天 16:20 删除</span>
+            <span class="meta"><span class="num">03-05 16:20</span><span>录音</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:19</span><span>名片</span></span></li>
+        </ul>
+      </div>
+      {{TABBAR:record:5}}
+    </div>
+    <p class="frame-caption">删除前 24 小时 · 只有一条：红色横幅，一直显示到这条传完或被删除，不能关闭，每次打开都在。删除时间不到 24 小时，按手机的日历日写“今天 16:20”或“明天 09:10”。有网络时正文“存了快 7 天，还没上传。”；没有网络时换成“现在没有网络，请尽快连上。”（替换，不追加）。</p>
+  </div>
+
+  <!-- 03 删除前 24 小时 · 多条 · 没有网络 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:offline:离线}}
+      <div class="scroll">
+        <div class="banner alert" role="alert"><p><b>3 条内容 24 小时内删除</b>最早的今天 <span class="num when">16:20</span>。现在没有网络，请尽快连上。</p><button class="act" type="button">立即同步</button></div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong>
+          <span>离线也能录，先存在手机上</span>
+        </button>
+        <div class="alt">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+          <button class="btn secondary" type="button">拍名片<small>联网后识别</small></button>
+        </div>
+        <div class="section-h"><h2>还在手机上</h2><span>4 条</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail">今天 16:20 删除</span>
+            <span class="meta"><span class="num">03-05 16:20</span><span>录音</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip fail">明天 08:45 删除</span>
+            <span class="meta"><span class="num">03-06 08:45</span><span>名片</span></span></li>
+          <li class="row"><span class="title">Hemma AB</span><span class="chip fail">明天 09:10 删除</span>
+            <span class="meta"><span class="num">03-06 09:10</span><span>文字</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:21</span><span>录音 <span class="num">0:42</span></span></span></li>
+        </ul>
+      </div>
+      {{TABBAR:record:5}}
+    </div>
+    <p class="frame-caption">删除前 24 小时 · 多条，没有网络：标题只写条数，最早的删除时间放在正文第一句；正文第二句有网络时“存了快 7 天，还没上传。”，没有网络时换成“现在没有网络，请尽快连上。”。离线只由胶囊和大按钮副文案表达，不再加第二条横幅（同一屏只一条）。</p>
+  </div>
+
+  <!-- 04 其他标签页：“记录”标签带红点 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:3 条未上传}}
+      <div class="scroll">
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <div class="count"><span>共 23 位 · 按最近记录排序</span></div>
+        <ul class="list">
+          <li class="row lead-row"><span class="title">Lena Vogt <small>Nordlicht Haushalt</small></span><span class="chip review">待确认</span>
+            <span class="meta"><span>Germany · 硅胶收纳盒</span></span><span class="meta"><span class="who"><i>王</i>王小雨</span><span class="num">03-12 10:14</span></span></li>
+          <li class="row lead-row"><span class="title">Marco Ruiz <small>Casa Brisa</small></span><span class="chip done">✓ 已确认</span>
+            <span class="meta"><span>Spain · 竹制砧板</span></span><span class="meta"><span class="who"><i>李</i>李强</span><span class="num">03-12 09:58</span></span></li>
+          <li class="row lead-row"><span class="title">Jonas Berg <small>Hemma AB</small></span><span class="chip review">待确认</span>
+            <span class="meta"><span>Sweden · 藤编收纳篮</span></span><span class="meta"><span class="who"><i>李</i>李强</span><span class="num">03-12 09:12</span></span></li>
+          <li class="row lead-row"><span class="title">Aiko Tanaka <small>Kurashi Store</small></span><span class="chip done">✓ 已确认</span>
+            <span class="meta"><span>Japan · 不锈钢保温杯</span></span><span class="meta"><span class="who"><i>陈</i>陈一</span><span class="num">03-11 16:30</span></span></li>
+        </ul>
+      </div>
+      {{TABBAR:leads:5:dot}}
+    </div>
+    <p class="frame-caption">其他标签页（待处理、客户、我的）不重复放横幅，只在底部导航“记录”标签上加一个红点（不带数字），提示那里有要紧的事。红点在图标右上，和当前项的指示条不重叠（tokens.md §6 BottomNav）。读屏读作“记录，有内容 24 小时内删除”。第 5 天起的提醒不加红点。</p>
+  </div>
+
+  <!-- 05 同步面板：将被删除的排在最前 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:4 条未上传}}
+      <div class="scroll" style="filter:saturate(.7)"><div class="card" style="height:600px;margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="s5-t" aria-describedby="s5-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s5-t">还有 <span class="num">4</span> 条在这台手机上</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s5-d">上传成功后会自动从手机删除。没上传的最多保留 7 天，到期自动删除。</p>
+          <div class="card sync-list" tabindex="0" aria-label="这台手机上的内容，共 4 条" style="background:var(--paper);padding:0 14px;margin-bottom:14px">
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">今天 16:20 删除</span><small>首次保存 <span class="num">03-05 16:20</span> · 上传失败 3 次</small></div>
+            <div class="sync-item"><span>Hemma AB · 文字</span><span class="chip fail">明天 09:10 删除</span><small>首次保存 <span class="num">03-06 09:10</span> · 等待网络</small></div>
+            <div class="sync-item"><span>未命名客户 · 名片</span><span class="chip due">3月14日 16:20 删除</span><small>首次保存 <span class="num">03-07 16:20</span> · 等待网络</small></div>
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip local"><span class="dot"></span>等待网络</span><small>首次保存 今天 <span class="num">10:21</span> · <span class="num when">3月19日 10:21</span> 删除</small></div>
+          </div>
+          <button class="btn primary block" type="button">立即同步</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">同步面板：按删除时间从早到晚排，最后 24 小时的排在最前，标签用红色写“今天 16:20 删除”；第 5 天起的标签用黄色写“3月14日 16:20 删除”；其余照常显示上传状态，删除时间写在小字里。每一行都写一次删除时间。面板最高 85dvh，放不下时只有列表滚动（360×640 下要滚一点）。</p>
+  </div>
+
+  <!-- 06 删除后告知 · 3 条 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="s6-t" aria-describedby="s6-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s6-t"><span class="num">3</span> 条内容已到期删除</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s6-d">它们在这台手机上存满 7 天还没上传，已经删除，不能恢复。</p>
+          <ul class="gone" aria-label="已删除的内容">
+            <li>Müller GmbH · <span class="num t">03-04 19:20</span></li>
+            <li>未命名客户 · <span class="num t">03-04 21:42</span> · 录音</li>
+            <li>Hemma AB · <span class="num t">03-05 08:05</span></li>
+          </ul>
+          <button class="btn primary block" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">删除后告知：到期删除后，下一次打开应用时出现（删除时应用正开着就马上出现）；只出现一次，要点一下才关掉。每行只有客户名称和记录时间；没有名称的写“未命名客户 · 时间 · 类型”（录音、文字或名片）。没有危险动作，按钮是绿色主按钮。焦点在“关闭”，“关闭”和“知道了”效果相同。关掉后在“我的 › 这台手机 › 已删除的内容”还能再看（17-08）。被移除的成员同样告知。</p>
+  </div>
+
+  <!-- 07 删除后告知 · 8 条（列表滚动） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="s7-t" aria-describedby="s7-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s7-t"><span class="num">8</span> 条内容已到期删除</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s7-d">它们在这台手机上存满 7 天还没上传，已经删除，不能恢复。</p>
+          <ul class="gone" tabindex="0" aria-label="已删除的内容，共 8 条">
+            <li>Müller GmbH · <span class="num t">03-04 19:20</span></li>
+            <li>未命名客户 · <span class="num t">03-04 19:48</span> · 录音</li>
+            <li>Casa Brisa · <span class="num t">03-04 20:15</span></li>
+            <li>未命名客户 · <span class="num t">03-04 21:42</span> · 名片</li>
+            <li>Kurashi Store · <span class="num t">03-04 22:10</span></li>
+            <li>未命名客户 · <span class="num t">03-05 07:55</span> · 文字</li>
+            <li>Hemma AB · <span class="num t">03-05 08:05</span></li>
+            <li>未命名客户 · <span class="num t">03-05 09:30</span> · 录音</li>
+          </ul>
+          <button class="btn primary block" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">超过 5 条：只有列表在面板里滚动，标题、说明和“知道了”不动，面板不超过 85dvh。列表可以用键盘聚焦后滚动。按记录时间从早到晚排。</p>
+  </div>
+
+  <!-- 08 “已删除的内容”页 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>已删除的内容</h1></div>
+      <div class="scroll">
+        <p class="page-intro">这台手机上存满 7 天还没上传、已经自动删除的内容。只记名称和时间，内容不能恢复。</p>
+        <div class="group-h">3月12日 10:24 删除<small>3 条</small></div>
+        <ul class="page-list">
+          <li>Müller GmbH · <span class="num t">03-04 19:20</span></li>
+          <li>未命名客户 · <span class="num t">03-04 21:42</span> · 录音</li>
+          <li>Hemma AB · <span class="num t">03-05 08:05</span></li>
+        </ul>
+        <div class="group-h">3月9日 18:30 删除<small>1 条</small></div>
+        <ul class="page-list">
+          <li>未命名客户 · <span class="num t">03-02 11:15</span> · 名片</li>
+        </ul>
+      </div>
+      {{TABBAR:me:5}}
+    </div>
+    <p class="frame-caption">我的 › 这台手机 › 已删除的内容：只读列表，按删除时间分组（新的在上），每组写实际删除的时间（已经发生，一律写日期，不写“今天”）；行的格式和告知面板一样。空状态：“没有被删除的内容”。只显示当前登录账号的；保留到用户退出登录为止（待 PO 确认）。</p>
+  </div>
+</div>

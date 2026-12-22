@@ -230,3 +230,21 @@ body {
 .acct .switch { margin: -12px -8px -12px auto; min-height: 44px; min-width: 44px; padding: 0 8px; border: none; background: none; font: inherit; font-weight: 600; color: currentColor; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
 .acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
 .acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+
+/* 2026-12-22：没上传的内容 · 7 天到期（EA-08，states.md §1.1，样稿 17）。
+   .chip.due：第 5 天起，标签写具体删除时间（warn 语气，和“在手机上”同色但不带实心点）；最后 24 小时用 .chip.fail。
+   .tab-dot：底部导航“记录”标签的红点，不带数字。放在图标右上，顶边离项顶 3px，
+   和当前项指示条（项顶 −7 到 −4px）至少隔 7px，不重叠（tokens.md §6 BottomNav）。 */
+.chip.due { background: var(--signal-tint); color: var(--signal-ink); }
+.tab-dot { position: absolute; top: 3px; left: calc(50% + 7px); width: 10px; height: 10px; border-radius: 50%; background: var(--alert); box-shadow: 0 0 0 2px var(--surface); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.when { white-space: nowrap; } /* 删除时间“3月14日 16:20”整体不拆行（states.md 通用规则“删除时间的说法”） */
+
+/* 2026-12-22：记录首页同一屏有横幅（任何一种）时，录音大按钮从 200px 降到 160px，保证“打字记录 / 拍名片”仍在首屏内
+   （states.md §1、tokens.md §4“大录音按钮高”）。字号、麦克风圆大小不变，只减留白：去掉顶部装饰条、麦克风上边距归零、
+   标题和副文案的行高收紧。选择器带 .scroll 和 .banner ~，优先级高于各页 <style> 里的 .capture { height: 200px }。 */
+.scroll .banner ~ .capture { height: 160px; gap: 4px; }
+.scroll .banner ~ .capture::before { display: none; }
+.scroll .banner ~ .capture .mic { margin-top: 0; }
+.scroll .banner ~ .capture strong { line-height: 1.2; }
+.scroll .banner ~ .capture > span:not(.mic) { line-height: 1.3; }
