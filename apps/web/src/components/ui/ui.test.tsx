@@ -276,5 +276,9 @@ describe("Sheet", () => {
     const heading = screen.getByRole("heading", { name: /averyvery/ });
     expect(heading.className).toContain("[overflow-wrap:anywhere]");
     expect(heading.className).toContain("min-w-0");
+    // 说明和内容区同样任意位置折行（Designer N2）。
+    const dialog = screen.getByRole("dialog");
+    const wrapping = dialog.querySelectorAll(".\\[overflow-wrap\\:anywhere\\]");
+    expect(wrapping.length).toBeGreaterThanOrEqual(2);
   });
 });

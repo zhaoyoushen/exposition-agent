@@ -35,12 +35,12 @@ pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason=
 
 # PO 2026-12-22 审定的文案（PR #16）：以“还不能加入 X。”开头，X 取 error.details.team_name。
 HAS_CUSTOMER_DATA_TEXT = (
-    "还不能加入 Nordwind 外贸。你现在的团队里还有客户资料或记录。"
+    "还不能加入“Nordwind 外贸”。你现在的团队里还有客户资料或记录。一个账号只能在一个团队里。"
     "要加入新团队：先在原团队导出 Excel 留底，"
     "再删除这些客户和记录。只导出不会让你通过。"
 )
 HAS_OTHER_MEMBERS_TEXT = (
-    "还不能加入 Nordwind 外贸。你所在的团队还有其他成员，需要原团队管理员先把你移除。"
+    "还不能加入“Nordwind 外贸”。你所在的团队还有其他成员，需要原团队管理员先把你移除。"
 )
 
 

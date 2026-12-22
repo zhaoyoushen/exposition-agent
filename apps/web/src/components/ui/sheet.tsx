@@ -121,11 +121,15 @@ export function Sheet({
           </Button>
         </div>
         {description ? (
-          <div id={descriptionId} className="mb-4 text-body text-ink-2">
+          <div
+            id={descriptionId}
+            className="mb-4 min-w-0 text-body text-ink-2 [overflow-wrap:anywhere]"
+          >
             {description}
           </div>
         ) : null}
-        <div className="text-body text-ink-2">{children}</div>
+        {/* 说明和内容区与标题一样任意位置折行：长且不断行的名字或邮箱不会被裁掉。 */}
+        <div className="min-w-0 text-body text-ink-2 [overflow-wrap:anywhere]">{children}</div>
       </fieldset>
     </dialog>
   );

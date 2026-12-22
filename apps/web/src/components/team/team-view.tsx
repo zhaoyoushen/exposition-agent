@@ -41,6 +41,8 @@ type Props = {
   /** 预览页用：面板处于“进行中”（值为操作键，如 remove）或“失败”状态。 */
   initialBusy?: string | null;
   initialError?: string;
+  /** 预览页用：失败的是哪个操作（create、revoke、role、remove）；只有它的按钮改成“再…一次”。 */
+  initialFailed?: string | null;
   /** 成功提示条（墨色，4 秒消失由调用方控制）。 */
   notice?: string;
 };
@@ -54,15 +56,19 @@ export function TeamView({
   initialSheet = { kind: "closed" },
   initialBusy = null,
   initialError = "",
+  initialFailed = null,
   notice,
 }: Props) {
   const [sheet, setSheet] = useState<TeamSheet>(initialSheet);
   const [busy, setBusy] = useState<string | null>(initialBusy);
   const [error, setError] = useState(initialError);
+  // 失败的操作键：同一面板里有两个动作时，只有失败的那个按钮改成“再…一次”。
+  const [failed, setFailed] = useState<string | null>(initialFailed);
   const [copied, setCopied] = useState(false);
   const close = () => {
     setSheet({ kind: "closed" });
     setError("");
+    setFailed(null);
     setCopied(false);
   };
 
@@ -74,11 +80,13 @@ export function TeamView({
   async function run(key: string, failure: string, action: () => Promise<void>) {
     setBusy(key);
     setError("");
+    setFailed(null);
     try {
       await action();
     } catch (err) {
       const business = err instanceof ApiError && err.status >= 400 && err.status < 500;
       setError(business && err.message ? err.message : failure);
+      setFailed(key);
     } finally {
       setBusy(null);
     }
@@ -198,7 +206,7 @@ export function TeamView({
           >
             {busy === "create"
               ? "正在生成"
-              : error
+              : failed === "create"
                 ? "再生成一次"
                 : invite?.active
                   ? "生成新链接"
@@ -217,7 +225,11 @@ export function TeamView({
                   })
                 }
               >
-                {busy === "revoke" ? "正在作废" : error ? "再作废一次" : "作废现有链接"}
+                {busy === "revoke"
+                  ? "正在作废"
+                  : failed === "revoke"
+                    ? "再作废一次"
+                    : "作废现有链接"}
               </Button>
               <p className="m-0 mt-1 text-meta text-muted">
                 生成新链接后，已经发出去、还没用过的旧链接会立刻失效。
@@ -335,6 +347,7 @@ export function TeamView({
                 block
                 onClick={() => {
                   setError("");
+                  setFailed(null);
                   setSheet({ kind: "confirm-remove", userId: selected.user_id });
                 }}
               >
@@ -383,7 +396,7 @@ export function TeamView({
                 })
               }
             >
-              {busy === "remove" ? "正在移除" : error ? "再移除一次" : "仍然移除"}
+              {busy === "remove" ? "正在移除" : failed === "remove" ? "再移除一次" : "仍然移除"}
             </Button>
             <Button variant="ghost" block onClick={close}>
               先不移除

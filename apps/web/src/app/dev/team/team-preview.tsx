@@ -22,6 +22,12 @@ const people = [
   { user_id: "u3", display_name: "李强", customer_count: 23 },
   // 长且不断行的邮箱前缀：检查面板标题折行、“关闭”不被挤出屏幕。
   { user_id: "u4", display_name: "nordwind.trade.fair.sales.team.member", customer_count: 0 },
+  // 被移除确认正文里的长邮箱显示名（Designer N2）。
+  {
+    user_id: "u5",
+    display_name: "averyveryverylongunbrokenmailbox.name@nordwind-trade-example.test",
+    customer_count: 7,
+  },
 ];
 
 function list(canManage: boolean): MemberList {
@@ -63,6 +69,7 @@ type PreviewTeamState = {
   sheet?: TeamSheet;
   busy?: string;
   error?: string;
+  failed?: string;
 };
 
 const teamStates: Record<string, PreviewTeamState> = {
@@ -112,6 +119,26 @@ const teamStates: Record<string, PreviewTeamState> = {
     invite: { active: false, expires_at: null },
     sheet: { kind: "confirm-remove", userId: "u3" },
     error: "没移除成功。网络断了或服务器暂时出错，请再试一次。",
+    failed: "remove",
+  },
+  "team-invite-create-failed": {
+    manage: true,
+    invite: { active: true, expires_at: expires },
+    sheet: { kind: "invite" },
+    error: "没生成成功，请再试一次。",
+    failed: "create",
+  },
+  "team-invite-revoke-failed": {
+    manage: true,
+    invite: { active: true, expires_at: expires },
+    sheet: { kind: "invite" },
+    error: "没作废成功，请再试一次。",
+    failed: "revoke",
+  },
+  "team-remove-long-name": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "confirm-remove", userId: "u5" },
   },
   "team-long-name": {
     manage: true,
@@ -148,6 +175,7 @@ export function TeamPreview({ state }: { state: string }) {
         initialSheet={team.sheet}
         initialBusy={team.busy ?? null}
         initialError={team.error}
+        initialFailed={team.failed ?? null}
       />
     );
   return (

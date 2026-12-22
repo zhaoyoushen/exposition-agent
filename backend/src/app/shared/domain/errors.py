@@ -48,20 +48,21 @@ class Forbidden(Exception):
         self.code = code
 
 
-# 切换团队被拒的两种原因（ADR 0014 第 8 节）。文案由 PO 2026-12-22 审定（PR #16）：
-# 两条都以“还不能加入 X。”开头，X 是目标团队名（响应里同时放在 error.details.team_name）。
+# 切换团队被拒的两种原因（ADR 0014 第 8 节）。文案与 docs/ux/states.md 第 8 节逐字一致
+# （PR #17 合并后的最终措辞）：以“还不能加入“X”。”开头，X 是目标团队名（响应里同时放在
+# error.details.team_name）。
 # 服务层在调用 accept_invite_commit 之前先判出这两种情况；数据库函数报同样的错误只是第二道防线，
 # 那时拿不到团队名，用“这个团队”代替。
 TEAM_SWITCH_MESSAGES = {
     "HAS_OTHER_MEMBERS": "你所在的团队还有其他成员，需要原团队管理员先把你移除。",
     # 只有随手记或录音、没有客户也会被拒（messages 也算业务数据），所以写“客户资料或记录”。
-    "HAS_CUSTOMER_DATA": "你现在的团队里还有客户资料或记录。"
+    "HAS_CUSTOMER_DATA": "你现在的团队里还有客户资料或记录。一个账号只能在一个团队里。"
     "要加入新团队：先在原团队导出 Excel 留底，"
     "再删除这些客户和记录。只导出不会让你通过。",
 }
 
 
 def team_switch_message(reason: str, team_name: str | None) -> str:
-    """切换团队被拒的完整文案：“还不能加入 <团队名>。” + 原因说明。"""
-    prefix = f"还不能加入 {team_name}。" if team_name else "还不能加入这个团队。"
+    """切换团队被拒的完整文案：“还不能加入“<团队名>”。” + 原因说明（同 states.md 第 8 节）。"""
+    prefix = f"还不能加入“{team_name}”。" if team_name else "还不能加入这个团队。"
     return prefix + TEAM_SWITCH_MESSAGES.get(reason, "")
