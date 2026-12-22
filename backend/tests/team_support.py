@@ -20,12 +20,14 @@ import os
 import secrets
 import subprocess
 from contextlib import contextmanager
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 import httpx
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,10 +66,45 @@ class CleanupRefused(RuntimeError):
 
 
 def require_local(url: str, what: str) -> None:
-    """只允许本机地址。删除整个团队的代码绝不能指向云端或别人的数据库。"""
+    """只允许本机 HTTP 地址（Auth）。删除整个团队的代码绝不能指向云端或别人的服务。"""
     host = urlparse(url).hostname
     if host not in LOCAL_HOSTS:
         raise CleanupRefused(f"{what} 不是本机地址（{host!r}），拒绝清理。")
+
+
+def require_local_dsn(dsn: str) -> None:
+    """数据库连接串必须只连本机，按 psycopg（libpq）自己解析出的结果判断，而不是看 URL 的主机部分。
+
+    为什么：``postgresql://u@127.0.0.1/db?host=db.example.com`` 的 URL 主机是 127.0.0.1，
+    但 libpq 实际连的是查询参数里的 host；``?hostaddr=10.0.0.5`` 也会让连接绕过 host
+    （QA EA-QA-10）。
+    规则（全部满足才放行）：
+    - 不能用 ``service``（连接参数来自服务文件，看不到）；
+    - 必须显式给出 host 或 hostaddr：缺省时 libpq 会取 PGHOST/PGHOSTADDR 环境变量
+      或平台默认值，不可控；
+    - host 可以有多个（逗号分隔），每一个都必须是 127.0.0.1/localhost/::1
+      或 Unix 套接字目录（以 / 开头，只能在本机）；
+    - hostaddr 的每一个都必须是回环地址。
+    """
+    try:
+        params = conninfo_to_dict(dsn)
+    except psycopg.ProgrammingError as error:
+        raise CleanupRefused(f"数据库连接串无法解析，拒绝清理：{error}") from error
+    if params.get("service"):
+        raise CleanupRefused("数据库连接串使用了 service，无法确认是本机，拒绝清理。")
+    hosts, addrs = params.get("host"), params.get("hostaddr")
+    if not hosts and not addrs:
+        raise CleanupRefused("数据库连接串没有写明 host，无法确认是本机，拒绝清理。")
+    for host in (hosts or "").split(",") if hosts else []:
+        if host not in LOCAL_HOSTS and host != "::1" and not host.startswith("/"):
+            raise CleanupRefused(f"数据库不是本机地址（{host!r}），拒绝清理。")
+    for addr in (addrs or "").split(",") if addrs else []:
+        try:
+            loopback = ip_address(addr).is_loopback
+        except ValueError:
+            loopback = False
+        if not loopback:
+            raise CleanupRefused(f"数据库 hostaddr 不是本机地址（{addr!r}），拒绝清理。")
 
 
 def delete_test_users(
@@ -81,7 +118,8 @@ def delete_test_users(
     本次测试创建的用户 ID（只有这些用户算“测试用户”）。
 
     两道保险（这段代码会删除整个团队）：
-    1. 数据库和 Auth 地址都必须是 127.0.0.1/localhost，否则在连接之前就拒绝；
+    1. 数据库和 Auth 地址都必须是本机，否则在连接之前就拒绝（数据库按 libpq 解析结果判断，
+       见 ``require_local_dsn``）；
     2. 要删的团队里只要有一个成员（含已移除的成员关系）不在 ``user_ids`` 里，
        就抛 ``CleanupRefused``，事务回滚，一个团队、一个账号都不删。
        检查和删除在同一个事务里，团队行先 ``FOR UPDATE`` 锁住，检查之后不会有新成员混进来。
@@ -89,7 +127,7 @@ def delete_test_users(
     失败语义：团队已删、但某个账号删除失败时抛 httpx 错误（再次运行可以继续删剩下的账号，
     404 视为已删除）。
     """
-    require_local(admin_dsn, "数据库")
+    require_local_dsn(admin_dsn)
     require_local(auth_url, "Auth")
     ids = [UUID(user_id) for user_id in user_ids]
     if not ids:

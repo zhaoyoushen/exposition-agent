@@ -247,6 +247,56 @@ test("未登录：介绍页去掉“语音录入即将提供”，登录后才�
   await expect(page).toHaveURL(/\/login\?next=%2Frecord$/);
 });
 
+test("已登录打开首页：介绍页一刻都不出现，直接到记录页", async ({ page }) => {
+  await stub(page, backend());
+  // 页面一开始就记录：介绍页的标题或“登录/注册账号”按钮是否曾经出现在 DOM 里（QA EA-QA-10：曾闪现约 200ms）。
+  await page.addInitScript(() => {
+    // innerText 只算渲染出来的文字（不含 <script> 里的 RSC 数据，那里本来就带着介绍页内容）。
+    const seen = () =>
+      document.body?.innerText?.includes("记住每一次交流") ||
+      document.body?.innerText?.includes("注册账号");
+    new MutationObserver(() => {
+      if (seen()) (window as unknown as { introSeen: boolean }).introSeen = true;
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  });
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/record$/);
+  expect(
+    await page.evaluate(() => (window as unknown as { introSeen?: boolean }).introSeen),
+  ).not.toBe(true);
+});
+
+test("多个展会同时在展期内、最近打开的不在其中：不猜，顶部条显示选择展会", async ({ page }) => {
+  const state = backend({
+    exhibitions: [
+      exhibition(PARIS, "巴黎秋季采购展", "Europe/Paris", "2026-03-10", "2026-03-15"),
+      exhibition(FRANKFURT, "法兰克福春季家居展", "Europe/Berlin", "2026-03-11", "2026-03-14"),
+    ],
+    last: null,
+  });
+  await stub(page, state);
+  await page.goto("/record");
+  const top = page.getByRole("button", { name: "还没有当前展会 点这里选择展会" });
+  await expect(top).toBeVisible();
+  expect(state.profilePatches).toEqual([]);
+  await top.click();
+  await page
+    .getByRole("dialog", { name: "切换展会" })
+    .getByRole("button", { name: /巴黎/ })
+    .click();
+  await expect(page.getByRole("button", { name: /^当前展会：巴黎秋季采购展/ })).toBeVisible();
+  expect(state.profilePatches).toEqual([{ last_exhibition_id: PARIS }]);
+});
+
+test("从没打开过展会、也没有展会在展期内：显示选择展会，不自动选最新创建的", async ({ page }) => {
+  const state = backend({ last: null });
+  await stub(page, state);
+  await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: "还没有当前展会 点这里选择展会" })).toBeVisible();
+  expect(state.profilePatches).toEqual([]);
+});
+
 test("已登录打开首页直接到记录页；展期内自动选中当天的展会并写回服务器", async ({ page }) => {
   const state = backend();
   await stub(page, state);
@@ -301,7 +351,7 @@ test("顶部条切换展会：先写回服务器再更新界面", async ({ page 
   await sheet.getByRole("button", { name: /巴黎秋季采购展/ }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByRole("button", { name: /当前展会：巴黎秋季采购展/ })).toContainText(
-    "2026-09-12 – 2026-09-15",
+    "9月12日开始",
   );
   expect(state.profilePatches).toEqual([{ last_exhibition_id: PARIS }]);
 });
@@ -409,55 +459,6 @@ test("读取失败时顶部条说“没有读取到展会”，不可点，页�
   await shoot(page, "13-load-failed");
 });
 
-/**
- * 用 Tab 走过页面上所有可聚焦控件，每一个都不能被顶部条或底部栏盖住（Designer M3）。
- * 依据：外壳按栏高在文档上设置了 scroll-padding，浏览器移动焦点时会把控件滚到栏外。
- */
-async function tabThroughVisible(page: Page, bottomBar: string, last: string) {
-  await page.setViewportSize({ width: 360, height: 640 });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.locator("body").focus();
-  const hidden: string[] = [];
-  for (let step = 0; step < 60; step++) {
-    await page.keyboard.press("Tab");
-    const info = await page.evaluate((barSelector) => {
-      const element = document.activeElement as HTMLElement | null;
-      const bar = document.querySelector(barSelector);
-      const header = document.querySelector("header");
-      if (!element || !bar || !header) return null;
-      const rect = element.getBoundingClientRect();
-      const inBar = bar.contains(element) || header.contains(element);
-      const topLimit = header.getBoundingClientRect().bottom;
-      const bottomLimit = bar.getBoundingClientRect().top;
-      return {
-        name: (
-          element.getAttribute("aria-label") ||
-          element.textContent ||
-          element.getAttribute("name") ||
-          element.tagName
-        ).trim(),
-        covered: !inBar && (rect.top < topLimit - 1 || rect.bottom > bottomLimit + 1),
-      };
-    }, bottomBar);
-    if (!info) continue;
-    if (info.covered) hidden.push(info.name);
-    if (info.name === last) return hidden;
-  }
-  throw new Error(`没有 Tab 到“${last}”`);
-}
-
-test("键盘焦点不被顶部条和底部栏盖住（360×640）", async ({ page }) => {
-  await stub(page, backend({ last: FRANKFURT }));
-  await page.goto("/me");
-  await expect(page.getByLabel("产品与常用术语")).toBeVisible();
-  expect(await tabThroughVisible(page, 'nav[aria-label="主导航"]', "退出登录")).toEqual([]);
-  await page.goto("/me/exhibitions/new");
-  await expect(page.getByLabel("展会名称")).toBeVisible();
-  expect(await tabThroughVisible(page, 'section[aria-label="新建展会操作"]', "创建展会")).toEqual(
-    [],
-  );
-});
-
 test("客户详情：没有姓名公司时标题为“未命名客户”加展会当地时间，不显示底部导航", async ({
   page,
 }) => {
@@ -477,51 +478,95 @@ test("退出登录回到登录页", async ({ page }) => {
   await expect(page).toHaveURL(/\/login$/);
 });
 
+const FOCUS_VIEWPORTS = [
+  { width: 360, height: 640 },
+  { width: 360, height: 560 },
+  { width: 390, height: 844 },
+  { width: 640, height: 360 }, // 手机横屏
+];
+
+const FOCUS_PAGES = [
+  "/record",
+  "/inbox",
+  "/leads",
+  "/me",
+  "/me/exhibitions",
+  "/me/exhibitions/new",
+  `/me/exhibitions/${FRANKFURT}`,
+  `/leads/${LEAD_ID}`,
+];
+
 /**
- * 架构师验收第 8 点（tokens.md §7.6）：每个外壳页面聚焦第一个和最后一个可聚焦控件，
- * 两者都不能和顶部栏或底部栏重叠。栏取 AppPage 容器的第一个和最后一个子元素。
+ * 用 Tab 走完页面正文里的每一个可聚焦控件，每停一次检查：控件完整露出在顶部栏和底部栏之间；
+ * 只有控件本身比两条栏之间的空间还高时，才只要求上沿露出（QA EA-QA-10、Designer M3、tokens.md §7.6 第 8 点）。
+ * 栏取 AppPage 容器（main 的父元素）的第一个和最后一个子元素；栏里的控件本身总是可见，不检查。
  */
-test("每个外壳页面的第一个和最后一个可聚焦控件都不被栏挡住（360×640）", async ({ page }) => {
-  await stub(page, backend({ last: FRANKFURT }));
-  await page.setViewportSize({ width: 360, height: 640 });
-  for (const url of [
-    "/record",
-    "/inbox",
-    "/leads",
-    "/me",
-    "/me/exhibitions",
-    "/me/exhibitions/new",
-    `/me/exhibitions/${FRANKFURT}`,
-    `/leads/${LEAD_ID}`,
-  ]) {
-    await page.goto(url);
-    await expect(page.locator("main").getByRole("heading").first()).toBeVisible();
-    await page.waitForLoadState("networkidle");
-    const controls = page.locator(
-      "main :is(a[href], button, input, select, textarea, summary):not([disabled]):visible",
+async function tabThroughPage(page: Page): Promise<string[]> {
+  const total = await page
+    .locator("main :is(a[href], button, input, select, textarea, summary):not([disabled]):visible")
+    .count();
+  if (!total) return [];
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    (document.activeElement as HTMLElement | null)?.blur();
+  });
+  const problems: string[] = [];
+  let seen = 0;
+  for (let step = 0; step < total + 40 && seen < total; step++) {
+    await page.keyboard.press("Tab");
+    // 外壳在下一帧修正滚动位置，等两帧再量。
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
     );
-    const count = await controls.count();
-    // /inbox 的正文只有说明文字，没有可聚焦控件。
-    if (url !== "/inbox") expect(count, url).toBeGreaterThan(0);
-    for (const index of count ? [0, count - 1] : []) {
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await controls.nth(index).focus();
-      const overlap = await controls.nth(index).evaluate((element) => {
-        const main = element.closest("main")!;
-        const shell = main.parentElement!;
-        const rect = element.getBoundingClientRect();
-        const top = main.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
-        const bottom = main.nextElementSibling?.getBoundingClientRect().top ?? innerHeight;
-        return {
-          hidden: rect.top < top - 1 || rect.bottom > bottom + 1,
-          name: (element.textContent || element.getAttribute("name") || element.tagName).trim(),
-          tall: rect.height > bottom - top,
-          shellOk: shell.className.includes("min-h-dvh"),
-        };
-      });
-      // 比可视区域还高的控件（例如长文本框）不可能完整露出，跳过。
-      if (!overlap.tall) expect(overlap.hidden, `${url} 的“${overlap.name}”被栏挡住`).toBe(false);
-      expect(overlap.shellOk).toBe(true);
+    const info = await page.evaluate(() => {
+      const element = document.activeElement as HTMLElement | null;
+      const main = document.querySelector("main");
+      if (!element || !main || !main.contains(element)) return null;
+      const header = main.previousElementSibling;
+      const footer = main.nextElementSibling;
+      const top = header ? header.getBoundingClientRect().bottom : 0;
+      const bottom = footer ? footer.getBoundingClientRect().top : innerHeight;
+      const rect = element.getBoundingClientRect();
+      const tall = rect.height > bottom - top;
+      const visible = tall
+        ? rect.top >= top - 1 && rect.top < bottom
+        : rect.top >= top - 1 && rect.bottom <= bottom + 1;
+      const name = (
+        element.getAttribute("aria-label") ||
+        element.textContent ||
+        element.getAttribute("name") ||
+        element.tagName
+      )
+        .trim()
+        .slice(0, 20);
+      return {
+        name,
+        visible,
+        shown: Math.round(Math.min(rect.bottom, bottom) - Math.max(rect.top, top)),
+        height: Math.round(rect.height),
+      };
+    });
+    if (!info) continue;
+    seen++;
+    if (!info.visible) problems.push(`“${info.name}” 露出 ${info.shown}/${info.height}px`);
+  }
+  expect(seen, "Tab 没有走到正文里的全部控件").toBe(total);
+  return problems;
+}
+
+test("键盘焦点：每个外壳页面的每个控件，在四种视口下都完整露出在两条栏之间", async ({ page }) => {
+  test.setTimeout(240_000);
+  await stub(page, backend({ last: FRANKFURT }));
+  const failures: string[] = [];
+  for (const viewport of FOCUS_VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    for (const url of FOCUS_PAGES) {
+      await page.goto(url);
+      await expect(page.locator("main").getByRole("heading").first()).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      for (const problem of await tabThroughPage(page))
+        failures.push(`${viewport.width}×${viewport.height} ${url} ${problem}`);
     }
   }
+  expect(failures).toEqual([]);
 });

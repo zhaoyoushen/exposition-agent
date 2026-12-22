@@ -149,15 +149,23 @@ function ShellStateProvider({
           apiRequest(`/exhibitions?limit=${SHELL_EXHIBITION_LIMIT}`) as Promise<ExhibitionPage>,
         ]);
         if (stale()) return;
-        const choice = chooseCurrentExhibition(page.items, profile.last_exhibition_id, new Date());
-        let chosen = page.items.find((item) => item.id === choice.id) ?? null;
-        if (choice.id && !chosen) {
-          // 上次的展会不在第一页：单独读取。读不到（已无权限）时当作没有当前展会。
-          chosen = await (apiRequest(`/exhibitions/${choice.id}`) as Promise<Exhibition>).catch(
+        const lastId = profile.last_exhibition_id;
+        let candidates = page.items;
+        if (lastId && !candidates.some((item) => item.id === lastId)) {
+          // “最近打开”的展会不在第一页：先单独读取，选择规则第 1 条要看它是否在展期内。
+          // 读不到（已删除或无权限）时当作没打开过。
+          const last = await (apiRequest(`/exhibitions/${lastId}`) as Promise<Exhibition>).catch(
             () => null,
           );
           if (stale()) return;
+          if (last) candidates = [...candidates, last];
         }
+        const choice = chooseCurrentExhibition(
+          candidates,
+          candidates.some((item) => item.id === lastId) ? lastId : null,
+          new Date(),
+        );
+        const chosen = candidates.find((item) => item.id === choice.id) ?? null;
         if (choice.changed && chosen) {
           // 自动选择的结果写回服务器；失败不影响使用，下次打开会重新选择。
           void apiRequest("/profile", {
@@ -166,7 +174,7 @@ function ShellStateProvider({
           }).catch(() => undefined);
         }
         setMe(meBody);
-        setExhibitions(page.items);
+        setExhibitions(candidates);
         setCurrent(chosen);
         setError("");
         setStatus("ready");

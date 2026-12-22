@@ -51,17 +51,18 @@ export function isInDates(exhibition: Exhibition, now: Date): boolean {
 }
 
 /**
- * 外壳加载时选出当前展会（backlog EA-16）：
+ * 外壳加载时选出当前展会（backlog EA-16，PO 2026-12-22 答复 EA-QA-10，选项 C）：
  *
- * 1. 上次打开的展会今天在进行 → 保留它。这也覆盖了“日期重叠时用最近打开的那个”。
- * 2. 否则，今天有正在进行的展会 → 自动选中它；有多个时取开始日期最晚的
- *    （服务器只记录“最近打开的一个”，没有更多打开历史可比较）。
- * 3. 否则保留上次打开的展会（它仍在列表里时）。
- * 4. 都没有时取列表第一个（服务器按创建时间倒序返回），列表为空返回 null。
+ * 1. 服务器记的“最近打开”的展会今天在展期内 → 保持不变（尊重用户的手动选择）。
+ * 2. 否则，恰好一个展会在展期内 → 选中它（即使从没打开过），并写回服务器。
+ * 3. 否则，有多个展会在展期内 → 不猜：返回 null，顶部条显示“选择展会”，用户选的那个成为新的“最近打开”。
+ *    服务器只记录最近打开的一个，没有打开历史可以比较，所以不按开始日期或创建时间猜。
+ * 4. 否则（没有展会在展期内）→ 保持“最近打开”的那个（顶部条显示“M月D日开始”或“已结束”）；
+ *    从没打开过任何展会 → null（“选择展会”）；一个展会都没有 → null（“新建展会”）。
+ * 不再自动选“最新创建”的展会。展期外照常可以记录，不拦截。
  *
- * 只在外壳加载时调用一次，不在每次页面切换时调用：用户手动切到别的展会后，
- * 本次使用期间不会被自动改回去（“用户可以随时手动切换”）；下次打开应用时再按日期选择。
- *
+ * `exhibitions` 必须包含“最近打开”的那个（不在第一页时由外壳单独读取后加进来），否则第 1 条无法判断。
+ * 只在外壳加载时调用一次：用户手动切换后，本次使用期间不会被改回。
  * 返回 changed=true 表示需要把结果写回服务器（member_preferences）。
  */
 export function chooseCurrentExhibition(
@@ -71,14 +72,11 @@ export function chooseCurrentExhibition(
 ): { id: string | null; changed: boolean } {
   const last = exhibitions.find((item) => item.id === lastExhibitionId) ?? null;
   if (last && isInDates(last, now)) return { id: last.id, changed: false };
-  const running = exhibitions
-    .filter((item) => isInDates(item, now))
-    .sort((a, b) => (b.start_date ?? "").localeCompare(a.start_date ?? ""));
-  if (running[0]) return { id: running[0].id, changed: running[0].id !== lastExhibitionId };
-  // 上次的展会不在已加载的列表里（例如超过第一页）时也保留，由外壳单独读取。
-  if (lastExhibitionId) return { id: lastExhibitionId, changed: false };
-  const first = exhibitions[0] ?? null;
-  return { id: first?.id ?? null, changed: first !== null };
+  const running = exhibitions.filter((item) => isInDates(item, now));
+  if (running.length === 1)
+    return { id: running[0].id, changed: running[0].id !== lastExhibitionId };
+  if (running.length > 1) return { id: null, changed: false };
+  return { id: last?.id ?? null, changed: false };
 }
 
 /** 展会第几天（从 1 开始）；不在展期内返回 null。 */
@@ -124,15 +122,43 @@ export function timezoneLabel(timezone: string, now: Date): string {
   return timezone;
 }
 
-/** 顶部条第二行：“第 2 天 · 中欧时间”；不在展期内显示日期或“日期待定”。 */
+/** 日历日期（YYYY-MM-DD）拆成数字；不经过 Date，避免按本地时区显示成前一天。 */
+function ymd(value: string): [number, number, number] {
+  const [year, month, day] = value.split("-").map(Number);
+  return [year, month, day];
+}
+
+/** 短格式日期：“9月12日”。 */
+export function shortDate(value: string): string {
+  const [, month, day] = ymd(value);
+  return `${month}月${day}日`;
+}
+
+/**
+ * 短格式日期范围（states.md 通用规则，架构师要点 2）：同月“9月12日–15日”、跨月“9月30日–10月2日”、
+ * 跨年“2026年12月30日–2027年1月2日”、同一天或没有结束日期“9月12日”。
+ * 不用 Intl 的 formatRange：它输出“9月12日至15日”，和设计稿不一致。
+ */
+export function shortDateRange(start: string, end: string | null): string {
+  if (!end || end === start) return shortDate(start);
+  const [y1, m1, d1] = ymd(start);
+  const [y2, m2, d2] = ymd(end);
+  if (y1 !== y2) return `${y1}年${m1}月${d1}日–${y2}年${m2}月${d2}日`;
+  if (m1 !== m2) return `${m1}月${d1}日–${m2}月${d2}日`;
+  return `${m1}月${d1}日–${d2}日`;
+}
+
+/**
+ * 顶部条和切换面板的副标题（states.md §0）：
+ * 展期内“第 N 天 · 时区通称”；开始之前“M月D日开始 · 时区通称”；结束之后“已结束 · 短格式日期范围”；
+ * 没填开始日期“日期待定 · 时区通称”。前后都按展会时区的日历日期判断。
+ */
 export function exhibitionSubtitle(exhibition: Exhibition, now: Date): string {
   const zone = timezoneLabel(exhibition.timezone, now);
   const day = exhibitionDay(exhibition, now);
   if (day !== null) return `第 ${day} 天 · ${zone}`;
   if (!exhibition.start_date) return `日期待定 · ${zone}`;
-  const range =
-    exhibition.end_date && exhibition.end_date !== exhibition.start_date
-      ? `${exhibition.start_date} – ${exhibition.end_date}`
-      : exhibition.start_date;
-  return `${range} · ${zone}`;
+  const today = exhibitionToday(exhibition.timezone, now);
+  if (today < exhibition.start_date) return `${shortDate(exhibition.start_date)}开始 · ${zone}`;
+  return `已结束 · ${shortDateRange(exhibition.start_date, exhibition.end_date)}`;
 }

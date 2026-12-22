@@ -1,18 +1,27 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useAuth } from "./auth-provider";
 
 /**
- * 已登录用户打开介绍页时直接跳到工作页（backlog EA-16）。
- * 用 replace：返回键不会回到介绍页再被弹回来。会话恢复前不做判断，未登录用户照常看介绍页。
+ * 只给未登录用户看的内容（介绍页，backlog EA-16）。
+ *
+ * 登录状态恢复完成之前不渲染 children，只显示“正在打开…”：已登录用户绝不能先闪一下介绍页
+ * （QA EA-QA-10：曾经可见 200–240ms）。服务端渲染时登录状态未知，输出的也只是这行等待文字。
+ * 已登录 → replace 到工作页（返回键不会回到介绍页）；未登录或认证服务不可用 → 显示介绍页。
  */
-export function SignedInRedirect({ to }: { to: string }) {
+export function SignedOutOnly({ to, children }: { to: string; children: ReactNode }) {
   const router = useRouter();
-  const { session } = useAuth();
+  const { session, loading } = useAuth();
   useEffect(() => {
     if (session) router.replace(to);
   }, [session, router, to]);
-  return null;
+  if (loading || session)
+    return (
+      <p role="status" className="m-0 py-16 text-center text-meta text-muted">
+        正在打开…
+      </p>
+    );
+  return <>{children}</>;
 }

@@ -20,6 +20,7 @@ from team_support import (
     delete_test_users,
     ensure_team,
     join,
+    require_local_dsn,
 )
 
 from app.shared.infrastructure.config import Settings
@@ -39,6 +40,49 @@ LOCAL_AUTH = "http://127.0.0.1:54321/auth/v1"
 def test_refuses_non_local_targets_before_connecting(dsn, auth):
     with pytest.raises(CleanupRefused, match="不是本机地址"):
         delete_test_users(dsn, auth, {}, [str(uuid4())])
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        # URL 主机是本机，但查询参数让 libpq 连到别处（QA EA-QA-10）。
+        "postgresql://postgres:x@127.0.0.1:54322/postgres?host=db.example.com",
+        "postgresql://postgres:x@localhost:54322/postgres?hostaddr=10.0.0.5",
+        "postgresql://postgres:x@127.0.0.1/postgres?hostaddr=127.0.0.1,10.0.0.5",
+        # 多个主机，其中一个不是本机。
+        "postgresql://postgres:x@127.0.0.1:54322,db.example.com:5432/postgres",
+        "host=127.0.0.1,db.example.com dbname=postgres",
+        # 参数来自服务文件，看不到。
+        "service=prod",
+        # 没写 host：libpq 会用 PGHOST 或平台默认值。
+        "postgresql:///postgres",
+        "dbname=postgres",
+        "hostaddr=not-an-ip dbname=postgres",
+    ],
+)
+def test_refuses_dsn_that_libpq_would_send_elsewhere(dsn):
+    with pytest.raises(CleanupRefused):
+        require_local_dsn(dsn)
+    with pytest.raises(CleanupRefused):
+        delete_test_users(dsn, LOCAL_AUTH, {}, [str(uuid4())])
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        LOCAL_DSN,
+        "postgresql://postgres:x@localhost:54322/postgres",
+        "postgresql://postgres:x@[::1]:54322/postgres",
+        "postgresql://postgres:x@127.0.0.1:54322,localhost:54323/postgres",
+        "postgresql://postgres:x@127.0.0.1/postgres?hostaddr=127.0.0.1",
+        "host=127.0.0.1 hostaddr=127.0.0.1,::1 dbname=postgres",
+        # Unix 套接字目录只能在本机。
+        "postgresql://postgres@%2Fvar%2Frun%2Fpostgresql/postgres",
+        "host=/tmp dbname=postgres",
+    ],
+)
+def test_accepts_only_local_dsn(dsn):
+    require_local_dsn(dsn)
 
 
 @pytest.mark.skipif(

@@ -6,6 +6,8 @@ import {
   exhibitionSubtitle,
   exhibitionToday,
   isInDates,
+  shortDate,
+  shortDateRange,
   timezoneLabel,
   type Exhibition,
 } from "./exhibition-context";
@@ -46,64 +48,102 @@ describe("exhibitionToday / isInDates", () => {
   });
 });
 
-describe("chooseCurrentExhibition", () => {
+describe("chooseCurrentExhibition（PO 选项 C）", () => {
+  // NOW = 2026-03-12 10:00 UTC（巴黎 11:00，同一天）。
   const past = show("past", "2026-01-05", "2026-01-08");
+  const future = show("future", "2026-05-01", null);
   const running = show("running", "2026-03-10", "2026-03-14");
-  const runningLater = show("running-later", "2026-03-11", "2026-03-13");
+  const runningToo = show("running-too", "2026-03-11", "2026-03-13");
 
-  it("展期内自动选中正在进行的展会，并要求写回服务器", () => {
+  it("1. 最近打开的展会在展期内：保持不变，即使另有展会也在展期内（尊重手动选择）", () => {
+    expect(chooseCurrentExhibition([running, runningToo], "running-too", NOW)).toEqual({
+      id: "running-too",
+      changed: false,
+    });
+  });
+
+  it("2. 最近打开的不在展期内、恰好一个在展期内：选它并写回（即使从没打开过）", () => {
     expect(chooseCurrentExhibition([past, running], "past", NOW)).toEqual({
+      id: "running",
+      changed: true,
+    });
+    expect(chooseCurrentExhibition([past, running], null, NOW)).toEqual({
       id: "running",
       changed: true,
     });
   });
 
-  it("上次打开的展会今天也在进行时保留它（日期重叠用最近打开的）", () => {
-    expect(chooseCurrentExhibition([running, runningLater], "running", NOW)).toEqual({
-      id: "running",
+  it("3. 多个在展期内、最近打开的不在其中：不猜，返回 null（显示“选择展会”）", () => {
+    expect(chooseCurrentExhibition([running, runningToo, past], "past", NOW)).toEqual({
+      id: null,
+      changed: false,
+    });
+    expect(chooseCurrentExhibition([running, runningToo], null, NOW)).toEqual({
+      id: null,
       changed: false,
     });
   });
 
-  it("多个展会同时进行且上次打开的不在其中：取开始日期最晚的", () => {
-    expect(chooseCurrentExhibition([running, runningLater, past], "past", NOW).id).toBe(
-      "running-later",
-    );
-  });
-
-  it("没有进行中的展会时保留上次打开的，不改服务器", () => {
-    expect(
-      chooseCurrentExhibition([past, show("future", "2026-05-01", null)], "past", NOW),
-    ).toEqual({ id: "past", changed: false });
-  });
-
-  it("上次打开的展会不在已读取的列表里（超过第一页）时也保留", () => {
-    expect(chooseCurrentExhibition([past], "older-page", NOW)).toEqual({
-      id: "older-page",
+  it("4. 没有展会在展期内：保持最近打开的；从没打开过返回 null；一个都没有返回 null", () => {
+    expect(chooseCurrentExhibition([past, future], "future", NOW)).toEqual({
+      id: "future",
       changed: false,
     });
-  });
-
-  it("从没打开过展会时取列表第一个；列表为空返回 null", () => {
-    expect(chooseCurrentExhibition([past, running], null, NOW).id).toBe("running");
-    expect(chooseCurrentExhibition([past], null, NOW)).toEqual({ id: "past", changed: true });
+    expect(chooseCurrentExhibition([past, future], null, NOW)).toEqual({
+      id: null,
+      changed: false,
+    });
     expect(chooseCurrentExhibition([], null, NOW)).toEqual({ id: null, changed: false });
+  });
+
+  it("不再自动选“最新创建”的展会（列表第一个）", () => {
+    expect(chooseCurrentExhibition([future, past], null, NOW).id).toBeNull();
+  });
+
+  it("边界日：开始当天、结束当天算展期内；结束后一天、开始前一天不算（按展会时区的日历日期）", () => {
+    const startsToday = show("starts", "2026-03-12", "2026-03-15");
+    const endsToday = show("ends", "2026-03-09", "2026-03-12");
+    const endedYesterday = show("ended", "2026-03-09", "2026-03-11");
+    const startsTomorrow = show("tomorrow", "2026-03-13", "2026-03-15");
+    expect(chooseCurrentExhibition([startsToday, endedYesterday], null, NOW).id).toBe("starts");
+    expect(chooseCurrentExhibition([endsToday, startsTomorrow], null, NOW).id).toBe("ends");
+    expect(chooseCurrentExhibition([endedYesterday, startsTomorrow], "ended", NOW).id).toBe(
+      "ended",
+    );
+    // UTC 3 月 12 日 23:30：上海已是 13 日（明天开始的展会已开始），纽约仍是 12 日。
+    const late = new Date("2026-03-12T23:30:00Z");
+    const shanghai = show("sh", "2026-03-13", "2026-03-15", "Asia/Shanghai");
+    const newYork = show("ny", "2026-03-13", "2026-03-15", "America/New_York");
+    expect(chooseCurrentExhibition([shanghai, newYork], null, late).id).toBe("sh");
   });
 });
 
-describe("顶部条文案", () => {
+describe("顶部条副标题（states.md §0）", () => {
   it("展期内显示第几天", () => {
     expect(exhibitionDay(show("a", "2026-03-10", "2026-03-14"), NOW)).toBe(3);
     expect(exhibitionDay(show("a", "2026-03-13", "2026-03-14"), NOW)).toBeNull();
     expect(exhibitionSubtitle(show("a", "2026-03-12", "2026-03-14"), NOW)).toMatch(/^第 1 天 · /);
   });
 
-  it("展期外显示日期范围，没有日期显示“日期待定”", () => {
+  it("开始之前“M月D日开始”；结束之后“已结束 · 短日期范围”；没有日期“日期待定”", () => {
     expect(exhibitionSubtitle(show("a", "2026-05-01", "2026-05-03"), NOW)).toMatch(
-      /^2026-05-01 – 2026-05-03 · /,
+      /^5月1日开始 · /,
     );
-    expect(exhibitionSubtitle(show("a", "2026-05-01", null), NOW)).toMatch(/^2026-05-01 · /);
+    expect(exhibitionSubtitle(show("a", "2026-03-13", null), NOW)).toMatch(/^3月13日开始 · /);
+    expect(exhibitionSubtitle(show("a", "2026-01-05", "2026-01-08"), NOW)).toBe(
+      "已结束 · 1月5日–8日",
+    );
+    expect(exhibitionSubtitle(show("a", "2026-03-11", null), NOW)).toBe("已结束 · 3月11日");
     expect(exhibitionSubtitle(show("a", null, null), NOW)).toMatch(/^日期待定 · /);
+  });
+
+  it("短日期范围：同月、跨月、跨年、同一天", () => {
+    expect(shortDateRange("2026-09-12", "2026-09-15")).toBe("9月12日–15日");
+    expect(shortDateRange("2026-09-30", "2026-10-02")).toBe("9月30日–10月2日");
+    expect(shortDateRange("2026-12-30", "2027-01-02")).toBe("2026年12月30日–2027年1月2日");
+    expect(shortDateRange("2026-09-12", "2026-09-12")).toBe("9月12日");
+    expect(shortDateRange("2026-09-12", null)).toBe("9月12日");
+    expect(shortDate("2026-01-05")).toBe("1月5日");
   });
 });
 

@@ -94,8 +94,9 @@
  */
 @layer base {
   html {
-    scroll-padding-top: var(--shell-top-bar-height, 0px);
-    scroll-padding-bottom: var(--shell-bottom-bar-height, 0px);
+    /* 栏高再各加 8px（Designer），与 use-sticky-scroll-padding.ts 的 FOCUS_MARGIN 一致。 */
+    scroll-padding-top: calc(var(--shell-top-bar-height, 0px) + 8px);
+    scroll-padding-bottom: calc(var(--shell-bottom-bar-height, 0px) + 8px);
   }
 }
 

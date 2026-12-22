@@ -18,6 +18,11 @@ export const SHELL_BOTTOM_VAR = "--shell-bottom-bar-height";
  *
  * 只认 AppPage 容器的第一个和最后一个子元素（顶部栏、底部栏），且它们必须是 sticky 的；
  * 不是 sticky 时对应方向的值为 0。卸载时删除变量（回到 0）。
+ *
+ * scroll-padding 不够的地方（QA EA-QA-10）：多行文本框聚焦时，浏览器只把光标所在的那一行滚进来，
+ * 文本框下半截仍在底部导航下面。所以再监听键盘造成的 focusin：控件放得下时整块滚到两条栏之间
+ * （各留 FOCUS_MARGIN），放不下时让它的上沿贴着顶部栏下方。只处理键盘焦点（最近一次输入是按键）——
+ * 手指点输入框时手机会弹出软键盘并自己调整视口，这部分归 EA-04 真机验收，这里不干预。
  */
 export function useStickyScrollPadding(containerRef: RefObject<HTMLElement | null>): void {
   useEffect(() => {
@@ -52,10 +57,52 @@ export function useStickyScrollPadding(containerRef: RefObject<HTMLElement | nul
       update();
     });
     children.observe(container, { childList: true });
+
+    let keyboard = false;
+    const onKey = () => {
+      keyboard = true;
+    };
+    const onPointer = () => {
+      keyboard = false;
+    };
+    const onFocus = (event: FocusEvent) => {
+      const target = event.target;
+      if (!keyboard || !(target instanceof HTMLElement)) return;
+      const header = container.firstElementChild;
+      const footer = container.lastElementChild;
+      if (header?.contains(target) || footer?.contains(target)) return;
+      // 等浏览器自己的“滚进视口”做完再修正。
+      requestAnimationFrame(() =>
+        revealBetweenBars(target, stickyHeight(header), stickyHeight(footer)),
+      );
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onPointer, true);
+    container.addEventListener("focusin", onFocus);
     return () => {
       observer.disconnect();
       children.disconnect();
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onPointer, true);
+      container.removeEventListener("focusin", onFocus);
       restore();
     };
   }, [containerRef]);
+}
+
+/** 聚焦控件和顶部栏、底部栏之间至少留的距离（Designer：scroll-padding 两端各加 8px，与 globals.css 一致）。 */
+export const FOCUS_MARGIN = 8;
+
+/**
+ * 把控件整块滚到两条栏之间。topBar/bottomBar 是栏高（sticky 栏贴在视口上下沿）。
+ * 控件比可用高度还高时，让上沿露出（读到开头比看到结尾更重要）。
+ */
+export function revealBetweenBars(element: HTMLElement, topBar: number, bottomBar: number): void {
+  const rect = element.getBoundingClientRect();
+  const top = topBar + FOCUS_MARGIN;
+  const bottom = window.innerHeight - bottomBar - FOCUS_MARGIN;
+  let delta = 0;
+  if (rect.height > bottom - top || rect.top < top) delta = rect.top - top;
+  else if (rect.bottom > bottom) delta = rect.bottom - bottom;
+  if (Math.abs(delta) >= 1) window.scrollBy({ top: delta, behavior: "instant" });
 }
