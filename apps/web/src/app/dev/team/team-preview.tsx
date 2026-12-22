@@ -20,6 +20,8 @@ const admin = (overrides = {}) => ({
 const people = [
   { user_id: "u2", display_name: "王小雨", customer_count: 11 },
   { user_id: "u3", display_name: "李强", customer_count: 23 },
+  // 长且不断行的邮箱前缀：检查面板标题折行、“关闭”不被挤出屏幕。
+  { user_id: "u4", display_name: "nordwind.trade.fair.sales.team.member", customer_count: 0 },
 ];
 
 function list(canManage: boolean): MemberList {
@@ -55,7 +57,15 @@ const actions: TeamActions = {
   remove: wait,
 };
 
-const teamStates: Record<string, { manage: boolean; invite: InviteStatus; sheet?: TeamSheet }> = {
+type PreviewTeamState = {
+  manage: boolean;
+  invite: InviteStatus;
+  sheet?: TeamSheet;
+  busy?: string;
+  error?: string;
+};
+
+const teamStates: Record<string, PreviewTeamState> = {
   "team-list": { manage: true, invite: { active: true, expires_at: expires } },
   "team-invite-first": {
     manage: true,
@@ -91,6 +101,23 @@ const teamStates: Record<string, { manage: boolean; invite: InviteStatus; sheet?
     invite: { active: false, expires_at: null },
     sheet: { kind: "confirm-remove", userId: "u3" },
   },
+  "team-remove-busy": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "confirm-remove", userId: "u3" },
+    busy: "remove",
+  },
+  "team-remove-failed": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "confirm-remove", userId: "u3" },
+    error: "没移除成功。网络断了或服务器暂时出错，请再试一次。",
+  },
+  "team-long-name": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "member", userId: "u4" },
+  },
   "team-member-readonly": { manage: false, invite: { active: false, expires_at: null } },
 };
 
@@ -102,7 +129,7 @@ const joinStates: Record<string, JoinViewState> = {
   "join-no-token": { kind: "no-token" },
   "join-has-customer-data": { kind: "has_customer_data", teamName: "Nordwind 外贸" },
   "join-has-other-members": { kind: "has_other_members", teamName: "Nordwind 外贸" },
-  "join-failed": { kind: "failed", message: "没加入成功。网络断了或服务器暂时出错，请再试一次。" },
+  "join-failed": { kind: "failed", message: "网络断了或服务器暂时出错，请再试一次。" },
 };
 
 export const PREVIEW_STATES = [...Object.keys(teamStates), ...Object.keys(joinStates)];
@@ -119,6 +146,8 @@ export function TeamPreview({ state }: { state: string }) {
         invite={team.invite}
         actions={actions}
         initialSheet={team.sheet}
+        initialBusy={team.busy ?? null}
+        initialError={team.error}
       />
     );
   return (

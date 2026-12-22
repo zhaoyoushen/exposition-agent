@@ -10,7 +10,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const require = createRequire(path.join(here, "../../../apps/web/package.json"));
+const require = createRequire(
+  path.join(here, "../../../apps/web/package.json"),
+);
 const { chromium } = require("@playwright/test");
 
 const base = process.env.BASE_URL ?? "http://127.0.0.1:3130";
@@ -24,6 +26,9 @@ const states = [
   "team-member-detail",
   "team-last-admin",
   "team-confirm-remove",
+  "team-remove-busy",
+  "team-remove-failed",
+  "team-long-name",
   "team-member-readonly",
   "join-signed-out",
   "join-joining",
@@ -48,18 +53,32 @@ for (const viewport of [
   });
   const page = await context.newPage();
   for (const state of states) {
-    await page.goto(`${base}/dev/team?state=${state}`, { waitUntil: "networkidle" });
+    await page.goto(`${base}/dev/team?state=${state}`, {
+      waitUntil: "networkidle",
+    });
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(300);
     // 预览页从页面主体开始截：把旧的站点页眉页脚和开发服务器角标藏起来，只看本故事的界面。
-    await page.addStyleTag({ content: ".site-header,.site-footer,nextjs-portal{display:none!important}" });
+    await page.addStyleTag({
+      content:
+        ".site-header,.site-footer,nextjs-portal{display:none!important}",
+    });
     const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
     );
-    if (overflow) problems.push(`${state} ${viewport.width}: horizontal overflow`);
-    await page.screenshot({ path: path.join(out, `${state}-${viewport.width}x${viewport.height}.png`) });
+    if (overflow)
+      problems.push(`${state} ${viewport.width}: horizontal overflow`);
+    await page.screenshot({
+      path: path.join(out, `${state}-${viewport.width}x${viewport.height}.png`),
+    });
   }
   await context.close();
 }
 await browser.close();
-console.log(problems.length ? problems.join("\n") : `ok: ${states.length * 2} screenshots in ${out}`);
+console.log(
+  problems.length
+    ? problems.join("\n")
+    : `ok: ${states.length * 2} screenshots in ${out}`,
+);

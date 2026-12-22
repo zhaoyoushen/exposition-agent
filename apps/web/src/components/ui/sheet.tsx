@@ -20,6 +20,12 @@ export type SheetProps = {
   children: ReactNode;
   /** “关闭”按钮文字，默认“关闭”。 */
   closeLabel?: string;
+  /**
+   * 面板里的主操作正在进行（tokens.md 第 6 节加载规则）：面板内其他按钮全部禁用（含“关闭”），
+   * Esc 和点遮罩都不关闭。正在加载的那个按钮保持原色（Button 的 loading），只是点不动。
+   * 这样请求完成前面板一定还开着，不会出现“关掉之后结果面板又突然弹出来”。
+   */
+  busy?: boolean;
   className?: string;
 };
 
@@ -42,6 +48,7 @@ export function Sheet({
   description,
   children,
   closeLabel = "关闭",
+  busy = false,
   className,
 }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -74,7 +81,7 @@ export function Sheet({
       // Esc：阻止浏览器自行关闭，改为通知调用方，保证 DOM 状态和 React 状态不分叉。
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (!busy) onClose();
       }}
       // 面板被其他方式关闭（例如内部 <form method="dialog"> 提交）时也通知调用方；
       // 我们自己在 effect 里 close() 时 open 已是 false，不会重复通知。
@@ -83,19 +90,30 @@ export function Sheet({
       }}
       // 点击遮罩：showModal 打开时，点在 ::backdrop 上的事件 target 是 dialog 本身。
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget && !busy) onClose();
       }}
       className={cx(
-        "m-0 mt-auto w-full max-w-none bg-transparent p-0 text-ink",
+        // busy 时焦点所在的按钮被禁用，浏览器把焦点落到 dialog 本身；dialog 不是可操作控件，
+        // 不画焦点框（面板里的按钮仍各自有焦点环）。
+        "m-0 mt-auto w-full max-w-none bg-transparent p-0 text-ink focus:outline-none",
         "backdrop:bg-ink/45 md:mx-auto md:max-w-lg",
         className,
       )}
     >
       {/* 内层容器承载内容：点在这里不会命中上面的遮罩判断。 */}
-      <div className="max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-lg bg-surface px-4.5 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
+      {/* fieldset disabled 一次禁用面板内所有按钮和输入框（含“关闭”），不必每个页面各写一遍。 */}
+      <fieldset
+        disabled={busy}
+        aria-busy={busy || undefined}
+        className="m-0 max-h-[85dvh] min-w-0 overflow-y-auto overscroll-contain rounded-t-lg border-0 bg-surface px-4.5 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
+      >
         <div aria-hidden="true" className="mx-auto mb-3.5 h-1.5 w-10 rounded-full bg-line" />
         <div className="mb-2 flex items-start justify-between gap-2">
-          <h2 id={titleId} className="m-0 pt-2.5 text-title font-bold">
+          {/* 长且不断行的名字或邮箱也要折行，保证“关闭”始终在屏幕内。 */}
+          <h2
+            id={titleId}
+            className="m-0 min-w-0 flex-1 pt-2.5 text-title font-bold [overflow-wrap:anywhere]"
+          >
             {title}
           </h2>
           <Button variant="ghost" onClick={onClose} className="-mr-2 shrink-0">
@@ -108,7 +126,7 @@ export function Sheet({
           </div>
         ) : null}
         <div className="text-body text-ink-2">{children}</div>
-      </div>
+      </fieldset>
     </dialog>
   );
 }

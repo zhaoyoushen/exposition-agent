@@ -37,8 +37,9 @@ const sizeClass: Record<ButtonSize, string> = {
  * 禁用：不用透明度（实测文字只有 2.85:1，强光下读不出），改成灰底 + muted 文字（4.64:1）。
  * 用 enabled:/disabled: 前缀而不是在 loading 时也套禁用样式：加载中的按钮保持原色，只是不能点。
  */
+// not-aria-busy：在禁用的 fieldset 里（Sheet busy）正在加载的按钮也匹配 :disabled，但应保持原色。
 const disabledClass =
-  "disabled:cursor-not-allowed disabled:border-neutral-tint disabled:bg-neutral-tint disabled:text-muted";
+  "disabled:not-aria-busy:cursor-not-allowed disabled:not-aria-busy:border-neutral-tint disabled:not-aria-busy:bg-neutral-tint disabled:not-aria-busy:text-muted";
 
 export type ButtonStyleOptions = {
   variant?: ButtonVariant;

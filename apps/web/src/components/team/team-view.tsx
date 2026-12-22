@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cx, focusRing } from "@/components/ui/cx";
 import { Sheet } from "@/components/ui/sheet";
+import { ApiError } from "@/lib/api-client";
 import { shortDate, type InviteStatus, type Member, type MemberList } from "@/lib/team-api";
 
 /**
@@ -37,6 +38,9 @@ type Props = {
   actions: TeamActions;
   /** 预览页用：直接打开某个面板。 */
   initialSheet?: TeamSheet;
+  /** 预览页用：面板处于“进行中”（值为操作键，如 remove）或“失败”状态。 */
+  initialBusy?: string | null;
+  initialError?: string;
   /** 成功提示条（墨色，4 秒消失由调用方控制）。 */
   notice?: string;
 };
@@ -48,11 +52,13 @@ export function TeamView({
   onReload,
   actions,
   initialSheet = { kind: "closed" },
+  initialBusy = null,
+  initialError = "",
   notice,
 }: Props) {
   const [sheet, setSheet] = useState<TeamSheet>(initialSheet);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<string | null>(initialBusy);
+  const [error, setError] = useState(initialError);
   const [copied, setCopied] = useState(false);
   const close = () => {
     setSheet({ kind: "closed" });
@@ -60,13 +66,19 @@ export function TeamView({
     setCopied(false);
   };
 
+  /**
+   * 执行面板主操作：期间面板 busy（其他按钮禁用、不能关闭）。失败文案先说什么没成功
+   * （states.md 通用规则）：网络断开和 5xx 用固定文案，4xx 业务错误（如“团队至少要保留一位
+   * 管理员”）用后端给出的说明。
+   */
   async function run(key: string, failure: string, action: () => Promise<void>) {
     setBusy(key);
     setError("");
     try {
       await action();
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : failure);
+      const business = err instanceof ApiError && err.status >= 400 && err.status < 500;
+      setError(business && err.message ? err.message : failure);
     } finally {
       setBusy(null);
     }
@@ -101,7 +113,7 @@ export function TeamView({
         ) : null}
 
         {loadError ? (
-          <Card className="grid gap-3">
+          <Card className="grid gap-3" role="alert">
             <p className="m-0 font-bold">读取不到团队成员。</p>
             <p className="m-0 text-meta text-ink-2">{loadError}</p>
             <Button variant="secondary" onClick={onReload}>
@@ -154,6 +166,7 @@ export function TeamView({
       <Sheet
         open={sheet.kind === "invite"}
         onClose={close}
+        busy={busy !== null}
         title="邀请同事加入"
         description={
           invite?.active && invite.expires_at ? (
@@ -173,15 +186,23 @@ export function TeamView({
             size="lg"
             block
             loading={busy === "create"}
-            disabled={busy !== null && busy !== "create"}
             onClick={() =>
               run("create", "没生成成功，请再试一次。", async () => {
                 const created = await actions.createInvite();
-                setSheet({ kind: "created", ...created });
+                // 只从“邀请”面板切到“已生成”；面板 busy 期间不能关闭，这里再保险一次。
+                setSheet((current) =>
+                  current.kind === "invite" ? { kind: "created", ...created } : current,
+                );
               })
             }
           >
-            {busy === "create" ? "正在生成" : invite?.active ? "生成新链接" : "生成邀请链接"}
+            {busy === "create"
+              ? "正在生成"
+              : error
+                ? "再生成一次"
+                : invite?.active
+                  ? "生成新链接"
+                  : "生成邀请链接"}
           </Button>
           {invite?.active ? (
             <>
@@ -189,7 +210,6 @@ export function TeamView({
                 variant="danger"
                 block
                 loading={busy === "revoke"}
-                disabled={busy !== null && busy !== "revoke"}
                 onClick={() =>
                   run("revoke", "没作废成功，请再试一次。", async () => {
                     await actions.revokeInvite();
@@ -197,7 +217,7 @@ export function TeamView({
                   })
                 }
               >
-                {busy === "revoke" ? "正在作废" : "作废现有链接"}
+                {busy === "revoke" ? "正在作废" : error ? "再作废一次" : "作废现有链接"}
               </Button>
               <p className="m-0 mt-1 text-meta text-muted">
                 生成新链接后，已经发出去、还没用过的旧链接会立刻失效。
@@ -210,6 +230,7 @@ export function TeamView({
       <Sheet
         open={sheet.kind === "created"}
         onClose={close}
+        busy={busy !== null}
         title="邀请链接已生成"
         description={
           <>
@@ -258,6 +279,7 @@ export function TeamView({
       <Sheet
         open={sheet.kind === "member" && !!selected}
         onClose={close}
+        busy={busy !== null}
         title={selected?.display_name ?? ""}
       >
         {selected ? (
@@ -274,9 +296,12 @@ export function TeamView({
                 variant="secondary"
                 block
                 loading={busy === "role"}
-                disabled={!selected.can_promote || (busy !== null && busy !== "role")}
+                disabled={!selected.can_promote}
                 onClick={() =>
-                  run("role", "没改成功，请再试一次。", () => actions.setRole(selected, "admin"))
+                  run("role", "没改成功，请再试一次。", async () => {
+                    await actions.setRole(selected, "admin");
+                    close(); // 关闭面板，让成功提示露出来
+                  })
                 }
               >
                 {busy === "role" ? "正在修改" : "升为管理员"}
@@ -287,9 +312,12 @@ export function TeamView({
                   variant="secondary"
                   block
                   loading={busy === "role"}
-                  disabled={!selected.can_demote || (busy !== null && busy !== "role")}
+                  disabled={!selected.can_demote}
                   onClick={() =>
-                    run("role", "没改成功，请再试一次。", () => actions.setRole(selected, "member"))
+                    run("role", "没改成功，请再试一次。", async () => {
+                      await actions.setRole(selected, "member");
+                      close();
+                    })
                   }
                 >
                   {busy === "role" ? "正在修改" : "降为成员"}
@@ -305,7 +333,6 @@ export function TeamView({
               <Button
                 variant="danger"
                 block
-                disabled={busy !== null}
                 onClick={() => {
                   setError("");
                   setSheet({ kind: "confirm-remove", userId: selected.user_id });
@@ -323,34 +350,40 @@ export function TeamView({
       <Sheet
         open={sheet.kind === "confirm-remove" && !!selected}
         onClose={close}
+        busy={busy !== null}
         title={`移除 ${selected?.display_name ?? ""}？`}
         description={
           <>
-            他录入的 <span className="font-num">{selected?.customer_count ?? 0}</span>{" "}
-            位客户会留在团队里，并保留他的名字。
+            {selected?.display_name}录入的{" "}
+            <span className="font-num">{selected?.customer_count ?? 0}</span>{" "}
+            位客户会留在团队里，并保留录入人的名字。
           </>
         }
         closeLabel="关闭"
       >
         {selected ? (
           <div className="grid gap-3">
-            <Banner tone="warn" title="他手机上可能还有没同步的内容">
-              移除后这些内容不能再传进团队。建议先让他打开应用同步一次。
-            </Banner>
-            {error ? <Banner tone="alert" title={error} /> : null}
+            {/* 同一屏最多一条横幅：失败时红色横幅替换黄色提醒。 */}
+            {error ? (
+              <Banner tone="alert" title={error} />
+            ) : (
+              <Banner tone="warn" title="对方手机上可能还有没同步的内容">
+                移除后这些内容不能再传进团队。建议先让对方打开应用同步一次。
+              </Banner>
+            )}
             <Button
               variant="danger-solid"
               size="lg"
               block
               loading={busy === "remove"}
               onClick={() =>
-                run("remove", "没移除成功，请再试一次。", async () => {
+                run("remove", "没移除成功。网络断了或服务器暂时出错，请再试一次。", async () => {
                   await actions.remove(selected);
                   close();
                 })
               }
             >
-              {busy === "remove" ? "正在移除" : "仍然移除"}
+              {busy === "remove" ? "正在移除" : error ? "再移除一次" : "仍然移除"}
             </Button>
             <Button variant="ghost" block onClick={close}>
               先不移除
@@ -377,7 +410,12 @@ function MemberRow({ member, onOpen }: { member: Member; onOpen?: () => void }) 
     <button
       type="button"
       onClick={onOpen}
-      className={cx(rowClass, "cursor-pointer bg-transparent active:bg-neutral-tint", focusRing)}
+      // 行在 Card（overflow-hidden）里：焦点环向内画（负偏移），四边才不会被裁掉。
+      className={cx(
+        rowClass,
+        "cursor-pointer bg-transparent active:bg-neutral-tint",
+        "focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-flow",
+      )}
     >
       {content}
     </button>

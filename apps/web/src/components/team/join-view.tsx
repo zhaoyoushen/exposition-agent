@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { Banner } from "@/components/ui/banner";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { cx, focusRing } from "@/components/ui/cx";
 import type { JoinResult } from "@/lib/team-api";
@@ -96,7 +95,7 @@ export function JoinView({ state, onPaste, onRetry }: Props) {
     case "failed":
       return (
         <Shell icon="alert" title="没加入成功">
-          <Banner tone="alert" title={state.message} />
+          <p className="m-0">{state.message}</p>
           <Button size="lg" block onClick={onRetry}>
             再加入一次
           </Button>
@@ -108,7 +107,7 @@ export function JoinView({ state, onPaste, onRetry }: Props) {
 function BackToTeam() {
   return (
     <Link href="/exhibitions" className={buttonClassName({ size: "lg", block: true })}>
-      回到我的团队
+      回到我的展会
     </Link>
   );
 }

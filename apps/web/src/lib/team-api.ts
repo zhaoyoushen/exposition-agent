@@ -65,6 +65,9 @@ export type JoinResult =
   | { kind: "has_other_members"; teamName: string }
   | { kind: "failed"; message: string };
 
+// “没加入成功”页的正文（标题已说明什么没成功）；4xx 业务错误改用后端说明。
+const NETWORK_FAILURE = "网络断了或服务器暂时出错，请再试一次。";
+
 export async function acceptInvite(token: string): Promise<JoinResult> {
   try {
     const body = (await apiRequest("/invites/accept", {
@@ -75,8 +78,7 @@ export async function acceptInvite(token: string): Promise<JoinResult> {
     resetMembership();
     return { kind: "joined", teamName: body.team_name };
   } catch (error) {
-    if (!(error instanceof ApiError))
-      return { kind: "failed", message: "没加入成功，请再试一次。" };
+    if (!(error instanceof ApiError)) return { kind: "failed", message: NETWORK_FAILURE };
     const teamName = typeof error.details?.team_name === "string" ? error.details.team_name : "";
     // 粘贴的内容太短或太长（422）也按“链接用不了”处理，和过期、作废不区分。
     if (error.code === "INVITE_INVALID" || error.code === "VALIDATION_ERROR")
@@ -85,10 +87,7 @@ export async function acceptInvite(token: string): Promise<JoinResult> {
     if (error.code === "HAS_OTHER_MEMBERS") return { kind: "has_other_members", teamName };
     return {
       kind: "failed",
-      message:
-        error.status >= 500 || error.status === 0
-          ? "没加入成功。网络断了或服务器暂时出错，请再试一次。"
-          : error.message,
+      message: error.status >= 500 || error.status === 0 ? NETWORK_FAILURE : error.message,
     };
   }
 }
