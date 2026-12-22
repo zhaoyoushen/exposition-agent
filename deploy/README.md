@@ -26,6 +26,12 @@ Copy-Item deploy/.env.maintenance.example deploy/.env.maintenance
 | .env.api | 受限 DATABASE_URL、Auth 和模型密钥 | 重建 API 容器 |
 | .env.maintenance | 迁移用管理数据库连接 | 下次一次性命令读取 |
 
+### 禁止启用 LangSmith/LangChain 追踪
+
+**任何环境都绝不能启用追踪**：追踪会把提示词里的客户原文和模型输出上传到 LangSmith，即使没有 API Key 也会尝试发送。不要在 `.env.api`、`.env.maintenance`、Compose 或宿主机环境中设置 `LANGSMITH_TRACING`、`LANGCHAIN_TRACING_V2`、`LANGSMITH_TRACING_V2`、`LANGCHAIN_TRACING`、`LANGCHAIN_HANDLER`、`LANGSMITH_OTEL_ENABLED`/`LANGCHAIN_OTEL_ENABLED`、`LANGSMITH_OTEL_ONLY`/`LANGCHAIN_OTEL_ONLY`，也不要配置 `LANGSMITH_API_KEY`/`LANGSMITH_ENDPOINT` 等凭证或上报地址。
+
+后端在导入 LangChain 之前会把这些开关强制改写为 `false` 并删除凭证/地址，再设置 langsmith 进程级 `enabled=False`。`APP_ENV=production` 时若发现任一开关为开启值（非空且不是 `false`/`0`/`no`/`off`），API 拒绝启动，日志出现 `TracingConfiguredError` 和变量名（不含值）；删除变量后重建 API 容器即可。开发/测试环境只打 `!!!` 警告并强制关闭。实现见 `backend/src/app/shared/infrastructure/tracing_guard.py`。
+
 NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运行环境变量不能改变已有前端镜像。BACKEND_ORIGIN 在容器构建时固定为 `http://api:8000`，外部请求通常由 Caddy 直接路由到 API。Supabase URL 必须是手机/PC 都能访问的 HTTPS 地址，不要填容器 localhost。
 
 ## Supabase 准备
