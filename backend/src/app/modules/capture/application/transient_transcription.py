@@ -8,13 +8,28 @@ import asyncio
 from collections.abc import AsyncIterator
 
 from app.modules.capture.application.contracts import (
+    MAX_AUDIO_BYTES,
     AudioInspector,
     InspectionUnavailable,
     SpeechTranscriber,
     TranscriptionFailed,
 )
-from app.modules.capture.application.service import validate_audio
 from app.shared.domain.errors import InvalidInput
+
+
+def validate_audio(content: bytes, content_type: str) -> str:
+    """验证实际字节大小与容器标识，返回规范 MIME；不冒充完整解码或时长验证。"""
+    kind = content_type.split(";", 1)[0].strip().lower()
+    if not 0 < len(content) <= MAX_AUDIO_BYTES:
+        raise InvalidInput("录音不能为空且不能超过 10 MB。")
+    matches = {
+        "audio/webm": content.startswith(b"\x1a\x45\xdf\xa3"),
+        "audio/mp4": len(content) >= 12 and content[4:8] == b"ftyp",
+        "audio/ogg": content.startswith(b"OggS"),
+    }
+    if not matches.get(kind, False):
+        raise InvalidInput("录音格式不支持或文件内容与格式不符。")
+    return kind
 
 
 class TransientTranscriptionService:
