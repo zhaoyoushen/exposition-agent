@@ -10,7 +10,8 @@
 // 检查口径：
 //   - 对比度：文字颜色对“最近的不透明背景色”，按 WCAG 2.x 相对亮度公式计算；
 //     小于 18.66px 粗体 / 24px 常规的文字门槛 4.5，大字 3.0。渐变背景、图片背景跳过并记录。
-//   - 触控：button、a、[role=radio]、input、textarea、summary 的可见尺寸小于 44×44 记一条。
+//   - 触控：button、a、[role=radio]、input、textarea、summary 的可见尺寸小于 44×44 记一条；
+//     输入框被 label 整行包住时按 label 的尺寸算（整行可点）。
 //     行内文字链接（a 在段落中）也会被记下，由人工判断。
 //   - 溢出：元素 scrollWidth 超出 clientWidth 1px 以上且 overflow 不是 hidden/auto 的；
 //     以及手机外框本身的横向溢出。
@@ -147,7 +148,9 @@ function auditInPage(n) {
   for (const el of phone.querySelectorAll("button, a, [role=radio], input, textarea, summary, select")) {
     if (!visible(el) || el.closest('[aria-hidden="true"]') || el.closest(".mini-home")) continue;
     if (el.closest(".scroll") && el.closest(".scroll").style.filter) continue;
-    const r = el.getBoundingClientRect();
+    // 输入框被 label 整行包住时，可点区域是整行（P1-4），按 label 的尺寸判断
+    const host = (el.matches("input, textarea, select") && el.closest("label")) || el;
+    const r = host.getBoundingClientRect();
     if (r.width < 44 || r.height < 44) out.touch.push({ el: el.tagName.toLowerCase() + (el.className ? "." + String(el.className).split(" ").join(".") : ""), text: label(el), w: Math.round(r.width), h: Math.round(r.height) });
   }
   // 溢出：超出手机宽度，或内容被意外挤出

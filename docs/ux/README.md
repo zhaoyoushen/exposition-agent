@@ -1,6 +1,6 @@
 # 界面与体验设计（EA-UX-01、EA-UX-02）
 
-> **EA-UX-02 更新（2026-12-22）**：复核了 EA-UX-01 的样稿并补齐缺失状态，结论是方向 A 沿用、样稿修订。见 [review-ea-ux-02.md](review-ea-ux-02.md)（评审结论、修订点、工期意见、给 PO 的问题）、[tokens.md](tokens.md)（EA-15 令牌与组件定稿表，含对开发 PR #8 的逐条回复）、[states.md](states.md)（逐界面状态清单）和样稿 08–14。下面是 EA-UX-01 的原始说明。
+> **EA-UX-02 更新（2026-12-22）**：复核了 EA-UX-01 的样稿并补齐缺失状态，结论是方向 A 沿用、样稿修订。PO 于 2026-12-22 接受结论、决定了 8 个问题，并同意修订原样稿；01–07 已按修订重画，与 08–14 一致。见 [review-ea-ux-02.md](review-ea-ux-02.md)（评审结论、修订点、工期意见、给 PO 的问题）、[tokens.md](tokens.md)（EA-15 令牌与组件定稿表，含对开发 PR #8 的逐条回复）、[states.md](states.md)（逐界面状态清单）和样稿 08–14。下面是 EA-UX-01 的原始说明。
 
 - 日期：2026-12-21
 - 角色：UI/UX 设计
@@ -46,11 +46,11 @@ owner 于 2026-12-21 批准了 PO 推荐的方案，视觉方向采用 A「展�
 | [visual-direction.md](visual-direction.md) | 方向 A（推荐）和方向 B（备选）：色板、字体、间距、组件和状态，以及如何落到现有代码 |
 | [recommendations.md](recommendations.md) | P0/P1/P2 共 23 条，带证据、工作量，并标明已有故事覆盖和新范围 |
 | [questions-for-po.md](questions-for-po.md) | 14 个需要 PO 决定的问题 |
-| [review-ea-ux-02.md](review-ea-ux-02.md) | EA-UX-02 评审：结论、P0/P1/P2 修订点、工期意见、给 PO 的 8 个问题、未验证事项 |
+| [review-ea-ux-02.md](review-ea-ux-02.md) | EA-UX-02 评审：结论、P0/P1/P2 修订点、工期意见、PO 的 8 项决定（2026-12-22）、未验证事项 |
 | [tokens.md](tokens.md) | EA-15 令牌与组件定稿表（附实算对比度），以及对开发草稿 PR #8 的逐条回复和 EA-04 真机验收要点 |
 | [states.md](states.md) | 每个界面的加载、出错、空、长文本、权限只读、保存中、成功、禁用状态：触发条件、文案、操作、恢复路径、截图 |
-| [mockups/](mockups/index.html) | 手机样稿（自包含 HTML，可离线打开），入口是 `index.html`：01–07 为 EA-UX-01 主流程，08–14 为 EA-UX-02 补充状态 |
-| [screenshots/](screenshots/) | 现状截图 `01–11`；样稿预览 `mockup-*.png`；`states/` 为每部手机在 360×640 和 390×844 下的截图；`ea-15-review/` 为 PR #8 预览页的核对截图 |
+| [mockups/](mockups/index.html) | 手机样稿（自包含 HTML，可离线打开），入口是 `index.html`：01–07 为主流程（EA-UX-01 画、EA-UX-02 修订），08–14 为 EA-UX-02 补充状态 |
+| [screenshots/](screenshots/) | 现状截图 `01–11`；样稿预览 `mockup-*.png`；`states/` 为每部手机在 360×640 和 390×844 下的截图；`states-before/` 为 01–07 修订前的截图（评审证据）；`ea-15-review/` 为 PR #8 预览页的核对截图 |
 | [tools/](tools/) | 截图脚本和样稿构建脚本；`audit-mockups.mjs` 逐部手机截图并检查对比度、触控尺寸和溢出；`capture-ea15-preview.mjs` 渲染 EA-15 预览页 |
 
 ## 怎么看样稿

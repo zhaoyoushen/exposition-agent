@@ -1,7 +1,7 @@
 # EA-15 视觉令牌与基础组件定稿表（EA-UX-02）
 
 - 日期：2026-12-22
-- 角色：UI/UX 设计（评审稿，待 UI/UX Designer 转 PO 确认后交开发定稿）
+- 角色：UI/UX 设计。PO 已于 2026-12-22 接受评审结论；计时字号取值由 UI/UX Designer 定稿并已告知开发
 - 依据：[visual-direction.md](visual-direction.md) §2、§4；样稿 [`tools/mockup-src/shared.css`](tools/mockup-src/shared.css)；`apps/web/src/app/globals.css`（main `e51a80b`）
 - 对比度：全部按 WCAG 2.x 相对亮度公式实算（脚本口径见 [`tools/audit-mockups.mjs`](tools/audit-mockups.mjs) 中的 `lum`）。正文门槛 4.5:1，大字（≥24px，或 ≥18.66px 粗体）3:1，非文字界面元素（输入框边界、焦点环、图形状态）3:1。
 
@@ -83,7 +83,7 @@
 | `--text-title` | 18px | 确认 | |
 | `--text-section` | 17px（列表分组）/ 15px 常规（字段分组 `group-h`） | **修订**：统一 16px / 600 | 样稿 04 的“客户是谁”15px 常规体在截图里像正文，分组不明显 |
 | `--text-lead-name` | 24px / 700 / 1.25 | 确认；**新增**规则：允许任意位置折行（`overflow-wrap:anywhere`），不截断 | 长公司名、长邮箱（样稿 10 第 2 屏） |
-| `--text-timer` | 72px / 1 | **修订为 `clamp(52px, 11vh, 72px)`**，行高 1 确认 | 360×640 下 72px 加口述标签把停止键挤出首屏（评审 P0-1） |
+| `--text-timer` | 72px / 1 | **修订为 `clamp(48px, 9dvh, 72px)`**，行高 1 确认（UI/UX Designer 定稿） | 用 `dvh` 是因为手机浏览器地址栏会占高度；初稿的 `clamp(52px, 11vh, 72px)` 在 640 高的屏上仍有 70px，几乎没有缩小。360×640 下 72px 加口述标签会把停止键挤出首屏（评审 P0-1） |
 | 中文字距 | 0 | 确认 | |
 
 ## 4. 间距、圆角、触控
@@ -201,7 +201,7 @@
 | `text-body` | 16px / 1.55 | 确认（输入框也必须 16px，防止 iOS 聚焦放大） |
 | `text-title` | 18px / 1.4 | 确认 |
 | `text-name` | 24px / 1.3 | 确认；客户名允许任意位置折行 |
-| `text-timer` | 72px / 1 | **改为** `clamp(52px, 11vh, 72px)` / 1。理由：360×640 下 72px 计时会把停止键挤出首屏（评审 P0-1）。EA-17 用到时改即可 |
+| `text-timer` | 72px / 1 | **改为** `clamp(48px, 9dvh, 72px)` / 1（UI/UX Designer 定稿，已告知开发）。用 `dvh` 是因为手机浏览器地址栏会占高度；初稿写的 `clamp(52px, 11vh, 72px)` 在 640 高的屏上仍是 70px，作废。理由：360×640 下 72px 计时会把停止键挤出首屏（评审 P0-1）。EA-17 用到时改即可 |
 
 ### 7.2 第 2 条：7 个组件的外观
 

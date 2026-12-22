@@ -5,14 +5,7 @@
     "viewport": "360x640",
     "shot": "screenshots/states/01-capture-home-01-360x640.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "a",
-        "text": "全部待处理 5",
-        "w": 93,
-        "h": 25
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
     "truncated": []
@@ -55,15 +48,7 @@
     "frame": 3,
     "viewport": "360x640",
     "shot": "screenshots/states/02-recording-typing-03-360x640.png",
-    "contrast": [
-      {
-        "text": "系统键盘",
-        "ratio": 2.54,
-        "need": 4.5,
-        "size": 14,
-        "color": "rgb(122, 135, 131)"
-      }
-    ],
+    "contrast": [],
     "touch": [],
     "overflow": [],
     "skipped": 0,
@@ -75,31 +60,10 @@
     "viewport": "360x640",
     "shot": "screenshots/states/03-pending-review-01-360x640.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "button",
-        "text": "全部 7",
-        "w": 107,
-        "h": 40
-      },
-      {
-        "el": "button",
-        "text": "核对文字 3",
-        "w": 107,
-        "h": 40
-      },
-      {
-        "el": "button",
-        "text": "确认资料 2",
-        "w": 107,
-        "h": 40
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
-    "truncated": [
-      "Lena Vogt · Nordlicht Haushalt"
-    ]
+    "truncated": []
   },
   {
     "file": "03-pending-review.html",
@@ -118,92 +82,7 @@
     "viewport": "360x640",
     "shot": "screenshots/states/04-draft-review-01-360x640.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "summary",
-        "text": "看原文：录音 1 段 · 名片 1 张 ▾",
-        "w": 296,
-        "h": 32
-      },
-      {
-        "el": "input",
-        "text": "Nordlicht Haushalt GmbH",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "Lena Vogt",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "Germany · Bremen",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "lena.vogt@example.com · +49 421 000 0000",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "进口批发商",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "硅胶折叠收纳盒",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "3 种颜色，外箱印客户 logo",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "每色 2000 个",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "EUR 1.80 / 个",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "6 月底前到汉堡港",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "发报价和样品照片",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "2027-03-16（周二）",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "button",
-        "text": "填写",
-        "w": 42,
-        "h": 44
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
     "truncated": []
@@ -225,20 +104,7 @@
     "viewport": "360x640",
     "shot": "screenshots/states/04-draft-review-03-360x640.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "input",
-        "text": "Hemma AB",
-        "w": 300,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "Jonas Berg",
-        "w": 300,
-        "h": 29
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
     "truncated": []
@@ -249,39 +115,8 @@
     "viewport": "360x640",
     "shot": "screenshots/states/05-lead-list-sync-01-360x640.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "button",
-        "text": "全部 23",
-        "w": 81,
-        "h": 40
-      },
-      {
-        "el": "button",
-        "text": "待确认 5",
-        "w": 87,
-        "h": 40
-      },
-      {
-        "el": "button",
-        "text": "已确认 18",
-        "w": 95,
-        "h": 40
-      },
-      {
-        "el": "button",
-        "text": "我录的 11",
-        "w": 95,
-        "h": 40
-      }
-    ],
-    "overflow": [
-      {
-        "el": "button.btn",
-        "text": "导出 Excel",
-        "right": 5
-      }
-    ],
+    "touch": [],
+    "overflow": [],
     "skipped": 0,
     "truncated": []
   },
@@ -324,14 +159,7 @@
     "viewport": "360x640",
     "shot": "screenshots/states/06-card-capture-02-360x640.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "button.btn.ghost",
-        "text": "重拍",
-        "w": 30,
-        "h": 40
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
     "truncated": []
@@ -374,6 +202,17 @@
     "frame": 3,
     "viewport": "360x640",
     "shot": "screenshots/states/07-email-draft-03-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "07-email-draft.html",
+    "frame": 4,
+    "viewport": "360x640",
+    "shot": "screenshots/states/07-email-draft-04-360x640.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
@@ -873,14 +712,7 @@
     "viewport": "390x844",
     "shot": "screenshots/states/01-capture-home-01-390x844.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "a",
-        "text": "全部待处理 5",
-        "w": 93,
-        "h": 25
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
     "truncated": []
@@ -923,15 +755,7 @@
     "frame": 3,
     "viewport": "390x844",
     "shot": "screenshots/states/02-recording-typing-03-390x844.png",
-    "contrast": [
-      {
-        "text": "系统键盘",
-        "ratio": 2.54,
-        "need": 4.5,
-        "size": 14,
-        "color": "rgb(122, 135, 131)"
-      }
-    ],
+    "contrast": [],
     "touch": [],
     "overflow": [],
     "skipped": 0,
@@ -943,26 +767,7 @@
     "viewport": "390x844",
     "shot": "screenshots/states/03-pending-review-01-390x844.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "button",
-        "text": "全部 7",
-        "w": 117,
-        "h": 40
-      },
-      {
-        "el": "button",
-        "text": "核对文字 3",
-        "w": 117,
-        "h": 40
-      },
-      {
-        "el": "button",
-        "text": "确认资料 2",
-        "w": 117,
-        "h": 40
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
     "truncated": []
@@ -984,92 +789,7 @@
     "viewport": "390x844",
     "shot": "screenshots/states/04-draft-review-01-390x844.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "summary",
-        "text": "看原文：录音 1 段 · 名片 1 张 ▾",
-        "w": 326,
-        "h": 32
-      },
-      {
-        "el": "input",
-        "text": "Nordlicht Haushalt GmbH",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "Lena Vogt",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "Germany · Bremen",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "lena.vogt@example.com · +49 421 000 0000",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "进口批发商",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "硅胶折叠收纳盒",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "3 种颜色，外箱印客户 logo",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "每色 2000 个",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "EUR 1.80 / 个",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "6 月底前到汉堡港",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "发报价和样品照片",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "2027-03-16（周二）",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "button",
-        "text": "填写",
-        "w": 42,
-        "h": 44
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
     "truncated": []
@@ -1091,20 +811,7 @@
     "viewport": "390x844",
     "shot": "screenshots/states/04-draft-review-03-390x844.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "input",
-        "text": "Hemma AB",
-        "w": 330,
-        "h": 29
-      },
-      {
-        "el": "input",
-        "text": "Jonas Berg",
-        "w": 330,
-        "h": 29
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
     "truncated": []
@@ -1115,32 +822,7 @@
     "viewport": "390x844",
     "shot": "screenshots/states/05-lead-list-sync-01-390x844.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "button",
-        "text": "全部 23",
-        "w": 81,
-        "h": 40
-      },
-      {
-        "el": "button",
-        "text": "待确认 5",
-        "w": 87,
-        "h": 40
-      },
-      {
-        "el": "button",
-        "text": "已确认 18",
-        "w": 95,
-        "h": 40
-      },
-      {
-        "el": "button",
-        "text": "我录的 11",
-        "w": 95,
-        "h": 40
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
     "truncated": []
@@ -1184,14 +866,7 @@
     "viewport": "390x844",
     "shot": "screenshots/states/06-card-capture-02-390x844.png",
     "contrast": [],
-    "touch": [
-      {
-        "el": "button.btn.ghost",
-        "text": "重拍",
-        "w": 30,
-        "h": 40
-      }
-    ],
+    "touch": [],
     "overflow": [],
     "skipped": 0,
     "truncated": []
@@ -1234,6 +909,17 @@
     "frame": 3,
     "viewport": "390x844",
     "shot": "screenshots/states/07-email-draft-03-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "07-email-draft.html",
+    "frame": 4,
+    "viewport": "390x844",
+    "shot": "screenshots/states/07-email-draft-04-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],

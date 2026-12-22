@@ -87,7 +87,7 @@ body {
 .btn.primary { background: var(--booth); color: #fff; }
 .btn.secondary { background: var(--surface); color: var(--booth-deep); border: 1.5px solid var(--booth); }
 .btn.ghost { background: transparent; color: var(--ink-2); }
-.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid #e4a59f; }
+.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); } /* EA-UX-02 P1-5：原 #e4a59f 对白 2.06:1 */
 .btn.block { width: 100%; }
 .btn:focus-visible, .tab:focus-visible, .capture:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
 
@@ -105,7 +105,7 @@ body {
 .list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
 .row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); align-items: center; color: inherit; text-decoration: none; }
 .row:last-child { border-bottom: none; }
-.row .title { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .title { font-weight: 700; font-size: 16px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* 列表行客户名最多两行（states.md 通用规则） */
 .row .meta { grid-column: 1 / -1; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .row .excerpt { grid-column: 1 / -1; font-size: 15px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .section-h { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 4px 8px; }
@@ -121,18 +121,23 @@ body {
 .badge { position: absolute; top: 0; left: 54%; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--signal); color: var(--ink); font-size: 12px; font-weight: 700; display: grid; place-items: center; font-family: var(--font-num); }
 
 /* 表单字段 */
-.field { display: grid; gap: 4px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+/* EA-UX-02 P1-4：字段整行可点（label 包住输入），行高 ≥ 56px */
+.field { display: grid; gap: 2px; padding: 8px 14px; min-height: 60px; border-bottom: 1px solid var(--line); cursor: text; }
 .field:last-child { border-bottom: none; }
-.field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field > span:first-child, .field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
+.field .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
 .field input, .field textarea { font: inherit; font-size: 16px; border: none; padding: 2px 0; color: var(--ink); background: transparent; width: 100%; }
 .field textarea { resize: none; }
 .card { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
-.group-h { font-size: 15px; margin: 18px 4px 8px; display: flex; justify-content: space-between; }
+.group-h { font-size: 16px; font-weight: 600; margin: 18px 4px 8px; display: flex; justify-content: space-between; align-items: center; } /* EA-UX-02：原 15px 常规体像正文 */
 .group-h small { color: var(--muted); font-weight: 400; font-size: 14px; }
 
 /* 底部固定操作区 */
 .actionbar { padding: 10px 16px 26px; background: var(--surface); border-top: 1px solid var(--line); display: grid; gap: 8px; }
-.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; align-items: center; }
+/* EA-UX-02 P1-10：底部操作栏和面板里的主操作 56px，次操作保持 48px */
+.actionbar .btn.primary, .sheet .btn.primary, .sheet .btn.danger-solid { min-height: 56px; }
 
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
 .topbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
@@ -213,16 +218,25 @@ body {
 .meter.dead i { background: #c3ccc6; height: 6px !important; }
 .banner .act { min-height: 44px; min-width: 44px; } /* 修订：原 43px，补足 44px 触控高度 */
 
+/* EA-UX-02 修订（PO 2026-12-22 同意改原样稿）：计时字号、录音屏、提示条图形、输入框边框 */
+:root { --text-timer: clamp(48px, 9dvh, 72px); } /* 行高 1；用 dvh 是因为手机浏览器地址栏会占高度 */
+.timer-v2 { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: var(--text-timer); line-height: 1; font-weight: 700; text-align: center; margin: 14px 0 10px; }
+@media (max-height: 699px) { .hide-short { display: none !important; } } /* P0-1：矮屏隐藏口述标签 */
+.toast .ok-ic { width: 22px; height: 22px; flex-shrink: 0; color: #9fe0c3; }
+.search-input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 0 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.export-row { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 6px 0 16px; background: #fff; border-radius: var(--radius-m); margin: 4px 0 10px; font-size: 15px; }
+.export-row small { color: var(--muted); font-size: 14px; }
+.chip-filters { display: flex; gap: 8px; padding: 2px 0 6px; }
+.chip-filters button { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line-strong); background: #fff; font: inherit; font-size: 15px; white-space: nowrap; color: var(--ink); }
+.chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
+
 </style>
 </head>
 <body>
 <!-- title: 05 客户列表与同步状态 -->
 <style>
-  .search { display: flex; gap: 8px; margin: 4px 0 8px; }
-  .search input { flex: 1; min-height: 48px; border: 1.5px solid var(--line); border-radius: var(--radius-m); padding: 0 14px; font: inherit; background: #fff; }
-  .filters { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 6px; }
-  .filters button { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; font: inherit; font-size: 15px; white-space: nowrap; }
-  .filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+  .search { margin: 4px 0 8px; }
   .lead-row .title small { font-weight: 400; color: var(--muted); font-size: 14px; }
   .who { display: inline-flex; align-items: center; gap: 4px; }
   .who i { width: 18px; height: 18px; border-radius: 50%; background: var(--booth-tint); color: var(--booth-deep); font-style: normal; font-size: 11px; display: grid; place-items: center; font-weight: 700; }
@@ -244,11 +258,10 @@ body {
   <button class="sync-pill local" type="button"><span class="dot"></span>2 条未上传</button>
 </div>
       <div class="scroll">
-        <div class="search"><input placeholder="搜公司、联系人" aria-label="搜索客户"><button class="btn secondary" type="button" style="min-width:96px">导出 Excel</button></div>
-        <div class="filters" role="group" aria-label="筛选">
-          <button aria-pressed="true">全部 23</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认 18</button><button aria-pressed="false">我录的 11</button>
-        </div>
-        <div class="count"><span>按最近记录排序</span><span>导出只含已确认的 18 位</span></div>
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <div class="count"><span>共 23 位 · 按最近记录排序</span></div>
         <ul class="list">
           <li class="row lead-row"><span class="title">Lena Vogt <small>Nordlicht Haushalt</small></span><span class="chip review">待确认</span>
             <span class="meta"><span>Germany · 硅胶收纳盒</span></span><span class="meta"><span class="who"><i>王</i>王小雨</span><span class="num">03-12 10:14</span></span></li>
@@ -264,7 +277,7 @@ body {
       </div>
       <nav class="tabbar" aria-label="主导航"><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
     </div>
-    <p class="frame-caption">客户列表：未确认的客户显示草稿里的姓名和公司（EA-14 D-04），没有就显示“未命名客户 + 时间 + 类型”，不显示 ID。</p>
+    <p class="frame-caption">客户列表：搜索占满一行；导出单独一行；筛选只有“待确认”带数量（PO 2026-12-22），四个筛选 360 宽可并排。未确认的客户显示草稿里的姓名和公司，没有就显示“未命名客户 + 时间 + 类型”，不显示 ID。</p>
   </div>
 
   <div class="frame-wrap">
@@ -320,7 +333,7 @@ body {
         </div>
       </div>
     </div>
-    <p class="frame-caption">背景：被移除成员看到“无法上传”（EA-03）。前景：有未同步内容时退出登录，必须选“同步”或明确放弃（EA-08）。退出时放弃的内容是否立即删除需 PO 确认。</p>
+    <p class="frame-caption">背景：被移除成员看到“无法上传”（EA-03）。前景：有未同步内容时退出登录，必须选“同步”或明确放弃（EA-08）。按 PO 决定，选“放弃”时本地内容立即删除。</p>
   </div>
 </div>
 
