@@ -83,7 +83,7 @@ python scripts/smoke-containers.py
 
 脚本用随机 Compose 项目和仅本机随机 HTTP 端口启动，检查登录页、同域 API、未登录拒绝、就绪 503、开发页 404 和 Linux PyAV 子进程解码；finally 只删除本次项目的容器、网络和临时卷，不触碰生产证书卷。进程被强制终止可能留下带 exhibition-smoke- 前缀的容器，应核对项目名后清理。该 web 镜像包含虚构公开配置，上线前必须用真实公开配置重新构建；HTTP 冒烟不能替代 HTTPS 手机麦克风测试。
 
-生产依赖由 backend/uv.lock 导出 `requirements.lock`，不包含 pytest/Ruff 等开发依赖。依赖变化后同步执行：
+生产依赖由 backend/uv.lock 导出 `requirements.lock`，不包含 pytest/Ruff 等开发依赖。依赖变化后同步执行（orjson 已在 pyproject `[tool.uv]` 中排除，导出结果不含它；Dockerfile 以 `--no-deps` 安装，防止 pip 补装）：
 
 ```powershell
 Set-Location backend
