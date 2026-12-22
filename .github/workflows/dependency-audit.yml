@@ -1,0 +1,40 @@
+# 每周依赖漏洞审计：ci.yml 按路径跳过无关任务，只改文档的 PR 不会跑审计，
+# 新公布的漏洞也不会自己触发 CI，因此每周一定时检查一次锁文件。
+# 只读锁文件（npm --package-lock-only、pip-audit --no-deps），不安装依赖，单次约 1 分钟。
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # 每周一 06:17 UTC
+  workflow_dispatch:
+  # 只在修改本工作流时随 PR 运行一次，便于验证；平时不占用 PR 的额度。
+  pull_request:
+    paths:
+      - '.github/workflows/dependency-audit.yml'
+      - 'scripts/audit_python_deps.py'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: npm audit (web, fail on Critical)
+        if: ${{ !cancelled() }}
+        working-directory: apps/web
+        run: npm audit --package-lock-only --audit-level=critical
+      - name: npm audit (root Supabase CLI, fail on Critical)
+        if: ${{ !cancelled() }}
+        run: npm audit --package-lock-only --audit-level=critical
+      - name: pip-audit (backend, fail on Critical)
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/audit_python_deps.py

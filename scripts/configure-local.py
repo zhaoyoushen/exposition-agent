@@ -7,17 +7,19 @@
 import json
 import os
 import secrets
-import subprocess
-import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
-import httpx
-import psycopg
 from dotenv import dotenv_values
-from psycopg import sql
-
-ROOT = Path(__file__).resolve().parents[1]
+from local_supabase import (
+    LOCAL_HOSTS,
+    ROOT,
+    apply_migrations,
+    backend_env,
+    ensure_audio_bucket,
+    ensure_runtime_role,
+    supabase_status,
+)
 
 
 def update_env(path: Path, values: dict[str, str]) -> None:
@@ -40,104 +42,29 @@ def main() -> None:
     if local_node.exists():
         os.environ["PATH"] = str(local_node) + os.pathsep + os.environ["PATH"]
     # CLI 输出包含本地密钥：只在内存中解析，不能打印完整结果。
-    result = subprocess.run(
-        [str(ROOT / "node_modules/.bin/supabase.cmd"), "status", "-o", "json"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    status = json.loads(result.stdout)
-    db_url = status["DB_URL"]
-    if urlparse(db_url).hostname not in ("127.0.0.1", "localhost"):
-        raise RuntimeError("This setup script only supports a local database")
+    status = supabase_status()
     env_path = ROOT / "backend/.env"
     previous = dotenv_values(env_path) if env_path.exists() else {}
     configured = previous.get("DATABASE_URL", "") or ""
-    if configured and urlparse(configured).hostname not in ("127.0.0.1", "localhost"):
+    if configured and urlparse(configured).hostname not in LOCAL_HOSTS:
         raise RuntimeError(
             "Existing backend configuration is not local; refusing to overwrite it"
         )
     password = urlparse(configured).password if configured else None
     password = password or secrets.token_hex(24)
-    with psycopg.connect(db_url, autocommit=True) as connection:
-        role = connection.execute(
-            "SELECT rolsuper, rolbypassrls, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname='app_runtime'"
-        ).fetchone()
-        if role and any(role):
-            raise RuntimeError(
-                "Existing app_runtime has elevated permissions; refusing to use it"
-            )
-        # Supabase 的 postgres 管理角色不一定是超级用户。已有角色只更新密码，
-        # 不重复 ALTER SUPERUSER/BYPASSRLS 属性，避免无意义的特权操作。
-        command = (
-            "ALTER ROLE app_runtime PASSWORD {}"
-            if role
-            else "CREATE ROLE app_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD {}"
-        )
-        connection.execute(sql.SQL(command).format(sql.Literal(password)))
-        connection.execute("GRANT CONNECT ON DATABASE postgres TO app_runtime")
-    endpoint = urlparse(db_url)
-    runtime_url = f"postgresql+asyncpg://app_runtime:{password}@{endpoint.hostname}:{endpoint.port}/postgres"
-    key = status.get("PUBLISHABLE_KEY") or status["ANON_KEY"]
-    update_env(
-        env_path,
-        {
-            "APP_ENV": "development",
-            "DATABASE_URL": runtime_url,
-            "MIGRATION_DATABASE_URL": db_url.replace(
-                "postgresql://", "postgresql+psycopg://", 1
-            ),
-            "SUPABASE_URL": status["API_URL"],
-            "SUPABASE_PUBLISHABLE_KEY": key,
-            "SUPABASE_STORAGE_KEY": status["SERVICE_ROLE_KEY"],
-        },
-    )
+    ensure_runtime_role(status["DB_URL"], password)
+    values = backend_env(status, password)
+    update_env(env_path, values)
     update_env(
         ROOT / "apps/web/.env.local",
         {
             "BACKEND_ORIGIN": "http://127.0.0.1:8000",
             "NEXT_PUBLIC_SUPABASE_URL": status["API_URL"],
-            "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": key,
+            "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": values["SUPABASE_PUBLISHABLE_KEY"],
         },
     )
-    subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
-        cwd=ROOT / "backend",
-        check=True,
-    )
-    # 只创建固定的私有音频 bucket，不为浏览器角色增加 Storage 策略。
-    storage_headers = {
-        "apikey": status["SERVICE_ROLE_KEY"],
-        "Authorization": "Bearer " + status["SERVICE_ROLE_KEY"],
-    }
-    bucket_url = status["API_URL"] + "/storage/v1/bucket"
-    with httpx.Client(headers=storage_headers, timeout=30) as client:
-        existing = client.get(bucket_url + "/exhibition-audio")
-        if existing.status_code == 200:
-            if existing.json().get("public") is not False:
-                raise RuntimeError(
-                    "Audio bucket is public; refusing unsafe configuration"
-                )
-        elif existing.status_code in (400, 404) and existing.json().get(
-            "statusCode"
-        ) in ("404", 404):
-            created = client.post(
-                bucket_url,
-                json={
-                    "id": "exhibition-audio",
-                    "name": "exhibition-audio",
-                    "public": False,
-                    "file_size_limit": 10485760,
-                    "allowed_mime_types": ["audio/webm", "audio/mp4", "audio/ogg"],
-                },
-            )
-            if not created.is_success:
-                raise RuntimeError("Cannot create private audio bucket")
-        else:
-            raise RuntimeError(
-                "Storage unavailable; enable storage-api and postgrest first"
-            )
+    apply_migrations()
+    ensure_audio_bucket(status["API_URL"], status["SERVICE_ROLE_KEY"])
     print(
         "Local Auth/database configured; private env files written; migrations applied."
     )

@@ -1,0 +1,100 @@
+# CI：保持在 GitHub Actions 免费额度内（只用 ubuntu-latest、依赖缓存、取消过时运行、按路径跳过）。
+# - web：ESLint、TypeScript、Prettier、next build（Playwright 端到端需要浏览器和后端，暂不在 CI 运行）。
+# - backend：Ruff、pip-audit（Critical 失败），加上一次性本地 Supabase 中的全部 pytest（含数据库集成与用户隔离测试，
+#   scripts/test-integration.py 会在被跳过时让任务失败）。
+# 只在 push 到 main 和 pull_request 时触发，因此较重的数据库任务也只在这两种场景运行。
+# 依赖漏洞另由 dependency-audit.yml 每周检查一次，覆盖被路径过滤跳过的 PR。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+      backend: ${{ steps.filter.outputs.backend }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            web:
+              - 'apps/web/**'
+              - '.github/workflows/ci.yml'
+            backend:
+              - 'backend/**'
+              - 'supabase/**'
+              - 'scripts/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - '.github/workflows/ci.yml'
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run format:check
+      - run: npm audit --audit-level=critical
+      - run: npm run build
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # 使用 setup-cli 安装的 CLI，不再为测试安装根目录 npm 依赖。
+      SUPABASE_CLI: supabase
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+          python-version: "3.13"
+      - uses: supabase/setup-cli@v1
+        with:
+          # 与根 package.json 的 devDependencies 保持同一版本。
+          version: 2.117.0
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen
+      - name: Ruff
+        working-directory: backend
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Dependency audit (pip-audit, fail on Critical)
+        run: uv run --no-project python scripts/audit_python_deps.py
+      - name: Pytest with local Supabase (unit + DB integration + isolation)
+        run: uv run --project backend python scripts/test-integration.py

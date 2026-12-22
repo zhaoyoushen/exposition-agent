@@ -2,6 +2,7 @@
 
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -17,7 +18,7 @@ from app.shared.infrastructure.config import Settings  # noqa: E402
 def main() -> None:
     owner = UUID(sys.argv[1])
     settings = Settings()
-    assert settings.supabase_url == "http://127.0.0.1:54321"
+    assert urlparse(settings.supabase_url).hostname in ("127.0.0.1", "localhost")
     key = settings.supabase_storage_key.get_secret_value()
     headers = {"apikey": key, "Authorization": "Bearer " + key}
     user = httpx.get(f"{settings.supabase_url}/auth/v1/admin/users/{owner}", headers=headers)

@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 import httpx
@@ -26,18 +27,31 @@ pytestmark = pytest.mark.skipif(
 ROOT = Path(__file__).resolve().parents[2]
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+
+def local_supabase_status() -> dict[str, str]:
+    """读取本地 Supabase CLI 状态（含本地密钥，只在内存中使用）。
+
+    TEST_SUPABASE_WORKDIR 指向 scripts/test-integration.py 生成的独立测试栈；
+    未设置时沿用仓库根目录的开发栈。CLI 文件名按平台选择，使 CI（Linux）也能运行。
+    """
+    name = "supabase.cmd" if os.name == "nt" else "supabase"
+    command = [os.getenv("SUPABASE_CLI") or str(ROOT / "node_modules/.bin" / name)]
+    command += ["status", "-o", "json"]
+    if workdir := os.getenv("TEST_SUPABASE_WORKDIR"):
+        command += ["--workdir", workdir]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+    return json.loads(result.stdout[result.stdout.index("{") :])
+
+
 @pytest.fixture(scope="module")
 def local_users():
     settings = Settings()
-    assert settings.supabase_url == "http://127.0.0.1:54321"
-    result = subprocess.run(
-        [str(ROOT / "node_modules/.bin/supabase.cmd"), "status", "-o", "json"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    status = json.loads(result.stdout)
+    # 只允许本机地址：测试会创建并删除账号，绝不能指向云端项目。
+    assert urlparse(settings.supabase_url).hostname in LOCAL_HOSTS
+    status = local_supabase_status()
+    assert status["API_URL"].rstrip("/") == settings.supabase_url.rstrip("/")
     auth = httpx.Client(
         base_url=settings.supabase_url + "/auth/v1", headers={"apikey": status["ANON_KEY"]}
     )

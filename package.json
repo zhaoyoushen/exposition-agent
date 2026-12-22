@@ -4,7 +4,8 @@
   "description": "本地 Supabase 开发工具；前端依赖独立放在 apps/web",
   "scripts": {
     "infra:start": "supabase start -x studio,imgproxy,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta",
-    "infra:stop": "supabase stop"
+    "infra:stop": "supabase stop",
+    "test:integration": "uv run --project backend python scripts/test-integration.py"
   },
   "devDependencies": {
     "supabase": "2.117.0"

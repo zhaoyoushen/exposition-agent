@@ -1,0 +1,105 @@
+<!-- title: 07 英文跟进邮件与“我的” -->
+<style>
+  .mail { background: #fff; border-radius: var(--radius-l); padding: 16px; font-family: "Barlow", Georgia, sans-serif; font-size: 16px; line-height: 1.6; }
+  .mail .h { font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 12px; }
+  .mail .h b { color: var(--ink); font-weight: 600; }
+  .mail p { margin: 0 0 12px; }
+  .ph { background: var(--signal-tint); color: var(--signal-ink); border: 1.5px dashed var(--signal); border-radius: 6px; padding: 0 5px; font-weight: 700; }
+  .facts { font-size: 14px; color: var(--muted); margin: 10px 4px; }
+  .facts b { color: var(--ink-2); }
+  .menu { list-style: none; margin: 0; padding: 0; background: #fff; border-radius: var(--radius-l); overflow: hidden; }
+  .menu li { display: flex; justify-content: space-between; align-items: center; min-height: 56px; padding: 0 16px; border-bottom: 1px solid var(--line); font-size: 16px; }
+  .menu li:last-child { border-bottom: none; }
+  .menu small { color: var(--muted); font-size: 14px; }
+  .menu .warn { color: var(--signal-ink); font-weight: 600; }
+  .me-h { display: flex; gap: 12px; align-items: center; padding: 8px 4px 14px; }
+  .me-h i { width: 52px; height: 52px; border-radius: 50%; background: var(--booth); color: #fff; font-style: normal; font-size: 22px; display: grid; place-items: center; font-weight: 700; }
+  .link-box { display: flex; align-items: center; gap: 8px; background: var(--paper); border-radius: var(--radius-m); padding: 12px 14px; font-family: var(--font-num); font-size: 15px; margin-bottom: 10px; word-break: break-all; }
+</style>
+<div class="board-title">
+  <h1>07 英文跟进邮件与“我的”</h1>
+  <p>邮件草稿只用已确认的字段（EA-10）。没填的发件人信息用醒目的占位符标出，并直接给出去补资料的入口。系统不代发：只提供“复制”和“用邮箱打开”。</p>
+</div>
+<div class="board">
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        <div class="banner warn"><p><b>还差 2 项发件人资料</b>邮件里用黄色占位符标出了，发送前请替换。</p><button class="act" type="button">去填写</button></div>
+        <article class="mail" aria-label="邮件草稿">
+          <div class="h">To <b>lena.vogt@example.com</b><br>Subject <b>Following up from the Frankfurt home fair</b></div>
+          <p>Dear Ms. Vogt,</p>
+          <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+          <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton, and delivery to Hamburg by the end of June. We will send you our quotation and sample photos by Tuesday, 16 March.</p>
+          <p>Best regards,<br><span class="ph">[Your Name]</span><br>Nordwind Trading<br><span class="ph">[Your Signature]</span></p>
+        </article>
+        <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求、交付要求、下一步、跟进日期</b>。不会写进记录里没有的事实。</p>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block" type="button" style="min-height:44px">用手机邮箱打开</button></div>
+    </div>
+    <p class="frame-caption">占位符用黄色虚线框，一眼能看到还要改哪里。“复制全文”是主按钮，因为很多人用自己的企业邮箱或微信转发。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="me-h"><i>王</i><div><strong style="font-size:18px">王小雨</strong><br><span style="color:var(--muted);font-size:14px">Nordwind 外贸 · 成员</span></div></div>
+        <div class="group-h">发件人资料 <small>用于英文邮件</small></div>
+        <ul class="menu">
+          <li>英文姓名<span class="warn">未填写</span></li>
+          <li>邮件签名<span class="warn">未填写</span></li>
+        </ul>
+        <div class="group-h">团队</div>
+        <ul class="menu">
+          <li>成员<small>4 人 ›</small></li>
+          <li>公司英文名<small>Nordwind Trading</small></li>
+          <li>公司背景与术语<small>管理员维护 ›</small></li>
+        </ul>
+        <div class="group-h">展会</div>
+        <ul class="menu">
+          <li>全部展会<small>3 个 ›</small></li>
+          <li>当前展会设置<small>›</small></li>
+        </ul>
+        <div class="group-h">这台手机</div>
+        <ul class="menu">
+          <li>未上传内容<small style="color:var(--signal-ink);font-weight:600">2 条 ›</small></li>
+          <li>数据去向说明<small>›</small></li>
+          <li style="color:var(--alert)">退出登录</li>
+        </ul>
+      </div>
+      {{TABBAR:me:5}}
+    </div>
+    <p class="frame-caption">“我的”：把现在散在展会页里的展会设置、公司背景收进来；发件人资料缺失直接标黄。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>团队成员</h1></div>
+      <div class="scroll">
+        <ul class="menu">
+          <li><span>陈一 <small>管理员</small></span><small>›</small></li>
+          <li><span>王小雨 <small>（你）</small></span><small>成员</small></li>
+          <li><span>李强</span><small>成员 ›</small></li>
+          <li><span>赵敏</span><small>成员 ›</small></li>
+        </ul>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="dialog" aria-label="邀请链接">
+          <div class="grab"></div>
+          <h2>邀请同事加入</h2>
+          <p>把链接发给同事，对方注册或登录后就会加入“Nordwind 外贸”。</p>
+          <div class="link-box">https://app.example.com/join#t=••••••••</div>
+          <p style="font-size:14px">有效到 <b class="num">03-19</b>，可多人使用。重新生成后，旧链接立刻失效。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">复制链接</button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn secondary" type="button">重新生成</button><button class="btn danger" type="button">作废链接</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">管理员邀请（EA-03、ADR 0014 §8）：一个链接、7 天、可多人用、重新生成即作废旧的——规则写在按钮旁边。</p>
+  </div>
+</div>

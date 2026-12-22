@@ -19,7 +19,7 @@ dependencies = [
     "langchain-openrouter>=0.2,<0.3",
     "openpyxl>=3.1,<4",
     "zstandard==0.24.0",
-    "av==18.1.0",
+    "av==18.1.1",
     "faster-whisper==1.2.1",
 ]
 
@@ -33,6 +33,13 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.uv]
+# orjson 3.12.0 有 PYSEC-2026-4403、PYSEC-2026-4404、PYSEC-2026-4405、PYSEC-2026-4406
+# （1 Critical / 2 High / 1 Moderate），暂无修复版本。它只是 langsmith（经 langchain-core）
+# 的可选加速依赖，langsmith 缺少 orjson 时回退到标准库 json，因此直接从解析结果中排除。
+# 有修复版本后可删除本节；tests/test_no_orjson.py 防止它被其他依赖重新带回。
+exclude-dependencies = ["orjson"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/app"]
