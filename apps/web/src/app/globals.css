@@ -2,13 +2,19 @@
 
 /*
  * 方向 A「展位信号」设计令牌（EA-15，依据 docs/ux/visual-direction.md §2、§4.1）。
+ * 取值已由 UI/UX Designer 在 EA-UX-02 核对确认（docs/ux/tokens.md §7，2026-12-22）。
  * - 先用 initial 清空 Tailwind 自带调色板和圆角：方案外的颜色（如 bg-blue-500）根本生成不出来。
  * - 颜色只表达状态：booth=主操作/已确认，signal=待处理/在手机上，flow=处理中/焦点环，alert=失败/危险。
- * - *-ink 是浅底上的文字色，单独成令牌，保证对比度 ≥ 4.5:1（数值由 tests/unit/tokens.test.ts 校验）。
+ * - *-ink 是浅底上的文字色，单独成令牌，保证对比度 ≥ 4.5:1（src/app/tokens.test.ts 校验）。
  * 新组件只用“工具类 + 令牌”，不新增手写类名；旧类名随页面迁移逐个删除。
  *
- * 【待 Designer 确认】令牌的“名字”和清空默认值的机制是定稿；下面的色值、圆角、字号
- * 暂取自 docs/ux/visual-direction.md §2（EA-UX-02 复审中），可能整体替换。改值只改这里。
+ * 使用限制（对比度实算，见 tokens.md §7.1）：
+ * - signal 只作底色、色条、边框，绝不作文字（白底仅 1.82:1）；黄底上的文字用 signal-ink 或 ink。
+ * - flow 不作 flow-tint 上的文字（4.45:1），改用 flow-ink。
+ * - alert 不作 alert-tint 上的文字（4.37:1），改用 alert-ink。
+ * - line 只用于分隔线（白底 1.38:1）；输入框、搜索框边框用 line-strong（白底 3.53:1）。
+ * - muted 只用于白底（surface）、页面底（paper）和 neutral-tint 上。
+ * - white 与 surface 同值但含义不同：white 是深色底上的文字色，surface 是卡片/面板底色。
  */
 @theme {
   --color-*: initial;
@@ -24,23 +30,24 @@
   --color-alert: #c8372d;
   --color-alert-ink: #a3271f;
   --color-alert-tint: #fbe7e4;
-  --color-alert-line: #e4a59f;
   --color-ink: #15282a;
   --color-ink-2: #3d5150;
   --color-muted: #5a6b66;
-  --color-neutral-tint: #e6eae7;
+  --color-neutral-tint: #e6eae7; /* 灰色标签底，也兼作禁用按钮底色 */
   --color-paper: #eef2ee;
   --color-surface: #ffffff;
   --color-line: #d6ddd6;
+  --color-line-strong: #7c8c86; /* 输入框、搜索框边框；第一个输入组件（EA-18/EA-21）开始使用 */
   --color-white: #ffffff;
 
-  /* 圆角三级表示层级：sm 小标签，md 按钮/输入框/横幅，lg 卡片/底部面板/大录音按钮。 */
+  /* 圆角三级表示层级：sm 小标签，md 按钮/输入框/横幅，lg 卡片/底部面板/大录音按钮。胶囊用 rounded-full。 */
   --radius-*: initial;
   --radius-sm: 8px;
   --radius-md: 14px;
   --radius-lg: 22px;
 
-  /* 手机字号：标签 13（最小）、次要 14、正文 16、页面标题 18、客户名 24、录音计时 72。 */
+  /* 手机字号：标签 13（最小，只用于标签/字段名/状态标签）、次要 14、正文 16（输入框也必须 16，防 iOS 聚焦放大）、
+     页面标题 18、客户名 24。 */
   --text-label: 13px;
   --text-label--line-height: 1.4;
   --text-meta: 14px;
@@ -51,7 +58,8 @@
   --text-title--line-height: 1.4;
   --text-name: 24px;
   --text-name--line-height: 1.3;
-  --text-timer: 72px;
+  /* 录音计时：随视口高度缩放，360×640 这类矮屏上不把停止键挤出首屏；最大 72px。 */
+  --text-timer: clamp(48px, 9dvh, 72px);
   --text-timer--line-height: 1;
 }
 
@@ -59,15 +67,20 @@
  * 字体变量由 next/font/local 在 <html> 上注入（见 src/app/fonts.ts），构建期还不存在，
  * 所以必须用 inline：工具类直接写 var(--font-barlow)，而不是在 :root 里提前展开。
  * 拉丁字母和数字用 Barlow，中文落到系统黑体；Barlow 只含拉丁字形，浏览器按字逐个回退。
- * 【待 Designer 确认】中文字体栈顺序。字重清单只维护在 src/app/fonts.ts 一处。
+ * "Noto Sans CJK SC" 是多数安卓系统里思源黑体的名字，放在 "Noto Sans SC" 前面。
+ * 字重清单只维护在 src/app/fonts.ts 一处。
+ *
+ * font-num 自带等宽数字（font-feature-settings: "tnum"，等同 tabular-nums）：
+ * 计时 00:27 和 11:11 宽度一致，每秒不跳动。使用处仍习惯性写 `font-num tabular-nums`，双保险且一眼可读。
  */
 @theme inline {
   --font-sans:
-    var(--font-barlow), "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC",
-    "Microsoft YaHei", system-ui, sans-serif;
+    var(--font-barlow), "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC",
+    "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-num:
-    var(--font-barlow-semi-condensed), var(--font-barlow), "PingFang SC", "Microsoft YaHei",
-    system-ui, sans-serif;
+    var(--font-barlow-semi-condensed), var(--font-barlow), "PingFang SC", "HarmonyOS Sans SC",
+    "MiSans", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num--font-feature-settings: "tnum";
 }
 
 /*

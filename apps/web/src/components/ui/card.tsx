@@ -13,7 +13,7 @@ export type CardProps = HTMLAttributes<HTMLElement> & {
 
 /**
  * 卡片：白底 + 大圆角，靠白底和背景色区分，不加阴影（visual-direction §2.5）。
- * 【待 Designer 确认】圆角、内边距。
+ * 外观已由 Designer 确认。用作可点击的列表行时的按下态和焦点环在 EA-19 再加。
  */
 export function Card({ as: Tag = "div", padded = true, className, ...rest }: CardProps) {
   return (

@@ -11,6 +11,12 @@ export type SheetProps = {
   onClose: () => void;
   /** 面板标题，同时作为对话框的可访问名称（aria-labelledby）。 */
   title: ReactNode;
+  /** 说明文字，下方自带 16px 间距与按钮分开；同时作为对话框的可访问描述（aria-describedby）。 */
+  description?: ReactNode;
+  /**
+   * 操作按钮区。顺序约定：主操作在最上（Button size="lg"，56px），危险动作在主操作下方，
+   * 取消/次操作在最下（48px）。
+   */
   children: ReactNode;
   /** “关闭”按钮文字，默认“关闭”。 */
   closeLabel?: string;
@@ -27,18 +33,20 @@ export type SheetProps = {
  * open 属性驱动，组件只在 effect 里把属性同步到 DOM（showModal/close 是命令式 API）。
  *
  * 失败语义：不支持 showModal 的旧浏览器（iOS 15.4 之前）会退化成内联显示，没有模态遮罩。
- * 【待 Designer 确认】面板圆角、遮罩深浅、最大高度和抓手样式。
+ * 外观已由 Designer 确认：顶部圆角 lg、抓手条、遮罩 ink/45、最高 85dvh；不做滑入动画。
  */
 export function Sheet({
   open,
   onClose,
   title,
+  description,
   children,
   closeLabel = "关闭",
   className,
 }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const descriptionId = useId();
 
   // 把受控的 open 同步到原生对话框。open 已经一致时不重复调用，否则 showModal 会抛 InvalidStateError。
   useEffect(() => {
@@ -56,6 +64,7 @@ export function Sheet({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
       // Esc：阻止浏览器自行关闭，改为通知调用方，保证 DOM 状态和 React 状态不分叉。
       onCancel={(event) => {
         event.preventDefault();
@@ -87,6 +96,11 @@ export function Sheet({
             {closeLabel}
           </Button>
         </div>
+        {description ? (
+          <div id={descriptionId} className="mb-4 text-body text-ink-2">
+            {description}
+          </div>
+        ) : null}
         <div className="text-body text-ink-2">{children}</div>
       </div>
     </dialog>

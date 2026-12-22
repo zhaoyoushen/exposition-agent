@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
  * 设计令牌守护测试：
  * 1. 默认调色板和圆角被清空（--color-*: initial / --radius-*: initial），只剩方向 A 的令牌；
  * 2. 组件实际用到的“文字色 / 底色”组合满足 WCAG AA（正文 ≥ 4.5:1）。
- * 色值待 Designer 确认；Designer 改值后这里仍然要求对比度达标，这正是它的用途。
+ * 取值已由 Designer 确认（docs/ux/tokens.md §7）；以后任何改值都必须仍然满足这里的对比度要求。
  */
 const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
 const theme = css.match(/@theme\s*\{([\s\S]*?)\n\}/)![1];
@@ -53,9 +53,32 @@ describe("设计令牌", () => {
     ["booth-deep", "booth-tint", "已确认标签"],
     ["alert-ink", "alert-tint", "失败标签 / 危险横幅"],
     ["ink-2", "neutral-tint", "灰色提示标签"],
+    ["muted", "neutral-tint", "禁用按钮文字"],
+    ["muted", "paper", "页面底上的次要文字"],
   ];
 
   it.each(pairs)("%s 在 %s 上对比度 ≥ 4.5（%s）", (fg, bg) => {
     expect(contrast(token(fg), token(bg))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // 非文字元素（边框、焦点环）按 WCAG 1.4.11 要求 ≥ 3:1。
+  const nonText: Array<[string, string, string]> = [
+    ["line-strong", "surface", "输入框边框"],
+    ["line-strong", "paper", "页面底上的输入框边框"],
+    ["alert", "surface", "danger 按钮边框"],
+    ["booth", "surface", "secondary 按钮边框"],
+    ["flow", "surface", "焦点环"],
+    ["flow", "paper", "页面底上的焦点环"],
+  ];
+
+  it.each(nonText)("%s 在 %s 上对比度 ≥ 3（%s）", (fg, bg) => {
+    expect(contrast(token(fg), token(bg))).toBeGreaterThanOrEqual(3);
+  });
+
+  it("Designer 删除的 alert-line 不再存在；计时字号随视口缩放；font-num 自带等宽数字", () => {
+    expect(theme).not.toMatch(/--color-alert-line/);
+    expect(theme).toMatch(/--text-timer:\s*clamp\(48px,\s*9dvh,\s*72px\);/);
+    expect(css).toMatch(/--font-num--font-feature-settings:\s*"tnum";/);
+    expect(css).toMatch(/"Noto Sans CJK SC",\s*"Noto Sans SC"/);
   });
 });

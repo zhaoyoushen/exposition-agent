@@ -19,7 +19,10 @@ export type ActionBarProps = {
  * - 多个按钮时由调用方决定排列（例如 grid grid-cols-[1fr_2fr]），组件只负责定位和留白。
  *
  * 键盘弹出时不被遮挡的效果要在 EA-04 真机上验证（iOS Safari、Android Chrome），这里没有测过。
- * 【待 Designer 确认】背景、分隔线和留白数值。
+ * 外观已由 Designer 确认；栏里的主操作用 Button size="lg"（56px）。
+ * sticky 被接受的前提（EA-16 外壳负责）：页面容器 `flex min-h-dvh flex-col`、内容区 `flex-1`、
+ * ActionBar 是该容器最后一个子元素；有 ActionBar 的页面不显示底部导航和旧页脚。
+ * 否则内容不满一屏时，栏会紧跟内容悬在屏幕中间。
  */
 export function ActionBar({ label, children, className }: ActionBarProps) {
   return (

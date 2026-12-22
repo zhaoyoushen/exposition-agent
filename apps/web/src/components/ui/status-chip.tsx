@@ -16,14 +16,15 @@ import { AlertIcon, CheckIcon, DotIcon, RingIcon, SpinnerIcon } from "./icons";
  */
 export type StatusTone = "local" | "processing" | "review" | "confirmed" | "failed" | "note";
 
-// 【待 Designer 确认】各语气的底色、边框和文字色。文字色一律用对应的 *-ink 令牌保证对比度。
+// 外观已由 Designer 确认。文字色一律用对应的 *-ink 令牌保证对比度。
+// 所有语气都有 1.5px 边框（多数透明），这样带黄框的“待确认”和其他标签在同一行里一样高。
 const toneClass: Record<StatusTone, string> = {
-  local: "bg-signal-tint text-signal-ink",
-  processing: "bg-flow-tint text-flow-ink",
-  review: "border-[1.5px] border-signal bg-surface text-signal-ink",
-  confirmed: "bg-booth-tint text-booth-deep",
-  failed: "bg-alert-tint text-alert-ink",
-  note: "bg-neutral-tint text-ink-2",
+  local: "border-transparent bg-signal-tint text-signal-ink",
+  processing: "border-transparent bg-flow-tint text-flow-ink",
+  review: "border-signal bg-surface text-signal-ink",
+  confirmed: "border-transparent bg-booth-tint text-booth-deep",
+  failed: "border-transparent bg-alert-tint text-alert-ink",
+  note: "border-transparent bg-neutral-tint text-ink-2",
 };
 
 const toneIcon: Record<StatusTone, ReactNode> = {
@@ -53,7 +54,7 @@ export function StatusChip({ tone, children, className }: StatusChipProps) {
     <span
       data-tone={tone}
       className={cx(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-label font-semibold whitespace-nowrap",
+        "inline-flex h-6 items-center gap-1.5 rounded-full border-[1.5px] px-2.5 text-label font-semibold whitespace-nowrap",
         toneClass[tone],
         className,
       )}

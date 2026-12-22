@@ -4,7 +4,7 @@ import localFont from "next/font/local";
  * 自托管 Barlow（SIL OFL 1.1，许可证见同目录 fonts/OFL.txt）。
  * - 字重清单只维护在这一处。只放产品用到的字重、只放拉丁子集：
  *   Barlow 400（正文）/600（按钮、标签）/700（标题、客户名）+ Barlow Semi Condensed 700（计时、计数），
- *   共 4 个 woff2，91,000 字节（约 89 KB）。【待 Designer 确认】字重可能调整：增删文件后同步改这里和 OFL 声明。
+ *   共 4 个 woff2，91,000 字节（约 89 KB）。字重已由 Designer 确认（EA-UX-02）；以后增删文件时同步改这里和 OFL 声明。
  * - 构建和运行都不访问外网；中文继续用系统黑体，不下载中文字体。
  * - unicode-range 限定拉丁字符：纯中文页面不会触发下载这几个文件。
  * - preload 暂时关闭：EA-15 只提供令牌和组件，现有页面还没有用到 Barlow；EA-16 外壳上线后再打开。

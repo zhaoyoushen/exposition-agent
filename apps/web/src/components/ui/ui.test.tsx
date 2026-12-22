@@ -2,7 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ActionBar } from "./action-bar";
-import { Banner } from "./banner";
+import { Banner, BannerAction } from "./banner";
 import { Button, buttonClassName } from "./button";
 import { Card } from "./card";
 import { EmptyState } from "./empty-state";
@@ -39,13 +39,44 @@ describe("Button", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
-  it("所有变体都有 48px 触控高度和键盘焦点环", () => {
+  it("所有变体都有 48px 触控高度、键盘焦点环、手机按下态，禁用不用透明度", () => {
     for (const variant of ["primary", "secondary", "ghost", "danger"] as const) {
       const cls = buttonClassName({ variant }).split(" ");
       expect(cls).toContain("min-h-12");
       expect(cls).toContain("focus-visible:outline-3");
+      expect(cls.some((c) => c.startsWith("active:bg-"))).toBe(true);
+      expect(cls).toContain("disabled:bg-neutral-tint");
+      expect(cls).toContain("disabled:text-muted");
+      expect(cls.some((c) => c.includes("opacity"))).toBe(false);
     }
+    expect(buttonClassName({ variant: "danger" }).split(" ")).toContain("border-alert");
     expect(buttonClassName({ block: true }).split(" ")).toContain("w-full");
+  });
+
+  it("size=lg 是 56px", () => {
+    const cls = buttonClassName({ size: "lg" }).split(" ");
+    expect(cls).toContain("min-h-14");
+    expect(cls).not.toContain("min-h-12");
+  });
+
+  it("loading：显示旋转圈、aria-busy，点击无效且不触发提交，但不设原生 disabled", async () => {
+    const onClick = vi.fn();
+    const onSubmit = vi.fn((event: Event) => event.preventDefault());
+    render(
+      <form onSubmit={(e) => onSubmit(e.nativeEvent)}>
+        <Button type="submit" loading onClick={onClick}>
+          正在保存
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole("button", { name: "正在保存" });
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(button.querySelector("[data-spinner]")!.className).toContain("size-4");
+    await userEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });
 
@@ -60,6 +91,17 @@ describe("StatusChip", () => {
       expect(chip.getAttribute("data-tone")).toBe(tone);
       const icons = chip.querySelectorAll('[aria-hidden="true"]');
       expect(icons.length).toBe(tone === "note" ? 0 : 1);
+      unmount();
+    }
+  });
+
+  it("所有语气统一 24px 高、1.5px 边框；只有待确认用黄框", () => {
+    for (const tone of tones) {
+      const { container, unmount } = render(<StatusChip tone={tone}>x</StatusChip>);
+      const cls = container.firstElementChild!.className.split(" ");
+      expect(cls).toContain("h-6");
+      expect(cls).toContain("border-[1.5px]");
+      expect(cls).toContain(tone === "review" ? "border-signal" : "border-transparent");
       unmount();
     }
   });
@@ -104,7 +146,7 @@ describe("Banner", () => {
     render(
       <>
         <Banner tone="alert" title="1 条明天删除" />
-        <Banner tone="warn" title="3 条还在手机上" action={<Button>立即同步</Button>}>
+        <Banner tone="warn" title="3 条还在手机上" action={<BannerAction>立即同步</BannerAction>}>
           连上网络后会自动上传。
         </Banner>
         <Banner tone="info" title="正在整理" />
@@ -115,6 +157,11 @@ describe("Banner", () => {
     expect(statuses).toHaveLength(2);
     expect(within(statuses[0]).getByRole("button", { name: "立即同步" })).toBeTruthy();
     expect(statuses[0].textContent).toContain("连上网络后会自动上传。");
+    const action = within(statuses[0]).getByRole("button", { name: "立即同步" });
+    expect(action.getAttribute("type")).toBe("button");
+    expect(action.className.split(" ")).toEqual(
+      expect.arrayContaining(["min-h-12", "text-current", "font-bold", "underline"]),
+    );
   });
 });
 
@@ -152,6 +199,14 @@ describe("Sheet", () => {
       </Sheet>,
     );
     expect(screen.getByRole("dialog", { name: "同步详情" })).toBeTruthy();
+    rerender(
+      <Sheet open onClose={() => {}} title="同步详情" description="还有 3 条没上传">
+        正文
+      </Sheet>,
+    );
+    expect(
+      screen.getByRole("dialog", { name: "同步详情", description: "还有 3 条没上传" }),
+    ).toBeTruthy();
     rerender(
       <Sheet open={false} onClose={() => {}} title="同步详情">
         正文
