@@ -60,6 +60,12 @@ export function Sheet({
     }
   }, [open]);
 
+  // 打开期间锁住背景滚动（QA：原生 dialog 打开后，在遮罩上滚轮仍会滚动背后的页面）。
+  useEffect(() => {
+    if (!open) return;
+    return lockDocumentScroll();
+  }, [open]);
+
   return (
     <dialog
       ref={ref}
@@ -86,7 +92,7 @@ export function Sheet({
       )}
     >
       {/* 内层容器承载内容：点在这里不会命中上面的遮罩判断。 */}
-      <div className="max-h-[85dvh] overflow-y-auto rounded-t-lg bg-surface px-4.5 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
+      <div className="max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-lg bg-surface px-4.5 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
         <div aria-hidden="true" className="mx-auto mb-3.5 h-1.5 w-10 rounded-full bg-line" />
         <div className="mb-2 flex items-start justify-between gap-2">
           <h2 id={titleId} className="m-0 pt-2.5 text-title font-bold">
@@ -105,4 +111,38 @@ export function Sheet({
       </div>
     </dialog>
   );
+}
+
+/**
+ * 锁住页面滚动，返回解锁函数。
+ *
+ * - 用 `overflow: hidden` 而不是常见的 `position: fixed` + top 偏移：前者不改变滚动位置，
+ *   关闭后不需要恢复 scrollY，也不会让页面跳回顶部；iOS Safari 16 起也遵守 html 上的 overflow。
+ * - 桌面浏览器去掉滚动条会让页面变宽、内容横移。支持 `scrollbar-gutter` 的浏览器保留滚动条槽位；
+ *   不支持的（Safari）按滚动条实际宽度补 padding-right，叠加滚动条时宽度为 0，不补。
+ * - 解锁时把这几个内联样式恢复成锁定前的值，不影响页面自己设置的样式。
+ * - 同时只考虑一个 Sheet 打开；嵌套面板不在 V1 范围内。
+ */
+function lockDocumentScroll(): () => void {
+  const root = document.documentElement;
+  const previous = {
+    overflow: root.style.overflow,
+    scrollbarGutter: root.style.scrollbarGutter,
+    paddingRight: root.style.paddingRight,
+  };
+  const scrollbarWidth = window.innerWidth - root.clientWidth;
+  // 只有原本就有占位滚动条时才需要补偿；内容不满一屏时什么都不加，否则反而会多出一条空槽位。
+  if (scrollbarWidth > 0) {
+    if (typeof CSS !== "undefined" && CSS.supports?.("scrollbar-gutter", "stable")) {
+      root.style.scrollbarGutter = "stable";
+    } else {
+      root.style.paddingRight = `${scrollbarWidth}px`;
+    }
+  }
+  root.style.overflow = "hidden";
+  return () => {
+    root.style.overflow = previous.overflow;
+    root.style.scrollbarGutter = previous.scrollbarGutter;
+    root.style.paddingRight = previous.paddingRight;
+  };
 }

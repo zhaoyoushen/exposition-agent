@@ -124,3 +124,29 @@ test("Designer 核对项：按下态、加载态、统一标签高度、主操�
   expect(widths).toHaveLength(2);
   expect(widths[0]).toBe(widths[1]);
 });
+
+test("底部面板打开时锁住背景滚动：在遮罩上滚轮不滚动页面，关闭后位置不变、可以继续滚动", async ({
+  page,
+}) => {
+  // QA 复现步骤：390 宽，滚到底，打开面板，在遮罩上滚轮。
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const trigger = page.getByRole("button", { name: "打开底部面板" });
+  await trigger.scrollIntoViewIfNeeded();
+  await trigger.click();
+  const sheet = page.getByRole("dialog", { name: "这段话里有 2 位客户" });
+  await expect(sheet).toBeVisible();
+  const before = await page.evaluate(() => window.scrollY);
+
+  await page.mouse.move(195, 60); // 视口顶部是遮罩
+  // 只往上滚：页面已在底部，往下滚本来就不会动，不能证明锁定生效。
+  await page.mouse.wheel(0, -400);
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe("");
+  await page.mouse.wheel(0, -400);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(before);
+});
