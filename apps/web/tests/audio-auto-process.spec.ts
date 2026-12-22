@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { cleanupTestUsers } from "./support/cleanup-users";
 
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase Auth and AI double");
 test.use({
@@ -34,8 +35,14 @@ test("客户录音保存后自动整理一次，原文与草稿均可刷新恢�
     await page.getByLabel("邮箱", { exact: true }).fill(email);
     await page.getByLabel("密码", { exact: true }).fill(password);
     await page.getByRole("button", { name: "登录", exact: true }).click();
+    // 新账号没有展会：记录页提示先建展会（EA-16 外壳），新建后回到记录页。
+    await page.getByRole("link", { name: "新建展会" }).click();
     await page.getByLabel("展会名称").fill("录音自动整理验证");
     await page.getByRole("button", { name: "创建展会" }).click();
+    await page
+      .getByRole("navigation", { name: "主导航" })
+      .getByRole("link", { name: "客户" })
+      .click();
     await page.getByRole("button", { name: "新建客户" }).click();
     const audio = page.getByRole("region", { name: "录音" });
     await page.route("**/api/v1/conversations/*/transient-transcription?stream=true", (route) =>
@@ -60,12 +67,10 @@ test("客户录音保存后自动整理一次，原文与草稿均可刷新恢�
     await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John");
     expect(processCalls).toBe(1);
     await page.reload();
-    await expect(page.locator(".source-text")).toContainText("John 来自法国");
+    await expect(page.getByRole("article", { name: "第 1 条记录" })).toContainText("John 来自法国");
     await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John");
   } finally {
-    const cleaned = await request.delete(`${local.API_URL}/auth/v1/admin/users/${user.id}`, {
-      headers: admin,
-    });
-    expect(cleaned.ok()).toBeTruthy();
+    // 先删团队再删账号（见 support/cleanup-users.ts）；失败会让测试失败。
+    cleanupTestUsers([user.id]);
   }
 });

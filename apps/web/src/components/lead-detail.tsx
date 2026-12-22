@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
@@ -12,28 +11,23 @@ import {
   type LeadFields,
   type Run,
 } from "@/lib/lead-fields";
+import { leadTitle } from "@/lib/lead-title";
 import { useAuth } from "./auth-provider";
+import { useShell } from "./shell/shell-provider";
 import { AudioRecorder } from "./audio-recorder";
 
+/**
+ * 客户详情（核对确认页的重排归 EA-18）。登录检查由已登录外壳 (app) 负责，这里不再重复。
+ * 同一路由切换账号也重建状态（key 带用户 id），旧用户的字段不会短暂显示给新用户。
+ */
 export function LeadDetail({ leadId }: { leadId: string }) {
-  const { session, loading } = useAuth();
-  const router = useRouter();
-  useEffect(() => {
-    if (!loading && !session)
-      router.replace(`/login?next=${encodeURIComponent(`/leads/${leadId}`)}`);
-  }, [loading, session, router, leadId]);
-  if (loading || !session)
-    return (
-      <main className="diagnostic-main">
-        <p>正在恢复登录…</p>
-      </main>
-    );
-  // 同一路由切换账号也重建状态，旧用户字段不会短暂显示给新用户。
-  return <Editor key={`${session.user.id}:${leadId}`} leadId={leadId} />;
+  const { session } = useAuth();
+  return <Editor key={`${session?.user.id}:${leadId}`} leadId={leadId} />;
 }
 
 function Editor({ leadId }: { leadId: string }) {
   const router = useRouter();
+  const { status: shellStatus, current, switchExhibition } = useShell();
   const [lead, setLead] = useState<Lead | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -67,6 +61,13 @@ function Editor({ leadId }: { leadId: string }) {
       alive.current = false;
     };
   }, [leadId, reload]);
+
+  // 直接打开客户链接时，当前展会跟着这位客户走：返回“客户”列表看到的是同一个展会。
+  const leadExhibitionId = lead?.exhibition_id;
+  useEffect(() => {
+    if (shellStatus === "ready" && leadExhibitionId && current?.id !== leadExhibitionId)
+      void switchExhibition(leadExhibitionId);
+  }, [shellStatus, leadExhibitionId, current?.id, switchExhibition]);
 
   async function refresh() {
     const data = (await apiRequest(`/leads/${leadId}`)) as Lead;
@@ -199,7 +200,7 @@ function Editor({ leadId }: { leadId: string }) {
     setError("");
     try {
       await apiRequest(`/leads/${lead.id}`, { method: "DELETE" });
-      router.replace(`/exhibitions/${lead.exhibition_id}`);
+      router.replace("/leads");
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败。");
       setBusy(false);
@@ -207,14 +208,18 @@ function Editor({ leadId }: { leadId: string }) {
   }
 
   return (
-    <main className="diagnostic-main">
-      {lead ? (
-        <Link href={`/exhibitions/${lead.exhibition_id}`}>← 返回展会</Link>
-      ) : (
-        <Link href="/exhibitions">← 返回展会列表</Link>
-      )}
+    <div>
       {lead && <p className="eyebrow">{lead.exhibition_name} · 当前客户</p>}
-      <h1 className="workspace-title">{lead?.confirmed_data?.contact_name || "客户记录"}</h1>
+      <h1 className="m-0 mt-1 mb-3 text-name font-bold [overflow-wrap:anywhere]">
+        {lead
+          ? leadTitle(
+              lead.draft?.candidate_data,
+              lead.confirmed_data,
+              firstRecordedAt(lead),
+              current?.id === lead.exhibition_id ? current.timezone : undefined,
+            )
+          : "客户记录"}
+      </h1>
       {error && (
         <p role="alert" className="error-message">
           {error}
@@ -256,7 +261,11 @@ function Editor({ leadId }: { leadId: string }) {
                     </button>
                   )}
                   {lead.messages.map((message) => (
-                    <article className="history-message" key={message.id}>
+                    <article
+                      className="history-message"
+                      key={message.id}
+                      aria-label={`第 ${message.sequence} 条记录`}
+                    >
                       <p className="fine-print">
                         第 {message.sequence} 条 · {new Date(message.recorded_at).toLocaleString()}
                       </p>
@@ -369,7 +378,7 @@ function Editor({ leadId }: { leadId: string }) {
           </div>
         </>
       )}
-    </main>
+    </div>
   );
 }
 
@@ -478,4 +487,10 @@ function DraftForm({
       </div>
     </form>
   );
+}
+
+/** 已加载记录里最早的时间，用于“未命名客户 · 03-12 10:14”。 */
+function firstRecordedAt(lead: Lead): string | null {
+  const times = lead.messages.map((item) => item.recorded_at).sort();
+  return times[0] ?? null;
 }

@@ -14,7 +14,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:e2e": "playwright test",
-    "test:unit": "vitest run"
+    "test:unit": "vitest run",
+    "restore-generated": "node scripts/restore-generated.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.116.0",

@@ -1,5 +1,4 @@
-import type { Metadata } from "next";
-import Link from "next/link";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/components/auth-provider";
 import { barlow, barlowSemiCondensed } from "./fonts";
@@ -10,24 +9,27 @@ export const metadata: Metadata = {
 };
 
 /**
- * 全站布局；不加载外部字体，离线构建也不会因字体下载失败。
- * <html> 上只挂自托管 Barlow 的 CSS 变量（EA-15），不改变现有页面字体；页面迁移时用 font-sans / font-num。
+ * viewport-fit=cover：让页面延伸到 iPhone 的刘海和 Home 指示条区域，
+ * 这样 env(safe-area-inset-*) 才有非 0 的值，底部导航和操作栏才能据此留出位置（EA-16）。
+ * 其他设备上这些值是 0，不受影响。
+ */
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
+
+/**
+ * 根布局（三层布局的第一层，visual-direction §4.3）：只放 <html>、<body>、字体变量和登录状态。
+ * 页眉页脚不在这里：未登录页面的旧页眉页脚在 app/(public)/layout.tsx，
+ * 已登录外壳（顶部条、底部导航）在 app/(app)/ 下，两者互不出现在对方的页面上。
+ * 不加载外部字体：Barlow 自托管（fonts.ts），离线构建也不会因字体下载失败。
  */
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="zh-CN" className={`${barlow.variable} ${barlowSemiCondensed.variable}`}>
       <body>
-        <header className="site-header">
-          <Link className="brand" href="/" aria-label="展会线索助手首页">
-            <span className="brand-mark" aria-hidden="true">
-              线
-            </span>
-            <span>展会线索助手</span>
-          </Link>
-          <span className="edition">早期预览</span>
-        </header>
         <AuthProvider>{children}</AuthProvider>
-        <footer className="site-footer">让交流留下线索，让跟进有所依据。</footer>
       </body>
     </html>
   );
