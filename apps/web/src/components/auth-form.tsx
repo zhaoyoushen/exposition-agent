@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { holdSignup, takePrefillEmail } from "@/lib/pending-signup";
 import { getSupabase, authMessage } from "@/lib/supabase";
 import { useAuth } from "./auth-provider";
 
@@ -34,6 +35,19 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // 登录和注册互相切换时保留 next（第 23 条）：从邀请页来的，切换后登录仍回 /join。
+  const [nextQuery, setNextQuery] = useState("");
+  const emailRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const next = new URLSearchParams(window.location.search).get("next");
+    // 地址栏只能在浏览器里读；服务端渲染时链接先不带 next。
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (next && safeNext(next) === next) setNextQuery(`?next=${encodeURIComponent(next)}`);
+    // “邮箱填错了，重新注册”：邮箱预填（只在内存里带过来），密码不预填（第 25 条）。
+    const prefill = mode === "register" ? takePrefillEmail() : null;
+    if (prefill && emailRef.current) emailRef.current.value = prefill;
+  }, [mode]);
 
   useEffect(() => {
     if (session && (mode === "login" || mode === "callback")) {
@@ -66,7 +80,13 @@ export function AuthForm({ mode }: { mode: Mode }) {
         });
         if (result.error) throw result.error;
         if (result.data.session) router.replace(next);
-        else setMessage("验证邮件已发送，请打开邮件中的链接完成注册。");
+        else if (next === "/join") {
+          // 从邀请页来注册、需要确认邮箱（EA-03b 第 21、25 条）：不在注册页显示提示，
+          // 用应用内导航（不重载）回到 /join 显示等待页 15-15。刚填的邮箱和密码只放进
+          // 内存里的持有处，之后“我已确认，登录”用它们登录；不写任何浏览器存储和地址。
+          holdSignup({ email, password });
+          router.push("/join");
+        } else setMessage("验证邮件已发送，请打开邮件中的链接完成注册。");
       } else if (mode === "forgot") {
         const result = await auth.resetPasswordForEmail(email, {
           redirectTo: `${window.location.origin}/reset-password`,
@@ -115,7 +135,14 @@ export function AuthForm({ mode }: { mode: Mode }) {
             {mode !== "reset" && (
               <label>
                 邮箱
-                <input name="email" type="email" autoComplete="email" required maxLength={254} />
+                <input
+                  ref={emailRef}
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  maxLength={254}
+                />
               </label>
             )}
             {mode !== "forgot" && (
@@ -145,8 +172,8 @@ export function AuthForm({ mode }: { mode: Mode }) {
           </form>
         )}
         <nav className="auth-links">
-          <Link href="/login">登录</Link>
-          <Link href="/register">注册账号</Link>
+          <Link href={`/login${nextQuery}`}>登录</Link>
+          <Link href={`/register${nextQuery}`}>注册账号</Link>
           <Link href="/forgot-password">忘记密码</Link>
         </nav>
       </section>

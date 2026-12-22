@@ -29,11 +29,15 @@ describe("邀请链接", () => {
 });
 
 describe("JoinView", () => {
-  it("未登录时不显示团队名，只引导登录或注册并带回 /join", () => {
+  it("未登录时不显示团队名，标题“先登录，再加入团队”，主按钮“登录”并带回 /join（15-14）", () => {
     render(<JoinView state={{ kind: "signed-out" }} />);
     expect(screen.queryByText(/Nordwind/)).toBeNull();
-    expect(screen.getByRole("link", { name: "登录后加入" }).getAttribute("href")).toBe(
+    expect(screen.getByRole("heading", { name: "先登录，再加入团队" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "登录" }).getAttribute("href")).toBe(
       "/login?next=/join",
+    );
+    expect(screen.getByRole("link", { name: "还没有账号，先注册" }).getAttribute("href")).toBe(
+      "/register?next=/join",
     );
   });
 
@@ -46,18 +50,17 @@ describe("JoinView", () => {
     expect(screen.getByText(/再删除这些客户和记录/)).toBeTruthy();
   });
 
-  it("没加入成功时用 alert 读出，朗读内容带上标题（QA EA-QA-09）", () => {
-    render(
-      <JoinView state={{ kind: "failed", message: "网络断了或服务器暂时出错，请再试一次。" }} />,
-    );
-    expect(screen.getByRole("alert").textContent).toBe(
-      "没加入成功。网络断了或服务器暂时出错，请再试一次。",
-    );
+  it("未登录页如实说明令牌只保留在这个标签页", () => {
+    render(<JoinView state={{ kind: "signed-out" }} />);
+    expect(screen.getByText(/邀请链接只保留在这个标签页里/)).toBeTruthy();
   });
 
-  it("未登录页如实说明令牌只保存在当前标签页", () => {
-    render(<JoinView state={{ kind: "signed-out" }} />);
-    expect(screen.getByText(/只保存在当前标签页/)).toBeTruthy();
+  it("核对失败两种原因只换标题（15-06）", () => {
+    render(<JoinView state={{ kind: "check-failed", reason: "server" }} />);
+    expect(
+      screen.getByRole("heading", { name: "服务器暂时出错，没能核对邀请链接。" }),
+    ).toBeTruthy();
+    expect(screen.getByText("邀请链接还保存在这一页。")).toBeTruthy();
   });
 
   it("链接无效时提供粘贴新链接的入口，不显示团队名", () => {

@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
-import { ApiError } from "@/lib/api-client";
 import {
   createInvite,
+  FAILURE_TEXT,
+  failureReason,
   inviteLink,
   inviteStatus,
   listMembers,
@@ -36,11 +37,7 @@ export function TeamPage() {
       setInvite(list.can_manage ? await inviteStatus() : null);
       setLoadError("");
     } catch (error) {
-      setLoadError(
-        error instanceof ApiError && error.status === 0
-          ? "网络连接不上。"
-          : "服务器暂时出错，请稍后重试。",
-      );
+      setLoadError(FAILURE_TEXT[failureReason(error)]);
     }
   }, []);
 
@@ -88,6 +85,19 @@ export function TeamPage() {
           setNotice(`已移除 ${member.display_name}。`);
           await load();
         },
+        // 结果不明确时用来判断的刷新：失败时抛错（由面板显示“没能确认是否 X 成功”），
+        // 不改页面上的读取失败状态。
+        refreshInvite: async () => {
+          const status = await inviteStatus();
+          setInvite(status);
+          return status;
+        },
+        refreshMembers: async () => {
+          const list = await listMembers();
+          setMembers(list);
+          return list;
+        },
+        notify: setNotice,
       }}
     />
   );

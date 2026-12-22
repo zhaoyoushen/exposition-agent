@@ -59,6 +59,10 @@ function backend(options: { exhibitions?: Exhibition[]; last?: string | null } =
     last: options.last === undefined ? PARIS : options.last,
     profilePatches: [] as unknown[],
     created: [] as unknown[],
+    /** EA-03b：预览和接受依次返回的回应（"abort" 表示没有回应）；requests 记下所有请求地址。 */
+    previews: [] as ({ status: number; body: unknown } | "abort")[],
+    accepts: [] as ({ status: number; body: unknown } | "abort")[],
+    requests: [] as string[],
   };
   return state;
 }
@@ -107,6 +111,13 @@ async function answer(route: Route, state: ReturnType<typeof backend>) {
   const url = new URL(request.url());
   const p = url.pathname.replace("/api/v1", "");
   const method = request.method();
+  state.requests.push(request.url());
+  if (p === "/invites/preview" || p === "/invites/accept") {
+    const next = (p === "/invites/preview" ? state.previews : state.accepts).shift();
+    if (!next) return json(route, { error: { code: "NOT_STUBBED", message: p } }, 500);
+    if (next === "abort") return route.abort("failed");
+    return json(route, next.body, next.status);
+  }
   if (p === "/me")
     return json(route, {
       user_id: USER_ID,
@@ -664,6 +675,76 @@ test("未登录打开 /join：不进外壳，登录、注册链接带 next=/join
   await shoot(page, "18-join-signed-out-bottom", async () => {
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   });
+});
+
+const INVITE_TOKEN = "Q2x4bF9yZWFsX3Rva2VuX2V4YW1wbGVfb25seQ-_ab";
+const canJoin = {
+  status: 200,
+  body: { team_name: "Nordwind 外贸", status: "can_join", deletes_current_team: false },
+};
+
+test("EA-03b：已登录打开邀请链接只核对、到确认页；不读 /me，令牌不进任何请求地址和 localStorage", async ({
+  page,
+}) => {
+  const state = backend();
+  state.previews.push(canJoin);
+  await stub(page, state);
+  await page.goto(`/join#t=${INVITE_TOKEN}`);
+  await expect(page.getByRole("heading", { name: "加入“Nordwind 外贸”？" })).toBeVisible();
+  await expect(page.getByText("当前账号：")).toBeVisible();
+  // 两句版：新用户没有被建个人团队。
+  await expect(page.getByText(/个人团队会被删除/)).toHaveCount(0);
+  await expect(page.locator("header.site-header")).toHaveCount(0);
+  expect(page.url()).not.toContain(INVITE_TOKEN);
+  expect(state.requests.some((url) => url.endsWith("/api/v1/me"))).toBe(false);
+  expect(state.requests.some((url) => url.includes(INVITE_TOKEN))).toBe(false);
+  expect(state.requests.filter((url) => url.includes("/invites/accept"))).toHaveLength(0);
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(
+    INVITE_TOKEN,
+  );
+  await noHorizontalOverflow(page);
+});
+
+test("EA-03b：点“加入”没有回应 → 自动核对为已是成员 → 加入成功；不重新提交", async ({ page }) => {
+  const state = backend();
+  state.previews.push(canJoin, {
+    status: 200,
+    body: { team_name: "Nordwind 外贸", status: "already_member", deletes_current_team: false },
+  });
+  state.accepts.push("abort");
+  await stub(page, state);
+  await page.goto(`/join#t=${INVITE_TOKEN}`);
+  await page.getByRole("button", { name: "加入", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "已加入“Nordwind 外贸”" })).toBeVisible();
+  expect(state.requests.filter((url) => url.includes("/invites/accept"))).toHaveLength(1);
+  expect(await page.evaluate(() => sessionStorage.getItem("pending-invite-token"))).toBeNull();
+});
+
+test("EA-03b：返回条“回到首页”清掉令牌、不发请求、没有提示条", async ({ page }) => {
+  const state = backend({ last: FRANKFURT });
+  state.previews.push(canJoin);
+  await stub(page, state);
+  await page.goto(`/join#t=${INVITE_TOKEN}`);
+  await expect(page.getByRole("heading", { name: "加入“Nordwind 外贸”？" })).toBeVisible();
+  const before = state.requests.filter((url) => url.includes("/invites/")).length;
+  await page.getByRole("button", { name: /回到首页/ }).click();
+  await expect(page).toHaveURL(/\/record$/);
+  expect(state.requests.filter((url) => url.includes("/invites/")).length).toBe(before);
+  expect(await page.evaluate(() => sessionStorage.getItem("pending-invite-token"))).toBeNull();
+  await expect(page.getByText(/没有加入/)).toHaveCount(0);
+});
+
+test("EA-03b：“不加入”回到首页并显示提示条", async ({ page }) => {
+  const state = backend({ last: FRANKFURT });
+  state.previews.push(canJoin);
+  await stub(page, state);
+  await page.goto(`/join#t=${INVITE_TOKEN}`);
+  await page.getByRole("button", { name: "不加入" }).click();
+  await expect(page).toHaveURL(/\/record$/);
+  await expect(
+    page.getByText("没有加入“Nordwind 外贸”。链接在有效期内还可以再打开。"),
+  ).toBeVisible();
+  expect(state.requests.filter((url) => url.includes("/invites/accept"))).toHaveLength(0);
 });
 
 test("已登录打开 /join 但没有邀请令牌：显示粘贴邀请链接入口", async ({ page }) => {
