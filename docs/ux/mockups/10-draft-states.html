@@ -293,6 +293,7 @@ body {
   .f .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
   .f.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
   .f.error { background: var(--alert-tint); }
+  .f .err-text { margin-top: 4px; } /* 加上 .f 的 2px 行距，离输入框 6px，和其他出错说明一致 */
   .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
 </style>
 <div class="board-title">
@@ -353,9 +354,9 @@ body {
           <label class="f"><span>数量</span><span class="v">每色 2000 个</span></label>
         </div>
       </div>
-      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button" disabled>确认客户资料</button></div></div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
-    <p class="frame-caption">出错 · 超长（EA-14 D-05）：就地标红并说明超出字数；不截断。各字段上限以接口契约为准，样稿不写具体数字。确认按钮禁用，但“存草稿”仍可用，改到一半的内容不丢。</p>
+    <p class="frame-caption">出错 · 超长（EA-14 D-05）：就地标红并说明超出字数；不截断。各字段上限以接口契约为准，样稿不写具体数字。超限在输入时就显示。“确认客户资料”不禁用（页面会滚动，超限的字段可能不在屏幕上）：点了不提交，焦点和滚动位置落到第一个超限的字段；“存草稿”仍可用，改到一半的内容不丢（tokens.md §6“表单校验 · 字数超限”）。</p>
   </div>
 
   <div class="frame-wrap">
