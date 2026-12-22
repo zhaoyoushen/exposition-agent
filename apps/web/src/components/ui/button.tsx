@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes, MouseEvent } from "react";
 import { cx, focusRing } from "./cx";
 import { SpinnerIcon } from "./icons";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-solid";
 export type ButtonSize = "md" | "lg";
 
 /*
@@ -10,7 +10,9 @@ export type ButtonSize = "md" | "lg";
  * - primary：唯一的主操作（存下来、确认客户资料），页面上只有它用展位绿底；
  * - secondary：次要操作（存草稿）；
  * - ghost：低优先级文字按钮（取消、关闭）；
- * - danger：删除等危险操作，不和常用按钮紧挨着。实心危险按钮（二次确认里的最终动作）后续故事再加。
+ * - danger：删除等危险操作，不和常用按钮紧挨着；
+ * - danger-solid：实心红，只用于二次确认面板里的最终危险动作（EA-03 移除成员“仍然移除”，
+ *   docs/ux/states.md 第 8 节 14-06）。白字在 alert 红上约 5:1，满足正文对比度。
  *
  * 为什么同时写 hover: 和 active:：Tailwind v4 的 hover: 包在 @media (hover: hover) 里，
  * 手机上不会生效；active: 才是手指按下时的反馈。hover 留给电脑。
@@ -22,6 +24,7 @@ const variantClass: Record<ButtonVariant, string> = {
   ghost: "bg-transparent text-ink-2 hover:bg-neutral-tint active:bg-neutral-tint",
   danger:
     "border-[1.5px] border-alert bg-surface text-alert hover:bg-alert-tint active:bg-alert-tint",
+  "danger-solid": "bg-alert text-white hover:bg-alert-ink active:bg-alert-ink",
 };
 
 // md 48px 是最小触控高度；lg 56px 用于 ActionBar 和 Sheet 里的主操作，单手盲按更稳。
@@ -34,8 +37,9 @@ const sizeClass: Record<ButtonSize, string> = {
  * 禁用：不用透明度（实测文字只有 2.85:1，强光下读不出），改成灰底 + muted 文字（4.64:1）。
  * 用 enabled:/disabled: 前缀而不是在 loading 时也套禁用样式：加载中的按钮保持原色，只是不能点。
  */
+// not-aria-busy：在禁用的 fieldset 里（Sheet busy）正在加载的按钮也匹配 :disabled，但应保持原色。
 const disabledClass =
-  "disabled:cursor-not-allowed disabled:border-neutral-tint disabled:bg-neutral-tint disabled:text-muted";
+  "disabled:not-aria-busy:cursor-not-allowed disabled:not-aria-busy:border-neutral-tint disabled:not-aria-busy:bg-neutral-tint disabled:not-aria-busy:text-muted";
 
 export type ButtonStyleOptions = {
   variant?: ButtonVariant;

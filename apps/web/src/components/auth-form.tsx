@@ -15,6 +15,13 @@ const titles = {
   callback: "确认你的邮箱",
 };
 
+/** 只接受已知站内路径，避免登录链接形成开放跳转；其他一律回到展会列表。 */
+function safeNext(next: string | null): string {
+  return next && /^\/(?:exhibitions(?:\/[0-9a-f-]+)?|leads\/[0-9a-f-]+|join|team)$/.test(next)
+    ? next
+    : "/exhibitions";
+}
+
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
   const { session, loading, error: configError } = useAuth();
@@ -25,12 +32,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
   useEffect(() => {
     if (session && (mode === "login" || mode === "callback")) {
       const next = new URLSearchParams(window.location.search).get("next");
-      // 只接受已知站内工作区路径，避免登录链接形成开放跳转。
-      router.replace(
-        next && /^\/(?:exhibitions(?:\/[0-9a-f-]+)?|leads\/[0-9a-f-]+)$/.test(next)
-          ? next
-          : "/exhibitions",
-      );
+      router.replace(safeNext(next));
     }
   }, [session, mode, router]);
 
@@ -48,13 +50,16 @@ export function AuthForm({ mode }: { mode: Mode }) {
         const result = await auth.signInWithPassword({ email, password });
         if (result.error) throw result.error;
       } else if (mode === "register") {
+        // 从邀请页来注册时，确认邮件回到 /join 继续加入（令牌在本标签页的 sessionStorage 里）。
+        const next = safeNext(new URLSearchParams(window.location.search).get("next"));
+        const callback = next === "/exhibitions" ? "" : `?next=${encodeURIComponent(next)}`;
         const result = await auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+          options: { emailRedirectTo: `${window.location.origin}/auth/callback${callback}` },
         });
         if (result.error) throw result.error;
-        if (result.data.session) router.replace("/exhibitions");
+        if (result.data.session) router.replace(next);
         else setMessage("验证邮件已发送，请打开邮件中的链接完成注册。");
       } else if (mode === "forgot") {
         const result = await auth.resetPasswordForEmail(email, {
