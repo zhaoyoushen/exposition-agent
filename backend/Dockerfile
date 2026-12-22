@@ -13,7 +13,6 @@ RUN pip install --no-cache-dir --require-hashes --only-binary=:all: --no-deps -r
 COPY src ./src
 COPY alembic ./alembic
 COPY alembic.ini ./
-COPY scripts/cleanup_audio.py ./scripts/cleanup_audio.py
 USER 10001:10001
 EXPOSE 8000
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips=*"]
