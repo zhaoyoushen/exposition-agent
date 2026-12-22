@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>04 核对并确认客户资料 · EA-UX-01 样稿</title>
+<title>04 核对并确认客户资料 · 展位信号样稿</title>
 <!-- 可选网络字体；离线时回退到系统中文字体，不影响阅读。 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">
@@ -87,7 +87,7 @@ body {
 .btn.primary { background: var(--booth); color: #fff; }
 .btn.secondary { background: var(--surface); color: var(--booth-deep); border: 1.5px solid var(--booth); }
 .btn.ghost { background: transparent; color: var(--ink-2); }
-.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid #e4a59f; }
+.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); } /* EA-UX-02 P1-5：原 #e4a59f 对白 2.06:1 */
 .btn.block { width: 100%; }
 .btn:focus-visible, .tab:focus-visible, .capture:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
 
@@ -105,7 +105,7 @@ body {
 .list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
 .row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); align-items: center; color: inherit; text-decoration: none; }
 .row:last-child { border-bottom: none; }
-.row .title { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .title { font-weight: 700; font-size: 16px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* 列表行客户名最多两行（states.md 通用规则） */
 .row .meta { grid-column: 1 / -1; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .row .excerpt { grid-column: 1 / -1; font-size: 15px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .section-h { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 4px 8px; }
@@ -121,18 +121,23 @@ body {
 .badge { position: absolute; top: 0; left: 54%; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--signal); color: var(--ink); font-size: 12px; font-weight: 700; display: grid; place-items: center; font-family: var(--font-num); }
 
 /* 表单字段 */
-.field { display: grid; gap: 4px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+/* EA-UX-02 P1-4：字段整行可点（label 包住输入），行高 ≥ 56px */
+.field { display: grid; gap: 2px; padding: 8px 14px; min-height: 60px; border-bottom: 1px solid var(--line); cursor: text; }
 .field:last-child { border-bottom: none; }
-.field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field > span:first-child, .field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
+.field .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
 .field input, .field textarea { font: inherit; font-size: 16px; border: none; padding: 2px 0; color: var(--ink); background: transparent; width: 100%; }
 .field textarea { resize: none; }
 .card { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
-.group-h { font-size: 15px; margin: 18px 4px 8px; display: flex; justify-content: space-between; }
+.group-h { font-size: 16px; font-weight: 600; margin: 18px 4px 8px; display: flex; justify-content: space-between; align-items: center; } /* EA-UX-02：原 15px 常规体像正文 */
 .group-h small { color: var(--muted); font-weight: 400; font-size: 14px; }
 
 /* 底部固定操作区 */
 .actionbar { padding: 10px 16px 26px; background: var(--surface); border-top: 1px solid var(--line); display: grid; gap: 8px; }
-.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; align-items: center; }
+/* EA-UX-02 P1-10：底部操作栏和面板里的主操作 56px，次操作保持 48px */
+.actionbar .btn.primary, .sheet .btn.primary, .sheet .btn.danger-solid { min-height: 56px; }
 
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
 .topbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
@@ -153,6 +158,79 @@ body {
   @keyframes rot { to { transform: rotate(360deg); } }
 }
 
+/* ---- EA-UX-02 新增：状态样式与修订后的令牌（只新增，不改上面已批准的值） ---- */
+:root {
+  --line-strong: #7c8c86;   /* 输入框边框：对白 3.53:1，满足 WCAG 1.4.11 非文字 3:1 */
+  --flow-ink: #1d4874;      /* 浅蓝底上的文字：对 flow-tint 8.01:1 */
+  --disabled-bg: #e6eae7;
+  --disabled-ink: #5a6b66;  /* 对 disabled-bg 4.64:1，禁用文字仍可读 */
+  --on-dark-2: #b9c6c2;     /* 深色录音屏次要文字：对 ink 8.71:1 */
+}
+.input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 10px 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.input.error { border: 2px solid var(--alert); }
+.err-text { display: flex; gap: 6px; align-items: flex-start; color: var(--alert-ink); font-size: 14px; margin: 6px 2px 0; }
+.err-text::before { content: "!"; flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%; background: var(--alert); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
+.btn.danger-solid { background: var(--alert); color: #fff; }
+.btn.danger-v2 { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); }
+.btn:disabled, .btn[aria-disabled="true"] { background: var(--disabled-bg); color: var(--disabled-ink); border-color: var(--disabled-bg); cursor: not-allowed; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"] .spin { width: 16px; height: 16px; border-width: 2.5px; }
+.btn.text { min-height: 44px; min-width: 44px; padding: 0 8px; background: none; color: var(--booth-deep); font-weight: 600; }
+.skel { background: #dfe5e0; border-radius: 6px; height: 14px; }
+.skel.w40 { width: 40%; } .skel.w60 { width: 60%; } .skel.w80 { width: 80%; } .skel.h20 { height: 20px; }
+.skel-row { display: grid; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line); }
+@media (prefers-reduced-motion: no-preference) {
+  .skel { animation: skel 1.4s ease-in-out infinite; }
+  @keyframes skel { 50% { opacity: 0.55; } }
+}
+.empty-state { text-align: center; padding: 36px 20px 20px; display: grid; gap: 10px; justify-items: center; }
+.empty-state h2 { font-size: 18px; margin: 0; }
+.empty-state p { margin: 0; color: var(--ink-2); font-size: 15px; max-width: 30ch; }
+.empty-state .btn { margin-top: 6px; }
+.state-block { background: var(--surface); border-radius: var(--radius-l); padding: 20px 18px; display: grid; gap: 10px; }
+.state-block h2 { font-size: 18px; margin: 0; }
+.state-block p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.state-icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 20px; }
+.state-icon.alert { background: var(--alert-tint); color: var(--alert-ink); }
+.state-icon.done { background: var(--booth-tint); color: var(--booth-deep); }
+.state-icon.flow { background: var(--flow-tint); color: var(--flow-ink); }
+.state-icon.local { background: var(--signal-tint); color: var(--signal-ink); }
+.toast.ok b { color: #9fe0c3; }
+.toast.fail { background: var(--alert-ink); }
+.toast.fail b { color: #fff; }
+.toast .btn.text { color: #fff; text-decoration: underline; margin-left: auto; }
+.lock-note { display: flex; gap: 8px; align-items: flex-start; background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
+.lock-note::before { content: ""; flex-shrink: 0; width: 14px; height: 16px; margin-top: 3px; border: 2px solid var(--ink-2); border-radius: 3px; border-top-width: 6px; }
+.long { overflow-wrap: anywhere; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin-bottom: 8px; display: grid; gap: 4px; }
+.timeline .t-h { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
+.timeline p { margin: 0; font-size: 15px; color: var(--ink-2); }
+.kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; padding: 14px 16px; font-size: 15px; }
+.kv dt { color: var(--muted); font-size: 14px; }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.steps { display: flex; gap: 6px; margin: 4px 0 14px; }
+.steps i { flex: 1; height: 4px; border-radius: 2px; background: #d6ddd6; }
+.steps i.on { background: var(--booth); }
+.meter { display: flex; gap: 4px; align-items: center; justify-content: center; height: 48px; }
+.meter i { width: 6px; border-radius: 3px; background: var(--booth); }
+.meter.dead i { background: #c3ccc6; height: 6px !important; }
+.banner .act { min-height: 44px; min-width: 44px; } /* 修订：原 43px，补足 44px 触控高度 */
+
+/* EA-UX-02 修订（PO 2026-12-22 同意改原样稿）：计时字号、录音屏、提示条图形、输入框边框 */
+:root { --text-timer: clamp(48px, 9dvh, 72px); } /* 行高 1；用 dvh 是因为手机浏览器地址栏会占高度 */
+.timer-v2 { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: var(--text-timer); line-height: 1; font-weight: 700; text-align: center; margin: 14px 0 10px; }
+@media (max-height: 699px) { .hide-short { display: none !important; } } /* P0-1：矮屏隐藏口述标签 */
+.toast .ok-ic { width: 22px; height: 22px; flex-shrink: 0; color: #9fe0c3; }
+.search-input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 0 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.export-row { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 6px 0 16px; background: #fff; border-radius: var(--radius-m); margin: 4px 0 10px; font-size: 15px; }
+.export-row small { color: var(--muted); font-size: 14px; }
+.chip-filters { display: flex; gap: 8px; padding: 2px 0 6px; }
+.chip-filters button { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line-strong); background: #fff; font: inherit; font-size: 15px; white-space: nowrap; color: var(--ink); }
+.chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
+
 </style>
 </head>
 <body>
@@ -162,17 +240,15 @@ body {
   .lead-h h2 { font-size: 24px; margin: 0; line-height: 1.25; }
   .lead-h p { margin: 2px 0 0; color: var(--ink-2); }
   .src { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin: 8px 0; border-left: 4px solid var(--line); }
-  .src summary { cursor: pointer; font-weight: 600; font-size: 15px; display: flex; justify-content: space-between; min-height: 32px; align-items: center; }
+  .src summary { cursor: pointer; font-weight: 600; font-size: 15px; display: flex; justify-content: space-between; min-height: 44px; align-items: center; }
   .src p { margin: 8px 0 0; font-size: 15px; color: var(--ink-2); }
-  .field.ai label::after { content: "AI 填写"; margin-left: 6px; font-weight: 400; color: var(--flow); }
-  .field.edited label::after { content: "你改过"; margin-left: 6px; font-weight: 400; color: var(--booth); }
   .conflict { background: var(--signal-tint); border-radius: var(--radius-m); padding: 12px 14px; margin: 10px 0; }
   .conflict h3 { margin: 0 0 6px; font-size: 15px; color: var(--signal-ink); }
   .conflict .opt { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; background: #fff; border-radius: 10px; margin-top: 6px; border: 1.5px solid transparent; }
   .conflict .opt[aria-checked="true"] { border-color: var(--booth); font-weight: 600; }
   .conflict .opt small { color: var(--muted); font-weight: 400; margin-left: auto; }
   .empty { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 14px; font-size: 15px; color: var(--muted); }
-  .empty button { border: none; background: none; color: var(--booth-deep); font: inherit; font-weight: 600; min-height: 44px; }
+  .empty button { border: none; background: none; color: var(--booth-deep); font: inherit; font-weight: 600; min-height: 44px; min-width: 44px; }
   .raw { font-size: 13px; color: var(--muted); }
   .readonly { background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
 </style>
@@ -187,6 +263,7 @@ body {
       <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
       <div class="scroll">
         <div class="lead-h"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
+        <p class="ai-note">以下由 AI 从录音整理，请逐项看一遍。</p>
         <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span>▾</span></summary><p>德国汉堡的 Nordlicht 公司，Lena，做进口批发……</p></details>
         <div class="conflict" role="group" aria-label="城市冲突">
           <h3>城市：名片和口述不一致</h3>
@@ -195,24 +272,24 @@ body {
         </div>
         <div class="group-h">客户是谁</div>
         <div class="card">
-          <div class="field ai"><label>公司</label><input value="Nordlicht Haushalt GmbH"></div>
-          <div class="field ai"><label>联系人</label><input value="Lena Vogt"></div>
-          <div class="field ai"><label>国家 / 城市</label><input value="Germany · Bremen"></div>
-          <div class="field ai"><label>联系方式</label><input value="lena.vogt@example.com · +49 421 000 0000"></div>
-          <div class="field ai"><label>业务类型</label><input value="进口批发商"></div>
+          <label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label>
+          <label class="field"><span>联系人</span><input value="Lena Vogt"></label>
+          <label class="field"><span>国家 / 城市</span><input value="Germany · Bremen"></label>
+          <label class="field"><span>联系方式</span><input value="lena.vogt@example.com · +49 421 000 0000"></label>
+          <label class="field"><span>业务类型</span><input value="进口批发商"></label>
         </div>
         <div class="group-h">要什么</div>
         <div class="card">
-          <div class="field ai"><label>产品</label><input value="硅胶折叠收纳盒"></div>
-          <div class="field edited"><label>需求</label><input value="3 种颜色，外箱印客户 logo"></div>
-          <div class="field ai"><label>数量</label><input value="每色 2000 个"></div>
-          <div class="field ai"><label>目标价格</label><input value="EUR 1.80 / 个"></div>
-          <div class="field ai"><label>交付要求</label><input value="6 月底前到汉堡港"></div>
+          <label class="field"><span>产品</span><input value="硅胶折叠收纳盒"></label>
+          <label class="field edited"><span>需求</span><input value="3 种颜色，外箱印客户 logo"></label>
+          <label class="field"><span>数量</span><input value="每色 2000 个"></label>
+          <label class="field"><span>目标价格</span><input value="EUR 1.80 / 个"></label>
+          <label class="field"><span>交付要求</span><input value="6 月底前到汉堡港"></label>
         </div>
         <div class="group-h">下一步</div>
         <div class="card">
-          <div class="field ai"><label>下一步</label><input value="发报价和样品照片"></div>
-          <div class="field ai"><label>跟进日期</label><input value="2027-03-16（周二）"><span class="raw">原话：“下周二”</span></div>
+          <label class="field"><span>下一步</span><input value="发报价和样品照片"></label>
+          <label class="field"><span>跟进日期</span><input value="2027-03-16（周二）"><span class="raw">原话：“下周二”</span></label>
         </div>
         <div class="group-h">没提到的 <small>留空不会导出猜测值</small></div>
         <div class="card"><div class="empty"><span>起订量、负责人、备注</span><button type="button">填写</button></div></div>
@@ -220,7 +297,7 @@ body {
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
-    <p class="frame-caption">首屏就能看到客户是谁、哪里有冲突；确认按钮始终在拇指区。字段标出“AI 填写 / 你改过”，方便判断哪些需要看。</p>
+    <p class="frame-caption">首屏就能看到客户是谁、哪里有冲突；确认按钮始终在拇指区。不再逐个标“AI 填写”，页头一句说明，字段只标“你改过”（PO 2026-12-22 同意）；冲突项保持黄底。字段整行可点，行高 ≥ 56px。</p>
   </div>
 
   <div class="frame-wrap">
@@ -248,7 +325,7 @@ body {
         </div>
       </div>
     </div>
-    <p class="frame-caption">多位客户（EA-12）：系统只提示、不自动拆；确认前必须做出选择。拆分界面的具体交互需 PO 确认（见问题清单）。</p>
+    <p class="frame-caption">多位客户（EA-12）：系统只提示、不自动拆；确认前必须做出选择。拆分方式按 PO 决定：复制成 2 条，各自预填原文，由用户删掉不属于该客户的部分。</p>
   </div>
 
   <div class="frame-wrap">
@@ -260,8 +337,8 @@ body {
         <div class="readonly">这份草稿由 <b>李强</b> 整理，只有他或管理员可以确认。发现错误时，点下面的“补充一条”来更正。</div>
         <div class="group-h">客户是谁</div>
         <div class="card">
-          <div class="field"><label>公司</label><input value="Hemma AB" readonly></div>
-          <div class="field"><label>联系人</label><input value="Jonas Berg" readonly></div>
+          <div class="field"><span>公司</span><span class="v">Hemma AB</span></div>
+          <div class="field"><span>联系人</span><span class="v">Jonas Berg</span></div>
         </div>
         <div class="group-h">记录 <small>2 条</small></div>
         <ul class="list">
