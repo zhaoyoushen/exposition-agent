@@ -76,6 +76,8 @@ type PreviewTeamState = {
   unclear?: string;
   /** 管理员看自己的详情（“降为成员”可用）。 */
   selfDemotable?: boolean;
+  /** 自己的显示名很长（“（我）”不能跟着名字被省略）。 */
+  longOwnName?: boolean;
 };
 
 const teamStates: Record<string, PreviewTeamState> = {
@@ -209,6 +211,11 @@ const teamStates: Record<string, PreviewTeamState> = {
     errorBody: "连接超时，请重新确认。",
     unclear: "role",
   },
+  "team-long-own-name": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    longOwnName: true,
+  },
   "team-remove-unclear": {
     manage: true,
     invite: { active: false, expires_at: null },
@@ -225,6 +232,12 @@ export function TeamPreview({ state }: { state: string }) {
   const preview = teamStates[state];
   if (preview) {
     const members = list(preview.manage);
+    if (preview.longOwnName)
+      members.items = members.items.map((m) =>
+        m.user_id === "u1"
+          ? { ...m, display_name: "chen.yi.nordwind.trade.fair.sales.team.lead@example.test" }
+          : m,
+      );
     if (preview.selfDemotable) {
       // 团队里有两位管理员：自己可以降级（14-13 的前提）。
       members.admin_count = 2;

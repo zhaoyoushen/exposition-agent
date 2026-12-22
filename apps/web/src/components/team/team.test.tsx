@@ -75,6 +75,32 @@ describe("JoinView", () => {
     },
   );
 
+  it("出错后按输入重新校验：空的提示换成“不是邀请链接”，改对立即去掉；失去焦点不改提示（Designer N1）", async () => {
+    const onPaste = vi.fn();
+    render(<JoinView state={{ kind: "no-token" }} accountEmail="a@b.c" onPaste={onPaste} />);
+    const input = screen.getByLabelText("邀请链接");
+    // 第一次点“继续”之前不显示出错。
+    await userEvent.type(input, "xx");
+    expect(screen.queryByText("这不是邀请链接，请粘贴完整的链接。")).toBeNull();
+    await userEvent.clear(input);
+    await userEvent.click(screen.getByRole("button", { name: "继续" }));
+    expect(screen.getByText("请粘贴邀请链接。")).toBeTruthy();
+    await userEvent.type(input, "xx");
+    expect(screen.queryByText("请粘贴邀请链接。")).toBeNull();
+    expect(screen.getByText("这不是邀请链接，请粘贴完整的链接。")).toBeTruthy();
+    // 失去焦点：提示不变。
+    input.blur();
+    expect(screen.getByText("这不是邀请链接，请粘贴完整的链接。")).toBeTruthy();
+    await userEvent.clear(input);
+    await userEvent.type(input, "https://x.test/join#t=Q2x4bF9yZWFsX3Rva2VuX2V4YW1wbGVfb25seQ");
+    expect(screen.queryByText("这不是邀请链接，请粘贴完整的链接。")).toBeNull();
+    expect(screen.queryByText("请粘贴邀请链接。")).toBeNull();
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    // 改对后点一次“继续”就提交。
+    await userEvent.click(screen.getByRole("button", { name: "继续" }));
+    expect(onPaste).toHaveBeenCalledTimes(1);
+  });
+
   it("“当前账号”的邮箱接在冒号后面，可在任意位置折行（Designer R2）", () => {
     render(
       <JoinView

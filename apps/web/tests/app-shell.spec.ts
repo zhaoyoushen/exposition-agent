@@ -751,6 +751,38 @@ test("EA-03b：“不加入”回到首页并显示提示条", async ({ page }) 
   expect(state.requests.filter((url) => url.includes("/invites/accept"))).toHaveLength(0);
 });
 
+for (const where of ["15-17", "14-04"] as const) {
+  test(`EA-03b N1（${where}）：粘贴框出错后改对，真实点击一次“继续”就去核对`, async ({ page }) => {
+    const state = backend();
+    if (where === "14-04")
+      state.previews.push({
+        status: 404,
+        body: { error: { code: "INVITE_INVALID", message: "x", retryable: false } },
+      });
+    state.previews.push(canJoin);
+    await stub(page, state);
+    await page.goto(where === "14-04" ? `/join#t=${INVITE_TOKEN}` : "/join");
+    await expect(
+      page.getByRole("heading", {
+        name: where === "14-04" ? "这个邀请链接用不了" : "没有找到邀请链接",
+      }),
+    ).toBeVisible();
+    const box = page.getByRole("textbox");
+    await box.fill("hello");
+    await page.getByRole("button", { name: "继续" }).click();
+    await expect(page.getByText("这不是邀请链接，请粘贴完整的链接。")).toBeVisible();
+    const before = state.requests.filter((url) => url.includes("/invites/preview")).length;
+    await box.fill(`https://app.example.com/join#t=${INVITE_TOKEN}`);
+    await expect(page.getByText("这不是邀请链接，请粘贴完整的链接。")).toHaveCount(0);
+    // 真实的鼠标点击（按下时输入框失去焦点）：版面不能在这时跳动，一次就要生效。
+    await page.getByRole("button", { name: "继续" }).click();
+    await expect(page.getByRole("heading", { name: "加入“Nordwind 外贸”？" })).toBeVisible();
+    expect(state.requests.filter((url) => url.includes("/invites/preview")).length).toBe(
+      before + 1,
+    );
+  });
+}
+
 test("已登录打开 /join 但没有邀请令牌：显示粘贴邀请链接入口", async ({ page }) => {
   await stub(page, backend({ last: FRANKFURT }));
   await page.goto("/join");

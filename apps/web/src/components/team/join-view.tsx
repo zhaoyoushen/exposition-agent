@@ -468,6 +468,12 @@ function GoRecord() {
  * 按表单校验的字段级出错样式提示并把焦点放回输入框（tokens.md §6“表单校验”，Designer R3）；
  * 取得到令牌才交给 onPaste 去核对，服务器说无效时才到 14-04。
  */
+/** 粘贴框的校验：空的、取不到令牌的给出说明，否则返回空串。 */
+function pasteProblem(text: string): string {
+  if (!text.trim()) return "请粘贴邀请链接。";
+  return tokenFromText(text) ? "" : "这不是邀请链接，请粘贴完整的链接。";
+}
+
 function PasteForm({ label, onPaste }: { label: string; onPaste?: Props["onPaste"] }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -481,11 +487,7 @@ function PasteForm({ label, onPaste }: { label: string; onPaste?: Props["onPaste
       onSubmit={async (event) => {
         event.preventDefault();
         if (!onPaste || busy) return;
-        const problem = !value.trim()
-          ? "请粘贴邀请链接。"
-          : tokenFromText(value)
-            ? ""
-            : "这不是邀请链接，请粘贴完整的链接。";
+        const problem = pasteProblem(value);
         setError(problem);
         if (problem) {
           inputRef.current?.focus();
@@ -505,10 +507,12 @@ function PasteForm({ label, onPaste }: { label: string; onPaste?: Props["onPaste
           <input
             ref={inputRef}
             value={value}
-            onChange={(event) => setValue(event.target.value)}
-            // 改对了就去掉出错样式（失去焦点时重新校验）。
-            onBlur={() => {
-              if (error && value.trim() && tokenFromText(value)) setError("");
+            onChange={(event) => {
+              setValue(event.target.value);
+              // 出错提示出现以后，按输入重新校验：改对了立即去掉，没改对时说明跟着当前内容变。
+              // 失去焦点时不动出错提示：否则改对后第一次点“继续”时提示消失、按钮上移，
+              // 手指抬起时已经不在按钮上，这次点击就丢了（Designer N1，tokens.md 表单校验）。
+              if (error) setError(pasteProblem(event.target.value));
             }}
             placeholder="https://…/join#t=…"
             autoComplete="off"

@@ -684,11 +684,14 @@ export function TeamView({
 function MemberRow({ member, onOpen }: { member: Member; onOpen?: () => void }) {
   const content = (
     <>
-      <span className="min-w-0 flex-1 truncate text-left text-ink">
-        {member.display_name}
-        {member.is_me ? <span className="text-muted">（我）</span> : null}
+      {/* 名字过长时只省略名字本身；“（我）”和角色放在省略部分之外，总能看全（PO 2026-12-22）。 */}
+      <span className="flex min-w-0 flex-1 text-left">
+        <span className="min-w-0 truncate text-ink">{member.display_name}</span>
+        {member.is_me ? <span className="shrink-0 text-muted">（我）</span> : null}
       </span>
-      {member.role === "admin" ? <span className="text-meta text-muted">管理员</span> : null}
+      {member.role === "admin" ? (
+        <span className="shrink-0 text-meta text-muted">管理员</span>
+      ) : null}
     </>
   );
   const rowClass = "flex min-h-14 w-full items-center gap-3 px-4 py-3 text-body";

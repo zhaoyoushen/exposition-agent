@@ -49,6 +49,7 @@ const join = [
   "join-unclear-timeout",
 ];
 const team = [
+  "team-long-own-name",
   "team-list",
   "team-member-readonly",
   "team-invite-active",
@@ -83,6 +84,9 @@ for (const viewport of [
     ["team", team],
   ]) {
     for (const state of states) {
+      // ONLY=状态1,状态2：只重拍这几个状态（其他截图不动）。
+      if (process.env.ONLY && !process.env.ONLY.split(",").includes(state))
+        continue;
       await page.goto(`${base}/dev/${route}?state=${state}`, {
         waitUntil: "networkidle",
       });
@@ -112,11 +116,13 @@ for (const viewport of [
     }
   }
   // Designer R3：粘贴框取不到令牌时字段级出错（15-17 和 14-04 各拍空的和乱写的）。
-  for (const [state, text] of [
-    ["join-no-token", ""],
-    ["join-no-token", "hello"],
-    ["join-invalid", "hello"],
-  ]) {
+  for (const [state, text] of process.env.ONLY
+    ? []
+    : [
+        ["join-no-token", ""],
+        ["join-no-token", "hello"],
+        ["join-invalid", "hello"],
+      ]) {
     await page.goto(`${base}/dev/join?state=${state}`, {
       waitUntil: "networkidle",
     });

@@ -241,6 +241,24 @@ describe("改角色、作废的明确拒绝和刷新失败（Designer R1、文�
   });
 });
 
+describe("成员行", () => {
+  it("自己的名字很长时只省略名字，“（我）”和“管理员”在省略部分之外", () => {
+    const longMe = {
+      ...me,
+      display_name: "chen.yi.nordwind.trade.fair.sales.team.lead@example.test",
+    };
+    render(<TeamView members={list([longMe, li])} invite={active} actions={actions()} />);
+    const name = screen.getByText(longMe.display_name);
+    expect(name.className).toContain("truncate");
+    const mine = screen.getByText("（我）");
+    expect(name.contains(mine)).toBe(false);
+    expect(mine.className).toContain("shrink-0");
+    const role = screen.getByText("管理员");
+    expect(name.contains(role)).toBe(false);
+    expect(role.className).toContain("shrink-0");
+  });
+});
+
 describe("/team 底部操作栏", () => {
   it("管理员：“邀请同事加入”在底部操作栏里", () => {
     render(<TeamView members={list([me, li])} invite={active} actions={actions()} />);
