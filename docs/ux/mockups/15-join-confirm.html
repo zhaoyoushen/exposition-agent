@@ -264,10 +264,17 @@ body {
   .capture { display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%; height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; box-shadow: inset 0 -6px 0 var(--booth-deep); }
   .capture strong { font-size: 24px; }
   .capture span { font-size: 15px; color: #e3efe8; }
+  /* 等待确认邮箱（15-15、15-16）：邮箱地址可能很长且不带空格，允许任意位置折行。 */
+  .join .addr { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+  .join .acts { display: grid; gap: 8px; margin-top: 4px; }
+  .join .banner { margin: 0; }
+  /* 没有找到邀请链接（15-17）：三条出路，纯文字编号列表，不套卡片。 */
+  .ways { margin: 0; padding: 0 0 0 1.4em; display: grid; gap: 6px; line-height: 1.55; }
+  .ways li::marker { color: var(--muted); font-weight: 700; }
 </style>
 <div class="board-title">
   <h1>15 接受邀请前的确认（EA-03b）</h1>
-  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入“X”？”确认页，点“加入”才真正加入。第 10–13 屏是本机有没上传内容时的拦住、上传中、选择面板和放弃前的二次确认（PO 定）。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
+  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入“X”？”确认页，点“加入”才真正加入。第 10–13 屏是本机有没上传内容时的拦住、上传中、选择面板和放弃前的二次确认（PO 定）。第 14 屏是未登录打开邀请链接时的页面（EA-03b 补充）。第 15、16 屏是从邀请页注册、需要去邮箱确认时，页面留在原地等用户回来登录；第 17 屏是“没有找到邀请链接”页（EA-03b 补充二）。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
 </div>
 <div class="board">
 
@@ -280,7 +287,7 @@ body {
         <p style="margin:0">正在核对邀请链接…</p>
       </div>
     </div>
-    <p class="frame-caption">核对中：只有一行字和转圈，不显示团队名，没有按钮。没有结果时不另做超时状态，网络失败见第 6 屏。</p>
+    <p class="frame-caption">核对中：只有一行字和转圈，不显示团队名，没有按钮。没有结果时不另做超时状态，连接失败见第 6 屏。</p>
   </div>
 
   <!-- 02 确认页 · 会删除现有团队 -->
@@ -378,20 +385,20 @@ body {
     <p class="frame-caption">加入中：主按钮转圈 +“正在加入”，宽度不变；“不加入”禁用（灰底，不降透明度）。手机浏览器拦不住离开：浏览器支持时离开前给出系统的离开提示，不保证拦得住，离开也不会出错。离开后再打开邀请链接先核对：已经加入 → 15-08；没有加入 → 回到确认页。</p>
   </div>
 
-  <!-- 06 网络失败（核对阶段） -->
+  <!-- 06 连接失败（核对阶段） -->
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
         <div class="empty-state err" role="alert">
           <div class="state-icon alert" aria-hidden="true">!</div>
-          <h2>没连上网络，没能核对邀请链接</h2>
+          <h2>连接不上，没能核对邀请链接</h2>
           <p>邀请链接还保存在这一页。</p>
           <button class="btn primary" type="button">再试一次</button>
         </div>
       </div>
     </div>
-    <p class="frame-caption">核对失败（核对阶段的网络失败或服务器 5xx）：EmptyState 的出错样式，不显示团队名。服务器出错时标题换成“服务器暂时出错，没能核对邀请链接”，画面相同。“再试一次”重新核对，不需要重新打开链接。</p>
+    <p class="frame-caption">核对失败（核对阶段没有回应、超时或服务器 5xx）：EmptyState 的出错样式，不显示团队名。服务器出错时标题换成“服务器暂时出错，没能核对邀请链接”，画面相同。“再试一次”重新核对，不需要重新打开链接。</p>
   </div>
 
   <!-- 07 加入失败 · 网络 -->
@@ -547,6 +554,84 @@ body {
       </div>
     </div>
     <p class="frame-caption">二次确认（同一个面板）：正文后半句只在会删除现有团队时显示。“先不放弃”回到 15-12。进行中：主按钮“正在加入”，面板不能关闭，其他按钮禁用。先放弃本机内容（EA-08 提供）再加入；放弃成功而加入结果不明确时按 15-07 的规则先重新核对。</p>
+  </div>
+  <!-- 14 未登录打开邀请链接（EA-03b 补充） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon flow" aria-hidden="true">i</div>
+          <h1>先登录，再加入团队</h1>
+          <p>登录或注册后会回到这一页继续。邀请链接只保留在这个标签页里：换了标签页或关掉了，重新点一次邀请链接就行。</p>
+          <div style="display:grid;gap:8px;margin-top:4px">
+            <button class="btn primary block" type="button" style="min-height:56px">登录</button>
+            <button class="btn secondary block" type="button">还没有账号，先注册</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">未登录打开邀请链接：不显示团队名（团队名只给已登录并持有有效链接的人看）。链接里的令牌存在这个标签页的 sessionStorage 里：同一个标签页里登录、注册、刷新都还在；换标签页、关掉标签页就没有了。注册要去邮箱点确认链接时，页面留在原地等用户回来（15-15），在这个标签页里登录后继续；确认链接在新标签页里打开时，那个标签页显示“没有找到邀请链接”（15-17）。登录或注册后回到 /join 先核对（15-01），不自动加入。主按钮“登录”是定稿，不写“登录后加入”，因为登录后不会直接加入。令牌丢了时回到 /join 看到“没有找到邀请链接”页（15-17）。</p>
+  </div>
+  <!-- 15 注册后等待确认邮箱（EA-03b 补充二） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon flow" aria-hidden="true">i</div>
+          <h1>去邮箱确认，再回到这一页</h1>
+          <p>确认邮件已经发到 <span class="addr">name@example.com</span>。在邮箱里点确认链接，然后回到这个页面，点下面的按钮继续加入。请不要关掉这一页。</p>
+          <div class="acts">
+            <button class="btn primary block" type="button" style="min-height:56px">我已确认，登录</button>
+            <button class="btn ghost block" type="button">邮箱填错了，重新注册</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">从邀请页注册、注册需要邮箱确认时：页面留在原地，不跳走，不显示团队名。点“我已确认，登录”用刚才填的邮箱和密码登录，进行中“正在登录”；成功后先核对（15-01），再到确认页（15-02），不直接加入。“邮箱填错了，重新注册”回到注册表单，保留已填的邮箱。邮箱和密码只在这一页的内存里，不写进任何存储；页面被刷新或被系统回收后重新加载，就显示未登录的邀请页（15-14），用户点“登录”手动登录，邀请链接还在这个标签页里。注册不需要邮箱确认、直接拿到登录状态时，不出现这一页，直接核对。</p>
+  </div>
+
+  <!-- 16 点了按钮但邮箱还没确认（长邮箱地址） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon flow" aria-hidden="true">i</div>
+          <h1>去邮箱确认，再回到这一页</h1>
+          <p>确认邮件已经发到 <span class="addr">wang.xiaoyu.frankfurt-spring-fair@nordwind-haus-garten-export.example.com</span>。在邮箱里点确认链接，然后回到这个页面，点下面的按钮继续加入。请不要关掉这一页。</p>
+          <div class="banner warn" role="status"><p>还没有确认。请先在邮箱里点确认链接，再回来点一次。</p></div>
+          <div class="acts" style="margin-top:0">
+            <button class="btn primary block" type="button" style="min-height:56px">我已确认，登录</button>
+            <button class="btn ghost block" type="button">邮箱填错了，重新注册</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">邮箱还没确认就点了“我已确认，登录”：按钮上方一条黄色横幅，按钮恢复可用，可以再点。同一屏只这一条横幅。连接出错时换成红色横幅，用通用文案（例如“连接不上，请检查网络后再试一次。”），按钮同样恢复可用。登录被拒绝且原因不是“邮箱未确认”时，换成红色横幅“登录没成功。这个邮箱可能以前注册过，请用原来的密码登录。”，带动作“去登录”（见 states.md §8.1，不单画）。本屏用一个不带空格的长邮箱地址，检查任意位置折行、不溢出。</p>
+  </div>
+
+  <!-- 17 没有找到邀请链接（EA-03b 补充二） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon flow" aria-hidden="true">i</div>
+          <h1>没有找到邀请链接</h1>
+          <p>邀请链接只保留在原来的标签页里。</p>
+          <ol class="ways">
+            <li>刚在邮箱里确认了注册：回到你注册时的那个页面，点“我已确认，登录”。</li>
+            <li>找不到那个页面了：重新点一次邀请链接。</li>
+            <li>手边有链接：粘贴到下面。</li>
+          </ol>
+          <label style="display:grid;gap:6px;font-weight:600;font-size:15px;margin-top:4px">邀请链接<input class="input" placeholder="https://…/join#t=…"></label>
+          <button class="btn primary block" type="button" style="min-height:56px">继续</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">没有找到邀请链接：已登录打开 /join，但地址栏和这个标签页里都没有邀请令牌。最常见的是在新标签页里打开了注册确认邮件里的链接，所以第一条出路放在最前面。用蓝色信息图标（同 15-14、15-15），不用红色感叹号：这是用户点完确认链接后最常落到的页面，不是出错，红色会让人以为注册失败了。和“链接无效”（14-04）是两个状态：这里还没核对。不显示团队名。主操作写“继续”不写“加入”：粘贴后先核对（15-01）再到确认页；粘贴的内容里找不到令牌或核对为无效 → 14-04。</p>
   </div>
 </div>
 
