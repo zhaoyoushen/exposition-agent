@@ -293,6 +293,7 @@ body {
   .f .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
   .f.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
   .f.error { background: var(--alert-tint); }
+  .f .err-text { margin-top: 4px; } /* 加上 .f 的 2px 行距，离输入框 6px，和其他出错说明一致 */
   .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
 </style>
 <div class="board-title">
