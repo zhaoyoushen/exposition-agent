@@ -1,0 +1,253 @@
+"""结构元测试与基线不变量（ADR 0014 第 12 节第 1、17、20、21 项）。
+
+- 第 1 项：从 pg_catalog 读出 RLS/FORCE 开关、策略和 app_runtime 的表级/列级授权，
+  断言与 t0001/t0003 迁移里的矩阵完全一致；多一项、少一项都失败，新表没写进矩阵也失败。
+  策略表达式的比较方式：在一个会回滚的事务里建同名的空表副本，用矩阵里的原文建策略，
+  再比较两边 ``pg_policies`` 的规范化文本，避免手写 PostgreSQL 的括号和类型转换格式。
+- 第 17 项：SECURITY DEFINER 函数集合等于白名单，search_path 固定，owner 等于身份表 owner，
+  EXECUTE 只授予 app_runtime。
+- 第 20 项：删除有数据的团队时所有业务表级联清空；运行账号能绕过 RLS 时 API 拒绝启动、/ready 失败。
+- 第 21 项（非门槛）：EXPLAIN 确认 current_team_id() 被规划为 InitPlan。
+"""
+
+import asyncio
+import importlib.util
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import create_async_engine
+from team_support import Api, World, as_admin, as_user
+from test_lead_contracts import sample_fields
+from test_workspace_integration import local_users  # noqa: F401
+
+from app.main import create_app
+from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
+from app.shared.infrastructure.role_check import UnsafeDatabaseRole, assert_runtime_role
+
+pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
+
+VERSIONS = Path(__file__).resolve().parents[1] / "alembic/versions"
+
+
+def load_migration(name: str):
+    spec = importlib.util.spec_from_file_location(name, VERSIONS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+IDENTITY = load_migration("t0001_identity")
+RLS = load_migration("t0003_rls_grants_triggers")
+
+IDENTITY_POLICIES = {
+    "teams": "id = (SELECT app.current_team_id())",
+    "team_members": "team_id = (SELECT app.current_team_id())",
+    "team_invites": "team_id = (SELECT app.current_team_id()) AND (SELECT app.current_is_admin())",
+    "profiles": "user_id = (SELECT app.current_user_id())",
+}
+
+
+def expected_policies() -> dict[str, dict[str, tuple[str | None, str | None]]]:
+    expected = {table: {"SELECT": (using, None)} for table, using in IDENTITY_POLICIES.items()}
+    expected.update(RLS.POLICY_MATRIX)
+    return expected
+
+
+def test_rls_policies_and_grants_match_matrix(local_users):  # noqa: F811
+    settings, _ = local_users
+    expected = expected_policies()
+    with as_admin(settings) as conn:
+        tables = conn.execute(
+            """SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname = 'app' AND c.relkind = 'r'"""
+        ).fetchall()
+        # 新增的表没有写进矩阵时这里失败。
+        assert {row["relname"] for row in tables} == set(expected)
+        for row in tables:
+            assert row["relrowsecurity"], row["relname"]
+            assert row["relforcerowsecurity"] == (row["relname"] in RLS.BUSINESS_TABLES)
+
+        # 在会回滚的副本 schema 里按矩阵原文建策略，取 PostgreSQL 规范化后的文本作为期望值。
+        conn.execute("CREATE SCHEMA _expect")
+        for table, commands in expected.items():
+            conn.execute(f"CREATE TABLE _expect.{table} (LIKE app.{table})")
+            for command, (using, check) in commands.items():
+                clauses = (f" USING ({using})" if using else "") + (
+                    f" WITH CHECK ({check})" if check else ""
+                )
+                conn.execute(
+                    f"CREATE POLICY p_{command.lower()} ON _expect.{table} "
+                    f"FOR {command} TO app_runtime{clauses}"
+                )
+        rows = conn.execute(
+            """SELECT schemaname, tablename, cmd, roles::text[] AS roles, qual, with_check
+               FROM pg_policies WHERE schemaname IN ('app', '_expect')"""
+        ).fetchall()
+        actual = {
+            (r["tablename"], r["cmd"]): (r["roles"], r["qual"], r["with_check"])
+            for r in rows
+            if r["schemaname"] == "app"
+        }
+        wanted = {
+            (r["tablename"], r["cmd"]): (r["roles"], r["qual"], r["with_check"])
+            for r in rows
+            if r["schemaname"] == "_expect"
+        }
+        assert actual == wanted
+        conn.execute("ROLLBACK")
+        conn.execute("BEGIN")
+
+        table_grants = conn.execute(
+            """SELECT c.relname, a.privilege_type, a.grantee::regrole::text AS grantee
+               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
+                    aclexplode(c.relacl) a
+               WHERE n.nspname = 'app' AND c.relkind = 'r' AND a.grantee <> c.relowner"""
+        ).fetchall()
+        column_grants = conn.execute(
+            """SELECT c.relname, att.attname, a.privilege_type, a.grantee::regrole::text AS grantee
+               FROM pg_attribute att JOIN pg_class c ON c.oid = att.attrelid
+               JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(att.attacl) a
+               WHERE n.nspname = 'app' AND c.relkind = 'r' AND att.attacl IS NOT NULL"""
+        ).fetchall()
+    # 除表 owner 外，只有 app_runtime 有任何权限（anon/authenticated/PUBLIC 都没有）。
+    assert {row["grantee"] for row in table_grants + column_grants} == {"app_runtime"}
+    actual_tables = {(r["relname"], r["privilege_type"]) for r in table_grants}
+    want_tables = {(table, "SELECT") for table in IDENTITY_POLICIES} | {
+        (table, command)
+        for table, (commands, _) in RLS.GRANT_MATRIX.items()
+        for command in commands
+    }
+    assert actual_tables == want_tables
+    actual_columns = {(r["relname"], r["attname"], r["privilege_type"]) for r in column_grants}
+    want_columns = {
+        (table, column, "UPDATE")
+        for table, (_, columns) in RLS.GRANT_MATRIX.items()
+        for column in columns
+    }
+    assert actual_columns == want_columns
+
+
+def test_security_definer_whitelist(local_users):  # noqa: F811
+    settings, _ = local_users
+    with as_admin(settings) as conn:
+        owner = conn.execute(
+            "SELECT pg_get_userbyid(relowner) AS owner FROM pg_class "
+            "WHERE oid = 'app.teams'::regclass"
+        ).fetchone()["owner"]
+        functions = conn.execute(
+            """SELECT p.oid::regprocedure::text AS signature, p.proconfig,
+                      pg_get_userbyid(p.proowner) AS owner,
+                      ARRAY(SELECT a.grantee::regrole::text FROM aclexplode(p.proacl) a
+                            WHERE a.grantee <> p.proowner) AS grantees
+               FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+               WHERE n.nspname = 'app' AND p.prosecdef"""
+        ).fetchall()
+    expected = {"app." + sig.replace(" ", "") for sig in IDENTITY.DEFINER_FUNCTIONS}
+    assert {row["signature"] for row in functions} == expected
+    for row in functions:
+        assert row["proconfig"] == ["search_path=app, pg_temp"], row["signature"]
+        assert row["owner"] == owner, row["signature"]
+        assert row["grantees"] == ["app_runtime"], row["signature"]
+
+
+def test_fk_cascades_bypass_force_rls(local_users):  # noqa: F811
+    """测量：业务表 FORCE RLS 下，外键级联/置空不受 RLS 与列授权限制。
+
+    第一段用 app_runtime（NOBYPASSRLS、非 owner）删除客户：会话、记录、草稿、运行
+    都没有给 app_runtime 授 DELETE，仍被级联删除。第二段用迁移角色删除整个团队，
+    所有业务表都从 teams 级联清空（Supabase 的 postgres 角色带 BYPASSRLS，这一段主要验证
+    NO ACTION 的 (team_id, created_by) 外键在同一语句内与成员行一起删除时能通过）。
+    """
+    settings, _ = local_users
+    world = World(settings)
+    try:
+        app = create_app(settings)
+
+        class Model:
+            model_id, prompt_version = "cascade-test", "lead-extraction-v1"
+
+            async def extract(self, source):
+                return ExtractionResult(
+                    LeadFieldsV1.model_validate(sample_fields()), self.model_id, {}, 1
+                )
+
+        app.state.extractor = Model()
+        with TestClient(app) as client:
+            api = Api(client)
+            fair = api.exhibition(world.a2)
+            lead = api.lead(world.a2, fair["id"])
+            message = api.message(world.a2, lead["conversation_id"])
+            assert api.process(world.a2, message["id"])["status"] == "succeeded"
+            api("DELETE", f"/leads/{lead['id']}", world.a2, status=204)
+            notes = api("GET", f"/exhibitions/{fair['id']}/conversation", world.a2)
+            api.message(world.a2, notes["id"], "随手记")
+            kept = api.lead(world.a1, fair["id"])
+            api.message(world.a1, kept["conversation_id"])
+            api("PATCH", "/profile", world.a2, {"last_exhibition_id": fair["id"]})
+        with as_admin(settings) as conn:
+            leftovers = {
+                "conversations": ("lead_id", lead["id"]),
+                "messages": ("id", message["id"]),
+                "lead_drafts": ("lead_id", lead["id"]),
+                "processing_runs": ("message_id", message["id"]),
+            }
+            for table, (column, value) in leftovers.items():
+                count = conn.execute(
+                    f"SELECT count(*) AS n FROM app.{table} WHERE {column} = %s", [value]
+                ).fetchone()["n"]
+                assert count == 0, table
+            team = world.a1["team_id"]
+            conn.execute("DELETE FROM app.teams WHERE id = %s", [team])
+            for table in RLS.BUSINESS_TABLES:
+                if table == "sync_receipts":
+                    continue  # 个人回执不按团队隔离，账号删除时才级联
+                count = conn.execute(
+                    f"SELECT count(*) AS n FROM app.{table} WHERE team_id = %s", [team]
+                ).fetchone()["n"]
+                assert count == 0, table
+            assert (
+                conn.execute(
+                    "SELECT count(*) AS n FROM app.team_members WHERE team_id = %s", [team]
+                ).fetchone()["n"]
+                == 0
+            )
+    finally:
+        world.auth.cleanup()
+
+
+def test_unsafe_runtime_role_is_refused(local_users):  # noqa: F811
+    settings, _ = local_users
+    owner_url = settings.migration_database_url.get_secret_value().replace(
+        "postgresql+psycopg://", "postgresql+asyncpg://", 1
+    )
+
+    async def check(url):
+        engine = create_async_engine(url)
+        try:
+            async with engine.connect() as connection:
+                await assert_runtime_role(connection)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check(settings.database_url.get_secret_value()))  # app_runtime 通过
+    with pytest.raises(UnsafeDatabaseRole):
+        asyncio.run(check(owner_url))
+    unsafe = settings.model_copy(update={"database_url": type(settings.database_url)(owner_url)})
+    with pytest.raises(UnsafeDatabaseRole):
+        with TestClient(create_app(unsafe)):
+            pass
+
+
+def test_current_team_id_is_an_initplan(local_users):  # noqa: F811
+    settings, (alice, _) = local_users
+    with as_user(settings, alice["id"]) as conn:
+        plan = "\n".join(
+            row["QUERY PLAN"]
+            for row in conn.execute(
+                "EXPLAIN (VERBOSE) SELECT * FROM app.leads WHERE team_id = %s", [alice["team_id"]]
+            ).fetchall()
+        )
+    assert "InitPlan" in plan and "current_team_id" in plan, plan

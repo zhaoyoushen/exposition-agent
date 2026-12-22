@@ -33,8 +33,8 @@ from app.modules.leads.infrastructure.summarizer import OpenRouterHistorySummari
 from app.shared.domain.errors import Conflict, NotFound
 
 
-def test_summary_budget_is_contiguous_and_excludes_recent_corrections():
-    previous = {"content": "旧数量500", "through_sequence": 2, "version": 1}
+def test_summary_budget_is_ordered_and_excludes_recent_corrections():
+    previous = {"content": "旧数量500", "through_sequence": 2, "version": 1, "covered_count": 2}
     rows = [
         {
             "id": uuid4(),
@@ -64,8 +64,18 @@ def test_summary_budget_is_contiguous_and_excludes_recent_corrections():
     assert [row["sequence"] for row in plan.messages] == [3]
     assert attached.content == "数量改为800" and attached.history == snapshot.history
     assert attached.unsummarized_history_count == 3
-    assert attach_summary(snapshot, {**previous, "through_sequence": 6}) == snapshot
-    rows[0]["sequence"] = 4
+    assert attach_summary(snapshot, {**previous, "through_sequence": 6, "covered_count": 6}) == (
+        snapshot
+    )
+    # 删除记录留下空号（ADR 0014）：序号 4 跳过 3 仍然可以摘要，不再报“历史序号不连续”。
+    del rows[0]
+    _, gap_plan = asyncio.run(prepare_summary(Repo(), uuid4(), snapshot))
+    assert [row["sequence"] for row in gap_plan.messages] == [4]
+    # 覆盖条数按实际行计：through_sequence=5 但中间删过一条时只覆盖了 4 条。
+    gapped = attach_summary(snapshot, {**previous, "through_sequence": 5, "covered_count": 4})
+    assert gapped.unsummarized_history_count == 1 and gapped.summary_through_sequence == 5
+    # 序号不递增（不应出现）仍然拒绝，不能跳过原文生成摘要。
+    rows[0]["sequence"] = 2
     with pytest.raises(Conflict):
         asyncio.run(prepare_summary(Repo(), uuid4(), snapshot))
 
@@ -220,22 +230,22 @@ def test_rolling_summary_reuse_failure_and_stale_result(local_users):  # noqa: F
             service = LeadService(unit, extractor, summarizer)
             async with unit() as repo:
                 exhibition = await repo.one(
-                    "INSERT INTO app.exhibitions(id,owner_id,name,timezone,created_at,updated_at) "
-                    "VALUES(:id,:owner,'摘要隔离','Europe/Paris',now(),now()) RETURNING *",
+                    "INSERT INTO app.exhibitions"
+                    "(id,team_id,created_by,name,timezone,created_at,updated_at) "
+                    "VALUES(:id,:team,:me,'摘要隔离','Europe/Paris',now(),now()) RETURNING *",
                     id=uuid4(),
                 )
                 lead = await repo.create(exhibition["id"], uuid4())
-                await repo.rows(
-                    "UPDATE app.leads SET confirmed_data=CAST(:data AS jsonb),version=1 "
-                    "WHERE owner_id=:owner AND id=:id RETURNING id",
-                    id=lead["id"],
-                    data=json.dumps({**sample_fields(), "quantity": "800 个"}),
-                )
+                # 已确认资料只能经“确认草稿”写入（客户确认触发器），不能直接 UPDATE leads。
+                baseline = await repo.new_draft(lead, {**sample_fields(), "quantity": "800 个"})
+                await repo.confirm(lead["id"], baseline["id"])
                 for n in range(1, 14):
                     latest = await repo.one(
                         "INSERT INTO app.messages"
-                        "(id,owner_id,conversation_id,client_message_id,content,sequence) "
-                        "VALUES(:id,:owner,:conversation,:key,:content,:sequence) RETURNING *",
+                        "(id,team_id,created_by,conversation_id,conversation_kind,"
+                        "client_message_id,content,sequence,captured_at) "
+                        "VALUES(:id,:team,:me,:conversation,'lead',:key,:content,:sequence,now())"
+                        " RETURNING *",
                         id=uuid4(),
                         conversation=lead["conversation_id"],
                         key=uuid4(),
@@ -287,7 +297,7 @@ def test_rolling_summary_reuse_failure_and_stale_result(local_users):  # noqa: F
                 async with unit() as repo:
                     await repo.rows(
                         "UPDATE app.processing_runs SET started_at=now()-interval '121 seconds' "
-                        "WHERE owner_id=:owner AND id=:id RETURNING id",
+                        "WHERE team_id=:team AND id=:id RETURNING id",
                         id=duplicate["id"],
                     )
                 assert (await service.process(message["id"], uuid4()))["status"] == "succeeded"

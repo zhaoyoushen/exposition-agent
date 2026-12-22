@@ -1,0 +1,245 @@
+"""数据库集成测试的团队辅助函数：真实 Auth 账号、真实 app_runtime 连接、真实 definer 函数。
+
+- ``LocalAuth``：通过本地 Supabase Auth 管理接口创建/登录/删除测试账号（只允许本机地址）。
+- ``runtime_url``/``admin_url``：把后端配置里的连接串转成 psycopg 同步连接串。
+  runtime 是受 RLS 约束的 ``app_runtime``；admin 是迁移角色，只用于测试准备和清理
+  （例如改写 recorded_at、删除测试团队），绝不在被测代码路径里使用。
+- ``as_user``：在一个事务里设置 ``app.user_id``，与应用的短事务方式相同。
+
+清理顺序：``team_members.user_id → auth.users`` 是 RESTRICT，所以先用迁移角色删除测试账号
+所在的团队（级联删除全部业务数据），再删除账号（ADR 0014 第 11 节）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import subprocess
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import urlparse
+from uuid import UUID, uuid4
+
+import httpx
+import psycopg
+from psycopg.rows import dict_row
+
+ROOT = Path(__file__).resolve().parents[2]
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+
+def local_supabase_status() -> dict[str, str]:
+    """读取本地 Supabase CLI 状态（含本地密钥，只在内存中使用）。
+
+    TEST_SUPABASE_WORKDIR 指向 scripts/test-integration.py 生成的独立测试栈；
+    未设置时沿用仓库根目录的开发栈。CLI 文件名按平台选择，使 CI（Linux）也能运行。
+    """
+    name = "supabase.cmd" if os.name == "nt" else "supabase"
+    command = [os.getenv("SUPABASE_CLI") or str(ROOT / "node_modules/.bin" / name)]
+    command += ["status", "-o", "json"]
+    if workdir := os.getenv("TEST_SUPABASE_WORKDIR"):
+        command += ["--workdir", workdir]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+    return json.loads(result.stdout[result.stdout.index("{") :])
+
+
+def runtime_url(settings) -> str:
+    return settings.database_url.get_secret_value().replace(
+        "postgresql+asyncpg://", "postgresql://", 1
+    )
+
+
+def admin_url(settings) -> str:
+    return settings.migration_database_url.get_secret_value().replace(
+        "postgresql+psycopg://", "postgresql://", 1
+    )
+
+
+class LocalAuth:
+    """本机 Supabase Auth：创建已确认邮箱的测试账号并登录取 token。"""
+
+    def __init__(self, settings):
+        assert urlparse(settings.supabase_url).hostname in LOCAL_HOSTS
+        status = local_supabase_status()
+        assert status["API_URL"].rstrip("/") == settings.supabase_url.rstrip("/")
+        self.settings = settings
+        self.client = httpx.Client(
+            base_url=settings.supabase_url + "/auth/v1", headers={"apikey": status["ANON_KEY"]}
+        )
+        self.admin_headers = {
+            "apikey": status["SERVICE_ROLE_KEY"],
+            "Authorization": "Bearer " + status["SERVICE_ROLE_KEY"],
+        }
+        self.created: list[str] = []
+
+    def create_user(self, label: str = "integration") -> dict:
+        email = f"{label}-{uuid4().hex[:12]}@example.test"
+        password = uuid4().hex + "Aa1!"
+        response = self.client.post(
+            "/admin/users",
+            headers=self.admin_headers,
+            json={"email": email, "password": password, "email_confirm": True},
+        )
+        response.raise_for_status()
+        user_id = response.json()["id"]
+        self.created.append(user_id)
+        login = self.client.post(
+            "/token?grant_type=password", json={"email": email, "password": password}
+        )
+        login.raise_for_status()
+        return {
+            "id": user_id,
+            "email": email,
+            "headers": {"Authorization": "Bearer " + login.json()["access_token"]},
+        }
+
+    def cleanup(self) -> None:
+        """先删测试账号所在的团队（含已移除的成员关系），再删账号。"""
+        if self.created:
+            with psycopg.connect(admin_url(self.settings), autocommit=True) as conn:
+                conn.execute(
+                    "DELETE FROM app.teams WHERE id IN (SELECT team_id FROM app.team_members "
+                    "WHERE user_id = ANY(%s))",
+                    [[UUID(user_id) for user_id in self.created]],
+                )
+        for user_id in self.created:
+            self.client.delete(
+                "/admin/users/" + user_id, headers=self.admin_headers
+            ).raise_for_status()
+        self.client.close()
+
+
+@contextmanager
+def as_user(settings, user_id: str | UUID | None):
+    """以 app_runtime 打开一个事务并设置身份；退出时提交，异常时回滚。"""
+    with psycopg.connect(runtime_url(settings), row_factory=dict_row) as conn:
+        with conn.transaction():
+            if user_id is not None:
+                conn.execute("SELECT set_config('app.user_id', %s, true)", [str(user_id)])
+            yield conn
+
+
+@contextmanager
+def as_admin(settings):
+    """迁移角色连接：只用于测试准备/断言（例如跨团队核对、改写时间），不经过 RLS。"""
+    with psycopg.connect(admin_url(settings), row_factory=dict_row) as conn:
+        with conn.transaction():
+            yield conn
+
+
+def ensure_team(settings, user: dict) -> dict:
+    """调用真实的 app.ensure_team()，把团队 ID、epoch 写回 user，并加上 epoch 请求头。"""
+    with as_user(settings, user["id"]) as conn:
+        conn.execute("SELECT app.ensure_team()")
+        actor = conn.execute("SELECT * FROM app.load_actor()").fetchone()
+    refresh(user, actor)
+    return user
+
+
+def refresh(user: dict, actor: dict) -> None:
+    user["team_id"] = str(actor["team_id"]) if actor["team_id"] else None
+    user["epoch"] = str(actor["membership_epoch"]) if actor["membership_epoch"] else None
+    user["headers"] = {
+        **{k: v for k, v in user["headers"].items() if k != "X-Membership-Epoch"},
+        **({"X-Membership-Epoch": user["epoch"]} if user["epoch"] else {}),
+    }
+
+
+def reload_actor(settings, user: dict) -> dict:
+    with as_user(settings, user["id"]) as conn:
+        actor = conn.execute("SELECT * FROM app.load_actor()").fetchone()
+    refresh(user, actor)
+    return actor
+
+
+def new_token() -> tuple[str, bytes]:
+    token = secrets.token_urlsafe(32)
+    return token, hashlib.sha256(token.encode()).digest()
+
+
+def invite(settings, admin: dict) -> bytes:
+    """管理员生成邀请链接；返回令牌哈希（明文只在服务器返回给管理员一次，测试不需要）。"""
+    _, digest = new_token()
+    with as_user(settings, admin["id"]) as conn:
+        conn.execute("SELECT * FROM app.create_invite(%s)", [digest])
+    return digest
+
+
+def accept(settings, user: dict, digest: bytes, no_business_data: bool = True) -> dict:
+    """接受邀请：prepare（加锁）→ commit；返回 prepare 的两个维度。"""
+    with as_user(settings, user["id"]) as conn:
+        state = conn.execute("SELECT * FROM app.accept_invite_prepare(%s)", [digest]).fetchone()
+        conn.execute("SELECT app.accept_invite_commit(%s, %s)", [digest, no_business_data])
+    reload_actor(settings, user)
+    return state
+
+
+def join(settings, admin: dict, member: dict) -> None:
+    accept(settings, member, invite(settings, admin))
+
+
+class World:
+    """ADR 0014 第 12 节的测试数据：团队 A（管理员 a1、成员 a2、a3）、团队 B（管理员 b1）、
+    以及刚注册、还没有团队的 c。a2、a3 通过真实的邀请函数加入 A。"""
+
+    def __init__(self, settings):
+        self.settings = settings
+        self.auth = LocalAuth(settings)
+        self.a1, self.a2, self.a3, self.b1, self.c = (
+            self.auth.create_user(label) for label in ("a1", "a2", "a3", "b1", "c")
+        )
+        for user in (self.a1, self.b1, self.a2, self.a3):
+            ensure_team(settings, user)
+        for user in (self.a2, self.a3):
+            join(settings, self.a1, user)
+
+    def sql(self, user: dict | None):
+        return as_user(self.settings, user["id"] if user else None)
+
+
+class Api:
+    """TestClient 的薄封装：断言状态码并返回 JSON，便于在测试里逐条写权限期望。"""
+
+    def __init__(self, client):
+        self.client = client
+
+    def __call__(self, method: str, path: str, user: dict, json=None, status: int = 200):
+        response = self.client.request(method, "/api/v1" + path, headers=user["headers"], json=json)
+        assert response.status_code == status, (method, path, response.text)
+        if response.status_code == 204 or not response.content:
+            return None
+        if response.headers.get("content-type", "").startswith("application/json"):
+            return response.json()
+        return response.content
+
+    def exhibition(self, user, name="团队展会"):
+        return self("POST", "/exhibitions", user, {"name": name}, 201)
+
+    def lead(self, user, exhibition_id):
+        return self(
+            "POST",
+            f"/exhibitions/{exhibition_id}/leads",
+            user,
+            {"client_lead_id": str(uuid4())},
+            201,
+        )
+
+    def message(self, user, conversation_id, content="John 需要 500 个", **extra):
+        return self(
+            "POST",
+            f"/conversations/{conversation_id}/messages",
+            user,
+            {"client_message_id": str(uuid4()), "content": content, **extra},
+            201,
+        )
+
+    def process(self, user, message_id, status=200):
+        return self(
+            "POST", f"/messages/{message_id}/process", user, {"attempt_id": str(uuid4())}, status
+        )
+
+
+def sqlstate(error: BaseException) -> str | None:
+    return getattr(error, "sqlstate", None)
