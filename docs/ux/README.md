@@ -1,0 +1,85 @@
+# EA-UX-01 界面与体验评审
+
+- 日期：2026-12-21
+- 角色：UI/UX 设计
+- 代码基线：`main` 的 `d99459b`
+- 性质：只做评审和设计，没有修改产品代码
+- 数据：截图和样稿全部使用虚构数据，没有调用任何付费服务
+
+## 审批状态
+
+owner 于 2026-12-21 批准了 PO 推荐的方案，视觉方向采用 A「展位信号」。R1–R22 已批准，并在 PO backlog 中对应 EA-15 至 EA-21；R23（电脑宽屏双栏）延后到验证之后。14 个问题的 PO 决定见 [questions-for-po.md](questions-for-po.md)，故事对应关系见 [recommendations.md](recommendations.md)。
+
+## 一句话结论
+
+现有界面功能齐全，但仍是开发联调时的“工作台”布局：按功能模块堆在一页里，没有按现场任务组织。新设计围绕展位的真实节奏重排：
+
+> 一键说一位客户 → 马上存到手机 → 空闲时在“待处理”核对 → 展后导出和写邮件
+
+同时让当前展会和“手机上还有没有没上传的内容”始终可见。
+
+## 最重要的 5 个发现
+
+1. **记录入口太深，还要同步等待 AI**：记一位新客户约 5 次点击，整理最长等 90 秒（R1）。
+2. **核对确认页太长**：17 个同样大小的字段排成一列，确认按钮在页面约 3300 px 处（R2）。
+3. **手机上看不到客户状态**：“状态”列被隐藏，有草稿的客户显示“公司未填写”（R3）。
+4. **录音和转写文字可能丢失**：转写失败要重录，刷新会丢掉未保存的文字（R4，EA-07/08 覆盖）。
+5. **错误提示技术化且自相矛盾**：“请确认 Python 服务已启动”和“正在加载工作区…”同时出现（R5）。
+
+## 推荐视觉方向：A「展位信号」
+
+- **配色**：沿用品牌深绿作主色。另加三种状态色：信号黄表示“待处理 / 在手机上”，流程蓝表示“处理中”，警示红表示“失败 / 即将删除”。颜色只表达状态，不做装饰。
+- **字体**：中文用系统黑体，弱网下不加载大字库。数字和拉丁字母用参照公路导视牌设计的 Barlow，户外远看也清楚。
+- **主操作**：全部固定在拇指区，触控目标至少 48 px。
+- **唯一的装饰**：首页那个“展位通行证”形状的大录音按钮。
+
+方案在现有的 Tailwind v4 和 globals.css 上用 `@theme` 令牌和少量自写组件实现，不引入组件库。
+
+## 文件
+
+| 文件 | 内容 |
+|---|---|
+| [audit.md](audit.md) | 现状审查：五秒测试、Nielsen 十条、单手和现场条件、中英文案 |
+| [ia-and-flows.md](ia-and-flows.md) | 信息架构、屏幕地图，以及 5 个 Mermaid 流程：上手、展位记录、核对确认、邀请、导出和邮件 |
+| [visual-direction.md](visual-direction.md) | 方向 A（推荐）和方向 B（备选）：色板、字体、间距、组件和状态，以及如何落到现有代码 |
+| [recommendations.md](recommendations.md) | P0/P1/P2 共 23 条，带证据、工作量，并标明已有故事覆盖和新范围 |
+| [questions-for-po.md](questions-for-po.md) | 14 个需要 PO 决定的问题 |
+| [mockups/](mockups/index.html) | 7 个手机样稿（自包含 HTML，可离线打开），入口是 `index.html` |
+| [screenshots/](screenshots/) | 现状截图 `01–11`；样稿预览 `mockup-*.png` |
+| [tools/](tools/) | 截图脚本和样稿构建脚本 |
+
+## 怎么看样稿
+
+直接用浏览器打开 `docs/ux/mockups/index.html`。样稿会尝试从 Google Fonts 加载 Barlow，离线时回退到系统字体，不影响阅读。
+
+修改样稿时，编辑 `tools/mockup-src/` 下的文件，然后运行：
+
+```powershell
+node docs/ux/tools/build-mockups.mjs    # 生成 mockups/*.html
+node docs/ux/tools/capture-mockups.mjs  # 可选：更新 screenshots/mockup-*.png
+```
+
+## 怎么重拍现状截图
+
+先在 `apps/web` 执行 `npm ci`，然后用假的 Supabase 地址启动前端：
+
+```powershell
+$env:NEXT_PUBLIC_SUPABASE_URL="http://127.0.0.1:59999"
+$env:NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="fake-anon-key"
+npx next dev --hostname 127.0.0.1 --port 3311
+```
+
+另开一个终端，在仓库根目录运行：
+
+```powershell
+node docs/ux/tools/capture-current-ui.mjs
+```
+
+所有接口都在浏览器端被拦截，并返回虚构数据，不需要后端、数据库或模型。
+
+## 限制
+
+- 只在 Edge 移动模拟中截图，没有在 iOS 或安卓真机上看过。真机验证要等 EA-04。
+- Mermaid 图没有用渲染器校验过。如果 GitHub 渲染失败，请反馈。
+- 工作量是设计侧粗估，以开发者复核为准。
+- 本次只交付设计文档，在 `docs/开发记录.md` 追加了一条文档记录；没有修改开发计划，也没有勾选任何业务任务。
