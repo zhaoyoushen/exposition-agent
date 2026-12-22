@@ -69,6 +69,7 @@ def test_migrations_import_only_alembic_and_the_standard_library():
 REPO_ROOT = BACKEND.parent
 CHECK_SCRIPT = REPO_ROOT / "scripts" / "check_migrations_immutable.py"
 REL_VERSIONS = "backend/alembic/versions"
+ALEMBIC_INI = "[alembic]\nscript_location = %(here)s/alembic\n"
 
 
 class Repo:
@@ -89,11 +90,15 @@ class Repo:
         assert result.returncode == 0, f"git {args}: {result.stderr}"
         return result.stdout.strip()
 
-    def write(self, name: str, content: str) -> None:
-        path = self.root / REL_VERSIONS / name
+    def write_file(self, relative: str, content: str | bytes) -> None:
+        path = self.root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8", newline="\n")
+        data = content if isinstance(content, bytes) else content.encode("utf-8")
+        path.write_bytes(data)
         self.git("add", "-A")
+
+    def write(self, name: str, content: str | bytes) -> None:
+        self.write_file(f"{REL_VERSIONS}/{name}", content)
 
     def write_checksums(self) -> None:
         """模拟同时更新 versions.sha256（U8/C7：哈希列表一起改也挡不住历史检查）。"""
@@ -128,6 +133,8 @@ class Repo:
 def repo(tmp_path: Path) -> Repo:
     """main 上已有 m1（已合并的迁移），当前在分支 feature 上。"""
     repo = Repo(tmp_path)
+    repo.write_file("backend/alembic.ini", ALEMBIC_INI)
+    repo.write_file("backend/alembic/env.py", "# env\n")
     repo.write("m1.py", "revision = 'm1'\n")
     repo.commit("m1 on main")
     repo.git("checkout", "-q", "-b", "feature")
@@ -269,3 +276,175 @@ def test_freeze_push_event_uses_before_sha_as_base(repo: Repo):
 
 def test_freeze_unknown_base_exits_2(repo: Repo):
     assert repo.check("does-not-exist").returncode == 2
+
+
+# --- 架构师批准的 (a)(b)(c) 规则的补充用例（QA EA-QA-09 B） ---
+
+
+def test_freeze_old_branch_merging_main_that_deleted_a_migration_passes(repo: Repo):
+    """QA D1 / PR #4：分支分叉后只改了无关文件，main 删除了一个迁移，分支 merge main → 通过。
+
+    分叉前就有的 m1 存在于分支第一个提交的父提交中，不算本分支引入。
+    """
+    repo.write_file("docs/unrelated.txt", "x\n")
+    repo.commit("branch: unrelated change")
+    repo.git("checkout", "-q", "main")
+    repo.remove("m1.py")
+    repo.commit("main: sanctioned deletion of m1")
+    repo.git("checkout", "-q", "feature")
+    repo.git("merge", "-q", "--no-edit", "main")
+    assert_passes(repo.check())
+
+
+def test_freeze_resurrecting_a_modified_inherited_migration_fails(repo: Repo):
+    """规则 (c)：分支改了继承来的 m1，main 删除 m1，合并时保留修改版 → 失败。"""
+    repo.write("m1.py", "revision = 'm1'\n# edited on branch\n")
+    repo.commit("branch edits m1")
+    repo.git("checkout", "-q", "main")
+    repo.remove("m1.py")
+    repo.commit("main deletes m1")
+    repo.git("checkout", "-q", "feature")
+    subprocess.run(["git", "merge", "--no-edit", "main"], cwd=repo.root, capture_output=True)
+    repo.write("m1.py", "revision = 'm1'\n# edited on branch\n")  # 解决冲突：保留修改版
+    repo.commit("merge main, keep edited m1")
+    assert_frozen(repo.check(), "m1.py")
+
+
+def test_freeze_cherry_pick_from_main_then_merge_main_passes(repo: Repo):
+    repo.git("checkout", "-q", "main")
+    repo.write("m9.py", "revision = 'm9'\n")
+    picked = repo.commit("main adds m9")
+    repo.git("checkout", "-q", "feature")
+    repo.git("cherry-pick", picked)
+    repo.write("m2.py", "revision = 'm2'\n")
+    repo.commit("add m2")
+    repo.git("merge", "-q", "--no-edit", "main")
+    assert_passes(repo.check())
+
+
+@pytest.mark.parametrize("name", ["m1.py", "m2.py"])
+def test_freeze_delete_then_recreate_with_identical_content_passes(repo: Repo, name: str):
+    content = "revision = 'm1'\n" if name == "m1.py" else "revision = 'm2'\n"
+    if name == "m2.py":
+        repo.write("m2.py", content)
+        repo.commit("add m2")
+    repo.remove(name)
+    repo.commit(f"delete {name}")
+    repo.write(name, content)
+    repo.commit(f"recreate {name} identically")
+    assert_passes(repo.check())
+
+
+@pytest.mark.parametrize("keep", ["main", "branch", "move_branch_copy"])
+def test_freeze_add_add_conflict_with_main_fails(repo: Repo, keep: str):
+    """同名新增冲突：无论保留哪一边，后合并的分支都失败（不能静默通过）。"""
+    repo.write("m5.py", "revision = 'm5'  # branch\n")
+    repo.commit("branch adds m5")
+    repo.git("checkout", "-q", "main")
+    repo.write("m5.py", "revision = 'm5'  # main\n")
+    repo.commit("main adds m5")
+    repo.git("checkout", "-q", "feature")
+    subprocess.run(["git", "merge", "--no-edit", "main"], cwd=repo.root, capture_output=True)
+    repo.write("m5.py", f"revision = 'm5'  # {'branch' if keep == 'branch' else 'main'}\n")
+    if keep == "move_branch_copy":
+        repo.write("m6.py", "revision = 'm6'  # branch\n")
+    repo.commit("resolve conflict")
+    assert_frozen(repo.check(), "m5.py")
+
+
+def test_freeze_two_sub_branches_adding_same_name_differently_fails(repo: Repo):
+    """QA A9e：分支内部两条子分支各自新增同名迁移（内容不同）后合并 → 失败。"""
+    repo.git("checkout", "-q", "-b", "sub")
+    repo.write("m5.py", "revision = 'm5'  # sub\n")
+    repo.commit("sub adds m5")
+    repo.git("checkout", "-q", "feature")
+    repo.write("m5.py", "revision = 'm5'  # feature\n")
+    repo.commit("feature adds m5")
+    subprocess.run(["git", "merge", "--no-edit", "sub"], cwd=repo.root, capture_output=True)
+    repo.write("m5.py", "revision = 'm5'  # feature\n")
+    repo.commit("merge sub")
+    assert_frozen(repo.check(), "m5.py")
+
+
+def test_freeze_failure_names_the_introducing_commit(repo: Repo):
+    repo.write("m2.py", "revision = 'm2'\n")
+    introduced = repo.commit("add m2 here")
+    repo.write("m2.py", "revision = 'm2'\n# tweak\n")
+    repo.commit("modify m2")
+    result = repo.check()
+    assert_frozen(result, "m2.py")
+    assert f"first committed in {introduced[:7]}" in result.stdout
+    assert "add m2 here" in result.stdout
+
+
+def test_freeze_crlf_working_copy_normalised_by_gitattributes_passes(repo: Repo):
+    repo.write_file(".gitattributes", "*.py text eol=lf\n")
+    repo.commit("attributes")
+    repo.write("m1.py", b"revision = 'm1'\r\n")  # Windows 检出形态；git add 规范成 LF
+    repo.commit("touch m1 with CRLF working copy")
+    assert repo.git("status", "--porcelain") == ""
+    assert_passes(repo.check())
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"revision = 'm1'\r\n", b"\xef\xbb\xbfrevision = 'm1'\n", b"revision = 'm1'\n\n"],
+    ids=["committed-crlf", "bom", "trailing-blank-line"],
+)
+def test_freeze_line_endings_bom_and_blank_lines_are_changes(repo: Repo, content: bytes):
+    repo.write("m1.py", content)
+    repo.commit("byte-level change")
+    assert_frozen(repo.check(), "m1.py")
+
+
+def test_freeze_shallow_clone_exits_2_with_hint(repo: Repo, tmp_path_factory):
+    repo.write("m2.py", "revision = 'm2'\n")
+    repo.commit("add m2")
+    clone = tmp_path_factory.mktemp("shallow")
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", "--no-single-branch", repo.root.as_uri(), clone],
+        check=True,
+        capture_output=True,
+    )
+    shallow = Repo.__new__(Repo)
+    shallow.root = clone
+    shallow.git("checkout", "-q", "feature")
+    result = shallow.check("origin/main")
+    assert result.returncode == 2, result.stdout
+    assert "fetch-depth: 0" in result.stdout
+
+
+@pytest.mark.parametrize("base", ["", "0000000000000000000000000000000000000000"])
+def test_freeze_empty_push_before_exits_2(repo: Repo, base: str):
+    assert repo.check(base).returncode == 2
+
+
+@pytest.mark.parametrize(
+    ("relative", "content"),
+    [
+        ("backend/alembic.ini", ALEMBIC_INI + "version_locations = %(here)s/elsewhere\n"),
+        ("backend/alembic.ini", "[alembic]\nscript_location = %(here)s/other\n"),
+        ("backend/alembic/env.py", "config.set_main_option('version_locations', 'x')\n"),
+    ],
+    ids=["ini-version-locations", "ini-script-location", "env-version-locations"],
+)
+def test_freeze_config_guard_rejects_extra_migration_directories(
+    repo: Repo, relative: str, content: str
+):
+    """QA A14d：用 version_locations 把迁移放到检查目录之外即可绕过，必须失败。"""
+    repo.write_file(relative, content)
+    repo.commit("point alembic elsewhere")
+    result = repo.check()
+    assert result.returncode == 1, result.stdout
+    assert relative in result.stdout
+
+
+def test_alembic_effective_version_locations_are_only_the_checked_directory():
+    """配置守卫第二层：用 Alembic 读出实际生效的迁移目录，必须恰好是 backend/alembic/versions。"""
+    pytest.importorskip("alembic")  # CI migrations 任务只装 pytest；backend 任务会运行本用例
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(Config(str(BACKEND / "alembic.ini")))
+    locations = [Path(location).resolve() for location in script._version_locations]
+    assert locations == [VERSIONS.resolve()]
