@@ -136,3 +136,16 @@ def test_db_errors_map_to_domain(state, message, kind, code):
     if code:
         assert translated.code == code
     assert translate_db_error(FakeOrig("22001", "too long")) is None
+
+
+def test_expected_schema_revision_is_the_alembic_head():
+    """新增迁移时必须同步 EXPECTED_SCHEMA_REVISION，否则启动自检和 /ready 会拒绝新库。"""
+    from pathlib import Path
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from app.shared.infrastructure.role_check import EXPECTED_SCHEMA_REVISION
+
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    assert ScriptDirectory.from_config(config).get_heads() == [EXPECTED_SCHEMA_REVISION]

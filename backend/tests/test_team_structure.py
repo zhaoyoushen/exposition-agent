@@ -1,7 +1,7 @@
 """结构元测试与基线不变量（ADR 0014 第 12 节第 1、17、20、21 项）。
 
 - 第 1 项：从 pg_catalog 读出 RLS/FORCE 开关、策略和 app_runtime 的表级/列级授权，
-  断言与 t0001/t0003 迁移里的矩阵完全一致；多一项、少一项都失败，新表没写进矩阵也失败。
+  断言与 tb0001/tb0003 迁移里的矩阵完全一致；多一项、少一项都失败，新表没写进矩阵也失败。
   策略表达式的比较方式：在一个会回滚的事务里建同名的空表副本，用矩阵里的原文建策略，
   再比较两边 ``pg_policies`` 的规范化文本，避免手写 PostgreSQL 的括号和类型转换格式。
 - 第 17 项：SECURITY DEFINER 函数集合等于白名单，search_path 固定，owner 等于身份表 owner，
@@ -14,6 +14,8 @@ import asyncio
 import importlib.util
 import os
 import socket
+import subprocess
+import sys
 import threading
 from pathlib import Path
 from uuid import uuid4
@@ -28,7 +30,12 @@ from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
 from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
-from app.shared.infrastructure.role_check import UnsafeDatabaseRole, assert_runtime_role
+from app.shared.infrastructure.role_check import (
+    EXPECTED_SCHEMA_REVISION,
+    StaleSchema,
+    UnsafeDatabaseRole,
+    assert_runtime_role,
+)
 
 pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
 
@@ -42,8 +49,8 @@ def load_migration(name: str):
     return module
 
 
-IDENTITY = load_migration("t0001_identity")
-RLS = load_migration("t0003_rls_grants_triggers")
+IDENTITY = load_migration("tb0001_identity")
+RLS = load_migration("tb0003_rls_grants_triggers")
 
 IDENTITY_POLICIES = {
     "teams": "id = (SELECT app.current_team_id())",
@@ -359,3 +366,56 @@ def test_role_guard_after_database_recovers(local_users, unsafe):  # noqa: F811
             "SELECT count(*) AS n FROM app.exhibitions WHERE name = %s", [marker]
         ).fetchone()["n"]
     assert count == (0 if unsafe else 1)
+
+
+BACKEND = Path(__file__).resolve().parents[1]
+
+
+def alembic_upgrade() -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def stamp(settings, revision: str) -> None:
+    with as_admin(settings) as conn:
+        conn.execute("UPDATE public.alembic_version SET version_num = %s", [revision])
+
+
+@pytest.mark.parametrize("stale", ["t0003", "0009"])
+def test_stale_baseline_cannot_upgrade_or_look_ready(local_users, stale):  # noqa: F811
+    """QA 复核：旧基线（PR #9 第一版 t0003，或团队化前的 0009）建的库，升级明确失败并提示重置；
+
+    /ready 返回 503，新启动的 API 拒绝启动。测试结束恢复为当前 head。
+    """
+    settings, (alice, _) = local_users
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/api/v1/ready").status_code == 200
+        try:
+            stamp(settings, stale)
+            result = alembic_upgrade()
+            assert result.returncode != 0
+            output = result.stdout + result.stderr
+            assert "StaleSchemaError" in output and stale in output
+            assert "scripts/reset-app-schema.py --yes" in output
+            assert client.get("/api/v1/ready").status_code == 503
+            with pytest.raises(StaleSchema):
+                with TestClient(create_app(settings)):
+                    pass
+        finally:
+            stamp(settings, EXPECTED_SCHEMA_REVISION)
+        assert client.get("/api/v1/ready").status_code == 200
+
+
+def test_current_baseline_is_head_and_upgrade_is_clean(local_users):  # noqa: F811
+    """当前链：库的 revision 等于代码期望的 head；再次 upgrade head 成功且不改变 revision。"""
+    settings, _ = local_users
+    result = alembic_upgrade()
+    assert result.returncode == 0, result.stderr[-2000:]
+    with as_admin(settings) as conn:
+        revision = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
+    assert revision["version_num"] == EXPECTED_SCHEMA_REVISION
