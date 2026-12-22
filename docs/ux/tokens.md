@@ -13,7 +13,7 @@
 
 | 位置 | 实际内容 |
 |---|---|
-| EA-15 草稿 PR #8（分支 `zhaoyoushen/ea-15-ui-tokens`，提交 `3398d76`，已合入 main `19c4944`） | `globals.css` 用一层 `@theme`：先 `--color-*: initial`、`--radius-*: initial`，再定义 22 个颜色令牌（`booth`、`signal`、`flow`、`alert` 各带 `-deep/-tint/-ink`，加 `flow-ink`、`alert-line`、`neutral-tint`、`white`、`ink/ink-2/muted/paper/surface/line`）、三级圆角 `sm/md/lg`、6 个字号令牌。字体在 `@theme inline` 里接 `next/font/local` 变量。旧样式整体进 `@layer components`，旧的 5 个 `:root` 变量保持原值。 |
+| EA-15 草稿 PR #8（分支 `zhaoyoushen/ea-15-ui-tokens`，提交 `3398d76`；分支已并入 main `19c4944`，PR 截至 2026-12-22 仍是草稿、未合并） | `globals.css` 用一层 `@theme`：先 `--color-*: initial`、`--radius-*: initial`，再定义 22 个颜色令牌（`booth`、`signal`、`flow`、`alert` 各带 `-deep/-tint/-ink`，加 `flow-ink`、`alert-line`、`neutral-tint`、`white`、`ink/ink-2/muted/paper/surface/line`）、三级圆角 `sm/md/lg`、6 个字号令牌。字体在 `@theme inline` 里接 `next/font/local` 变量。旧样式整体进 `@layer components`，旧的 5 个 `:root` 变量保持原值。 |
 | visual-direction.md §4.1 | 一层 `@theme`，命名与 PR #8 一致（`--color-booth`、`--radius-sm`）。 |
 | 样稿 `shared.css` | 一层，命名是 `--booth`、`--radius-s/m/l`，另有 8 个硬编码色值。 |
 

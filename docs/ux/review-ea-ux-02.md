@@ -89,7 +89,7 @@
 
 见 [tokens.md](tokens.md)：逐项“确认 / 修订 / 新增 / 删除”，附对比度；包含给开发定稿的组件外观清单（默认、按下、聚焦、禁用、加载、出错）。
 
-**与 EA-15 实现的核对**：开发的草稿 PR #8（已合入 main `19c4944`）已实际渲染核对，结论和给开发的逐条回复在 [tokens.md §7](tokens.md)，截图在 `screenshots/ea-15-review/`。要点：令牌取值大多确认；删 `alert-line`、加 `line-strong`；按钮补按下态、加载态和 56px 主操作，禁用态不再用半透明；`--accent`/`--line` 不做别名可以接受；ActionBar 的 `sticky` 在外壳满足三个条件时接受；数字必须等宽。
+**与 EA-15 实现的核对**：开发的草稿 PR #8（尚未合并；分支已并入 main `19c4944`）已实际渲染核对，结论和给开发的逐条回复在 [tokens.md §7](tokens.md)，截图在 `screenshots/ea-15-review/`。要点：令牌取值大多确认；删 `alert-line`、加 `line-strong`；按钮补按下态、加载态和 56px 主操作，禁用态不再用半透明；`--accent`/`--line` 不做别名可以接受；ActionBar 的 `sticky` 在外壳满足三个条件时接受；数字必须等宽。
 
 ## 5. 补齐的状态
 
