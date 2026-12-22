@@ -65,7 +65,7 @@ body {
   background: var(--surface); border: 1px solid var(--line); text-align: left; font: inherit; color: inherit;
 }
 .show-chip strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.show-chip span { font-size: 13px; color: var(--muted); }
+.show-chip span { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sync-pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600; border: none; font-family: inherit; white-space: nowrap; }
 .sync-pill.ok { background: var(--booth-tint); color: var(--booth-deep); }
 .sync-pill.local { background: var(--signal-tint); color: var(--signal-ink); }
@@ -293,7 +293,7 @@ body {
         </div>
         <div class="group-h">没提到的 <small>留空不会导出猜测值</small></div>
         <div class="card"><div class="empty"><span>起订量、负责人、备注</span><button type="button">填写</button></div></div>
-        <p style="font-size:14px;color:var(--muted);margin:14px 4px">录入人 王小雨 · 记录时间 03-12 10:14 柏林</p>
+        <p style="font-size:14px;color:var(--muted);margin:14px 4px">录入人 王小雨 · 记录时间 03-12 10:14 中欧时间</p>
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
@@ -334,7 +334,7 @@ body {
       <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>客户资料</h1><span class="chip review">待确认</span></div>
       <div class="scroll">
         <div class="lead-h"><h2>Jonas Berg</h2><p>Hemma AB · Sweden</p></div>
-        <div class="readonly">这份草稿由 <b>李强</b> 整理，只有他或管理员可以确认。发现错误时，点下面的“补充一条”来更正。</div>
+        <div class="readonly">这份草稿由 <b>李强</b> 整理，只有李强或管理员可以确认。发现错误时，点下面的“补充一条”来更正。</div>
         <div class="group-h">客户是谁</div>
         <div class="card">
           <div class="field"><span>公司</span><span class="v">Hemma AB</span></div>
