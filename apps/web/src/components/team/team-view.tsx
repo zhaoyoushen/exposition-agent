@@ -10,7 +10,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { AppPage, BackBar } from "@/components/shell/app-page";
 import { ApiError } from "@/lib/api-client";
 import {
-  FAILURE_TEXT,
+  RECHECK_TEXT,
   failureReason,
   shortDate,
   type InviteStatus,
@@ -177,8 +177,8 @@ export function TeamView({
       const reason = failureReason(error);
       setBanner({
         title: op.unclearTitle,
-        // 14-10：没有回应时正文是“连接不上，请检查网络后重新确认。”（按钮就是“重新确认”）。
-        body: reason === "network" ? "连接不上，请检查网络后重新确认。" : FAILURE_TEXT[reason],
+        // 主按钮是“重新确认”：没有回应、超时的原因句也说“重新确认”（14-10，Designer 2026-12-22）。
+        body: RECHECK_TEXT[reason],
       });
       setFailed(null);
       setUnclear(op);
@@ -206,8 +206,9 @@ export function TeamView({
         // 重试移除时对方已经不在：前一次其实成功了，按成功处理（第 20 条）。
         op.onVerified();
       } else if (business) {
+        // 明确的拒绝：显示原因，按钮不改字（states.md 通用规则“提交失败”、14-06“按钮照旧”）。
+        // “再试一次 / 再移除一次”只用于刷新后确认没有成功的情况。
         setBanner({ title: err.message || op.failText });
-        setFailed(op.key);
       } else ambiguous = true;
     } finally {
       setBusy(null);
@@ -272,7 +273,7 @@ export function TeamView({
       close();
     },
     failText: "没改成功，请再试一次。",
-    unclearTitle: "没能确认是否改成功",
+    unclearTitle: "没能确认角色是否改成功",
   });
 
   const removeOp = (member: Member): Operation => ({
@@ -656,7 +657,7 @@ export function TeamView({
         }
         closeLabel="关闭"
       >
-        {selected ? (
+        {selected && sheet.kind === "confirm-remove" ? (
           <div className="grid gap-3">
             {/* 同一屏最多一条横幅：失败时红色横幅替换黄色提醒。 */}
             {bannerNode ?? (
@@ -703,6 +704,10 @@ function MemberRow({ member, onOpen }: { member: Member; onOpen?: () => void }) 
       )}
     >
       {content}
+      {/* 管理员可以点开的行带“›”（样稿 14-14，PO 2026-12-22）；不可点的行不带。 */}
+      <span aria-hidden="true" className="text-title text-muted">
+        ›
+      </span>
     </button>
   ) : (
     <div className={rowClass}>{content}</div>

@@ -53,6 +53,11 @@ const joinStates: Record<string, JoinViewState> = {
   "join-has-customer-data": { kind: "has_customer_data", teamName: team }, // 14-05
   "join-has-other-members": { kind: "has_other_members", teamName: team },
   "join-switch-account": confirm(), // 15-18（打开换账号面板）
+  // Designer R2：很长的邮箱接在“当前账号：”后面折行，最多两行。
+  "join-long-email-confirm": confirm(),
+  "join-long-email-unclear": confirm({ banner: { kind: "unclear", reason: "network" } }),
+  "join-long-email-already-member": { kind: "already_member", teamName: team },
+  "join-unclear-timeout": confirm({ banner: { kind: "unclear", reason: "timeout" } }),
 };
 
 const wait = () => new Promise<void>((resolve) => setTimeout(resolve, 600));
@@ -65,7 +70,11 @@ export function JoinPreview({ state }: { state: string }) {
       <JoinView
         key={state}
         state={joinStates[state]}
-        accountEmail="lena.vogt@example.com"
+        accountEmail={
+          state.startsWith("join-long-email")
+            ? "averyveryverylongunbrokenmailbox.name.for.testing@nordwind-trade-example-company.test"
+            : "lena.vogt@example.com"
+        }
         initialSwitchOpen={state === "join-switch-account"}
         onPaste={wait}
         onSwitchAccount={wait}

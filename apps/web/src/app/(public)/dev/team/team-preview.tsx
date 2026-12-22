@@ -188,6 +188,27 @@ const teamStates: Record<string, PreviewTeamState> = {
     sheet: { kind: "confirm-remove", userId: "u3" },
     busy: "remove",
   },
+  // Designer R1：明确的拒绝（4xx）只显示原因，按钮不改字。
+  "team-revoke-rejected": {
+    manage: true,
+    invite: { active: true, expires_at: expires },
+    sheet: { kind: "confirm-revoke" },
+    error: "现在不能作废这个链接。",
+  },
+  "team-remove-rejected": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "confirm-remove", userId: "u3" },
+    error: "团队至少要有一位管理员",
+  },
+  "team-role-unclear": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "member", userId: "u3" },
+    error: "没能确认角色是否改成功",
+    errorBody: "连接超时，请重新确认。",
+    unclear: "role",
+  },
   "team-remove-unclear": {
     manage: true,
     invite: { active: false, expires_at: null },

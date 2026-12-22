@@ -179,9 +179,7 @@ describe("打开 /join（第 8、11、13、28、30 条）", () => {
   it("核对连接不上：15-06，“再试一次”重新核对，令牌保留", async () => {
     replies["/invites/preview"] = ["network", canJoin()];
     openWithToken();
-    expect(
-      await screen.findByRole("heading", { name: "连接不上，没能核对邀请链接。" }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "连接不上，没能核对邀请链接" })).toBeTruthy();
     expect(sessionStorage.getItem(PENDING_INVITE_KEY)).toBe(TOKEN);
     await userEvent.click(screen.getByRole("button", { name: "再试一次" }));
     await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
@@ -281,7 +279,7 @@ describe("点“加入”（第 9、12、15、16 条）", () => {
     await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
     await userEvent.click(joinButton());
     expect(await screen.findByText("没能确认是否加入成功")).toBeTruthy();
-    expect(screen.getByText("连接不上，请检查网络后再试一次。")).toBeTruthy();
+    expect(screen.getByText("连接不上，请检查网络后重新确认。")).toBeTruthy();
     expect(screen.getByRole("button", { name: "重新确认" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "不加入" }));
     expect(await screen.findByRole("heading", { name: `已加入“${TEAM}”` })).toBeTruthy();

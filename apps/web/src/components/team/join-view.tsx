@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { PublicFrame } from "@/components/public-frame";
 import { AppPage } from "@/components/shell/app-page";
 import { ActionBar } from "@/components/ui/action-bar";
@@ -9,7 +9,7 @@ import { Banner, bannerActionClassName } from "@/components/ui/banner";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { cx, focusRing } from "@/components/ui/cx";
 import { Sheet } from "@/components/ui/sheet";
-import { FAILURE_TEXT, type FailureReason } from "@/lib/team-api";
+import { FAILURE_TEXT, RECHECK_TEXT, tokenFromText, type FailureReason } from "@/lib/team-api";
 
 /**
  * /join 的全部状态（docs/ux/states.md §8.1，样稿 14-03、14-04、14-05、15-01 至 15-18）。
@@ -259,8 +259,8 @@ function SignedInBody({ state, onPaste, onRetryCheck }: Props) {
           icon="alert"
           title={
             state.reason === "network" || state.reason === "timeout"
-              ? "连接不上，没能核对邀请链接。"
-              : "服务器暂时出错，没能核对邀请链接。"
+              ? "连接不上，没能核对邀请链接"
+              : "服务器暂时出错，没能核对邀请链接"
           }
           bare
         >
@@ -334,7 +334,7 @@ function SignedInBody({ state, onPaste, onRetryCheck }: Props) {
             <Banner tone="alert" title="没加入成功，请再试一次。" />
           ) : state.banner?.kind === "unclear" ? (
             <Banner tone="alert" title="没能确认是否加入成功">
-              {FAILURE_TEXT[state.banner.reason]}
+              {RECHECK_TEXT[state.banner.reason]}
             </Banner>
           ) : null}
           {/* 标题任意位置折行、不省略（15-04 长团队名）。 */}
@@ -405,7 +405,7 @@ function AccountLine({
   return (
     <div className="flex flex-wrap items-start justify-end gap-x-2 pt-3 text-meta">
       <p className="m-0 line-clamp-2 min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">
-        当前账号：<span className="font-semibold text-ink-2">{email}</span>
+        当前账号：<span className="font-semibold break-all text-ink-2">{email}</span>
       </p>
       <button
         type="button"
@@ -463,15 +463,34 @@ function GoRecord() {
   );
 }
 
+/**
+ * 粘贴邀请链接（14-04、15-17）。先在页面上校验：空的、或者取不到令牌的内容不跳页、不发请求，
+ * 按表单校验的字段级出错样式提示并把焦点放回输入框（tokens.md §6“表单校验”，Designer R3）；
+ * 取得到令牌才交给 onPaste 去核对，服务器说无效时才到 14-04。
+ */
 function PasteForm({ label, onPaste }: { label: string; onPaste?: Props["onPaste"] }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const errorId = useId();
   return (
     <form
       className="grid gap-3"
+      noValidate
       onSubmit={async (event) => {
         event.preventDefault();
         if (!onPaste || busy) return;
+        const problem = !value.trim()
+          ? "请粘贴邀请链接。"
+          : tokenFromText(value)
+            ? ""
+            : "这不是邀请链接，请粘贴完整的链接。";
+        setError(problem);
+        if (problem) {
+          inputRef.current?.focus();
+          return;
+        }
         setBusy(true);
         try {
           await onPaste(value);
@@ -480,23 +499,38 @@ function PasteForm({ label, onPaste }: { label: string; onPaste?: Props["onPaste
         }
       }}
     >
-      <label className="grid gap-2 text-meta font-bold text-ink">
-        {label}
-        <input
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-          placeholder="https://…/join#t=…"
-          autoComplete="off"
-          spellCheck={false}
-          className={cx(
-            "min-h-12 w-full rounded-md border-[1.5px] border-line-strong bg-surface px-4",
-            "text-body font-normal text-ink placeholder:text-muted",
-            focusRing,
-          )}
-        />
-      </label>
+      <div className="grid gap-2">
+        <label className="grid gap-2 text-meta font-bold text-ink">
+          {label}
+          <input
+            ref={inputRef}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            // 改对了就去掉出错样式（失去焦点时重新校验）。
+            onBlur={() => {
+              if (error && value.trim() && tokenFromText(value)) setError("");
+            }}
+            placeholder="https://…/join#t=…"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            className={cx(
+              "min-h-12 w-full rounded-md bg-surface px-4",
+              "text-body font-normal text-ink placeholder:text-muted",
+              error ? "border-2 border-alert" : "border-[1.5px] border-line-strong",
+              focusRing,
+            )}
+          />
+        </label>
+        {error ? (
+          <p id={errorId} className="m-0 text-meta text-alert-ink">
+            {error}
+          </p>
+        ) : null}
+      </div>
       {/* 写“继续”不写“加入”：粘贴的链接也是先核对再到确认页，不会直接加入（15-17）。 */}
-      <Button type="submit" size="lg" block loading={busy} disabled={!value.trim()}>
+      <Button type="submit" size="lg" block loading={busy}>
         继续
       </Button>
     </form>

@@ -43,6 +43,10 @@ const join = [
   "join-has-customer-data",
   "join-has-other-members",
   "join-switch-account",
+  "join-long-email-confirm",
+  "join-long-email-unclear",
+  "join-long-email-already-member",
+  "join-unclear-timeout",
 ];
 const team = [
   "team-list",
@@ -56,6 +60,9 @@ const team = [
   "team-remove-verifying",
   "team-remove-failed",
   "team-remove-unclear",
+  "team-revoke-rejected",
+  "team-remove-rejected",
+  "team-role-unclear",
 ];
 const browser = await chromium.launch({ channel: "msedge" });
 const problems = [];
@@ -103,6 +110,28 @@ for (const viewport of [
       });
       shots += 1;
     }
+  }
+  // Designer R3：粘贴框取不到令牌时字段级出错（15-17 和 14-04 各拍空的和乱写的）。
+  for (const [state, text] of [
+    ["join-no-token", ""],
+    ["join-no-token", "hello"],
+    ["join-invalid", "hello"],
+  ]) {
+    await page.goto(`${base}/dev/join?state=${state}`, {
+      waitUntil: "networkidle",
+    });
+    await page.evaluate(() => document.fonts.ready);
+    await page.addStyleTag({
+      content: "nextjs-portal{display:none!important}",
+    });
+    if (text) await page.getByRole("textbox").fill(text);
+    await page.getByRole("button", { name: "继续" }).click();
+    await page.waitForTimeout(200);
+    const name = `${state}-paste-${text ? "garbage" : "empty"}`;
+    await page.screenshot({
+      path: path.join(out, `${name}-${viewport.width}x${viewport.height}.png`),
+    });
+    shots += 1;
   }
   await context.close();
 }

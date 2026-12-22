@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { inviteLink, tokenFromText } from "@/lib/team-api";
 import { JoinView } from "./join-view";
 
@@ -55,11 +56,40 @@ describe("JoinView", () => {
     expect(screen.getByText(/邀请链接只保留在这个标签页里/)).toBeTruthy();
   });
 
+  it.each([
+    ["", "请粘贴邀请链接。"],
+    ["hello", "这不是邀请链接，请粘贴完整的链接。"],
+  ])(
+    "粘贴框取不到令牌（%j）：不提交，字段下方出错并聚焦输入框（Designer R3）",
+    async (text, message) => {
+      const onPaste = vi.fn();
+      render(<JoinView state={{ kind: "no-token" }} accountEmail="a@b.c" onPaste={onPaste} />);
+      const input = screen.getByLabelText("邀请链接");
+      if (text) await userEvent.type(input, text);
+      await userEvent.click(screen.getByRole("button", { name: "继续" }));
+      expect(onPaste).not.toHaveBeenCalled();
+      expect(screen.getByText(message)).toBeTruthy();
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(input);
+      expect(screen.getByRole("heading", { name: "没有找到邀请链接" })).toBeTruthy();
+    },
+  );
+
+  it("“当前账号”的邮箱接在冒号后面，可在任意位置折行（Designer R2）", () => {
+    render(
+      <JoinView
+        state={{ kind: "already_member", teamName: "X" }}
+        accountEmail="averyveryverylongunbrokenmailbox@example.test"
+      />,
+    );
+    const email = screen.getAllByText("averyveryverylongunbrokenmailbox@example.test")[0];
+    expect(email.className).toContain("break-all");
+    expect(email.parentElement?.textContent?.startsWith("当前账号：")).toBe(true);
+  });
+
   it("核对失败两种原因只换标题（15-06）", () => {
     render(<JoinView state={{ kind: "check-failed", reason: "server" }} />);
-    expect(
-      screen.getByRole("heading", { name: "服务器暂时出错，没能核对邀请链接。" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "服务器暂时出错，没能核对邀请链接" })).toBeTruthy();
     expect(screen.getByText("邀请链接还保存在这一页。")).toBeTruthy();
   });
 

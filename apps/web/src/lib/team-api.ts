@@ -72,6 +72,17 @@ export const FAILURE_TEXT: Record<FailureReason, string> = {
   unreadable: "出了点问题，请刷新页面再试。",
 };
 
+/**
+ * 主按钮是“重新确认”时的原因句（Designer 2026-12-22，PR #31 验收）：没有回应、超时时
+ * 让用户“重新确认”而不是“再试一次”，和按钮一致；5xx 照通用文案。
+ */
+export const RECHECK_TEXT: Record<FailureReason, string> = {
+  network: "连接不上，请检查网络后重新确认。",
+  timeout: "连接超时，请重新确认。",
+  server: FAILURE_TEXT.server,
+  unreadable: FAILURE_TEXT.unreadable,
+};
+
 export function failureReason(error: unknown): FailureReason {
   if (!(error instanceof ApiError)) return "unreadable";
   if (error.code === "TIMEOUT") return "timeout";

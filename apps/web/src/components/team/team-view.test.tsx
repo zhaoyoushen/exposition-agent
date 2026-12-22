@@ -121,6 +121,9 @@ describe("移除成员结果不明确（第 20 条）", () => {
     await openRemove(a);
     await userEvent.click(screen.getByRole("button", { name: "仍然移除" }));
     expect(await screen.findByText("团队至少要有一位管理员")).toBeTruthy();
+    // 明确的拒绝：按钮不改字（Designer R1），不显示“再移除一次”。
+    expect(screen.getByRole("button", { name: "仍然移除" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "再移除一次" })).toBeNull();
     expect(a.refreshMembers).not.toHaveBeenCalled();
   });
 });
@@ -203,6 +206,38 @@ describe("二次确认（14-11、14-12、14-13）", () => {
     await userEvent.click(screen.getByRole("button", { name: /李强/ }));
     await userEvent.click(screen.getByRole("button", { name: "升为管理员" }));
     expect(b.setRole).toHaveBeenCalledWith(li, "admin");
+  });
+});
+
+describe("改角色、作废的明确拒绝和刷新失败（Designer R1、文案）", () => {
+  it("作废收到 4xx：横幅显示原因，“作废链接”不改字", async () => {
+    const a = actions({
+      revokeInvite: vi.fn(async () =>
+        Promise.reject(new ApiError("现在不能作废。", 409, undefined, "CONFLICT")),
+      ),
+    });
+    render(<TeamView members={list([me, li])} invite={active} actions={a} />);
+    await userEvent.click(screen.getByRole("button", { name: "邀请同事加入" }));
+    await userEvent.click(screen.getByRole("button", { name: "作废现有链接" }));
+    await userEvent.click(screen.getByRole("button", { name: "作废链接" }));
+    expect(await screen.findByText("现在不能作废。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "作废链接" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "再试一次" })).toBeNull();
+  });
+
+  it("改角色结果不明确、刷新超时：“没能确认角色是否改成功”+“连接超时，请重新确认。”", async () => {
+    const a = actions({
+      setRole: vi.fn(async () => Promise.reject(offline())),
+      refreshMembers: vi.fn(async () =>
+        Promise.reject(new ApiError("超时", 0, undefined, "TIMEOUT")),
+      ),
+    });
+    render(<TeamView members={list([me, li])} invite={active} actions={a} />);
+    await userEvent.click(screen.getByRole("button", { name: /李强/ }));
+    await userEvent.click(screen.getByRole("button", { name: "升为管理员" }));
+    expect(await screen.findByText("没能确认角色是否改成功")).toBeTruthy();
+    expect(screen.getByText("连接超时，请重新确认。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重新确认" })).toBeTruthy();
   });
 });
 
