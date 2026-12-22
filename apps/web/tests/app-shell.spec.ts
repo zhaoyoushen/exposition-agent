@@ -389,6 +389,7 @@ test("有展会但没有当前展会时，顶部条提示选择并打开切换�
   await page.goto("/leads");
   const top = page.getByRole("button", { name: "还没有当前展会 点这里选择展会" });
   await expect(top).toBeVisible();
+  await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
   await shoot(page, "12-no-current-with-exhibitions");
   await top.click();
   await expect(page.getByRole("dialog", { name: "切换展会" })).toBeVisible();

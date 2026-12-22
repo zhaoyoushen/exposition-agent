@@ -58,11 +58,22 @@ export function WithCurrentExhibition({
 }: {
   children: (exhibition: Exhibition) => ReactNode;
 }) {
-  const { current } = useShell();
+  const { current, exhibitions } = useShell();
   return (
     <ShellGate>
       {current ? (
         children(current)
+      ) : exhibitions.length ? (
+        // 有展会但没有当前展会（例如上次打开的已读不到）：让用户选一个，而不是再建一个。
+        <EmptyState
+          title="先选一个展会"
+          description="记录和客户都按展会归档。选好后，这里显示该展会的内容。"
+          action={
+            <Link href="/me/exhibitions" className={buttonClassName()}>
+              选择展会
+            </Link>
+          }
+        />
       ) : (
         <EmptyState
           title="先建一个展会"
