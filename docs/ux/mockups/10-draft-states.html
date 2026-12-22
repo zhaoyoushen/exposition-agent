@@ -270,8 +270,9 @@ body {
 .sync-pill.flow { background: var(--flow-tint); color: var(--flow-ink); } /* “上传中”：带转圈（tokens.md §6 SyncPill） */
 
 /* 2026-12-22：返回条（BackBar，tokens.md §6）。二级页面顶部，只有一个返回链接，不放标题（标题是正文 h1）。
+   底色用 paper（和页面底色相同），不用 surface 白底（UI/UX Designer 2026-12-22）；下边线、高度、文字不变。
    用在 /team（“‹ 我的”）和已登录用户的 /join（“‹ 回到首页”，EA-03b）。 */
-.backbar { flex-shrink: 0; display: flex; align-items: center; min-height: 56px; padding: 6px 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.backbar { flex-shrink: 0; display: flex; align-items: center; min-height: 56px; padding: 6px 8px; background: var(--paper); border-bottom: 1px solid var(--line); }
 .backbar a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: var(--radius-s); color: var(--booth-deep); font-weight: 600; text-decoration: none; font-size: 16px; }
 .backbar a::before { content: "‹"; font-size: 24px; line-height: 1; margin-top: -2px; }
 .backbar a:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
@@ -449,13 +450,13 @@ body {
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
       <div class="scroll">
-        <div class="banner alert" role="alert"><p><b>不确定客户资料有没有确认成功</b>连接不上，请检查网络后再试一次。你的修改还在这一页。</p></div>
+        <div class="banner alert" role="alert"><p><b>不确定客户资料有没有确认成功</b>连接不上，请检查网络后重新核对。你的修改还在这一页。</p></div>
         <div class="lead-h"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
         <div class="card"><label class="f edited"><span>需求</span><span class="v">3 种颜色，外箱印客户 logo</span></label><label class="f"><span>数量</span><span class="v">每色 2000 个</span></label><label class="f"><span>跟进日期</span><span class="v">2027-03-16（周二）</span><span style="font-size:14px;color:var(--signal-ink);font-weight:600">记录时间已校正，请核对这个日期</span></label></div>
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button" disabled>存草稿</button><button class="btn primary" type="button">重新核对</button></div></div>
     </div>
-    <p class="frame-caption">出错 · 确认后查询也失败（2026-12-22 补充）：不知道确认有没有成功，标题避开“没能确认是否确认成功”的绕口说法。主按钮换成“重新核对”，只再查询一次这次确认，不重新提交；“存草稿”禁用，免得把可能已经确认的资料改回草稿。读到结果后按上一屏或成功处理。</p>
+    <p class="frame-caption">出错 · 确认后查询也失败（2026-12-22 补充）：不知道确认有没有成功，标题避开“没能确认是否确认成功”的绕口说法。主按钮换成“重新核对”，只再查询一次这次确认，不重新提交；“存草稿”禁用，免得把可能已经确认的资料改回草稿。读到结果后按上一屏或成功处理。原因句跟着主按钮说“重新核对”，不说“再试一次”（2026-12-22）。</p>
   </div>
 </div>
 
