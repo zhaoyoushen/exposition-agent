@@ -30,7 +30,7 @@ ROLE_CHECK_QUERY = """
 ROLE_CHECK_SQL = text(ROLE_CHECK_QUERY)
 ROLE_FLAGS = ("superuser", "bypassrls", "table owner")
 
-EXPECTED_SCHEMA_REVISION = "tb0003"
+EXPECTED_SCHEMA_REVISION = "tb0004"
 # 先判断版本表存在且可读，再读取：直接 SELECT 不存在或无权限的表会让整个连接报错。
 REVISION_READABLE_QUERY = """
     SELECT CASE WHEN to_regclass('public.alembic_version') IS NULL THEN false
@@ -49,7 +49,14 @@ class UnsafeDatabaseRole(DatabaseNotServable):
 
 
 class StaleSchema(DatabaseNotServable):
-    """数据库 revision 不是代码期望的 head：旧基线建的库必须重置，未迁移的库必须先迁移。"""
+    """数据库 revision 不是代码期望的 head：旧基线建的库必须重置，未迁移的库必须先迁移。
+
+    ``reason_zh`` 是给用户看的具体原因（版本表不可读、为空、多行或修订号不对），不含连接信息。
+    """
+
+    def __init__(self, message: str, reason_zh: str):
+        super().__init__(message)
+        self.reason_zh = reason_zh
 
 
 async def assert_runtime_role(connection: AsyncConnection | AsyncSession) -> None:
@@ -57,19 +64,35 @@ async def assert_runtime_role(connection: AsyncConnection | AsyncSession) -> Non
     row = (await connection.execute(ROLE_CHECK_SQL)).one()
     _raise_if_unsafe(tuple(row))
     readable = (await connection.execute(text(REVISION_READABLE_QUERY))).scalar_one()
-    revision = (
-        (await connection.execute(text(REVISION_QUERY))).scalar_one_or_none() if readable else None
+    revisions = (
+        [row[0] for row in await connection.execute(text(REVISION_QUERY))] if readable else None
     )
-    _raise_if_stale(revision)
+    _raise_if_stale(revisions)
 
 
-def _raise_if_stale(revision: str | None) -> None:
-    if revision != EXPECTED_SCHEMA_REVISION:
-        raise StaleSchema(
-            f"Database schema revision is {revision!r}, expected {EXPECTED_SCHEMA_REVISION!r}. "
-            "Run the migrations; if the schema was built from an earlier baseline, reset it with: "
-            + RESET_HINT
-        )
+def _raise_if_stale(revisions: list[str] | None) -> None:
+    """``revisions`` 为 None 表示版本表不存在或不可读。只有“恰好一行且等于期望值”才通过；
+    连接检查、启动自检和 /ready 共用这一个判断，所以对多行、空表的结论一致。"""
+    if revisions is None:
+        reason = "public.alembic_version is missing or not readable by this role (not migrated)"
+        reason_zh = "数据库版本表不存在或不可读（尚未迁移）"
+    elif not revisions:
+        reason = "public.alembic_version is empty (not migrated)"
+        reason_zh = "数据库版本表为空（尚未迁移）"
+    elif len(revisions) > 1:
+        reason = f"public.alembic_version has {len(revisions)} rows {sorted(revisions)!r}"
+        reason_zh = f"数据库版本表有 {len(revisions)} 行，应只有 1 行"
+    elif revisions[0] != EXPECTED_SCHEMA_REVISION:
+        reason = f"database revision is {revisions[0]!r}"
+        reason_zh = f"数据库修订号为 {revisions[0]}，程序需要 {EXPECTED_SCHEMA_REVISION}"
+    else:
+        return
+    raise StaleSchema(
+        f"Database schema is not at the expected revision {EXPECTED_SCHEMA_REVISION!r}: {reason}. "
+        "Run the migrations; if the schema was built from an earlier baseline, reset it with: "
+        + RESET_HINT,
+        reason_zh,
+    )
 
 
 def _raise_if_unsafe(flags: tuple) -> None:
@@ -96,14 +119,15 @@ def install_role_guard(engine: AsyncEngine) -> None:
     async def probe(conn) -> tuple[tuple, str | None]:
         flags = tuple(await conn.fetchrow(ROLE_CHECK_QUERY))
         readable = await conn.fetchval(REVISION_READABLE_QUERY)
-        return flags, (await conn.fetchval(REVISION_QUERY) if readable else None)
+        rows = await conn.fetch(REVISION_QUERY) if readable else None
+        return flags, ([row[0] for row in rows] if rows is not None else None)
 
     @event.listens_for(engine.sync_engine, "connect")
     def check_new_connection(dbapi_connection, _record) -> None:
-        flags, revision = dbapi_connection.run_async(probe)
+        flags, revisions = dbapi_connection.run_async(probe)
         try:
             _raise_if_unsafe(flags)
-            _raise_if_stale(revision)
+            _raise_if_stale(revisions)
         except DatabaseNotServable:
             dbapi_connection.close()
             raise

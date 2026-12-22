@@ -57,12 +57,15 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(DatabaseNotServable)
     async def handle_unsafe_role(request: Request, exc: DatabaseNotServable) -> JSONResponse:
         # 连接建立时发现运行角色能绕过 RLS，或库结构不是期望的迁移版本：拒绝服务，
-        # 不执行任何业务语句（ADR 0014 第 1 节）。
+        # 不执行任何业务语句（ADR 0014 第 1 节）。结构版本不对时说明具体原因（不含连接信息）。
+        reason = getattr(exc, "reason_zh", None)
         return error_response(
             request,
             status_code=503,
             code="SERVICE_UNAVAILABLE",
-            message="认证或数据库服务尚未就绪，请稍后重试。",
+            message=f"数据库结构与程序版本不一致：{reason}。"
+            if reason
+            else "认证或数据库服务尚未就绪，请稍后重试。",
             retryable=True,
         )
 
