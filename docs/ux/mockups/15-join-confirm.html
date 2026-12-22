@@ -231,6 +231,44 @@ body {
 .chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
 
+/* 2026-12-22：邀请流程已登录页面最上面的“当前账号”一行（states.md §8.1“当前账号”）。
+   像一行页面抬头，不套卡片；14px（text-meta）。“换一个账号”是 text-current + 下划线的 ghost 文字按钮：
+   可点区域 44px 高，用上下 -12px 的负外边距抵掉，行本身只占一行字的高度（20px），不撑高首屏。 */
+.acct { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 4px; padding: 12px 8px 0; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.acct .who { flex: 1 1 auto; min-width: 0; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.acct .who b { color: var(--ink-2); font-weight: 600; }
+.acct .switch { margin: -12px -8px -12px auto; min-height: 44px; min-width: 44px; padding: 0 8px; border: none; background: none; font: inherit; font-weight: 600; color: currentColor; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+.acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
+.acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+
+/* 2026-12-22：没上传的内容 · 7 天到期（EA-08，states.md §1.1，样稿 17）。
+   .chip.due：第 5 天起，标签写具体删除时间（warn 语气，和“在手机上”同色但不带实心点）；最后 24 小时用 .chip.fail。
+   .tab-dot：底部导航“记录”标签的红点，不带数字。放在图标右上，顶边离项顶 3px，
+   和当前项指示条（项顶 −7 到 −4px）至少隔 7px，不重叠（tokens.md §6 BottomNav）。 */
+.chip.due { background: var(--signal-tint); color: var(--signal-ink); }
+.tab-dot { position: absolute; top: 3px; left: calc(50% + 7px); width: 10px; height: 10px; border-radius: 50%; background: var(--alert); box-shadow: 0 0 0 2px var(--surface); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.when { white-space: nowrap; } /* 删除时间“3月14日 16:20”整体不拆行（states.md 通用规则“删除时间的说法”） */
+
+/* 2026-12-22：记录首页同一屏有横幅（任何一种）时，录音大按钮从 200px 降到 160px，保证“打字记录 / 拍名片”仍在首屏内
+   （states.md §1、tokens.md §4“大录音按钮高”）。字号、麦克风圆大小不变，只减留白：去掉顶部装饰条、麦克风上边距归零、
+   标题和副文案的行高收紧。选择器带 .scroll 和 .banner ~，优先级高于各页 <style> 里的 .capture { height: 200px }。 */
+.scroll .banner ~ .capture { height: 160px; gap: 4px; }
+.scroll .banner ~ .capture::before { display: none; }
+.scroll .banner ~ .capture .mic { margin-top: 0; }
+.scroll .banner ~ .capture strong { line-height: 1.2; }
+.scroll .banner ~ .capture > span:not(.mic) { line-height: 1.3; }
+
+/* 2026-12-22：手机时区和展会时区不一致时，删除时间后面加“（手机时间）”，删除时间标签会变长（states.md 通用规则“删除时间的说法”）。
+   标签放不下时在标签内部折行，不省略；日期时间（.when）不拆开。带删除时间标签的行，标题列至少留 7.5em，避免把客户名称挤成一两个字一行。 */
+.chip.due, .chip.fail { white-space: normal; }
+.chip.due:has(.when), .chip.fail:has(.when) { display: inline-block; line-height: 1.35; padding: 3px 10px; } /* inline-flex 会把每段文字当成独立的一列，不能折行；改成普通行内块 */
+.chip.due:has(.when), .chip.fail:has(.when) { border-radius: 12px; }
+.row:has(> .chip.due, > .chip.fail), .sync-item:has(> .chip.due, > .chip.fail) { grid-template-columns: minmax(7.5em, 1fr) auto; }
+/* 同一行里的客户名称优先在空格处折行（“未命名客户 ·”/“录音”），单个词放不下时仍任意折行。 */
+.row:has(> .chip.due, > .chip.fail) > .title, .sync-item:has(> .chip.due, > .chip.fail) > span:first-child { word-break: keep-all; overflow-wrap: anywhere; }
+.sync-pill.flow { background: var(--flow-tint); color: var(--flow-ink); } /* “上传中”：带转圈（tokens.md §6 SyncPill） */
+
 </style>
 </head>
 <body>
@@ -264,10 +302,17 @@ body {
   .capture { display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%; height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; box-shadow: inset 0 -6px 0 var(--booth-deep); }
   .capture strong { font-size: 24px; }
   .capture span { font-size: 15px; color: #e3efe8; }
+  /* 等待确认邮箱（15-15、15-16）：邮箱地址可能很长且不带空格，允许任意位置折行。 */
+  .join .addr { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+  .join .acts { display: grid; gap: 8px; margin-top: 4px; }
+  .join .banner { margin: 0; }
+  /* 没有找到邀请链接（15-17）：三条出路，纯文字编号列表，不套卡片。 */
+  .ways { margin: 0; padding: 0 0 0 1.4em; display: grid; gap: 6px; line-height: 1.55; }
+  .ways li::marker { color: var(--muted); font-weight: 700; }
 </style>
 <div class="board-title">
   <h1>15 接受邀请前的确认（EA-03b）</h1>
-  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入“X”？”确认页，点“加入”才真正加入。第 10–13 屏是本机有没上传内容时的拦住、上传中、选择面板和放弃前的二次确认（PO 定）。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
+  <p>已登录用户打开邀请链接后，先核对链接和资格，再显示“加入“X”？”确认页，点“加入”才真正加入。第 10–13 屏是本机有没上传内容时的拦住、上传中、选择面板和放弃前的二次确认（PO 定）。第 14 屏是未登录打开邀请链接时的页面（EA-03b 补充）。第 15、16 屏是从邀请页注册、需要去邮箱确认时，页面留在原地等用户回来登录；第 17 屏是“没有找到邀请链接”页（EA-03b 补充二）。已登录后才出现的页面（确认页各变体、已经是成员、两种拒绝页）最上面有一行“当前账号”，第 18 屏是点“换一个账号”后的面板（2026-12-22 补充）。被拒绝和链接失效沿用样稿 14 的 14-04、14-05，加入成功沿用 14-03，本页不重复画。确认页只用三项数据：团队名、状态（可以加入 / 已经是成员）、加入时会不会删除现在的团队（架构师约束）。团队名为虚构示例。</p>
 </div>
 <div class="board">
 
@@ -280,7 +325,7 @@ body {
         <p style="margin:0">正在核对邀请链接…</p>
       </div>
     </div>
-    <p class="frame-caption">核对中：只有一行字和转圈，不显示团队名，没有按钮。没有结果时不另做超时状态，网络失败见第 6 屏。</p>
+    <p class="frame-caption">核对中：只有一行字和转圈，不显示团队名，没有按钮。没有结果时不另做超时状态，连接失败见第 6 屏。</p>
   </div>
 
   <!-- 02 确认页 · 会删除现有团队 -->
@@ -288,7 +333,8 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
-        <div class="confirm">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
+        <div class="confirm" style="padding-top:20px">
           <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
@@ -304,7 +350,7 @@ body {
         </div>
       </section>
     </div>
-    <p class="frame-caption">确认页 · 会删除现在的团队（三句）：整页，带 ActionBar，不显示底部导航。这一页本身就是确认，不再弹窗。第 2 句只在“加入时会删除现在的团队”为“是”时显示；“公司背景与术语”沿用“我的”里那一页的名字（07、14-07）。</p>
+    <p class="frame-caption">确认页 · 会删除现在的团队（三句）：整页，带 ActionBar，不显示底部导航。这一页本身就是确认，不再弹窗。最上面一行“当前账号：邮箱”+ 文字按钮“换一个账号”（第 18 屏）：共用的手机或电脑上可能登录着别人的账号，加入前让用户看清是用哪个账号加入。第 2 句只在“加入时会删除现在的团队”为“是”时显示；“公司背景与术语”沿用“我的”里那一页的名字（07、14-07）。</p>
   </div>
 
   <!-- 03 确认页 · 不会删除 -->
@@ -312,7 +358,8 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
-        <div class="confirm">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
+        <div class="confirm" style="padding-top:20px">
           <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
@@ -327,7 +374,7 @@ body {
         </div>
       </section>
     </div>
-    <p class="frame-caption">确认页 · 不会删除（两句）：用户现在没有团队（例如刚被别的团队移除）。直接去掉删除那句，不留空行；按钮仍贴在底部，位置不变。</p>
+    <p class="frame-caption">确认页 · 不会删除（两句）：通过邀请注册的新同事最常看到的版本。用户现在没有团队，例如通过邀请链接刚注册的新同事，或刚被原团队移除、还没打开过应用的人（邀请相关的请求不能先读当前用户信息，否则服务器会自动建一个空的个人团队，见 states.md §8.1）。直接去掉删除那句，不留空行；按钮仍贴在底部，位置不变。</p>
   </div>
 
   <!-- 04 长团队名 -->
@@ -335,7 +382,8 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
-        <div class="confirm">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
+        <div class="confirm" style="padding-top:20px">
           <h1>加入“Nordwind Haus &amp; Garten 宁波进出口贸易有限公司 · 欧洲展会组”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
@@ -359,7 +407,8 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
-        <div class="confirm">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button" disabled>换一个账号</button></div>
+        <div class="confirm" style="padding-top:20px">
           <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
@@ -375,31 +424,32 @@ body {
         </div>
       </section>
     </div>
-    <p class="frame-caption">加入中：主按钮转圈 +“正在加入”，宽度不变；“不加入”禁用（灰底，不降透明度）。手机浏览器拦不住离开：浏览器支持时离开前给出系统的离开提示，不保证拦得住，离开也不会出错。离开后再打开邀请链接先核对：已经加入 → 15-08；没有加入 → 回到确认页。</p>
+    <p class="frame-caption">加入中：主按钮转圈 +“正在加入”，宽度不变；“不加入”禁用（灰底，不降透明度）；“当前账号”一行的“换一个账号”也禁用。手机浏览器拦不住离开：浏览器支持时离开前给出系统的离开提示，不保证拦得住，离开也不会出错。离开后再打开邀请链接先核对：已经加入 → 15-08；没有加入 → 回到确认页。</p>
   </div>
 
-  <!-- 06 网络失败（核对阶段） -->
+  <!-- 06 连接失败（核对阶段） -->
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
         <div class="empty-state err" role="alert">
           <div class="state-icon alert" aria-hidden="true">!</div>
-          <h2>没连上网络，没能核对邀请链接</h2>
+          <h2>连接不上，没能核对邀请链接</h2>
           <p>邀请链接还保存在这一页。</p>
           <button class="btn primary" type="button">再试一次</button>
         </div>
       </div>
     </div>
-    <p class="frame-caption">核对失败（核对阶段的网络失败或服务器 5xx）：EmptyState 的出错样式，不显示团队名。服务器出错时标题换成“服务器暂时出错，没能核对邀请链接”，画面相同。“再试一次”重新核对，不需要重新打开链接。</p>
+    <p class="frame-caption">核对失败（核对阶段没有回应、超时或服务器 5xx）：EmptyState 的出错样式，不显示团队名。服务器出错时标题换成“服务器暂时出错，没能核对邀请链接”，画面相同。“再试一次”重新核对，不需要重新打开链接。</p>
   </div>
 
-  <!-- 07 加入失败 · 网络 -->
+  <!-- 07 加入 · 重新核对也失败 -->
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
-        <div class="banner alert" role="alert" style="margin-top:12px"><p><b>没能确认是否加入成功</b>请再试一次。</p><button class="act" type="button">再试一次</button></div>
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
+        <div class="banner alert" role="alert" style="margin-top:12px"><p><b>没能确认是否加入成功</b>连接不上，请检查网络后再试一次。</p></div>
         <div class="confirm" style="padding-top:12px">
           <h1>加入“Nordwind 外贸”？</h1>
           <ul class="facts">
@@ -412,11 +462,11 @@ body {
       <section class="actionbar" aria-label="是否加入团队">
         <div class="pair">
           <button class="btn secondary" type="button">不加入</button>
-          <button class="btn primary" type="button">加入</button>
+          <button class="btn primary" type="button">重新确认</button>
         </div>
       </section>
     </div>
-    <p class="frame-caption">结果不明确（点“加入”后网络断了、超时或服务器 5xx）：请求可能已经成功，所以不说“没加入”“资料没有变化”。点“再试一次”或“不加入”都先重新核对：已经是成员 → 14-03；可以加入 → “再试一次”重新提交、“不加入”回到展会列表并显示提示条；核对也失败 → 留在本页，横幅不变。</p>
+    <p class="frame-caption">加入 · 重新核对也失败：点“加入”后没有回应、超时或服务器 5xx 时，先自动重新核对（主按钮“正在确认…”，页面不可操作）：已经是成员 → 14-03；可以加入 → 留在确认页，红色横幅“没加入成功，请再试一次。”，主按钮仍是“加入”；核对也失败才是这一屏。不说“没加入”“资料没有变化”；横幅正文按核对失败的原因选通用文案（这里画的是没有回应），横幅里不放动作。主按钮“重新确认”只再核对一次；点“不加入”也先核对：可以加入 → 回到展会列表并显示提示条，已经是成员 → 14-03。</p>
   </div>
 
   <!-- 08 已经是成员 -->
@@ -424,7 +474,8 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
-        <div class="join">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
+        <div class="join" style="padding-top:16px">
           <div class="state-icon done" aria-hidden="true">✓</div>
           <h1>你已经在“Nordwind 外贸”里了</h1>
           <p>不用再加入。</p>
@@ -455,6 +506,7 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
         <div class="banner warn" role="status" style="margin-top:12px"><p><b>这台手机上还有 <span class="num">3</span> 条没上传的内容</b>加入时带不过去，请先处理。</p></div>
         <div class="confirm" style="padding-top:12px">
           <h1>加入“Nordwind 外贸”？</h1>
@@ -479,6 +531,7 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button" disabled>换一个账号</button></div>
         <div class="banner info" role="status" style="margin-top:12px"><p><b>正在上传，还剩 <span class="num">2</span> 条</b></p></div>
         <div class="confirm" style="padding-top:12px">
           <h1>加入“Nordwind 外贸”？</h1>
@@ -496,13 +549,14 @@ body {
         </div>
       </section>
     </div>
-    <p class="frame-caption">选了“去同步，先不加入”之后：信息横幅，没有动作；主按钮位置显示禁用的“处理这 N 条内容”，“不加入”可用。上传完成后页面重新核对一次：团队里已经有记录，按现有流程显示拒绝页 14-05。这是预期结果，不是出错。</p>
+    <p class="frame-caption">选了“去同步，先不加入”之后：信息横幅，没有动作；上传中“换一个账号”禁用；主按钮位置显示禁用的“处理这 N 条内容”，“不加入”可用。上传完成后页面重新核对一次：团队里已经有记录，按现有流程显示拒绝页 14-05。这是预期结果，不是出错。</p>
   </div>
   <!-- 12 选择面板 -->
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll" style="filter:saturate(.7)">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
         <div class="banner warn" style="margin-top:12px"><p><b>这台手机上还有 <span class="num">3</span> 条没上传的内容</b>加入时带不过去，请先处理。</p></div>
         <div class="confirm" style="padding-top:12px"><h1>加入“Nordwind 外贸”？</h1></div>
       </div>
@@ -531,6 +585,7 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="scroll" style="filter:saturate(.7)">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
         <div class="banner warn" style="margin-top:12px"><p><b>这台手机上还有 <span class="num">3</span> 条没上传的内容</b>加入时带不过去，请先处理。</p></div>
         <div class="confirm" style="padding-top:12px"><h1>加入“Nordwind 外贸”？</h1></div>
       </div>
@@ -546,7 +601,108 @@ body {
         </div>
       </div>
     </div>
-    <p class="frame-caption">二次确认（同一个面板）：正文后半句只在会删除现有团队时显示。“先不放弃”回到 15-12。进行中：主按钮“正在加入”，面板不能关闭，其他按钮禁用。先放弃本机内容（EA-08 提供）再加入；放弃成功而加入结果不明确时按 15-07 的规则先重新核对。</p>
+    <p class="frame-caption">二次确认（同一个面板）：正文后半句只在会删除现有团队时显示。“先不放弃”回到 15-12。进行中：主按钮“正在加入”，面板不能关闭，其他按钮禁用。先放弃本机内容（EA-08 提供）再加入；放弃成功而加入没有明确结果时，关闭面板，回到确认页先自动重新核对，核对也失败才显示 15-07。</p>
+  </div>
+  <!-- 14 未登录打开邀请链接（EA-03b 补充） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon flow" aria-hidden="true">i</div>
+          <h1>先登录，再加入团队</h1>
+          <p>登录或注册后会回到这一页继续。邀请链接只保留在这个标签页里：换了标签页或关掉了，重新点一次邀请链接就行。</p>
+          <div style="display:grid;gap:8px;margin-top:4px">
+            <button class="btn primary block" type="button" style="min-height:56px">登录</button>
+            <button class="btn secondary block" type="button">还没有账号，先注册</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">未登录打开邀请链接：不显示团队名（团队名只给已登录并持有有效链接的人看）。链接里的令牌存在这个标签页的 sessionStorage 里：同一个标签页里登录、注册、刷新都还在；换标签页、关掉标签页就没有了。注册要去邮箱点确认链接时，页面留在原地等用户回来（15-15），在这个标签页里登录后继续；确认链接在新标签页里打开时，那个标签页显示“没有找到邀请链接”（15-17）。登录或注册后回到 /join 先核对（15-01），不自动加入。主按钮“登录”是定稿，不写“登录后加入”，因为登录后不会直接加入。令牌丢了时回到 /join 看到“没有找到邀请链接”页（15-17）。</p>
+  </div>
+  <!-- 15 注册后等待确认邮箱（EA-03b 补充二） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon flow" aria-hidden="true">i</div>
+          <h1>去邮箱确认，再回到这一页</h1>
+          <p>确认邮件已经发到 <span class="addr">name@example.com</span>。在邮箱里点确认链接，然后回到这个页面，点下面的按钮继续加入。请不要关掉这一页。</p>
+          <div class="acts">
+            <button class="btn primary block" type="button" style="min-height:56px">我已确认，登录</button>
+            <button class="btn ghost block" type="button">邮箱填错了，重新注册</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">从邀请页注册、注册需要邮箱确认时：页面留在原地，不跳走，不显示团队名。点“我已确认，登录”用刚才填的邮箱和密码登录，进行中“正在登录”；成功后先核对（15-01），再到确认页（15-02），不直接加入。“邮箱填错了，重新注册”回到注册表单，保留已填的邮箱。邮箱和密码只在这一页的内存里，不写进任何存储；页面被刷新或被系统回收后重新加载，就显示未登录的邀请页（15-14），用户点“登录”手动登录，邀请链接还在这个标签页里。注册不需要邮箱确认、直接拿到登录状态时，不出现这一页，直接核对。</p>
+  </div>
+
+  <!-- 16 点了按钮但邮箱还没确认（长邮箱地址） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon flow" aria-hidden="true">i</div>
+          <h1>去邮箱确认，再回到这一页</h1>
+          <p>确认邮件已经发到 <span class="addr">wang.xiaoyu.frankfurt-spring-fair@nordwind-haus-garten-export.example.com</span>。在邮箱里点确认链接，然后回到这个页面，点下面的按钮继续加入。请不要关掉这一页。</p>
+          <div class="banner warn" role="status"><p>还没有确认。请先在邮箱里点确认链接，再回来点一次。</p></div>
+          <div class="acts" style="margin-top:0">
+            <button class="btn primary block" type="button" style="min-height:56px">我已确认，登录</button>
+            <button class="btn ghost block" type="button">邮箱填错了，重新注册</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">邮箱还没确认就点了“我已确认，登录”：按钮上方一条黄色横幅，按钮恢复可用，可以再点。同一屏只这一条横幅。连接出错时换成红色横幅，用通用文案（例如“连接不上，请检查网络后再试一次。”），按钮同样恢复可用。登录被拒绝且原因不是“邮箱未确认”时，换成红色横幅“登录没成功。这个邮箱可能以前注册过，请用原来的密码登录。”，带动作“去登录”（见 states.md §8.1，不单画）。本屏用一个不带空格的长邮箱地址，检查任意位置折行、不溢出。</p>
+  </div>
+
+  <!-- 17 没有找到邀请链接（EA-03b 补充二） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll">
+        <div class="join">
+          <div class="state-icon flow" aria-hidden="true">i</div>
+          <h1>没有找到邀请链接</h1>
+          <p>邀请链接只保留在原来的标签页里。</p>
+          <ol class="ways">
+            <li>刚在邮箱里确认了注册：回到你注册时的那个页面，点“我已确认，登录”。</li>
+            <li>找不到那个页面了：重新点一次邀请链接。</li>
+            <li>手边有链接：粘贴到下面。</li>
+          </ol>
+          <label style="display:grid;gap:6px;font-weight:600;font-size:15px;margin-top:4px">邀请链接<input class="input" placeholder="https://…/join#t=…"></label>
+          <button class="btn primary block" type="button" style="min-height:56px">继续</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">没有找到邀请链接：已登录打开 /join，但地址栏和这个标签页里都没有邀请令牌。最常见的是在新标签页里打开了注册确认邮件里的链接，所以第一条出路放在最前面。用蓝色信息图标（同 15-14、15-15），不用红色感叹号：这是用户点完确认链接后最常落到的页面，不是出错，红色会让人以为注册失败了。和“链接无效”（14-04）是两个状态：这里还没核对。不显示团队名。主操作写“继续”不写“加入”：粘贴后先核对（15-01）再到确认页；粘贴的内容里找不到令牌或核对为无效 → 14-04。</p>
+  </div>
+
+  <!-- 18 换一个账号（2026-12-22 补充） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="acct"><span class="who">当前账号：<b>name@example.com</b></span><button class="switch" type="button">换一个账号</button></div>
+        <div class="confirm" style="padding-top:20px"><h1>加入“Nordwind 外贸”？</h1></div>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="s18-t" aria-describedby="s18-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="s18-t">换一个账号加入？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="s18-d">会先退出 <b style="color:var(--ink);overflow-wrap:anywhere">name@example.com</b>，回到邀请页。邀请链接会保留，用别的账号登录后可以继续加入。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">退出并换账号</button>
+            <button class="btn ghost block" type="button">先不换</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">点“换一个账号”：先打开这个面板，不直接退出。打开时焦点在右上“关闭”。“退出并换账号”进行中显示“正在退出”，面板不能关闭，“先不换”禁用。退出后显示未登录的邀请页（15-14），邀请链接还在这个标签页里。这台手机上有没上传的内容时，点“退出并换账号”后面板内容换成 16 的选择面板（文字换成“去同步，先不换账号”“放弃这 N 条并换账号”，见 states.md §8.2），不另外画。</p>
   </div>
 </div>
 
