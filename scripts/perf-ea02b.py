@@ -22,11 +22,14 @@
 判定规则（测量前定下）：大数据量下，某个候选对应的外键触发器占删除语句耗时 >= 20%，或者删除一个客户时
 该触发器 >= 5 ms，就把这个索引放进 tb0007；否则不加，数字写进 ADR 0014 的“延后”一行。
 
-安全（EA-SEC-05 的本机规则）：只连接 ``scripts/test-integration.py`` 建的独立测试栈
-（``.tools/supabase-test``）；数据库连接显式给出 ``host``、``hostaddr`` 和 ``port``，都是 127.0.0.1，
-不受 PGHOST/PGHOSTADDR 环境变量影响；Auth 地址也必须是本机。迁移角色只用来重设测试栈里
-``app_runtime`` 的密码（与 test-integration.py 相同）、建/删候选索引和最后清理；业务数据由
-``app_runtime`` 在 RLS 下写入。结束时（含失败）删除本次创建的团队和账号。
+安全（EA-SEC-05 的本机规则）：只接受 ``scripts/test-integration.py`` 建的独立测试栈
+（``--workdir`` 默认 ``.tools/supabase-test``，其他目录拒绝），并把它写进 ``TEST_SUPABASE_WORKDIR``，
+让 ``local_stack.stack_status()`` 核对的就是这个栈。所有 psycopg 连接经 ``local_stack.connect_local``
+（host/hostaddr/port 显式给出、核对 ``supabase status`` 的 DB_URL 和连上后的对端），
+带 service role key 的 Auth 请求经 ``local_stack.local_http_client``（不读代理环境、不跟随重定向）。
+服务层测量用的 asyncpg 连接（``app_runtime``，只有本次随机生成的密码）按同一个 DB_URL 端口显式连 127.0.0.1。
+迁移角色只用来重设测试栈里 ``app_runtime`` 的密码（与 test-integration.py 相同）、建/删候选索引和
+最后清理；业务数据由 ``app_runtime`` 在 RLS 下写入。结束时（含失败）删除本次创建的团队和账号。
 """
 
 # ruff: noqa: E501  -- 造数 SQL 按列对齐，折行反而难读；本脚本不进 CI。
@@ -36,6 +39,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import secrets
 import statistics
 import sys
@@ -46,16 +50,17 @@ from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
-import psycopg
+from psycopg import sql
 from psycopg.rows import dict_row
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "backend" / "tests"))
 sys.path.insert(0, str(ROOT / "backend" / "src"))
 
-from local_supabase import ensure_runtime_role, supabase_status  # noqa: E402
-from team_support import delete_test_users, require_local  # noqa: E402
+# 本机连接工具目前在 backend/tests（EA-SEC-05）；后续 PR 会把 local_stack.py 移到 scripts/，
+# 到时只改上面的 sys.path 和这一行。
+from local_stack import connect_local, local_http_client, stack_status  # noqa: E402
+from team_support import delete_test_users  # noqa: E402
 
 TEST_WORKDIR = ROOT / ".tools" / "supabase-test"
 LOOPBACK = "127.0.0.1"
@@ -96,19 +101,39 @@ CANDIDATES = {
 }
 
 
-def local_conninfo(db_url: str, user: str | None = None, password: str | None = None) -> str:
-    """把 CLI 给出的连接串改写为显式 host/hostaddr/port 的本机 conninfo（不读 PG* 环境变量）。"""
-    endpoint = urlparse(db_url)
-    if endpoint.hostname not in (LOOPBACK, "localhost") or not endpoint.port:
-        raise RuntimeError("perf-ea02b only runs against the local test stack")
-    return psycopg.conninfo.make_conninfo(
-        host=LOOPBACK,
-        hostaddr=LOOPBACK,
-        port=endpoint.port,
-        dbname=(endpoint.path or "/postgres").lstrip("/") or "postgres",
-        user=user or endpoint.username,
-        password=password or endpoint.password,
+def stack_dsn(user: str | None = None, password: str | None = None) -> str:
+    """本机测试栈的连接串：取 ``supabase status`` 的 DB_URL，可换成别的用户和密码。
+
+    只写 host/port（不写 hostaddr）：``connect_local`` 和 ``delete_test_users`` 自己显式加
+    hostaddr、核对 DB_URL，连接串里带 hostaddr 反而会被拒绝。
+    """
+    endpoint = urlparse(stack_status()["DB_URL"])
+    return (
+        f"postgresql://{user or endpoint.username}:{password or endpoint.password}"
+        f"@{endpoint.hostname}:{endpoint.port}{endpoint.path or '/postgres'}"
     )
+
+
+def reset_runtime_password(admin: str, password: str) -> None:
+    """给测试栈的 app_runtime 设新密码（与 scripts/local_supabase.ensure_runtime_role 相同的规则）。
+
+    已有角色带任何特权时拒绝使用；连接经 connect_local。只对 --workdir 核对过的测试栈调用。
+    """
+    with connect_local(admin, autocommit=True) as conn:
+        role = conn.execute(
+            "SELECT rolsuper, rolbypassrls, rolcreatedb, rolcreaterole "
+            "FROM pg_roles WHERE rolname='app_runtime'"
+        ).fetchone()
+        if role and any(role):
+            raise RuntimeError("Existing app_runtime has elevated permissions; refusing to use it")
+        command = (
+            "ALTER ROLE app_runtime PASSWORD {}"
+            if role
+            else "CREATE ROLE app_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
+            "NOINHERIT NOBYPASSRLS PASSWORD {}"
+        )
+        conn.execute(sql.SQL(command).format(sql.Literal(password)))
+        conn.execute("GRANT CONNECT ON DATABASE postgres TO app_runtime")
 
 
 def lead_template() -> dict:
@@ -121,7 +146,7 @@ def lead_template() -> dict:
 def seed_team(runtime: str, user_id: str, team_id: str, start: int, count: int) -> str:
     """以 app_runtime 在 RLS 下为一个团队写入 count 个客户（编号从 start 开始）；返回展会 ID。"""
     template = json.dumps(lead_template())
-    with psycopg.connect(runtime, row_factory=dict_row) as conn, conn.transaction():
+    with connect_local(runtime, row_factory=dict_row) as conn, conn.transaction():
         conn.execute("SELECT set_config('app.user_id', %s, true)", [user_id])
         p = {"t": team_id, "u": user_id, "a": start, "b": start + count - 1, "tpl": template}
         conn.execute(
@@ -202,11 +227,16 @@ def seed_team(runtime: str, user_id: str, team_id: str, start: int, count: int) 
         return conn.execute("SELECT md5(%s||'E')::uuid AS id", [team_id]).fetchone()["id"]
 
 
-def seed_notes(runtime: str, user_id: str, team_id: str) -> None:
+def seed_notes(runtime: str, user_id: str, team_id: str, leads: int) -> None:
     """团队 A 的随手记：NOTES 条，前一半已分配给客户 1..NOTES/2 的第 1 条记录。"""
-    with psycopg.connect(runtime) as conn, conn.transaction():
+    with connect_local(runtime) as conn, conn.transaction():
         conn.execute("SELECT set_config('app.user_id', %s, true)", [user_id])
-        p = {"t": team_id, "u": user_id, "n": NOTES, "half": NOTES // 2}
+        p = {
+            "t": team_id,
+            "u": user_id,
+            "n": NOTES,
+            "half": min(NOTES // 2, leads),
+        }  # 小数据量试跑时客户少于 1,000
         conn.execute(
             """INSERT INTO app.conversations(id,team_id,created_by,kind,exhibition_id,notes_holder_id)
                VALUES (md5(%(t)s||'N')::uuid,%(t)s::uuid,%(u)s::uuid,'notes',md5(%(t)s||'E')::uuid,%(u)s::uuid)""",
@@ -227,7 +257,7 @@ def seed_notes(runtime: str, user_id: str, team_id: str) -> None:
 
 def explain_delete(runtime: str, user_id: str, statement: str, params: list) -> dict:
     """在会回滚的事务里 EXPLAIN ANALYZE 一条 DELETE；返回总耗时和每个约束触发器的耗时（ms）。"""
-    with psycopg.connect(runtime) as conn:
+    with connect_local(runtime) as conn:
         with conn.transaction(force_rollback=True):
             conn.execute("SELECT set_config('app.user_id', %s, true)", [user_id])
             conn.execute("SET CONSTRAINTS ALL IMMEDIATE")
@@ -347,13 +377,13 @@ def explain_list(runtime: str, user_id: str, team_id: str, exhibition_id: UUID) 
         "AND exhibition_id=%s ORDER BY updated_at DESC,id LIMIT 10001) l "
         f"{FIRST_RECORD_JOIN} ORDER BY l.updated_at DESC,l.id"
     )
-    with psycopg.connect(runtime) as conn, conn.transaction(force_rollback=True):
+    with connect_local(runtime) as conn, conn.transaction(force_rollback=True):
         conn.execute("SELECT set_config('app.user_id', %s, true)", [user_id])
         return [row[0] for row in conn.execute(statement, [team_id, exhibition_id])]
 
 
 def set_candidates(admin: str, names: list[str], *, present: bool) -> None:
-    with psycopg.connect(admin, autocommit=True) as conn:
+    with connect_local(admin, autocommit=True) as conn:
         for constraint in names:
             index, ddl = CANDIDATES[constraint]
             conn.execute(f"DROP INDEX IF EXISTS app.{index}")
@@ -366,7 +396,7 @@ def set_candidates(admin: str, names: list[str], *, present: bool) -> None:
 
 
 def check_constraints(admin: str) -> None:
-    with psycopg.connect(admin) as conn:
+    with connect_local(admin) as conn:
         found = {
             row[0]
             for row in conn.execute(
@@ -393,7 +423,7 @@ def create_user(auth: httpx.Client, headers: dict, label: str) -> str:
 
 
 def ensure_team(runtime: str, user_id: str) -> str:
-    with psycopg.connect(runtime) as conn, conn.transaction():
+    with connect_local(runtime) as conn, conn.transaction():
         conn.execute("SELECT set_config('app.user_id', %s, true)", [user_id])
         return str(conn.execute("SELECT app.ensure_team()").fetchone()[0])
 
@@ -401,7 +431,7 @@ def ensure_team(runtime: str, user_id: str) -> str:
 def require_test_stack(workdir: Path) -> None:
     """只接受 test-integration.py 建的独立测试栈，拒绝开发栈或其他目录。
 
-    原因：main() 会用 ensure_runtime_role 重设这个栈里 app_runtime 的密码；如果指向开发栈
+    原因：main() 会用 reset_runtime_password 重设这个栈里 app_runtime 的密码；如果指向开发栈
     （仓库根目录），backend/.env 里的密码随即失效，开发后端连不上数据库。
     判断两件事：目录是 ``.tools/supabase-test``，且其 config.toml 的 project_id 以
     ``exhibition-leads-test-`` 开头（test-integration.py 生成的名字）。
@@ -445,13 +475,14 @@ def main() -> int:
     args = parser.parse_args()
 
     require_test_stack(args.workdir)
-    status = supabase_status(args.workdir)
-    admin = local_conninfo(status["DB_URL"])
+    # 第一次调用 stack_status() 之前设置：local_stack 读这个变量决定核对哪个栈（结果按进程缓存）。
+    os.environ["TEST_SUPABASE_WORKDIR"] = str(args.workdir.resolve())
+    status = stack_status()
+    admin = stack_dsn()
     auth_url = status["API_URL"].rstrip("/") + "/auth/v1"
-    require_local(auth_url, "Auth")
     password = secrets.token_urlsafe(24)
-    ensure_runtime_role(admin, password)
-    runtime = local_conninfo(status["DB_URL"], "app_runtime", password)
+    reset_runtime_password(admin, password)
+    runtime = stack_dsn("app_runtime", password)
     port = urlparse(status["DB_URL"]).port
     runtime_async = f"postgresql+asyncpg://app_runtime:{password}@{LOOPBACK}:{port}/postgres"
     check_constraints(admin)
@@ -463,14 +494,14 @@ def main() -> int:
     users: list[str] = []
     report: dict = {"leads_per_team": args.leads, "repeat": REPEAT, "volumes": {}}
     try:
-        # 请求带 service role key：不读代理等环境变量（trust_env=False），不跟随重定向，
-        # 密钥只会发到上面核对过的本机 Auth 地址。
-        with httpx.Client(base_url=auth_url, trust_env=False, follow_redirects=False) as auth:
+        # 请求带 service role key：local_http_client 不读代理等环境变量、不跟随重定向，
+        # 地址必须与 supabase status 的 API_URL 一致。
+        with local_http_client(auth_url) as auth:
             users = [create_user(auth, headers, "a"), create_user(auth, headers, "b")]
         team_a, team_b = (ensure_team(runtime, user) for user in users)
         started = time.perf_counter()
         exhibition_a = seed_team(runtime, users[0], team_a, 1, args.leads)
-        seed_notes(runtime, users[0], team_a)
+        seed_notes(runtime, users[0], team_a, args.leads)
         seed_team(runtime, users[1], team_b, 1, args.leads)
         print(f"seeded small volume in {time.perf_counter() - started:.0f}s", flush=True)
         set_candidates(admin, list(CANDIDATES), present=False)
