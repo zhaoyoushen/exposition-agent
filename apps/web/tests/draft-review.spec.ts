@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
+import { NOT_MULTIPLE_NOTE } from "../src/components/leads/multi-customer-block";
 import { FAIR, apiError, json, noHorizontalOverflow, shoot, stub } from "./support/shell-stub";
 
 /*
@@ -260,7 +261,7 @@ test("多位客户的三种看法：补充引起、只能选“不是”、只�
   const readOnly = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
   await expect(readOnly).toContainText("要由 李强 或管理员处理。");
   await expect(readOnly.getByRole("button")).toHaveCount(0);
-  await expect(readOnly).not.toContainText("选“不是”会记下来");
+  await expect(readOnly).not.toContainText(NOT_MULTIPLE_NOTE);
   await expect(page.getByText("这份草稿由 李强 整理，只有 李强 或管理员可以确认。")).toBeVisible();
   await expect(page.getByRole("button", { name: "确认客户资料" })).toHaveCount(0);
   await shoot(page, DIR, "08-multi-read-only", readOnly);

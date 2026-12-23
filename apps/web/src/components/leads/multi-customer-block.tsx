@@ -5,6 +5,13 @@ import type { SplitPrompt } from "@/lib/lead-fields";
 import { Button } from "../ui/button";
 
 /**
+ * 按钮下面的小字（只在有按钮时显示）。选“不是”只记下来统计误报，不用来训练 AI
+ * （PO 2026-12-23；Designer 定稿措辞）。改措辞只改这一处。
+ */
+export const NOT_MULTIPLE_NOTE =
+  "同事或我方人员说的话不算客户。选“不是”只记一次提示有误，用来统计提示准不准。";
+
+/**
  * 多位客户的提示块（EA-12，states.md §3.1“多位客户”，样稿 04-02、23-03 至 23-06）。
  *
  * 核对区顶部的一块黄色提示，不用盖住页面的面板：用户要对照原文判断是不是两位客户。
@@ -87,9 +94,7 @@ export function MultiCustomerBlock({
               不是，只有 1 位客户
             </Button>
           </div>
-          <p className="m-0 mt-2 text-meta text-muted">
-            同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。
-          </p>
+          <p className="m-0 mt-2 text-meta text-muted">{NOT_MULTIPLE_NOTE}</p>
         </>
       ) : null}
     </section>
