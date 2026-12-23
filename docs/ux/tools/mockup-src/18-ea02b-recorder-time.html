@@ -1,0 +1,257 @@
+<!-- title: 18 EA-02b 录入人、记录时间、时间已校正（过渡写法） -->
+<style>
+  /* ---- 旧页面样式：抄自 main 的 apps/web/src/app/globals.css（提交 afcf4a6，手机 ≤640px / ≤680px 的规则已并入） ----
+     旧样式用的是迁移前的变量（--line #dfe5dd、--muted #64756e、--accent #246650），这里改名为 --old-* 以免和令牌混淆。 */
+  .old { --old-line: #dfe5dd; --old-muted: #64756e; --old-accent: #246650; }
+  .old .panel { background: #fff; border: 1px solid var(--old-line); border-radius: 16px; padding: 22px; min-width: 0; }
+  .old .panel h2 { font-size: 18px; font-weight: 600; margin: 0; }
+  .old .panel.cut-top { border-top: none; border-top-left-radius: 0; border-top-right-radius: 0; padding-top: 0; }
+  .old .lead-record-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 20px; }
+  .old .panel.cut-top .lead-record-table { margin-top: 0; }
+  .old .lead-record-table th, .old .lead-record-table td { padding: 10px 4px; border-bottom: 1px solid var(--old-line); text-align: left; vertical-align: middle; }
+  .old .lead-record-table th { font-size: 12px; color: var(--old-muted); font-weight: 600; }
+  .old .lead-record-table th:nth-child(1) { width: 29%; }
+  .old .lead-record-table th:nth-child(2) { width: 22%; }
+  .old .lead-record-table th:nth-child(3) { width: 19%; }
+  .old .lead-record-table th:nth-child(4) { width: 30%; }
+  .old .lead-record-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .old .lead-record-actions { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+  .old .lead-record-actions a, .old .lead-record-actions button { font-size: 13px; }
+  .old .lead-record-actions a { color: inherit; text-decoration: none; }
+  .old .text-button { color: var(--old-accent); border: none; cursor: pointer; background: none; text-decoration: underline; padding: 6px 0; font: inherit; }
+  .old .lead-record-actions .text-button { padding: 0; font-size: 13px; }
+  .old .fine-print { font-size: 12px; line-height: 1.8; color: var(--old-muted); margin: 20px 0 0; }
+  .old .eyebrow { color: var(--old-accent); letter-spacing: 0.14em; font-weight: 650; font-size: 12px; margin: 0 0 20px; }
+  .old .history-message + .history-message { border-top: 1px solid #dbe4dd; margin-top: 16px; }
+  .old .source-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.8; margin: 0; }
+  /* 外壳（已是新组件）：详情页的返回条、正文区 */
+  .page-main { padding: 12px 16px 24px; }
+  .page-main h1 { margin: 4px 0 12px; font-size: 24px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+  .recorder-skip { margin: 16px 0 0; padding: 12px 16px; border: 1px dashed #dbe4dd; border-radius: 12px; color: var(--muted); font-size: 14px; }
+  /* 列表页正文区：外壳的 main 是 px-4 pt-3，旧组件的上外边距被去掉 */
+  .leads-main { padding: 12px 0 16px; }
+
+  /* ---- EA-02b 新加的内容：只用令牌 ---- */
+  /* 时间已校正：同 StatusChip tone="note"——neutral-tint 底、ink-2 字、13px/600、高 24px、胶囊、透明 1.5px 边框、没有图形 */
+  .chip-note { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1.5px solid transparent; border-radius: 999px;
+    background: #e6eae7; color: var(--ink-2); font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; vertical-align: middle; }
+  .tnum { font-variant-numeric: tabular-nums; } /* 只加等宽数字，字体不变（.num 会换成半窄粗体） */
+  /* 18-01：每位客户两行。第一行的单元格去掉下边线、下内边距 2px；第二行横跨四列，上内边距 0、下内边距 10px，下边线照旧 */
+  .old .lead-record-table tr.lead-main td { border-bottom: none; padding-bottom: 2px; }
+  .old .lead-record-table tr.lead-rec td { padding-top: 0; padding-bottom: 10px; }
+  .rec { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
+  .rec .who-when { display: flex; min-width: 0; white-space: nowrap; }
+  .rec .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .rec .when { flex-shrink: 0; }
+  .rec .chip-note { flex-shrink: 0; }
+  /* 18-02、18-03、18-05：记录标题行。14px muted，上外边距照旧 20px。
+     “日期 时间”是一个单位、时区名是另一个单位，各自不拆开；这一行放不下时整个时区名换到下一行（inline-block，最宽 100%）。
+     时区名是 IANA 名（退回写法）时，只允许在“/”后面折行（每段 nowrap，段间 <wbr>）。标签不拆开；名字可以在任意位置折行 */
+  .rec-line { margin: 20px 0 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
+  .rec-line .dt { white-space: nowrap; }
+  .rec-line .tz { display: inline-block; max-width: 100%; }
+  .rec-line .tz > span { white-space: nowrap; }
+  .rec-line .who { word-break: break-all; }
+  /* 标签前是一个普通空格（不用外边距）：标签换到下一行时空格被吞掉，左边和文字对齐 */
+
+  /* 18-04、18-05：桌面（1280×800）。外壳正文 max-w-xl（576px）居中，面板内边距 28px。 */
+  .desk-board { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 0 16px 64px; }
+  .desk-wrap { display: grid; gap: 10px; justify-items: center; }
+  .desk { width: 1280px; height: 800px; background: var(--paper); overflow: hidden; position: relative; box-shadow: 0 0 0 10px #15282a; }
+  .desk .shell { max-width: 576px; margin: 0 auto; padding: 0 16px; }
+  .desk .context-bar { padding: 12px 0 8px; }
+  .desk .old .panel { padding: 28px; }
+  /* 桌面表格：旧样式的六列宽度和 12px 10px 内边距（globals.css 宽于 640px 的规则），不加列 */
+  .desk .old .lead-record-table th, .desk .old .lead-record-table td { padding: 12px 10px; }
+  .desk .old .lead-record-table th:nth-child(1) { width: 21%; }
+  .desk .old .lead-record-table th:nth-child(2) { width: 12%; }
+  .desk .old .lead-record-table th:nth-child(3) { width: 17%; }
+  .desk .old .lead-record-table th:nth-child(4) { width: 26%; }
+  .desk .old .lead-record-table th:nth-child(5) { width: 12%; }
+  .desk .old .lead-record-table th:nth-child(6) { width: 12%; }
+  .desk .old .lead-record-actions { gap: 12px; }
+  .desk .old .lead-record-table tr.lead-main td { padding-bottom: 2px; }
+  .desk .old .lead-record-table tr.lead-rec td { padding-top: 0; padding-bottom: 12px; }
+  .desk .tabbar { position: absolute; left: 0; right: 0; bottom: 0; padding-left: calc((100% - 576px) / 2); padding-right: calc((100% - 576px) / 2); }
+  /* 桌面详情：返回条通栏，正文 576px；宽于 800px 时“交流原文”和右栏 1fr / 2fr 并排（globals.css .lead-columns） */
+  .desk .backbar > a { margin-left: calc((100% - 576px) / 2); }
+  .desk .page-main { max-width: 576px; margin: 0 auto; }
+  .desk .lead-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 24px; margin-top: 24px; align-items: start; }
+  .desk .lead-values { display: grid; gap: 14px; margin: 20px 0 0; font-size: 16px; }
+  .desk .lead-values div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; }
+  .desk .lead-values dt { color: var(--old-muted); }
+  .desk .lead-values dd { margin: 0; overflow-wrap: anywhere; }
+</style>
+<div class="board-title">
+  <h1>18 EA-02b：录入人、记录时间、时间已校正（过渡写法）</h1>
+  <p>EA-02b 在<strong>现有页面</strong>上加录入人、记录时间和“时间已校正”，客户列表还是旧表格，卡片式列表（样稿 05）到 EA-19 才做。所以这里画的是“旧页面加上新内容”：旧样式抄自 main 的 <code>globals.css</code>（提交 afcf4a6），新内容用令牌。EA-19 重做列表前有效。规则见 states.md §4“EA-02b 过渡写法”。所有数据都是虚构的；展会时区 Europe/Berlin。</p>
+</div>
+<div class="board">
+
+  <!-- 01 客户列表（手机） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll old">
+        <div class="leads-main">
+          <section class="panel cut-top" aria-label="客户记录">
+            <table class="lead-record-table">
+              <thead><tr><th scope="col">公司</th><th scope="col">国家</th><th scope="col">联系人</th><th scope="col">操作</th></tr></thead>
+              <tbody>
+                <tr class="lead-main"><td><span class="lead-record-text">Nordlicht Haushalt GmbH</span></td><td><span class="lead-record-text">德国</span></td><td><span class="lead-record-text">Lena Vogt</span></td>
+                  <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
+                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-12 10:14</span></span></span></div></td></tr>
+
+                <tr class="lead-main"><td><span class="lead-record-text">Hemma AB</span></td><td><span class="lead-record-text">瑞典</span></td><td><span class="lead-record-text">Jonas Berg</span></td>
+                  <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
+                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-12 09:12</span></span></span><span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。"><span class="sr-only">，</span>时间已校正</span></div></td></tr>
+
+                <tr class="lead-main"><td><span class="lead-record-text">Kurashi Store</span></td><td><span class="lead-record-text">日本</span></td><td><span class="lead-record-text">Aiko Tanaka</span></td>
+                  <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
+                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who" title="zhang.wei.export2024"><span class="sr-only">录入人 </span>zhang.wei.export2024</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-11 16:30</span></span></span><span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。"><span class="sr-only">，</span>时间已校正</span></div></td></tr>
+
+                <tr class="lead-main"><td><span class="lead-record-text">公司未填写</span></td><td><span class="lead-record-text">—</span></td><td><span class="lead-record-text">—</span></td>
+                  <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
+                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>陈一</span></span></div></td></tr>
+
+                <tr class="lead-main"><td><span class="lead-record-text">Società Italiana Arredamenti per la Casa S.p.A.</span></td><td><span class="lead-record-text">意大利</span></td><td><span class="lead-record-text">Giulia Romano</span></td>
+                  <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
+                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-11 15:02</span></span></span></div></td></tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
+      </div>
+      {{TABBAR:leads:0}}
+    </div>
+    <p class="frame-caption">18-01 客户列表（手机，页面已向下滚到表格；上面的标题、按钮和说明不变）。每位客户在原来那一行下面多一行（所有宽度都这样写，桌面见 18-04）：录入人 · 记录时间（展会时区，MM-DD HH:mm，等宽数字），被校正时跟灰色标签。分隔线只画在第二行下面。从上到下：普通；被校正；长名字（只省略名字）+ 被校正；还没有记录（只写录入人）；公司名很长。读屏：“录入人 王小雨，记录时间 03-12 10:14，时间已校正”。</p>
+  </div>
+
+  <!-- 02 客户详情（手机，页面顶部） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll old" style="padding:0">
+        <div class="backbar"><a href="#">客户列表</a></div>
+        <div class="page-main">
+          <p class="eyebrow">法兰克福春季家居展 · 当前客户</p>
+          <h1>未命名客户 · <span class="tnum">03-12 10:14</span></h1>
+          <button class="text-button" type="button">重新加载记录</button>
+          <section class="panel" style="margin-top:24px">
+            <h2>交流原文</h2>
+            <p class="recorder-skip">录音区域（不变，这里省略）</p>
+            <button class="text-button" type="button" style="margin-top:12px">加载更早记录</button>
+            <article class="history-message" aria-label="第 1 条记录">
+              <p class="rec-line">第 1 条 · <span class="who">王小雨</span> · <span class="dt tnum">03-12 10:14</span> <span class="tz"><span>中欧时间</span></span></p>
+              <pre class="source-text">汉堡的进口商，要硅胶折叠收纳盒三种颜色。</pre>
+            </article>
+            <article class="history-message" aria-label="第 2 条记录">
+              <p class="rec-line">第 2 条 · <span class="who">李强</span> · <span class="dt tnum">03-12 09:12</span> <span class="tz"><span>中欧时间</span></span> <span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。">时间已校正</span></p>
+              <pre class="source-text">补充：每色 2000 个，目标价 1.8 欧。</pre>
+            </article>
+          </section>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">18-02 客户详情（手机，页面顶部）。页面标题没有客户名时写“未命名客户 · 第一条记录的时间”（展会时区）。每条记录的标题行：第 N 条 · 录入人 · MM-DD HH:mm 时区通称，被校正时跟同一个标签；14px muted（原来是 12px）。“日期 时间”不拆开，时区名不拆开，放不下时整个时区名换到下一行。第 2 条：被校正。</p>
+  </div>
+
+  <!-- 03 客户详情（手机，向下滚动后） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll old" style="padding:0">
+        <div class="backbar"><a href="#">客户列表</a></div>
+        <div class="page-main" style="padding-top:0">
+          <section class="panel cut-top">
+            <article class="history-message" aria-label="第 10 条记录">
+              <p class="rec-line">第 10 条 · <span class="who">zhang.wei.export2024</span> · <span class="dt tnum">03-11 16:30</span> <span class="tz"><span>中欧时间</span></span> <span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。">时间已校正</span></p>
+              <pre class="source-text">样品寄汉堡仓库。</pre>
+            </article>
+            <article class="history-message" aria-label="第 11 条记录">
+              <p class="rec-line">第 11 条 · <span class="who">陈一</span> · <span class="dt tnum">03-12 10:20</span> <span class="tz"><span>America/</span><wbr><span>Argentina/</span><wbr><span>Buenos_Aires</span></span> <span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。">时间已校正</span></p>
+              <pre class="source-text">外箱印客户 logo，下周二前发报价。</pre>
+            </article>
+            <article class="history-message" aria-label="第 12 条记录">
+              <p class="rec-line">第 12 条 · <span class="who">王小雨</span> · <span class="dt tnum">03-12 10:22</span> <span class="tz"><span>中欧时间</span></span></p>
+              <pre class="source-text">6 月底前到汉堡港。</pre>
+            </article>
+            <p class="fine-print">原文已保存，刷新或重新登录后仍可查看。</p>
+          </section>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">18-03 客户详情（手机，向下滚动后）。第 10 条：录入人是很长的邮箱前缀，名字可以在任意位置折行；第 11 条：浏览器不支持时区通称时退回 IANA 名（示意，实际同一展会的所有记录写法相同），只在“/”后面折行，整个时区名先换到下一行；第 12 条：两位数序号。</p>
+  </div>
+
+</div>
+
+<!-- 04、05 桌面（1280×800）：不是手机，不放进 .board，audit-mockups.mjs 不处理；截图见 states.md §4.1。 -->
+<div class="desk-board">
+  <div class="desk-wrap">
+    <div class="desk">
+      <div class="shell">
+        {{CTX:ok:已全部上传}}
+        <div class="old leads-main">
+          <section class="panel" aria-label="客户记录">
+            <h2>客户记录</h2>
+            <table class="lead-record-table">
+              <thead><tr><th scope="col">公司</th><th scope="col">国家</th><th scope="col">联系人</th><th scope="col">产品或需求</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+              <tbody>
+                <tr class="lead-main"><td><span class="lead-record-text">Nordlicht Haushalt GmbH</span></td><td><span class="lead-record-text">德国</span></td><td><span class="lead-record-text">Lena Vogt</span></td><td><span class="lead-record-text">硅胶折叠收纳盒</span></td><td>已确认</td>
+                  <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
+                <tr class="lead-rec"><td colspan="6"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-12 10:14</span></span></span></div></td></tr>
+                <tr class="lead-main"><td><span class="lead-record-text">Hemma AB</span></td><td><span class="lead-record-text">瑞典</span></td><td><span class="lead-record-text">Jonas Berg</span></td><td><span class="lead-record-text">藤编收纳篮</span></td><td>草稿待确认</td>
+                  <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
+                <tr class="lead-rec"><td colspan="6"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-12 09:12</span></span></span><span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。"><span class="sr-only">，</span>时间已校正</span></div></td></tr>
+                <tr class="lead-main"><td><span class="lead-record-text">Kurashi Store</span></td><td><span class="lead-record-text">日本</span></td><td><span class="lead-record-text">Aiko Tanaka</span></td><td><span class="lead-record-text">不锈钢保温杯</span></td><td>已确认</td>
+                  <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
+                <tr class="lead-rec"><td colspan="6"><div class="rec"><span class="who-when"><span class="who" title="zhang.wei.export2024"><span class="sr-only">录入人 </span>zhang.wei.export2024</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-11 16:30</span></span></span><span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。"><span class="sr-only">，</span>时间已校正</span></div></td></tr>
+                <tr class="lead-main"><td><span class="lead-record-text">公司未填写</span></td><td><span class="lead-record-text">—</span></td><td><span class="lead-record-text">—</span></td><td><span class="lead-record-text">—</span></td><td>待确认</td>
+                  <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
+                <tr class="lead-rec"><td colspan="6"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>陈一</span></span></div></td></tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
+      </div>
+      {{TABBAR:leads:0}}
+    </div>
+    <p class="frame-caption">18-04 客户列表（桌面 1280×800）。不加列：原有六列不动，每位客户下面那一行（录入人 · 时间 · 标签）和手机一样，横跨六列。外壳正文最宽 576px，表格 486px 宽（1024 宽时一样）。“操作”列放不下“查看 删除”、“删除”伸出表格右边，是旧页面原有的问题，照实画出，不归这次改。</p>
+  </div>
+
+  <div class="desk-wrap">
+    <div class="desk">
+      <div class="backbar" style="position:relative;z-index:1"><a href="#">客户列表</a></div>
+      <div class="page-main old" style="margin-top:-290px">
+        <p class="eyebrow">法兰克福春季家居展 · 当前客户</p>
+        <h1>Lena Vogt · Nordlicht Haushalt GmbH</h1>
+        <button class="text-button" type="button">重新加载记录</button>
+        <div class="lead-columns">
+          <section class="panel">
+            <h2>交流原文</h2>
+            <p class="recorder-skip">录音区域（省略）</p>
+            <article class="history-message" aria-label="第 1 条记录">
+              <p class="rec-line">第 1 条 · <span class="who">李强</span> · <span class="dt tnum">03-12 09:12</span> <span class="tz"><span>中欧时间</span></span> <span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。">时间已校正</span></p>
+              <pre class="source-text">补充：每色 2000 个，目标价 1.8 欧。</pre>
+            </article>
+            <article class="history-message" aria-label="第 2 条记录">
+              <p class="rec-line">第 2 条 · <span class="who">陈一</span> · <span class="dt tnum">03-12 10:20</span> <span class="tz"><span>America/</span><wbr><span>Argentina/</span><wbr><span>Buenos_Aires</span></span> <span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。">时间已校正</span></p>
+              <pre class="source-text">外箱印 logo。</pre>
+            </article>
+            <article class="history-message" aria-label="第 3 条记录">
+              <p class="rec-line">第 3 条 · <span class="who">zhang.wei.export2024</span> · <span class="dt tnum">03-11 16:30</span> <span class="tz"><span>中欧时间</span></span> <span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。">时间已校正</span></p>
+              <pre class="source-text">寄样品。</pre>
+            </article>
+          </section>
+          <section class="panel">
+            <h2>已确认资料</h2>
+            <dl class="lead-values"><div><dt>公司</dt><dd>Nordlicht Haushalt GmbH</dd></div><div><dt>联系人</dt><dd>Lena Vogt</dd></div><div><dt>国家</dt><dd>德国</dd></div><div><dt>产品</dt><dd>硅胶折叠收纳盒</dd></div></dl>
+          </section>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">18-05 客户详情（桌面 1280×800，页面已向下滚动约 290px，返回条固定在顶部）。宽于 800px 时“交流原文”一栏只有约 115px 的内容宽度。标题行按同一规则折行：“日期 时间”一行、时区名一行、标签一行。第 1 条：被校正；第 2 条：IANA 名只在“/”后面折行；第 3 条：长名字。</p>
+  </div>
+</div>
