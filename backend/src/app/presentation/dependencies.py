@@ -105,7 +105,9 @@ async def team_change_service(
     """
     async with transaction(request) as session:
         actor = await begin_team_change(session, principal.user_id)
-        yield TeamService(SqlIdentityRepository(session), actor, SqlTeamData(session))
+        yield TeamService(
+            SqlIdentityRepository(session, principal.user_id), actor, SqlTeamData(session)
+        )
 
 
 async def invite_accept_service(

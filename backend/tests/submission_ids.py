@@ -1,8 +1,9 @@
-"""测试辅助：五个带提交回执的写接口必须带前端生成的 ID（EA-22），这里默认补一个新的 UUID。
+"""测试辅助：六个带提交回执的写接口必须带前端生成的 ID（EA-22），这里默认补一个新的 UUID。
 
 - ``POST /exhibitions`` → ``id``（直接作为展会 id）
 - ``PATCH /exhibitions/{id}``、``PATCH /lead-drafts/{id}``、``POST /lead-drafts/{id}/confirm``
   → ``request_id``
+- ``PATCH /team``（EA-20 团队设置）→ ``request_id``
 - ``POST /messages/{id}/process`` → ``attempt_id``
 
 调用方已经写了这个字段（例如测试重放时故意复用同一个 ID）就原样保留。
@@ -20,11 +21,12 @@ _ID_FIELDS = (
     ("PATCH", re.compile(r"^/lead-drafts/[^/]+$"), "request_id"),
     ("POST", re.compile(r"^/lead-drafts/[^/]+/confirm$"), "request_id"),
     ("POST", re.compile(r"^/messages/[^/]+/process$"), "attempt_id"),
+    ("PATCH", re.compile(r"^/team$"), "request_id"),
 )
 
 
 def id_field(method: str, path: str) -> str | None:
-    """返回这个接口要求的 ID 字段名；不是这五个接口时返回 None。``path`` 不含 /api/v1。"""
+    """返回这个接口要求的 ID 字段名；不是这六个接口时返回 None。``path`` 不含 /api/v1。"""
     path = path.removeprefix("/api/v1").split("?", 1)[0]
     for verb, pattern, field in _ID_FIELDS:
         if method.upper() == verb and pattern.match(path):

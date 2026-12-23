@@ -1,6 +1,7 @@
 """EA-22 提交回执的数据库集成测试：真实 Auth、真实 app_runtime 连接、真实迁移。
 
-五个写接口（新建展会、修改展会、编辑草稿、确认草稿、AI 整理）各自验证（任务验收编号）：
+六个写接口（新建展会、修改展会、编辑草稿、确认草稿、AI 整理，以及 EA-20 的保存团队设置）
+各自验证（任务验收编号）：
 
 1. 正常提交后，这个 ID 有回执；
 2. 成功后用同一个 ID 重发，返回成功且不再改变任何东西；
@@ -43,6 +44,7 @@ from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
 from app.modules.exhibitions.infrastructure.repository import SqlWorkspaceRepository
+from app.modules.identity.infrastructure.repository import SqlIdentityRepository
 from app.modules.leads.application.contracts import (
     ExtractionFailed,
     ExtractionResult,
@@ -199,6 +201,74 @@ def test_update_exhibition_receipts(env, monkeypatch):
     r5 = new_id()
     api("PATCH", path, world.b1, {"request_id": r5, "name": "越权"}, 404)
     assert receipt_kind(world, world.b1, r5) is None
+
+
+def test_team_update_receipts(env, monkeypatch):
+    """EA-20 保存团队设置（公司背景与术语页）的回执，架构师验收 1–4、6（5 见并发测试）。"""
+    world, api, _ = env
+    a1, a2 = world.a1, world.a2
+    # 6. 新团队的公司英文名为空；成员 can_edit=False，管理员 True。
+    fresh = api("GET", "/team", a1)
+    assert fresh["company_name"] == "" and fresh["can_edit"] is True
+    assert api("GET", "/team", a2)["can_edit"] is False
+    # 1. 管理员保存三个字段，能改也能清空；每次都有回执。首尾空白先去掉再存。
+    r = new_id()
+    body = {
+        "request_id": r,
+        "company_name": "  Fictional Bags Ltd  ",
+        "company_background": "虚构的包装袋工厂。",
+        "product_glossary": "PP 袋\n",
+    }
+    saved = api("PATCH", "/team", a1, body)
+    assert saved["company_name"] == "Fictional Bags Ltd" and saved["product_glossary"] == "PP 袋"
+    assert receipt_kind(world, a1, r) == "team_update"
+    r_clear = new_id()
+    cleared = api("PATCH", "/team", a1, {"request_id": r_clear, "company_name": ""})
+    assert cleared["company_name"] == "" and cleared["company_background"] == "虚构的包装袋工厂。"
+    assert receipt_kind(world, a1, r_clear) == "team_update"
+    # 2. 同一个 request_id 重发：成功，返回当前设置，updated_at 不第二次变化，不把旧值写回。
+    replay = api("PATCH", "/team", a1, body)
+    assert replay["company_name"] == "" and replay["updated_at"] == cleared["updated_at"]
+    # 3. 成员保存被拒，没有回执；升为管理员后用同一个 ID 重发正常执行。
+    r_member = new_id()
+    api("PATCH", "/team", a2, {"request_id": r_member, "company_background": "越权"}, 403)
+    assert receipt_kind(world, a2, r_member) is None
+    assert api("GET", "/team", a1)["company_background"] == "虚构的包装袋工厂。"
+    # 4. 只改公司英文名：另一位管理员刚改的公司介绍不受影响（缺省字段不变）。
+    api("PATCH", f"/team/members/{a2['id']}", a1, {"role": "admin"})
+    by_a2 = api("PATCH", "/team", a2, {"request_id": r_member, "company_background": "a2 刚改"})
+    assert by_a2["company_background"] == "a2 刚改"
+    only_name = api("PATCH", "/team", a1, {"company_name": "Only Name Ltd"})
+    assert only_name["company_background"] == "a2 刚改"
+    assert only_name["company_name"] == "Only Name Ltd"
+    # 字数上限按 Unicode 字符、先去首尾空白：199 个字符加一个表情符号可以保存；201 个被拒。
+    emoji_name = "A" * 199 + "\N{GRINNING FACE}"
+    assert api("PATCH", "/team", a1, {"company_name": emoji_name})["company_name"] == emoji_name
+    background = "字" * 5000 + "\n\n\n"
+    assert (
+        len(api("PATCH", "/team", a1, {"company_background": background})["company_background"])
+        == 5000
+    )
+    r_long = new_id()
+    api("PATCH", "/team", a1, {"request_id": r_long, "company_name": "A" * 201}, 422)
+    assert receipt_kind(world, a1, r_long) is None
+    # 占用回执之后注入异常：整个事务回滚，回执和修改都没有；重发正常执行。
+    r_boom = new_id()
+    monkeypatch.setattr(SqlIdentityRepository, "update_team_settings", boom)
+    api("PATCH", "/team", a1, {"request_id": r_boom, "company_name": "注入"}, 500)
+    monkeypatch.undo()
+    assert receipt_kind(world, a1, r_boom) is None
+    assert api("GET", "/team", a1)["company_name"] == emoji_name
+    assert (
+        api("PATCH", "/team", a1, {"request_id": r_boom, "company_name": "X"})["company_name"]
+        == "X"
+    )
+    # 5. 同一个 ID 用于别的操作 → 409；request_id 必填。
+    api("POST", "/exhibitions", a1, {"id": r, "name": "撞团队设置的 ID"}, 409)
+    response = api.client.request(
+        "PATCH", "/api/v1/team", headers=a1["headers"], json={"company_name": "no id"}
+    )
+    assert response.status_code == 422
 
 
 def test_edit_draft_receipts(env, monkeypatch):
@@ -477,7 +547,8 @@ def wait_for_lock_waiters(world, timeout: float = 10.0, *, on_receipt: bool = Tr
 
 
 @pytest.mark.parametrize(
-    "endpoint", ["exhibition", "exhibition_update", "draft_edit", "draft_confirm", "process"]
+    "endpoint",
+    ["exhibition", "exhibition_update", "draft_edit", "draft_confirm", "process", "team_update"],
 )
 def test_concurrent_identical_requests_take_effect_once(env, endpoint):
     """6. 同一个 ID 的两个请求同时到达：都成功，只生效一次，没有死锁和 500。"""
@@ -492,6 +563,12 @@ def test_concurrent_identical_requests_take_effect_once(env, endpoint):
         method, path, status = "PATCH", f"/exhibitions/{fair['id']}", 200
         body = {"request_id": same, "name": "并发改名"}
         hold, params = "SELECT 1 FROM app.exhibitions WHERE id = %s FOR UPDATE", [fair["id"]]
+    elif endpoint == "team_update":
+        # 两个请求都先在 begin_team_change 里等团队行锁（固定锁顺序），拿到锁的先占回执；
+        # 后到的拿到团队行锁时先到的已提交，占用失败走重放。所以没有人停在回执主键上。
+        method, path, status = "PATCH", "/team", 200
+        body = {"request_id": same, "company_name": "Concurrent Ltd"}
+        hold, params = "SELECT 1 FROM app.teams WHERE id = %s FOR UPDATE", [a1["team_id"]]
     else:
         lead, message, draft = lead_with_draft(api, a1, fair["id"])
         hold, params, status = "SELECT 1 FROM app.leads WHERE id = %s FOR UPDATE", [lead["id"]], 200
@@ -511,7 +588,7 @@ def test_concurrent_identical_requests_take_effect_once(env, endpoint):
         holder.execute(hold, params)
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(api, method, path, a1, body, status) for _ in range(2)]
-            wait_for_lock_waiters(world, on_receipt=endpoint != "process")
+            wait_for_lock_waiters(world, on_receipt=endpoint not in ("process", "team_update"))
             holder.commit()
             first, second = (future.result(timeout=30) for future in futures)
     finally:
@@ -524,6 +601,9 @@ def test_concurrent_identical_requests_take_effect_once(env, endpoint):
         assert admin_scalar(world, sql, [same]) == 1
     elif endpoint == "exhibition_update":
         assert first["name"] == second["name"] == "并发改名"
+        assert first["updated_at"] == second["updated_at"]
+    elif endpoint == "team_update":
+        assert first["company_name"] == second["company_name"] == "Concurrent Ltd"
         assert first["updated_at"] == second["updated_at"]
     elif endpoint == "draft_edit":
         assert first["revision"] == second["revision"] == 2
