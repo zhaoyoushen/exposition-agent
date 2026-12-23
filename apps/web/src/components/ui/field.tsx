@@ -69,13 +69,12 @@ export function Field({ label, hint, error, children, className }: FieldProps) {
 export function FieldError({ id, children }: { id?: string; children: ReactNode }) {
   return (
     <p id={id} className="m-0 flex items-start gap-1.5 text-meta text-alert-ink">
+      {/* “!”用 ::before 画（和样稿 .err-text 一样）：不进 textContent，读屏和按文字找元素都只得到说明。 */}
       <span
         aria-hidden="true"
         data-field-error-icon=""
-        className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full bg-alert text-[12px] leading-none font-bold text-white"
-      >
-        !
-      </span>
+        className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full bg-alert text-[12px] leading-none font-bold text-white before:content-['!']"
+      />
       <span className="min-w-0">{children}</span>
     </p>
   );

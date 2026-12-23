@@ -183,7 +183,7 @@ export async function switchUser(page: Page, user: User) {
 export async function teamWithMember(request: APIRequestContext, teamName: string) {
   const admin = await createUser(request, "admin");
   await me(request, admin);
-  await api(request, admin, "PATCH", "/team", { name: teamName });
+  await api(request, admin, "PATCH", "/team", { name: teamName, request_id: randomUUID() });
   const member = await createUser(request, "member");
   const token = await newInvite(request, admin);
   expect((await api(request, member, "POST", "/invites/accept", { token })).status()).toBe(200);
@@ -195,7 +195,7 @@ export async function namedTeam(request: APIRequestContext, label: string) {
   const admin = await createUser(request, label);
   await me(request, admin);
   const teamName = `E2E 03b ${label} ${randomUUID().slice(0, 4)}`;
-  await api(request, admin, "PATCH", "/team", { name: teamName });
+  await api(request, admin, "PATCH", "/team", { name: teamName, request_id: randomUUID() });
   return { admin, teamName, token: await newInvite(request, admin) };
 }
 
