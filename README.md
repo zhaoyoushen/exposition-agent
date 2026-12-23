@@ -298,7 +298,7 @@ npx.cmd playwright test -c playwright.invites.config.ts --project=android-pixel 
 - 不加 `--project` 时三个项目都跑（Edge 单个项目本机约 8 分钟）。移动项目是引擎加设备参数的模拟，不等于真机。
 - 非默认的 Supabase 栈用 `TEST_SUPABASE_WORKDIR` 指定 `--workdir`（测试和账号清理都读它），`SUPABASE_CLI` 可指定 CLI 可执行文件；后端和前端仍读 `backend/.env`、`apps/web/.env.local`。换了 `E2E_WEB_PORT` 时，这个栈 `supabase/config.toml` 的 `additional_redirect_urls` 也要允许新端口的 `/auth/callback`，否则邮件确认用例会跳到 3000。
 - 测试账号的邮箱是 `e2e-<本次运行编号>-…@example.test`；跑完由 `tests/support/invites-teardown.ts` 按运行编号删除（先删团队再删账号，与其他 e2e 共用 `backend/tests/cleanup_test_users.py`）。
-- CI 的 `e2e-invites` 任务在 `apps/web/**` 或工作流变化时，用一次性的本地 Supabase 并行跑 `webkit-iphone`、`android-pixel` 两个项目；它不是必需检查。
+- CI 的 `e2e-invites` 任务在 `apps/web/**`、`backend/src/**`、`backend/alembic/**`、`supabase/**`、`scripts/configure-local.py`、`scripts/local_supabase.py`、e2e 用到的后端账号清理脚本（`backend/tests/cleanup_test_users.py`、`backend/tests/team_support.py`）或工作流变化时，用一次性的本地 Supabase 并行跑 `webkit-iphone`、`android-pixel` 两个项目；它不是必需检查。
 
 `npm run build` 构建生产版本；随后 `npm run start` 启动。生产首页不显示联调入口，`/dev/health` 返回 404。这些是本地生产构建验证，尚未部署公网服务。
 
