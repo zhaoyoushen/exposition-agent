@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { JoinView, type JoinViewState } from "@/components/team/join-view";
 import { TeamView, type TeamActions, type TeamSheet } from "@/components/team/team-view";
 import type { InviteStatus, MemberList } from "@/lib/team-api";
 
@@ -61,6 +60,9 @@ const actions: TeamActions = {
   revokeInvite: wait,
   setRole: wait,
   remove: wait,
+  refreshInvite: async () => ({ active: true, expires_at: expires }),
+  refreshMembers: async () => list(true),
+  notify: () => undefined,
 };
 
 type PreviewTeamState = {
@@ -69,7 +71,13 @@ type PreviewTeamState = {
   sheet?: TeamSheet;
   busy?: string;
   error?: string;
+  errorBody?: string;
   failed?: string;
+  unclear?: string;
+  /** 管理员看自己的详情（“降为成员”可用）。 */
+  selfDemotable?: boolean;
+  /** 自己的显示名很长（“（我）”不能跟着名字被省略）。 */
+  longOwnName?: boolean;
 };
 
 const teamStates: Record<string, PreviewTeamState> = {
@@ -153,41 +161,115 @@ const teamStates: Record<string, PreviewTeamState> = {
     sheet: { kind: "member", userId: "u4" },
   },
   "team-member-readonly": { manage: false, invite: { active: false, expires_at: null } },
+  // EA-03b：二次确认（14-11、14-12、14-13）和移除结果不明确（14-09、14-10）。
+  "team-confirm-revoke": {
+    manage: true,
+    invite: { active: true, expires_at: expires },
+    sheet: { kind: "confirm-revoke" },
+  },
+  "team-confirm-new-link": {
+    manage: true,
+    invite: { active: true, expires_at: expires },
+    sheet: { kind: "confirm-new-link" },
+  },
+  "team-self-detail": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "member", userId: "u1" },
+    selfDemotable: true,
+  },
+  "team-confirm-demote-self": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "confirm-demote-self", userId: "u1" },
+    selfDemotable: true,
+  },
+  "team-remove-verifying": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "confirm-remove", userId: "u3" },
+    busy: "remove",
+  },
+  // Designer R1：明确的拒绝（4xx）只显示原因，按钮不改字。
+  "team-revoke-rejected": {
+    manage: true,
+    invite: { active: true, expires_at: expires },
+    sheet: { kind: "confirm-revoke" },
+    error: "现在不能作废这个链接。",
+  },
+  "team-remove-rejected": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "confirm-remove", userId: "u3" },
+    error: "团队至少要有一位管理员",
+  },
+  "team-role-unclear": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "member", userId: "u3" },
+    error: "没能确认角色是否改成功",
+    errorBody: "连接超时，请重新确认。",
+    unclear: "role",
+  },
+  "team-long-own-name": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    longOwnName: true,
+  },
+  "team-remove-unclear": {
+    manage: true,
+    invite: { active: false, expires_at: null },
+    sheet: { kind: "confirm-remove", userId: "u3" },
+    error: "没能确认是否移除成功",
+    errorBody: "连接不上，请检查网络后重新确认。",
+    unclear: "remove",
+  },
 };
 
-const joinStates: Record<string, JoinViewState> = {
-  "join-signed-out": { kind: "signed-out" },
-  "join-joining": { kind: "joining" },
-  "join-joined": { kind: "joined", teamName: "Nordwind 外贸" },
-  "join-invalid": { kind: "invalid" },
-  "join-no-token": { kind: "no-token" },
-  "join-has-customer-data": { kind: "has_customer_data", teamName: "Nordwind 外贸" },
-  "join-has-other-members": { kind: "has_other_members", teamName: "Nordwind 外贸" },
-  "join-failed": { kind: "failed", message: "网络断了或服务器暂时出错，请再试一次。" },
-};
-
-export const PREVIEW_STATES = [...Object.keys(teamStates), ...Object.keys(joinStates)];
+export const PREVIEW_STATES = Object.keys(teamStates);
 
 export function TeamPreview({ state }: { state: string }) {
-  if (state in joinStates)
-    return <JoinView state={joinStates[state]} onPaste={wait} onRetry={() => undefined} />;
-  const team = teamStates[state];
-  if (team)
+  const preview = teamStates[state];
+  if (preview) {
+    const members = list(preview.manage);
+    if (preview.longOwnName)
+      members.items = members.items.map((m) =>
+        m.user_id === "u1"
+          ? { ...m, display_name: "chen.yi.nordwind.trade.fair.sales.team.lead@example.test" }
+          : m,
+      );
+    if (preview.selfDemotable) {
+      // 团队里有两位管理员：自己可以降级（14-13 的前提）。
+      members.admin_count = 2;
+      members.items = members.items.map((m) =>
+        m.user_id === "u1"
+          ? { ...m, can_demote: true }
+          : m.user_id === "u2"
+            ? { ...m, role: "admin" as const, can_promote: false, can_demote: true }
+            : m,
+      );
+    }
     return (
       <TeamView
         key={state}
-        members={list(team.manage)}
-        invite={team.invite}
+        members={members}
+        invite={preview.invite}
         actions={actions}
-        initialSheet={team.sheet}
-        initialBusy={team.busy ?? null}
-        initialError={team.error}
-        initialFailed={team.failed ?? null}
+        initialSheet={preview.sheet}
+        initialBusy={preview.busy ?? null}
+        initialError={preview.error}
+        initialErrorBody={preview.errorBody}
+        initialFailed={preview.failed ?? null}
+        initialUnclear={preview.unclear ?? null}
       />
     );
+  }
   return (
     <main className="mx-auto grid max-w-xl gap-2 bg-paper p-4 font-sans">
       <h1 className="m-0 text-title font-bold">EA-03 团队界面预览</h1>
+      <p className="m-0">
+        /join 的状态在 <Link href="/dev/join">/dev/join</Link>。
+      </p>
       <ul className="m-0 grid gap-1 p-0 pl-5">
         {PREVIEW_STATES.map((name) => (
           <li key={name}>
