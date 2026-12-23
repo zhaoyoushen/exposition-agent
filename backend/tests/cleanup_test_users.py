@@ -16,7 +16,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent / "src")]
+# local_stack 在仓库的 scripts/ 下（EA-SEC-05 后续 PR 从 backend/tests 移过去）。
+sys.path[:0] = [str(HERE), str(HERE.parent / "src"), str(HERE.parents[1] / "scripts")]
 
 from local_stack import CleanupRefused, stack_status  # noqa: E402
 from team_support import admin_url, delete_test_users  # noqa: E402
