@@ -14,6 +14,7 @@ import {
   byDeleteTime,
   earliestDelete,
   itemTitle,
+  keepTogether,
   rejectReasonText,
   syncRow,
 } from "@/lib/local-queue/labels";
@@ -164,7 +165,7 @@ export function SyncPanel() {
                 <li key={item.id} className="flex items-start justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1">
                     <p className="m-0 text-body font-semibold text-ink">{itemTitle(item)}</p>
-                    <p className="m-0 mt-1 text-meta text-muted">{row.detail}</p>
+                    <p className="m-0 mt-1 text-meta text-muted">{keepTogether(row.detail)}</p>
                     {item.state === "rejected" && !item.blocked ? (
                       <p className="m-0 mt-1 text-meta text-alert-ink">{rejectReasonText(item)}</p>
                     ) : null}

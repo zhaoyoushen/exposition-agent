@@ -105,3 +105,27 @@ def test_data_flow_rows():
         "name": "new-vendor",
         "outside_mainland_china": True,
     }
+
+
+def test_relative_dates_use_the_capture_time_of_the_trigger():
+    """EA-08 验收 14：断网 3 天后才同步的“明天”，按存下那天的明天解析。"""
+    from app.modules.leads.application.context import ContextBuilder
+
+    captured = datetime(2026, 3, 9, 10, 0, tzinfo=UTC)
+    received = captured + timedelta(days=3)
+    record = {
+        "sequence": 1,
+        "content": "明天发报价",
+        "recorded_at": received,
+        "captured_at": captured,
+    }
+    built = ContextBuilder().build(
+        [record],
+        {"confirmed_data": None},
+        None,
+        {"timezone": "Europe/Berlin", "name": "虚构展会"},
+        {"company_background": "", "product_glossary": ""},
+        [],
+        0,
+    )
+    assert built.recorded_at == captured

@@ -137,12 +137,14 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
 
             async def message(content, day):
                 saved = await service.submit(conversation, uuid4(), content)
-                # app_runtime 没有 messages.recorded_at 的 UPDATE 权限（ADR 0014 授权矩阵），
-                # 测试用迁移角色改写接收时间来模拟跨天录入。
+                # app_runtime 没有 messages.recorded_at / captured_at 的 UPDATE 权限
+                # （ADR 0014 授权矩阵），测试用迁移角色改写接收时间和采集时间来模拟跨天录入
+                # （EA-08 起相对日期按采集时间解析）。
                 with as_admin(settings) as conn:
+                    when = datetime(2026, 9, day, 10, tzinfo=UTC)
                     conn.execute(
-                        "UPDATE app.messages SET recorded_at=%s WHERE id=%s",
-                        [datetime(2026, 9, day, 10, tzinfo=UTC), saved["id"]],
+                        "UPDATE app.messages SET recorded_at=%s, captured_at=%s WHERE id=%s",
+                        [when, when, saved["id"]],
                     )
                 return saved
 

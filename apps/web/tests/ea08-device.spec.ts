@@ -326,3 +326,93 @@ test("核对文字：改文字、选新客户、开始整理是一个请求，�
     },
   ]);
 });
+
+test("同步面板：被明确拒绝的标“无法上传”，有原因和“放弃这条”（二次确认）", async ({ page }) => {
+  const state = backend({ submitStatus: 422 });
+  await stub(page, state);
+  await page.goto("/record");
+  await typeRecord(page, "展会已经被删除的那一条");
+  await expect.poll(() => state.submits.length).toBe(1);
+  await page.getByRole("button", { name: /1 条无法上传/ }).click();
+  const panel = page.getByRole("dialog", { name: "还有 1 条在这台手机上" });
+  await expect(panel.getByText("无法上传")).toBeVisible();
+  await shoot(page, "07-sync-panel-rejected");
+  await panel.getByRole("button", { name: /放弃这条：未命名客户 · 文字/ }).click();
+  await expect(page.getByRole("dialog", { name: "放弃这条内容？" })).toBeVisible();
+  await shoot(page, "08-discard-one-confirm");
+  await page.getByRole("button", { name: "放弃这条", exact: true }).click();
+  await expect(page.getByText("已放弃 1 条内容")).toBeVisible();
+});
+
+test("第一次录音前：数据去向说明（按配置选写法），“先不录”不录音", async ({ page }) => {
+  await stub(page, backend());
+  await page.goto("/record");
+  await page.getByRole("button", { name: /说一位客户/ }).click();
+  const notice = page.getByRole("dialog", { name: "录音和文字会去哪里" });
+  await expect(notice).toBeVisible();
+  await expect(notice.getByText(/文字会发给 OpenRouter 的 AI 模型/)).toBeVisible();
+  await expect(
+    notice.getByText("请只录你自己总结的客户要点，不要录下和客户的对话。"),
+  ).toBeVisible();
+  await expect(notice.getByRole("button", { name: "关闭" })).toHaveCount(0);
+  await shoot(page, "09-data-use-notice");
+  await notice.getByRole("button", { name: "先不录" }).click();
+  await expect(page.getByRole("dialog", { name: "正在录音" })).toHaveCount(0);
+});
+
+test("核对文字：补充给已有客户，选择客户面板按公司名和联系人搜索", async ({ page }) => {
+  const state = backend({
+    pending: {
+      retry: [],
+      review: [
+        {
+          id: "a0000000-0000-4000-8000-000000000002",
+          content: "汉堡的 Nordlicht，联系人 Lena，要硅胶收纳盒",
+          original_content: "汉堡的 Nordlicht，联系人 Lena，要硅胶收纳盒",
+          capture_kind: "voice",
+          captured_at: "2026-03-12T08:14:00Z",
+          created_by: USER_ID,
+          created_by_name: "王小雨",
+          is_mine: true,
+          resolution: "needs_selection",
+        },
+      ],
+      confirm: [],
+      processing: [],
+      notes_count: 0,
+      needs_action: 1,
+      exhibition_timezone: "Europe/Berlin",
+    },
+    leads: [
+      {
+        id: "1ead0000-0000-4000-8000-000000000001",
+        exhibition_id: FAIR,
+        conversation_id: "c1",
+        version: 1,
+        confirmed_data: {
+          company: "Nordlicht GmbH",
+          contact_name: "Lena Vogt",
+          country: "Germany",
+          product: "硅胶收纳盒",
+        },
+        draft_data: null,
+      },
+    ],
+  });
+  await stub(page, state);
+  await page.goto("/inbox/review/a0000000-0000-4000-8000-000000000002");
+  await page.getByText("补充给已有客户…").click();
+  const sheet = page.getByRole("dialog", { name: "选择客户" });
+  await expect(sheet.getByText("Lena Vogt · Nordlicht GmbH")).toBeVisible();
+  await shoot(page, "10-select-customer");
+  await sheet.getByText("Lena Vogt · Nordlicht GmbH").click();
+  await expect(page.getByText("补充给 Lena Vogt")).toBeVisible();
+  await expect(page.getByRole("button", { name: "换一位" })).toBeVisible();
+  await shoot(page, "11-customer-chosen");
+  await page.getByRole("button", { name: "文字没问题，开始整理" }).click();
+  await expect.poll(() => state.reviews.length).toBe(1);
+  expect(state.reviews[0]).toMatchObject({
+    target: "existing",
+    lead_id: "1ead0000-0000-4000-8000-000000000001",
+  });
+});

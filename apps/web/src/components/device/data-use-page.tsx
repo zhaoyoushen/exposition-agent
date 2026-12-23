@@ -9,7 +9,7 @@ export function DataUsePage() {
   const { me } = useShell();
   const flow = me?.data_flow ?? null;
   return (
-    <div className="mx-auto grid w-full max-w-xl gap-3 px-4 pb-6">
+    <div className="grid gap-3">
       <h1 className="m-0 text-title font-bold">{dataUseNotice(flow).title}</h1>
       <DataUseNoticeBody flow={flow} />
     </div>

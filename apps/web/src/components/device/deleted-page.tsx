@@ -50,7 +50,7 @@ export function DeletedPage() {
     };
   }, [queue.userId, queue.unnotified.length]);
   return (
-    <div className="mx-auto grid w-full max-w-xl gap-3 px-4 pb-6">
+    <div className="grid gap-3">
       <h1 className="m-0 text-title font-bold">已删除的内容</h1>
       <p className="m-0 text-meta text-muted">
         这台手机上到期还没上传而自动删除的内容，以及录音读不出的内容。只记名称和时间，内容不能恢复。最多保留

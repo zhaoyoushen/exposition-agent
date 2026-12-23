@@ -22,6 +22,7 @@ import { durationLabel, phoneDay } from "@/lib/local-queue/time";
 import { useDeviceQueue } from "../device/device-queue";
 import { useMinuteClock } from "../device/sync-panel";
 import { usePendingCount } from "../shell/use-pending-count";
+import { MicIcon } from "../shell/nav-icons";
 import { WithCurrentExhibition } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
 import { Banner, BannerAction } from "../ui/banner";
@@ -201,9 +202,9 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
       >
         <span
           aria-hidden="true"
-          className="grid size-14 place-items-center rounded-full bg-white/20 text-name"
+          className="grid size-14 place-items-center rounded-full bg-white/20 [&>svg]:size-7"
         >
-          🎙
+          <MicIcon />
         </span>
         <span className="text-name font-bold">说一位客户</span>
         <span className="text-meta text-[#E3EFE8]">

@@ -37,7 +37,7 @@ export function NotesList() {
     };
   }, [current, attempt]);
   return (
-    <div className="mx-auto grid w-full max-w-xl gap-3 px-4 pb-6">
+    <div className="grid gap-3">
       <h1 className="m-0 text-title font-bold">展会笔记</h1>
       {failure ? (
         <div role="alert">

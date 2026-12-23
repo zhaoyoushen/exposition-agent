@@ -202,7 +202,7 @@ function ReviewForm({
 
   return (
     <>
-      <div className="mx-auto grid w-full max-w-xl gap-3 px-4 pb-4">
+      <div className="grid gap-3">
         <div className="flex items-center justify-between">
           <h1 className="m-0 text-title font-bold">核对文字</h1>
           {position ? <span className="text-meta text-muted">{position}</span> : null}
@@ -302,7 +302,8 @@ function ReviewForm({
           </ChoiceRow>
         </fieldset>
       </div>
-      <ActionBar label="核对操作">
+      {/* 页面框（AppPage）的 main 有左右和底部内边距：操作栏贴边贴底。 */}
+      <ActionBar label="核对操作" className="-mx-4 -mb-6">
         <div className="grid grid-cols-[8rem_1fr] gap-2">
           <Button variant="secondary" disabled={busy} onClick={() => router.push("/inbox")}>
             稍后
