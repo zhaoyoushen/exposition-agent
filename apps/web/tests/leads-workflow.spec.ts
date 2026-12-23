@@ -192,6 +192,7 @@ async function recordTyped(page: Page, nav: Locator, text: string) {
  */
 async function review(page: Page, nav: Locator, text: string, choice: string) {
   await nav.getByRole("link", { name: /待处理/ }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
   const link = page.getByRole("link", { name: new RegExp(text) });
   await expect(async () => {
     await page.reload();

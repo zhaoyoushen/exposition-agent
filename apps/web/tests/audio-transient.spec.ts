@@ -96,7 +96,12 @@ test("补充一条的录音存进手机，转写暂时失败后自动再试，�
     await page.getByRole("button", { name: "存下来" }).click();
     await expect(page.getByText("已存到手机，可以接待下一位了。")).toBeVisible();
     await nav.getByRole("link", { name: /待处理/ }).click();
-    await expect(page.getByText("暂记：展台有人问样品。")).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/inbox$/);
+    // 待处理只在打开时读一次：上传完成前打开的要刷新。
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByText("暂记：展台有人问样品。")).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
   } finally {
     // 先删团队再删账号（见 support/cleanup-users.ts）；失败会让测试失败。
     cleanupTestUsers([user.id]);
