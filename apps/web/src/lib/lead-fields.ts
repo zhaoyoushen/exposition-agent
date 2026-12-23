@@ -24,6 +24,8 @@ export type Draft = {
   revision: number;
   base_version: number;
   candidate_data: LeadFields;
+  /** 这份草稿包含了哪些记录（EA-06b，tb0007）。 */
+  included_message_ids?: string[];
 };
 
 /** 一条记录的整理状态（服务器读取时推导，EA-05/06）：已整理 / 整理中 / 整理失败。 */
@@ -49,6 +51,9 @@ export type LeadMessage = {
   id: string;
   client_message_id: string;
   content: string;
+  /** 首次提交的文字（EA-07，tb0008）：和 content 不同时显示“看修改前的文字”。 */
+  original_content?: string;
+  capture_kind?: "voice" | "text" | "card";
   recorded_at: string;
   /** 记录时间：手机首次保存的时间（EA-08 之前等于服务器接收时间）。 */
   captured_at?: string;

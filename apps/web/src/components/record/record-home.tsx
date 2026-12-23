@@ -1,31 +1,285 @@
 "use client";
 
-import { ExhibitionConversation } from "../exhibition-conversation";
+/**
+ * 记录首页（EA-17；样稿 01、02-02、08、17、20-04、20-05；states.md §1、§1.1）。
+ *
+ * - 一条横幅（按优先级，同一屏只一条）；
+ * - 三个数字：今天已记、等你处理、已确认（`GET /exhibitions/{id}/summary`，本人、当前展会，PO D9）。
+ *   “等你处理”加上本机的转写失败（它属于“需要重试”，Designer 界面 6）。回到前台和每 60 秒刷新，不做推送；
+ * - “说一位客户”大按钮（全屏录音）、“打字记录”。EA-09 之前不显示“拍名片”，“打字记录”占满一行（PO Q5）；
+ * - “刚刚记的”：这台手机上还没上传的内容（当前展会），每条带状态标签；
+ * - 存下后提示“已存到手机”；录音被打断时提示“录音被打断，已存下 42 秒。”（不自动消失，“知道了”）。
+ *
+ * 没有当前展会时不能录（EA-17 验收 4）：交给 `WithCurrentExhibition` 显示 08-01 / 08-07。
+ */
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import type { Exhibition } from "@/lib/exhibition-context";
+import { apiRequest } from "@/lib/api-client";
+import { itemMeta, itemTitle, listChip } from "@/lib/local-queue/labels";
+import { getMeta, setMeta } from "@/lib/local-queue/store";
+import { durationLabel, phoneDay } from "@/lib/local-queue/time";
+import { useDeviceQueue } from "../device/device-queue";
+import { useMinuteClock } from "../device/sync-panel";
+import { usePendingCount } from "../shell/use-pending-count";
 import { WithCurrentExhibition } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
+import { Banner, BannerAction } from "../ui/banner";
+import { cx, focusRing } from "../ui/cx";
+import { FloatingToast } from "../ui/floating-toast";
+import { StatusChip, type StatusTone } from "../ui/status-chip";
+import { CaptureFlow, type CaptureDone, type CaptureMode } from "./capture-flow";
+import { chooseHomeBanner, HomeBannerView, storageLow } from "./home-banner";
+import type { MicError } from "./use-recorder";
 
-/**
- * 记录首页（过渡版）。EA-17 会把这里重做成“说一位客户”大按钮 + 全屏录音；在那之前，
- * 现有的展会记录（随手记：录音或打字 → 选择新客户 / 已有客户 / 只是展会笔记）放在这里，
- * 它的归属流程就是 PO 定下的“待处理项选归属”的现有版本（ia-and-flows §2 现有页面去向）。
- * 组件本身的样式迁移归 EA-17。
- */
+const TONE: Record<string, StatusTone> = {
+  local: "local",
+  processing: "processing",
+  due: "due",
+  fail: "failed",
+};
+
+type Summary = { recorded_today: number; needs_action: number; confirmed: number };
+
+function reminderKey(userId: string): string {
+  return `reminder_day:${userId}`;
+}
+
+const MIC_TEXT: Record<MicError, string> = {
+  denied:
+    "浏览器不让用麦克风。可以先打字。要录音，请在浏览器的网站设置里允许使用麦克风，再点“再试一次”。",
+  missing: "没有找到麦克风。请连接设备后再试一次，也可以先打字。",
+  busy: "麦克风暂时用不了，请关闭占用麦克风的程序后再试一次，也可以先打字。",
+  other: "没能开始录音。请再试一次，也可以先打字。",
+};
+
 export function RecordHome() {
-  const { me } = useShell();
   return (
     <>
       <h1 className="sr-only">记录</h1>
-      {/* 旧组件自带 28px 上外边距（.lead-list-panel），外壳顶部条下面不需要，用 *:mt-0 去掉。 */}
-      <div className="*:mt-0">
-        <WithCurrentExhibition>
-          {(exhibition) => (
-            <ExhibitionConversation
-              key={`public:${me?.user_id}:${exhibition.id}`}
-              exhibitionId={exhibition.id}
-            />
-          )}
-        </WithCurrentExhibition>
-      </div>
+      <WithCurrentExhibition>
+        {(exhibition) => <Home exhibition={exhibition} />}
+      </WithCurrentExhibition>
     </>
+  );
+}
+
+function Home({ exhibition }: { exhibition: Exhibition }) {
+  const { me, offline } = useShell();
+  const queue = useDeviceQueue();
+  const now = useMinuteClock();
+  const userId = me?.user_id ?? "";
+  const [mode, setMode] = useState<CaptureMode | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [interrupted, setInterrupted] = useState<string | null>(null);
+  const [micError, setMicError] = useState<MicError | null>(null);
+  const [lowStorage, setLowStorage] = useState(false);
+  const [reminderDay, setReminderDay] = useState<string | null>("unknown");
+
+  const loadSummary = useCallback(async () => {
+    const body = (await apiRequest(`/exhibitions/${exhibition.id}/summary`)) as Summary;
+    return body;
+  }, [exhibition.id]);
+  const summary = usePendingCount<Summary>(loadSummary);
+
+  useEffect(() => {
+    let active = true;
+    void storageLow().then((low) => active && setLowStorage(low));
+    void getMeta<string>(reminderKey(userId))
+      .catch(() => null)
+      .then((day) => active && setReminderDay(day));
+    return () => {
+      active = false;
+    };
+  }, [userId, queue.items.length]);
+
+  // 上次没来得及转正的录音（页面加载时发现）：同一个提示条，“上次的录音被打断”。
+  const { recovered, clearRecovered } = queue;
+  const shownInterrupted =
+    interrupted ??
+    (recovered !== null ? `上次的录音被打断，已存下 ${durationLabel(recovered)}。` : null);
+  const dismissInterrupted = () => {
+    setInterrupted(null);
+    clearRecovered();
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const mine = queue.items.filter((item) => item.exhibitionId === exhibition.id);
+  const banner = chooseHomeBanner(
+    queue.items,
+    now,
+    queue.inFlight,
+    lowStorage,
+    reminderDay === "unknown" || reminderDay === phoneDay(now),
+  );
+
+  // “第 5 天起的提醒”当天点过“立即同步”或离开过记录首页就不再出现（按手机日历日，按账号记）。
+  const showedReminder = banner?.kind === "reminder";
+  useEffect(() => {
+    if (!showedReminder || !userId) return;
+    return () => {
+      void setMeta(reminderKey(userId), phoneDay(Date.now())).catch(() => undefined);
+    };
+  }, [showedReminder, userId]);
+
+  const sync = () => {
+    if (showedReminder) {
+      void setMeta(reminderKey(userId), phoneDay(Date.now())).catch(() => undefined);
+      setReminderDay(phoneDay(Date.now()));
+    }
+    queue.openPanel({ sync: true });
+  };
+
+  const onDone = useCallback((done: CaptureDone) => {
+    setMode(null);
+    if (done.kind === "mic_error") {
+      setMicError(done.error);
+      return;
+    }
+    if (done.kind !== "saved") return;
+    setMicError(null);
+    if (done.interrupted && done.durationMs !== null) {
+      setInterrupted(`录音被打断，已存下 ${durationLabel(done.durationMs)}。`);
+    } else {
+      setToast("已存到手机，可以接待下一位了。");
+    }
+  }, []);
+
+  const localRetry = mine.filter((item) => item.state === "transcribe_failed").length;
+  const hasBanner = Boolean(banner) || Boolean(micError);
+
+  return (
+    <div className="grid gap-3">
+      {micError ? (
+        <Banner
+          tone="alert"
+          title="麦克风未授权"
+          action={<BannerAction onClick={() => setMode("voice")}>再试一次</BannerAction>}
+        >
+          {MIC_TEXT[micError]}
+        </Banner>
+      ) : (
+        <HomeBannerView banner={banner} now={now} online={queue.online} onSync={sync} />
+      )}
+
+      <dl className="m-0 grid grid-cols-3 gap-2" aria-label="今天的数字">
+        {(
+          [
+            ["今天已记", summary?.recorded_today],
+            ["等你处理", summary ? summary.needs_action + localRetry : localRetry || undefined],
+            ["已确认", summary?.confirmed],
+          ] as const
+        ).map(([label, value]) => (
+          <div
+            key={label}
+            className="rounded-md border border-line bg-surface px-3 py-2 text-center"
+          >
+            <dd className="m-0 font-num text-name font-bold tabular-nums text-ink">
+              {value ?? "—"}
+            </dd>
+            <dt className="text-meta text-muted">{label}</dt>
+          </div>
+        ))}
+      </dl>
+
+      <button
+        type="button"
+        onClick={() => {
+          dismissInterrupted();
+          setMode("voice");
+        }}
+        className={cx(
+          "grid w-full cursor-pointer place-items-center gap-1 rounded-lg bg-booth text-white",
+          hasBanner ? "min-h-40" : "min-h-50",
+          focusRing,
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className="grid size-14 place-items-center rounded-full bg-white/20 text-name"
+        >
+          🎙
+        </span>
+        <span className="text-name font-bold">说一位客户</span>
+        <span className="text-meta text-[#E3EFE8]">
+          {micError
+            ? "麦克风未授权"
+            : queue.online && !offline
+              ? "点一下开始，说完再点一下"
+              : "离线也能录，先存在手机上"}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setMode("text")}
+        className={cx(
+          "grid min-h-16 w-full cursor-pointer place-items-center rounded-md border-[1.5px] border-booth bg-surface text-booth-deep",
+          focusRing,
+        )}
+      >
+        <span className="text-body font-bold">打字记录</span>
+        <span className="text-meta text-muted">不方便说话时</span>
+      </button>
+
+      <section aria-labelledby="recent-title" className="grid gap-2">
+        <div className="flex items-center justify-between">
+          <h2 id="recent-title" className="m-0 text-title font-bold">
+            {mine.length ? `还在手机上 ${mine.length} 条` : "刚刚记的"}
+          </h2>
+          <Link href="/inbox" className="text-meta font-semibold text-booth-deep">
+            全部待处理{summary ? ` ${summary.needs_action + localRetry}` : ""}
+          </Link>
+        </div>
+        {mine.length ? (
+          <ul className="m-0 list-none divide-y divide-line rounded-md border border-line bg-surface p-0">
+            {mine.map((item) => {
+              const chip = listChip(item, { now, online: queue.online, inFlight: queue.inFlight });
+              return (
+                <li key={item.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="m-0 truncate text-body font-semibold">
+                      {itemTitle(item).split(" · ")[0]}
+                    </p>
+                    <p className="m-0 text-meta text-muted">{itemMeta(item, now)}</p>
+                  </div>
+                  <StatusChip tone={TONE[chip.tone]}>{chip.text}</StatusChip>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="m-0 text-meta text-muted">
+            这台手机上没有没上传的内容。记下的客户转写好后会出现在“待处理”里。
+          </p>
+        )}
+        {mine.length ? (
+          <p className="m-0 text-meta text-muted">已存的内容不会因为刷新或关掉浏览器而丢失。</p>
+        ) : null}
+      </section>
+
+      <CaptureFlow
+        mode={mode}
+        target={{ kind: "inbox" }}
+        exhibitionName={exhibition.name}
+        userId={userId}
+        dataFlow={me?.data_flow ?? null}
+        online={queue.online}
+        onDone={onDone}
+      />
+      {shownInterrupted ? (
+        <FloatingToast
+          text={shownInterrupted}
+          aboveNav
+          action={{ label: "知道了", onClick: dismissInterrupted }}
+        />
+      ) : (
+        <FloatingToast text={toast} aboveNav />
+      )}
+    </div>
   );
 }

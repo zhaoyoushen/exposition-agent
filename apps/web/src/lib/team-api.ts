@@ -5,6 +5,7 @@
  * 邀请令牌只在生成时返回一次；链接把令牌放在 `#t=` 片段里，浏览器不会把片段发给服务器。
  */
 import { ApiError, apiRequest, resetMembership } from "./api-client";
+import { FAILURE_TEXT, type FailureReason } from "./failure-text";
 
 export type Member = {
   user_id: string;
@@ -57,20 +58,8 @@ export function tokenFromText(text: string): string | null {
   return token ? decodeURIComponent(token) : null;
 }
 
-/**
- * 请求没有明确结果时的原因，界面按它选通用文案（states.md 通用规则“连接出错的通用文案”）：
- * network 没有回应；timeout 超时；server 服务器 5xx（或其他没有业务说明的失败）；
- * unreadable 返回内容读不懂。
- */
-export type FailureReason = "network" | "timeout" | "server" | "unreadable";
-
-/** 读取类失败的原因句（states.md 通用规则；15-07 横幅正文、14-10 横幅正文都用这一组）。 */
-export const FAILURE_TEXT: Record<FailureReason, string> = {
-  network: "连接不上，请检查网络后再试一次。",
-  timeout: "连接超时，请再试一次。",
-  server: "服务暂时不可用，请稍后再试。",
-  unreadable: "出了点问题，请刷新页面再试。",
-};
+/** 读取类失败的原因句只有一份（`failure-text.ts`）；这里转出，保留 EA-03b 的导入路径。 */
+export { FAILURE_TEXT, type FailureReason } from "./failure-text";
 
 /**
  * 主按钮是“重新确认”时的原因句（Designer 2026-12-22，PR #31 验收）：没有回应、超时时

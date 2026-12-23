@@ -11,11 +11,14 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { apiRequest, resetMembership } from "@/lib/api-client";
+import type { DataFlow } from "@/content/data-use-notice";
+import { ApiError, apiRequest, resetMembership } from "@/lib/api-client";
+import { getMeta, setMeta } from "@/lib/local-queue/store";
+import { readFailureText } from "@/lib/request-failure";
+import { DeviceQueueProvider, type CaptureBase } from "../device/device-queue";
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
 import { getSupabase } from "@/lib/supabase";
 import { useAuth } from "../auth-provider";
-import type { SyncStatus } from "../ui/sync-pill";
 import { usePendingCount } from "./use-pending-count";
 
 /** GET /api/v1/me 的响应（EA-02a）。外壳只用到身份和团队名，其余字段由各页面按需读取。 */
@@ -23,24 +26,29 @@ export type Me = {
   user_id: string;
   display_name: string;
   role: "admin" | "member";
+  /** 存下内容时记下它（EA-08）：上传时原样放进 X-Membership-Epoch。 */
+  membership_epoch: string;
   team: { id: string; name: string; company_name: string; can_edit: boolean };
+  /** 录音和文字会发给谁（架构师 Q21）：数据去向说明按它选写法。 */
+  data_flow?: DataFlow;
 };
+
+/** 外壳最后一次读到的数据，按账号存在手机上：离线打开时用它，录音和打字照常可用（EA-08）。 */
+type ShellSnapshot = { me: Me; exhibitions: Exhibition[]; currentId: string | null };
+
+function snapshotKey(userId: string): string {
+  return `shell:${userId}`;
+}
+
+/** 没有回应或超时（不是服务器明确的回答）：可以退回手机上存的外壳数据。 */
+function offlineFailure(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 0;
+}
 
 type ExhibitionPage = { items: Exhibition[]; next_offset: number | null };
 
 /** 外壳一次读取的展会数量：后端单页上限 100，足够覆盖切换列表；更多的在“我的展会”分页查看。 */
 const SHELL_EXHIBITION_LIMIT = 100;
-
-/** 同步状态：EA-08 的本地队列上线前固定为“已全部上传”，接口见 SyncStatus。 */
-const SYNC_STATUS: SyncStatus = { kind: "synced" };
-
-/**
- * 待处理数量的读取函数。“本人待办”汇总接口随 EA-07 的待处理项一起做，在那之前返回 null（不显示角标）。
- * 刷新机制（回到前台 + 定时）已经接好，EA-07 只需要把这里换成真实请求。
- */
-async function loadPendingCount(): Promise<number | null> {
-  return null;
-}
 
 export type ShellState = {
   /** loading：首次读取中；ready：可用；error：读取失败，可 reload 重试。 */
@@ -59,8 +67,10 @@ export type ShellState = {
   switchExhibition: (id: string) => Promise<boolean>;
   /** 新建或修改展会后更新外壳里的列表和当前展会，不必重新读取全部数据。 */
   upsertExhibition: (row: Exhibition) => void;
-  sync: SyncStatus;
+  /** 服务器上的“等你处理”（`GET /me/pending` 的 needs_action，EA-07）；本机的转写失败另算。 */
   pendingCount: number | null;
+  /** 外壳数据来自手机上存的副本（离线打开）。 */
+  offline: boolean;
   /** 切换/选择展会面板是否打开。放在外壳里：顶部条和页面正文的“选择展会”按钮打开的是同一个面板。 */
   switcherOpen: boolean;
   setSwitcherOpen: (open: boolean) => void;
@@ -137,6 +147,7 @@ function ShellStateProvider({
   const [current, setCurrent] = useState<Exhibition | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [offline, setOffline] = useState(false);
   // 递增的“票号”：只接受最后一次读取或切换的结果，旧响应晚到时丢弃。
   const generation = useRef(0);
   // 切换展会单独计票：切换不能作废正在进行的首次读取，反之亦然。
@@ -181,10 +192,30 @@ function ShellStateProvider({
         setExhibitions(candidates);
         setCurrent(chosen);
         setError("");
+        setOffline(false);
         setStatus("ready");
+        void setMeta<ShellSnapshot>(snapshotKey(userId), {
+          me: meBody,
+          exhibitions: candidates,
+          currentId: chosen?.id ?? null,
+        }).catch(() => undefined);
       } catch (err) {
         if (stale()) return;
-        setError(err instanceof Error ? err.message : "加载失败。");
+        // 离线打开：用手机上存的外壳数据，记录照常可用；内容存在手机上，联网后上传（EA-08）。
+        if (offlineFailure(err)) {
+          const cached = await getMeta<ShellSnapshot>(snapshotKey(userId)).catch(() => null);
+          if (stale()) return;
+          if (cached) {
+            setMe(cached.me);
+            setExhibitions(cached.exhibitions);
+            setCurrent(cached.exhibitions.find((item) => item.id === cached.currentId) ?? null);
+            setError("");
+            setOffline(true);
+            setStatus("ready");
+            return;
+          }
+        }
+        setError(readFailureText(err));
         setStatus("error");
       }
     })();
@@ -215,8 +246,7 @@ function ShellStateProvider({
         setError("");
         return true;
       } catch (err) {
-        if (ticket === switchGeneration.current)
-          setError(err instanceof Error ? err.message : "切换展会失败。");
+        if (ticket === switchGeneration.current) setError(readFailureText(err));
         return false;
       }
     },
@@ -244,7 +274,29 @@ function ShellStateProvider({
     return null;
   }, [router, signingOutRef]);
 
+  const currentId = current?.id ?? null;
+  const loadPendingCount = useCallback(async () => {
+    if (!currentId) return null;
+    const body = (await apiRequest(`/me/pending?exhibition_id=${currentId}`)) as {
+      needs_action: number;
+    };
+    return body.needs_action;
+  }, [currentId]);
   const pendingCount = usePendingCount(loadPendingCount);
+
+  const base = useMemo<CaptureBase | null>(
+    () =>
+      me
+        ? {
+            userId: me.user_id,
+            teamId: me.team.id,
+            teamName: me.team.name,
+            epoch: me.membership_epoch,
+            exhibition: current ? { id: current.id, timezone: current.timezone } : null,
+          }
+        : null,
+    [me, current],
+  );
 
   const value = useMemo<ShellState>(
     () => ({
@@ -257,8 +309,8 @@ function ShellStateProvider({
       current,
       switchExhibition,
       upsertExhibition,
-      sync: SYNC_STATUS,
       pendingCount,
+      offline,
       switcherOpen,
       setSwitcherOpen,
       signOut,
@@ -274,9 +326,14 @@ function ShellStateProvider({
       switchExhibition,
       upsertExhibition,
       pendingCount,
+      offline,
       switcherOpen,
       signOut,
     ],
   );
-  return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;
+  return (
+    <ShellContext.Provider value={value}>
+      <DeviceQueueProvider base={base}>{children}</DeviceQueueProvider>
+    </ShellContext.Provider>
+  );
 }

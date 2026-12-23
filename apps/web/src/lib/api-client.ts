@@ -1,4 +1,5 @@
 /** HTTP 客户端：负责传输、超时和错误，业务页面不直接处理供应商响应。 */
+import { FAILURE_TEXT } from "./failure-text";
 import { getSupabase } from "./supabase";
 
 export class ApiError extends Error {
@@ -29,12 +30,12 @@ type Membership = { userId: string; epoch: string };
 let membership: Promise<Membership> | null = null;
 let membershipUser: string | null = null;
 
-// 创建内容的写接口：新建展会、新建客户、提交记录、分配随手记。
+// 创建内容的写接口：新建展会、新建客户、提交记录、提交核对后的文字（EA-07）。
 const EPOCH_PATHS = [
   /^\/exhibitions$/,
   /^\/exhibitions\/[^/]+\/leads$/,
   /^\/conversations\/[^/]+\/messages$/,
-  /^\/messages\/[^/]+\/resolve$/,
+  /^\/me\/pending\/review$/,
 ];
 
 function needsEpoch(path: string, init: RequestInit): boolean {
@@ -80,7 +81,15 @@ export function resetMembership(): void {
 export async function apiRequest(
   path: string,
   init: RequestInit = {},
-  options: { timeoutMs?: number; blob?: boolean } = {},
+  options: {
+    timeoutMs?: number;
+    blob?: boolean;
+    /**
+     * 本机队列上传（EA-08）：用**存下那一刻**的 epoch，而不是当前 `/me` 的值（e664 第 4 点）。
+     * 被移除之前存下的内容不能借新的标识传上去，服务器会返回 409 MEMBERSHIP_EPOCH_MISMATCH。
+     */
+    membershipEpoch?: string;
+  } = {},
 ): Promise<unknown> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
@@ -93,7 +102,8 @@ export async function apiRequest(
       headers.set("Authorization", `Bearer ${data.session.access_token}`);
       if (!NO_MEMBERSHIP_PATHS.has(path)) {
         const member = await currentMembership(data.session.access_token, data.session.user.id);
-        if (needsEpoch(path, init)) headers.set("X-Membership-Epoch", member.epoch);
+        if (needsEpoch(path, init))
+          headers.set("X-Membership-Epoch", options.membershipEpoch ?? member.epoch);
       }
     }
     if (init.body && !headers.has("Content-Type") && !(init.body instanceof Blob))
@@ -112,8 +122,13 @@ export async function apiRequest(
       const error = isRecord(body) && isRecord(body.error) ? body.error : null;
       if (error?.code === "TEAM_MEMBERSHIP_REVOKED" || error?.code === "MEMBERSHIP_EPOCH_MISMATCH")
         resetMembership();
+      // 5xx 不显示服务器给的原文（可能是开发用语），一律用通用原因句；4xx 是业务原因，照常显示。
       const message =
-        typeof error?.message === "string" ? error.message : "网络不通，检查网络后再试一次。";
+        response.status >= 500
+          ? FAILURE_TEXT.server
+          : typeof error?.message === "string"
+            ? error.message
+            : FAILURE_TEXT.unreadable;
       throw new ApiError(
         message,
         response.status,
@@ -128,9 +143,9 @@ export async function apiRequest(
     // 两种都没有 HTTP 状态（status 0）；用 code 区分超时和完全没有回应，界面按它选通用文案
     // （states.md 通用规则“连接出错的通用文案”）。
     if (controller.signal.aborted) {
-      throw new ApiError("连接超时，请检查后端状态后重试。", 0, undefined, "TIMEOUT");
+      throw new ApiError(FAILURE_TEXT.timeout, 0, undefined, "TIMEOUT");
     }
-    throw new ApiError("网络不通，检查网络后再试一次。", 0, undefined, "NETWORK");
+    throw new ApiError(FAILURE_TEXT.network, 0, undefined, "NETWORK");
   } finally {
     clearTimeout(timeout);
   }
@@ -224,7 +239,7 @@ export async function getHealth(): Promise<HealthResponse> {
     typeof body.timestamp !== "string" ||
     typeof body.request_id !== "string"
   ) {
-    throw new ApiError("后端响应格式不符合约定，请检查接口版本。", 200);
+    throw new ApiError(FAILURE_TEXT.unreadable, 200);
   }
   return body as HealthResponse;
 }

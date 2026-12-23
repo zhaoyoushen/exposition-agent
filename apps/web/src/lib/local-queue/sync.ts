@@ -1,0 +1,487 @@
+/**
+ * 同步和到期（技术提案 §4、§5；ea08c、ea08d、ea08e；架构师 Q12、Q16）。
+ *
+ * `SyncEngine.run()` 一轮做这些事，前提是有登录会话，且只处理**当前账号**的内容：
+ * 1. 读 `/me`（拿当前 epoch 和团队）。失败 → 这轮不上传，到期内容按“没网”处理；
+ * 2. 补查“可能已发出”的：`maybe_sent` 的内容每 200 个一批查回执，查到已入库就按成功删除；
+ * 3. 比较 epoch：存下时的 epoch 和现在不同 → 标“无法上传”，不发上传请求；
+ * 4. 到期的内容（满 7×24 小时）：本次打开每条只试一次补传（ea08d 第 7 点 + ea08e 更正）；
+ * 5. 其余内容按首次保存时间从早到晚、一次一条上传：录音先转写（转写成功就删录音），
+ *    再提交 `POST /conversations/{会话}/messages`，头里带**存下时**的 epoch。
+ *
+ * `runExpiry()` 处理不需要网络的部分，对这台手机上**所有账号**的内容执行：30 天硬上限（登录页也执行）、
+ * 别的账号登录时到期的内容直接删除。
+ *
+ * 一次提交、一个编号、一张回执（EA-22）：内容的 id 就是 `client_message_id`；重试、补传、“立即同步”
+ * 都用它。没有回应、超时、5xx 时按这个编号查回执，查到就是成功，绝不“猜”。
+ *
+ * 依赖都从构造函数注入（网络、时钟、当前账号），单元测试用假的实现，不碰真实网络。
+ * .NET 类比：相当于一个注入了 HttpClient 抽象和 ISystemClock 的后台服务类，但只在页面开着时运行，
+ * 没有后台计时器（手机浏览器会冻结后台页面）。
+ */
+import {
+  deleteToList,
+  listAllItems,
+  listItems,
+  markAttemptFailed,
+  markBlocked,
+  markRejected,
+  markTranscribeFailed,
+  notifyChanged,
+  readAudio,
+  removeUploaded,
+  setExpiryWaiting,
+  setMaybeSent,
+  storeTranscript,
+} from "./store";
+import { deleteAt, hardLimitAt, isUnuploadable, NEW_OPEN_AFTER_HIDDEN_MS } from "./time";
+import type { LocalItem, RejectReason } from "./types";
+
+/** 网络错误的形状：`status` 0 = 没有回应或超时；`code` 是服务器错误码。与 `ApiError` 兼容。 */
+export type SyncError = { status: number; code?: string; message?: string };
+
+export type MeInfo = { userId: string; epoch: string; teamId: string };
+
+/** 同步需要的网络操作（真实实现见 `queue-api.ts`）。失败时抛 `SyncError` 形状的错误。 */
+export type SyncApi = {
+  me(): Promise<MeInfo>;
+  /** 本人在这个展会的随手记会话 id（`GET /exhibitions/{id}/conversation`）。 */
+  notesConversation(exhibitionId: string): Promise<string>;
+  /** 一次性转写，返回文字（可能为空）。 */
+  transcribe(conversationId: string, audio: Blob): Promise<string>;
+  /** 提交一条记录；`epoch` 放进 `X-Membership-Epoch`。 */
+  submit(
+    conversationId: string,
+    body: {
+      client_message_id: string;
+      content: string;
+      client_captured_at: string;
+      capture_kind: string;
+      capture_group_id: string | null;
+    },
+    epoch: string,
+  ): Promise<unknown>;
+  /** 返回已入库的编号（最多 200 个一批，`POST /sync/receipts`）。 */
+  receipts(ids: string[]): Promise<string[]>;
+};
+
+export type SyncDeps = {
+  api: SyncApi;
+  /** 当前登录的账号（没有会话时 null）。 */
+  sessionUser: () => string | null;
+  now?: () => number;
+  /** 跨标签页的互斥（Web Locks）；没有时退回“只有可见的页面上传”。 */
+  lock?: (work: () => Promise<void>) => Promise<boolean>;
+};
+
+const RECEIPT_BATCH = 200;
+/** 同一条连续暂时失败后的等待（毫秒）：5 秒、30 秒、2 分钟，之后每 10 分钟。 */
+const BACKOFF_MS = [5_000, 30_000, 120_000, 600_000];
+
+type Classified = "unclear" | "auth" | "blocked" | "not_found" | "rejected";
+
+function classify(error: unknown): Classified {
+  const e = error as Partial<SyncError> | null;
+  const status = typeof e?.status === "number" ? e.status : 0;
+  if (status === 0 || status >= 500) return "unclear";
+  if (status === 401) return "auth";
+  if (
+    (status === 409 && e?.code === "MEMBERSHIP_EPOCH_MISMATCH") ||
+    (status === 403 && e?.code === "TEAM_MEMBERSHIP_REVOKED")
+  )
+    return "blocked";
+  if (status === 404) return "not_found";
+  return "rejected";
+}
+
+function errorCode(error: unknown): string {
+  const e = error as Partial<SyncError> | null;
+  return e?.code ?? (typeof e?.status === "number" ? `HTTP_${e.status}` : "NETWORK");
+}
+
+export type UploadOutcome =
+  "uploaded" | "blocked" | "rejected" | "transcribe_failed" | "unclear" | "lost" | "auth";
+
+export class SyncEngine {
+  private readonly api: SyncApi;
+  private readonly sessionUser: () => string | null;
+  private readonly now: () => number;
+  private readonly lock?: SyncDeps["lock"];
+  /** 本次打开里补传过的到期内容（架构师 Q12：页面加载或后台满 10 分钟回来算一次新的打开）。 */
+  private readonly triedThisOpen = new Set<string>();
+  private readonly nextAttemptAt = new Map<string, number>();
+  private readonly notesCache = new Map<string, string>();
+  private current: Promise<void> | null = null;
+  private stopped = false;
+  private hiddenAt: number | null = null;
+  /** 正在上传的那一条（30 天上限等它结束再处理，提案 §5.3）。 */
+  inFlight: string | null = null;
+  uploading = false;
+
+  constructor(deps: SyncDeps) {
+    this.api = deps.api;
+    this.sessionUser = deps.sessionUser;
+    this.now = deps.now ?? Date.now;
+    this.lock = deps.lock;
+  }
+
+  /** 页面变为隐藏时调用；变回可见时调用 `onVisible`，满 10 分钟就算一次新的打开。 */
+  onHidden(): void {
+    this.hiddenAt = this.now();
+  }
+
+  onVisible(): void {
+    if (this.hiddenAt !== null && this.now() - this.hiddenAt >= NEW_OPEN_AFTER_HIDDEN_MS) {
+      this.triedThisOpen.clear();
+    }
+    this.hiddenAt = null;
+  }
+
+  /** 新的一次打开（测试和页面加载时用）。 */
+  newOpen(): void {
+    this.triedThisOpen.clear();
+  }
+
+  /**
+   * 跑一轮同步。`manual`：用户点了“立即同步”——退避清零，对“已到期，等待上传”再试一次（PR #27）。
+   * 已经在跑时返回同一个 Promise（单次只有一轮）。
+   */
+  run(options: { manual?: boolean } = {}): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    if (options.manual) this.nextAttemptAt.clear();
+    if (this.current) return this.current;
+    const work = async () => {
+      if (this.lock) await this.lock(() => this.round(options.manual === true));
+      else await this.round(options.manual === true);
+    };
+    this.current = work().finally(() => {
+      this.current = null;
+      this.setUploading(false);
+    });
+    return this.current;
+  }
+
+  /**
+   * 停止同步，**等**正在进行的一轮结束（不中止请求：中止后服务器可能已经提交，结果反而不明确），
+   * 返回时没有请求在路上（ea08b 第 2 点）。之后 `resume()` 才会再跑。
+   */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await this.current?.catch(() => undefined);
+  }
+
+  resume(): void {
+    this.stopped = false;
+  }
+
+  private setUploading(value: boolean): void {
+    if (this.uploading !== value) {
+      this.uploading = value;
+      notifyChanged();
+    }
+  }
+
+  private async round(manual: boolean): Promise<void> {
+    const owner = this.sessionUser();
+    if (!owner) return;
+    let me: MeInfo | null = null;
+    try {
+      me = await this.api.me();
+    } catch {
+      me = null;
+    }
+    if (me && me.userId !== owner) return; // 账号刚换过：这一轮作废。
+    if (me) {
+      if (!(await this.reconcileReceipts(owner))) return;
+      await this.compareEpochs(owner, me);
+    }
+    await this.handleExpired(owner, me, manual);
+    if (!me) return;
+    const items = await listItems(owner);
+    for (const item of items) {
+      if (this.stopped || this.sessionUser() !== owner) return;
+      if (!this.uploadable(item, manual)) continue;
+      const outcome = await this.uploadOne(item);
+      if (outcome === "auth") return;
+    }
+  }
+
+  private uploadable(item: LocalItem, manual: boolean): boolean {
+    if (item.state !== "saved" || item.blocked || item.maybeSent) return false;
+    if (this.now() >= deleteAt(item)) return false; // 到期的走补传
+    if (!manual && (this.nextAttemptAt.get(item.id) ?? 0) > this.now()) return false;
+    return true;
+  }
+
+  /** 第 2 步：按编号补查“可能已发出”的内容。查询失败返回 false：这轮不再上传。 */
+  private async reconcileReceipts(owner: string): Promise<boolean> {
+    const pending = (await listItems(owner)).filter((item) => item.maybeSent);
+    for (let start = 0; start < pending.length; start += RECEIPT_BATCH) {
+      const batch = pending.slice(start, start + RECEIPT_BATCH);
+      let accepted: Set<string>;
+      try {
+        accepted = new Set(await this.api.receipts(batch.map((item) => item.id)));
+      } catch {
+        return false;
+      }
+      for (const item of batch) {
+        // 查到就是已经进了当时的团队（回执和业务行同一事务写入）——即使现在是“无法上传”也算成功。
+        if (accepted.has(item.id)) await removeUploaded(item.id);
+        else await setMaybeSent(item.id, false);
+      }
+    }
+    return true;
+  }
+
+  /** 第 3 步：存下时的 epoch 和现在不同 → 无法上传（被移除，或被移除后又重新加入）。 */
+  private async compareEpochs(owner: string, me: MeInfo): Promise<void> {
+    for (const item of await listItems(owner)) {
+      if (item.blocked || item.membershipEpoch === me.epoch) continue;
+      await markBlocked(item.id, { reason: "epoch_mismatch", rejoined: item.teamId === me.teamId });
+    }
+  }
+
+  /**
+   * 第 4 步：本账号到期（满 7 天、未满 30 天）的内容（ea08d 第 7 点、ea08e 更正）：
+   * - 无法上传的：不补传，直接删除并记清单；
+   * - 没网或 `/me` 失败：直接删除并记清单；
+   * - 否则本次打开只试一次补传：成功按成功；明确被拒删除；没有明确结果查回执，查到按成功，
+   *   明确没入库删除，查询本身没结果 → 这次不删，标“已到期，等待上传”，下次打开重走。
+   */
+  private async handleExpired(owner: string, me: MeInfo | null, manual: boolean): Promise<void> {
+    const now = this.now();
+    const expired = (await listItems(owner)).filter(
+      (item) => now >= deleteAt(item) && now < hardLimitAt(item) && item.state !== "recording",
+    );
+    for (const item of expired) {
+      if (this.stopped || this.sessionUser() !== owner) return;
+      const again = manual && item.expiry === "waiting";
+      if (this.triedThisOpen.has(item.id) && !again) continue;
+      this.triedThisOpen.add(item.id);
+      if (isUnuploadable(item)) {
+        await deleteToList(item.id, "unuploadable_expired", this.now());
+        continue;
+      }
+      if (!me) {
+        await deleteToList(item.id, "expired", this.now());
+        continue;
+      }
+      const latest = (await listItems(owner)).find((row) => row.id === item.id);
+      if (!latest) continue;
+      if (latest.blocked) {
+        await deleteToList(item.id, "unuploadable_expired", this.now());
+        continue;
+      }
+      const outcome = await this.uploadOne(latest, { expired: true });
+      if (outcome === "blocked" || outcome === "rejected" || outcome === "transcribe_failed") {
+        await deleteToList(
+          item.id,
+          outcome === "blocked" ? "unuploadable_expired" : "expired",
+          this.now(),
+        );
+      }
+      if (outcome === "auth") return;
+    }
+  }
+
+  /**
+   * 上传一条（第 5 步）。`expired`：到期补传——没有明确结果时查一次回执决定删不删（由调用方处理
+   * 其余结果）。返回结果，调用方据此决定是否继续。
+   */
+  async uploadOne(item: LocalItem, options: { expired?: boolean } = {}): Promise<UploadOutcome> {
+    this.inFlight = item.id;
+    this.setUploading(true);
+    notifyChanged();
+    try {
+      return await this.upload(item, options.expired === true);
+    } finally {
+      this.inFlight = null;
+      notifyChanged();
+    }
+  }
+
+  private async conversationFor(item: LocalItem): Promise<string> {
+    if (item.target.kind === "lead") return item.target.conversationId;
+    const cached = this.notesCache.get(item.exhibitionId);
+    if (cached) return cached;
+    const id = await this.api.notesConversation(item.exhibitionId);
+    this.notesCache.set(item.exhibitionId, id);
+    return id;
+  }
+
+  /**
+   * 404 时分清是展会被删还是客户被删（架构师 Q16，服务器不改）：用存下的 exhibition_id 读一次
+   * 展会会话，404 → 展会已被删除；其他明确结果 → 客户已被删除；读不清 → null（保留到下一轮）。
+   */
+  private async deletedReason(item: LocalItem): Promise<RejectReason | null> {
+    if (item.target.kind === "inbox") return "exhibition_deleted";
+    try {
+      await this.api.notesConversation(item.exhibitionId);
+      return "lead_deleted";
+    } catch (error) {
+      const kind = classify(error);
+      if (kind === "not_found") return "exhibition_deleted";
+      if (kind === "unclear") return null;
+      return "lead_deleted";
+    }
+  }
+
+  private async temporaryFailure(item: LocalItem, code: string): Promise<UploadOutcome> {
+    const attempts = item.attempts + 1;
+    this.nextAttemptAt.set(
+      item.id,
+      this.now() + BACKOFF_MS[Math.min(attempts, BACKOFF_MS.length) - 1],
+    );
+    await markAttemptFailed(item.id, code);
+    return "unclear";
+  }
+
+  private async refused(item: LocalItem, error: unknown, expired: boolean): Promise<UploadOutcome> {
+    const kind = classify(error);
+    if (kind === "auth") return "auth";
+    if (kind === "blocked") {
+      await markBlocked(item.id, {
+        reason:
+          (error as SyncError).code === "TEAM_MEMBERSHIP_REVOKED" ? "revoked" : "epoch_mismatch",
+        rejoined: false,
+      });
+      return "blocked";
+    }
+    if (kind === "not_found") {
+      const reason = await this.deletedReason(item);
+      if (reason === null) return this.temporaryFailure(item, errorCode(error));
+      if (!expired) await markRejected(item.id, reason, errorCode(error));
+      return "rejected";
+    }
+    if (!expired)
+      await markRejected(item.id, "server", errorCode(error), (error as SyncError).message);
+    return "rejected";
+  }
+
+  private async upload(item: LocalItem, expired: boolean): Promise<UploadOutcome> {
+    let conversationId: string;
+    try {
+      conversationId = await this.conversationFor(item);
+    } catch (error) {
+      if (classify(error) === "unclear") {
+        if (expired) await setExpiryWaiting(item.id);
+        return expired ? "unclear" : this.temporaryFailure(item, errorCode(error));
+      }
+      return this.refused(item, error, expired);
+    }
+
+    let text = item.text;
+    if (item.captureKind === "voice" && text === null) {
+      const audio = await readAudio(item);
+      if (!audio) {
+        await deleteToList(item.id, "storage_lost", this.now());
+        return "lost";
+      }
+      try {
+        text = await this.api.transcribe(conversationId, audio);
+      } catch (error) {
+        const kind = classify(error);
+        if (kind === "unclear") {
+          // 转写没有副作用，不用查回执；到期补传时“这次不删”（提案 §5.2 末尾）。
+          if (expired) await setExpiryWaiting(item.id);
+          return expired ? "unclear" : this.temporaryFailure(item, errorCode(error));
+        }
+        if (kind === "rejected") {
+          const noSpeech = (error as SyncError).code === "TRANSCRIPTION_INVALID_TEXT";
+          if (!expired) await markTranscribeFailed(item.id, noSpeech ? "no_speech" : "failed");
+          return "transcribe_failed";
+        }
+        return this.refused(item, error, expired);
+      }
+      // 空文字或只有空白（没认出文字）不算转写成功：录音保留（PO D11）。
+      if (!text.trim()) {
+        if (!expired) await markTranscribeFailed(item.id, "no_speech");
+        return "transcribe_failed";
+      }
+      await storeTranscript(item.id, text);
+    }
+    if (text === null) return "unclear";
+
+    await setMaybeSent(item.id, true);
+    try {
+      await this.api.submit(
+        conversationId,
+        {
+          client_message_id: item.id,
+          content: text,
+          client_captured_at: item.firstSavedAt,
+          capture_kind: item.captureKind,
+          capture_group_id: item.captureGroupId,
+        },
+        item.membershipEpoch,
+      );
+    } catch (error) {
+      if (classify(error) !== "unclear") {
+        await setMaybeSent(item.id, false);
+        return this.refused(item, error, expired);
+      }
+      return this.afterUnclearSubmit(item, error, expired);
+    }
+    await removeUploaded(item.id);
+    this.nextAttemptAt.delete(item.id);
+    return "uploaded";
+  }
+
+  /** 提交没有明确结果：立刻按编号查一次回执。 */
+  private async afterUnclearSubmit(
+    item: LocalItem,
+    error: unknown,
+    expired: boolean,
+  ): Promise<UploadOutcome> {
+    let accepted: string[];
+    try {
+      accepted = await this.api.receipts([item.id]);
+    } catch {
+      // 查询也没有结果：保持 maybe_sent，下一轮第 2 步再查；到期补传时这次不删。
+      if (expired) await setExpiryWaiting(item.id);
+      else await this.temporaryFailure(item, errorCode(error));
+      return "unclear";
+    }
+    if (accepted.includes(item.id)) {
+      await removeUploaded(item.id);
+      return "uploaded";
+    }
+    await setMaybeSent(item.id, false);
+    if (expired) return "rejected"; // 明确没入库：到期补传按“删除并记清单”
+    return this.temporaryFailure(item, errorCode(error));
+  }
+
+  /**
+   * 不需要网络的到期处理，对本机所有账号执行（ea08d 第 9 点、ea08e、owner 30 天）：
+   * - 满 30 天：一律删除并记进所属账号的清单（登录页也执行；正在上传的那条等它结束）；
+   * - 有人登录、内容属于别的账号、已满 7 天：直接删除，不补传，告知等所属账号登录时显示；
+   * - 没有人登录（`sessionUser` 为 null）：只做 30 天。
+   * 所属账号登录着的到期内容由 `run()` 的补传处理（要网络）。
+   */
+  async runExpiry(): Promise<void> {
+    const session = this.sessionUser();
+    const now = this.now();
+    for (const item of await listAllItems()) {
+      if (item.id === this.inFlight || item.state === "recording") continue;
+      if (now >= hardLimitAt(item)) {
+        await deleteToList(item.id, "hard_limit", now);
+      } else if (session && item.ownerUserId !== session && now >= deleteAt(item)) {
+        await deleteToList(item.id, isUnuploadable(item) ? "unuploadable_expired" : "expired", now);
+      }
+    }
+  }
+}
+
+/** Web Locks 互斥：拿不到锁（别的标签页在上传）时这一轮跳过，返回 false。 */
+export function webLock(name = "ea-sync"): SyncDeps["lock"] | undefined {
+  if (typeof navigator === "undefined" || !("locks" in navigator)) return undefined;
+  return async (work) => {
+    let ran = false;
+    await navigator.locks.request(name, { ifAvailable: true }, async (lock) => {
+      if (!lock) return;
+      ran = true;
+      await work();
+    });
+    return ran;
+  };
+}

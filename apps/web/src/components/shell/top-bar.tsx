@@ -8,6 +8,7 @@ import { buttonClassName } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { CheckIcon } from "../ui/icons";
 import { Sheet } from "../ui/sheet";
+import { useDeviceQueue } from "../device/device-queue";
 import { SyncPill } from "../ui/sync-pill";
 import { useShell } from "./shell-provider";
 
@@ -22,7 +23,8 @@ const contextCardClass =
 
 export function TopBar() {
   const router = useRouter();
-  const { status, current, exhibitions, sync, setSwitcherOpen } = useShell();
+  const { status, current, exhibitions, setSwitcherOpen } = useShell();
+  const queue = useDeviceQueue();
   const setOpen = setSwitcherOpen;
   const now = new Date();
   // 没有当前展会时整条可点：一个展会都没有 → 去新建；有展会 → 打开切换面板选一个。
@@ -63,7 +65,7 @@ export function TopBar() {
             </span>
           </div>
         )}
-        <SyncPill status={sync} />
+        <SyncPill status={queue.sync} onOpen={() => queue.openPanel()} />
       </div>
       <ExhibitionSwitcher />
     </header>
