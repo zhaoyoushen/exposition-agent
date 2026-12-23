@@ -20,7 +20,7 @@ import { ActionBar } from "../ui/action-bar";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { Field, inputClassName } from "../ui/field";
-import { InfoIcon } from "../ui/icons";
+import { FloatingToast } from "../ui/floating-toast";
 import { SaveProblemBanner } from "../ui/save-problem-banner";
 
 type Values = Record<TeamSettingsField, string>;
@@ -113,12 +113,6 @@ export function CompanyPage() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(""), 4000);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
-
   function focusFirst(found: Partial<Values>) {
     const first = FIELDS.find(({ key }) => found[key]);
     if (!first) return false;
@@ -196,18 +190,8 @@ export function CompanyPage() {
     >
       <h1 className="m-0 text-title font-bold">公司背景与术语</h1>
 
-      {/* TODO(EA-20，PR #41 合并后)：换成 FloatingToast 浮动提示条，4 秒消失（Designer 2026-12-23）。 */}
-      {notice ? (
-        <p
-          role="status"
-          className="m-0 flex items-start gap-2 rounded-md bg-ink px-4 py-3 text-meta text-white"
-        >
-          <span className="mt-0.5 shrink-0">
-            <InfoIcon />
-          </span>
-          {notice}
-        </p>
-      ) : null}
+      {/* 保存成功：浮动提示条“已保存”，4 秒消失（Designer 2026-12-23；PR #41 的 FloatingToast）。 */}
+      <FloatingToast text={notice || null} onHide={() => setNotice("")} />
 
       {loadError ? (
         // 读取失败只显示出错，不同时显示“正在读取…”（EA-20 第 9 条）。

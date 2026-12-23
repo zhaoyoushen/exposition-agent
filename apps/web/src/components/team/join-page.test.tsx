@@ -608,7 +608,7 @@ describe("同一个标签页里换了邀请链接（hashchange，QA D1）", () =
         },
       }),
     );
-    const toast = await screen.findByRole("alert");
+    const toast = (await screen.findByText(/没有加入“/)).closest("[role=status]")!;
     expect(toast.textContent).toContain(`没有加入“${TEAM}”。你所在的团队还有其他成员`);
     expect(await screen.findByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "知道了" }));
@@ -623,7 +623,8 @@ describe("同一个标签页里换了邀请链接（hashchange，QA D1）", () =
     await act(async () => accept.resolve({ status: 503 }));
     expect(await screen.findByText(`没能确认是否已加入“${TEAM}”。`)).toBeTruthy();
     expect(screen.queryByText(/没有加入“/)).toBeNull();
-    expect(screen.getByRole("link", { name: "查看团队" }).getAttribute("href")).toBe("/team");
+    await userEvent.click(screen.getByRole("button", { name: "查看团队" }));
+    expect(router.push).toHaveBeenCalledWith("/team");
     expect(await screen.findByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
     expect(count("/invites/accept")).toBe(1);
   });

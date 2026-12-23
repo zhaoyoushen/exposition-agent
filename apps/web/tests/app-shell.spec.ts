@@ -1528,3 +1528,53 @@ test("EA-20 视觉验收 3：切换面板里的长展会名最多两行、省略
     await sheet.getByRole("button", { name: "关闭" }).click();
   }
 });
+
+test("EA-20 D4 提示条（FloatingToast 不自动消失的变体）：A 被拒绝时“没有加入 A”加原因和“知道了”", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  const A = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE";
+  const B = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI";
+  state.previews.push(
+    {
+      status: 200,
+      body: { team_name: "Nordwind 外贸", status: "can_join", deletes_current_team: false },
+    },
+    {
+      status: 200,
+      body: { team_name: "Südwind GmbH", status: "can_join", deletes_current_team: false },
+    },
+  );
+  await stub(page, state);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/v1/invites/accept", async (route) => {
+    await gate;
+    await route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: "HAS_CUSTOMER_DATA", message: "x", details: { team_name: "Nordwind 外贸" } },
+      }),
+    });
+  });
+  await page.goto(`/join#t=${A}`);
+  await expect(page.getByRole("heading", { name: "加入“Nordwind 外贸”？" })).toBeVisible();
+  await page.getByRole("button", { name: "加入", exact: true }).click();
+  await page.evaluate((token) => (window.location.hash = `t=${token}`), B);
+  release();
+  const toast = page.getByRole("status").filter({ hasText: "没有加入“Nordwind 外贸”。" });
+  await expect(toast).toContainText("你现在的团队里还有客户资料或记录。");
+  await expect(page.getByRole("heading", { name: "加入“Südwind GmbH”？" })).toBeVisible();
+  // 浮在操作栏上方，不盖住“加入”。
+  const [toastBox, barBox] = [
+    await toast.boundingBox(),
+    await page.getByRole("region", { name: "加入团队" }).boundingBox(),
+  ];
+  expect(toastBox!.y + toastBox!.height).toBeLessThanOrEqual(barBox!.y);
+  await page.waitForTimeout(4500);
+  await expect(toast).toBeVisible(); // 不自动消失
+  await shoot20(page, "19-join-d4-refused-toast");
+  await toast.getByRole("button", { name: "知道了" }).click();
+  await expect(toast).toHaveCount(0);
+});

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { PublicFrame } from "@/components/public-frame";
 import { AppPage } from "@/components/shell/app-page";
 import { ActionBar } from "@/components/ui/action-bar";
@@ -9,7 +10,7 @@ import { Banner, bannerActionClassName } from "@/components/ui/banner";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { cx, focusRing } from "@/components/ui/cx";
 import { FieldError } from "@/components/ui/field";
-import { InfoIcon } from "@/components/ui/icons";
+import { FloatingToast } from "@/components/ui/floating-toast";
 import { Sheet } from "@/components/ui/sheet";
 import type { JoinResult } from "@/lib/join-in-flight";
 import { FAILURE_TEXT, RECHECK_TEXT, tokenFromText, type FailureReason } from "@/lib/team-api";
@@ -617,60 +618,30 @@ function Result({
 }
 
 /**
- * D4：A 的结果（Designer 2026-12-23）。浮动提示条，不放在 B 的页面里当横幅（B 的页面可能有自己的横幅，
- * 同一屏只能有一条）：
+ * D4：A 的结果（Designer 2026-12-23），用 PR #41 的浮动提示条，不放在 B 的页面里当横幅
+ * （B 的页面可能有自己的横幅，同一屏只能有一条）：
  * - 已加入：“你已加入“A”。”，4 秒自动消失；
  * - 被拒绝：“没有加入“A”。”后面接原因，不自动消失，右侧“知道了”；
  * - 不确定：“没能确认是否已加入“A”。”，不自动消失，右侧“查看团队”（到 /team）。
- *
- * TODO(EA-20，PR #41 合并后)：换成 PR #41 的 FloatingToast，并给它加“不自动消失 + 一个动作按钮”的变体
- * （EA-08 复用）。在那之前用这个外观相同的临时实现（tokens.md §6 Toast：ink 底白字、z-30）。
  */
 function JoinNoticeToast({ notice, onDismiss }: { notice: JoinResult; onDismiss?: () => void }) {
-  useEffect(() => {
-    if (notice.kind !== "joined") return;
-    const timer = window.setTimeout(() => onDismiss?.(), 4000);
-    return () => window.clearTimeout(timer);
-  }, [notice, onDismiss]);
-  const text =
-    notice.kind === "joined"
-      ? `你已加入“${notice.teamName}”。`
-      : notice.kind === "not_joined"
-        ? `没有加入“${notice.teamName}”。${notice.reason ?? ""}`
-        : `没能确认是否已加入“${notice.teamName}”。`;
+  const router = useRouter();
+  const dismiss = () => onDismiss?.();
+  if (notice.kind === "joined")
+    return <FloatingToast text={`你已加入“${notice.teamName}”。`} onHide={dismiss} />;
+  if (notice.kind === "not_joined")
+    return (
+      <FloatingToast
+        text={`没有加入“${notice.teamName}”。${notice.reason ?? ""}`}
+        stays
+        action={{ label: "知道了", onClick: dismiss }}
+      />
+    );
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+6rem)] z-30 px-4">
-      <div
-        role={notice.kind === "joined" ? "status" : "alert"}
-        className="pointer-events-auto mx-auto flex max-w-xl items-center gap-2 rounded-md bg-ink py-1 pr-1.5 pl-4 text-meta text-white"
-      >
-        <span className="shrink-0">
-          <InfoIcon />
-        </span>
-        <p className="m-0 min-w-0 flex-1 py-2 [overflow-wrap:anywhere]">{text}</p>
-        {notice.kind === "not_joined" ? (
-          <button
-            type="button"
-            onClick={onDismiss}
-            className={cx(
-              "inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-sm bg-transparent px-2.5 font-bold text-white underline underline-offset-2",
-              focusRing,
-            )}
-          >
-            知道了
-          </button>
-        ) : notice.kind === "unknown" ? (
-          <Link
-            href="/team"
-            className={cx(
-              "inline-flex min-h-11 shrink-0 items-center rounded-sm px-2.5 font-bold text-white underline underline-offset-2",
-              focusRing,
-            )}
-          >
-            查看团队
-          </Link>
-        ) : null}
-      </div>
-    </div>
+    <FloatingToast
+      text={`没能确认是否已加入“${notice.teamName}”。`}
+      stays
+      action={{ label: "查看团队", onClick: () => router.push("/team") }}
+    />
   );
 }

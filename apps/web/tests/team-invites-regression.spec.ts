@@ -872,7 +872,7 @@ for (const outcome of ["joined", "refused"] as const) {
     const toast =
       outcome === "joined"
         ? page.getByText(`你已加入“${a.teamName}”。`)
-        : page.getByRole("alert").filter({ hasText: `没有加入“${a.teamName}”。` });
+        : page.getByRole("status").filter({ hasText: `没有加入“${a.teamName}”。` });
     await expect(toast).toBeVisible();
     // B 的页面照常出来（确认页或拒绝页），等用户点；不自动接受 B。
     await expect(firstHeading(page)).toContainText(b.teamName);
