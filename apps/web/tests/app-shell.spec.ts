@@ -1586,11 +1586,12 @@ test("EA-20 D4 提示条（FloatingToast 不自动消失的变体）：A 被拒�
  */
 const EA20C_DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/ea-20-c-review");
 
-async function shoot20c(page: Page, name: string) {
+async function shoot20c(page: Page, name: string, prepare?: () => Promise<void>) {
   if (process.env.SHELL_SCREENSHOTS !== "1") return;
   const original = page.viewportSize();
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize(viewport);
+    await prepare?.();
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({
       path: `${EA20C_DIR}/${name}-${viewport.width}x${viewport.height}.png`,
@@ -1692,8 +1693,9 @@ test("EA-20 C17：“更多操作”里删除这位客户，确认面板写记�
   const row = more.getByRole("button", { name: "删除这位客户" });
   await expect(row).toBeVisible();
   expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(56);
-  await row.scrollIntoViewIfNeeded();
-  await shoot20c(page, "02-detail-more-actions");
+  await shoot20c(page, "02-detail-more-actions", () =>
+    page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)),
+  );
   await row.click();
   const sheet = page.getByRole("dialog", { name: "删除 Lena Vogt？" });
   await expect(sheet).toContainText("这位客户的资料和 5 条记录会一起删除，不能恢复。");
@@ -1764,6 +1766,7 @@ test("EA-20 C17：没有别人的记录时主操作“删除客户”；读取�
   const more = page.getByRole("region", { name: "更多操作" });
   await expect(more.getByRole("button", { name: "删除这位客户" })).toHaveCount(0);
   await expect(more).toContainText("只有录入人或管理员");
-  await more.scrollIntoViewIfNeeded();
-  await shoot20c(page, "07-detail-cannot-delete");
+  await shoot20c(page, "07-detail-cannot-delete", () =>
+    page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)),
+  );
 });
