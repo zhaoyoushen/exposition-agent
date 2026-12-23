@@ -1239,6 +1239,17 @@ test("EA-19 从客户详情删除后回到列表：不闪空；重新读取失�
   await expect(page).toHaveURL(/\/leads$/);
   // 先显示离开时的列表（去掉删除的那位），不出现空状态或骨架。
   await expect(cards).toHaveCount(3);
+  // “已删除 X”是浮动提示条（position: fixed），不把列表往下推。
+  const notice = page.getByRole("status").filter({ hasText: "已删除" });
+  await expect(notice).toBeVisible();
+  expect(await notice.evaluate((node) => getComputedStyle(node.parentElement!).position)).toBe(
+    "fixed",
+  );
+  const searchTop = (await page.getByRole("searchbox", { name: "搜索客户" }).boundingBox())!.y;
+  await expect(notice).toHaveCount(0, { timeout: 6000 });
+  expect((await page.getByRole("searchbox", { name: "搜索客户" }).boundingBox())!.y).toBe(
+    searchTop,
+  );
   await expect(page.getByText("这个展会还没有客户")).toHaveCount(0);
   const banner = page.getByRole("status").filter({ hasText: "客户列表可能不是最新的" });
   await expect(banner).toBeVisible();
@@ -1247,6 +1258,47 @@ test("EA-19 从客户详情删除后回到列表：不闪空；重新读取失�
   await banner.getByRole("button", { name: "重新读取" }).click();
   await expect(banner).toContainText("服务暂时不可用，请稍后再试。");
   await shootEa19(page, "09-refresh-failed-again");
+});
+
+test("EA-19 Designer 复核：长搜索词和三位数的待确认数量不撑宽页面；占位文字用 muted；删除提示不推动页面", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, (route) => {
+    const q = new URL(route.request().url()).searchParams.get("q");
+    return json(route, {
+      items: q ? [] : CARDS.slice(1, 4),
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 999 },
+      filter: "all",
+      q,
+    });
+  });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/leads");
+  await expect(page.getByRole("button", { name: "待确认 999" })).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "搜索客户" });
+  // 占位文字的颜色是 muted（#5a6b66，白底 5.63:1）。
+  expect(await search.evaluate((input) => getComputedStyle(input, "::placeholder").color)).toBe(
+    "rgb(90, 107, 102)",
+  );
+  const exportButton = page.getByRole("button", { name: "导出", exact: true });
+  const rightEdge = async () => (await exportButton.boundingBox())!;
+  const before = await rightEdge();
+  // 三位数的待确认数量：页面不横向溢出，右边距不变窄。
+  await noHorizontalOverflow(page);
+  expect(before.x + before.width).toBeLessThanOrEqual(360 - 16);
+  const lastFilter = (await page.getByRole("button", { name: "我录的" }).boundingBox())!;
+  expect(lastFilter.x + lastFilter.width).toBeLessThanOrEqual(before.x + before.width);
+  for (const term of ["zhang.wei.export2024.longname@nordwind.de", "W".repeat(99)]) {
+    await search.fill(term);
+    await expect(page.getByText(`没有找到 “${term}”`)).toBeVisible();
+    await noHorizontalOverflow(page);
+    const after = await rightEdge();
+    expect(after.x + after.width).toBe(before.x + before.width);
+  }
+  await shootEa19(page, "10-long-search-no-result");
 });
 
 function detail(timezone: string) {

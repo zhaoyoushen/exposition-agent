@@ -115,9 +115,25 @@ export function recallList(key: string): ListSnapshot | null {
   return snapshots.get(key) ?? null;
 }
 
-/** 客户详情删除客户成功后调用：回到列表时这一位不再显示。 */
-export function markLeadDeleted(id: string): void {
+let deletedNotice: string | null = null;
+
+/**
+ * 客户详情删除客户成功后调用：回到列表时这一位不再显示，列表用浮动提示条说“已删除 X”
+ * （FloatingToast，不占文档流；原来用外壳的 FlashNotice，它在页面顶部占位，会把列表往下推再弹回，
+ * Designer EA-19 复核）。
+ */
+export function markLeadDeleted(id: string, notice: string): void {
   deleted.add(id);
+  deletedNotice = notice;
+}
+
+/** 删除后的提示文字。只读不清（同 deletedLeads），列表显示后调用 ``clearDeletedNotice``。 */
+export function deletedLeadNotice(): string | null {
+  return deletedNotice;
+}
+
+export function clearDeletedNotice(): void {
+  deletedNotice = null;
 }
 
 /**

@@ -340,10 +340,14 @@ describe("LeadList 删除后不闪空（EA-14 第 5 条）", () => {
       ]),
       pendingCount: 5,
     });
-    markLeadDeleted("a");
+    markLeadDeleted("a", "已删除 Lena Vogt · Nordlicht Haushalt");
     serve((path) => (path.includes("/leads") ? network() : null));
     renderList(false, key);
     expect(screen.getByText("Marco Ruiz")).toBeTruthy();
+    // 删除提示用浮动提示条（不占文档流）。
+    expect(screen.getByRole("status", { name: "" }).textContent).toContain(
+      "已删除 Lena Vogt · Nordlicht Haushalt",
+    );
     expect(screen.queryByText("Lena Vogt")).toBeNull();
     expect(screen.queryByText("这个展会还没有客户")).toBeNull();
     expect(await screen.findByText("客户列表可能不是最新的")).toBeTruthy();
@@ -365,5 +369,43 @@ describe("LeadList 删除后不闪空（EA-14 第 5 条）", () => {
     await userEvent.click(screen.getByRole("button", { name: "重新读取" }));
     expect(await screen.findByText("Jonas Berg")).toBeTruthy();
     expect(screen.queryByText("客户列表可能不是最新的")).toBeNull();
+  });
+});
+
+describe("LeadList 整理结束后的自动刷新", () => {
+  it("轮询读到的行整行替换：名字、卡片字段、待确认标签和“待确认”数量都换成新的", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    serve((path) => {
+      if (!path.includes("/leads")) return null;
+      reads += 1;
+      if (reads === 1)
+        return listPage(
+          [
+            lead("a", {
+              processing_state: "processing",
+              confirmation_state: "none",
+              display: { company: null, contact_name: null, country: null, product: null },
+            }),
+          ],
+          { counts: { pending: 2 } },
+        );
+      return listPage([lead("a")], { counts: { pending: 3 } });
+    });
+    renderList();
+    expect(await screen.findByText("未命名客户")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "待确认 2" })).toBeTruthy();
+    expect(screen.getByText("整理中")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+    expect(await screen.findByText("Lena Vogt")).toBeTruthy();
+    expect(screen.queryByText("未命名客户")).toBeNull();
+    expect(screen.queryByText("整理中")).toBeNull();
+    const card = screen.getByRole("link");
+    expect(within(card).getByText("待确认")).toBeTruthy();
+    expect(card.textContent).toContain("Germany · 硅胶收纳盒");
+    expect(screen.getByRole("button", { name: "待确认 3" })).toBeTruthy();
+    expect(calls.some((path) => path.endsWith("/leads?limit=1"))).toBe(true);
   });
 });

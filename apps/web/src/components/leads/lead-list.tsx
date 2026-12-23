@@ -15,6 +15,8 @@ import {
   rememberList,
   searchLength,
   clearDeletedLeads,
+  clearDeletedNotice,
+  deletedLeadNotice,
   deletedLeads,
   type ExportSummary,
   type LeadFilter,
@@ -95,7 +97,12 @@ export function LeadList({
   const [exportPanel, setExportPanel] = useState<ExportSummary | null>(null);
   const [exporting, setExporting] = useState(false);
   const [preparing, setPreparing] = useState(false);
-  const [toast, setToast] = useState<Toast | null>(null);
+  // 从客户详情删除后回来：先显示“已删除 X”（4 秒，和成功提示条同一种）。
+  const [toast, setToast] = useState<Toast | null>(() => {
+    const notice = deletedLeadNotice();
+    return notice ? { kind: "done", text: notice } : null;
+  });
+  useEffect(() => clearDeletedNotice(), []);
   const sequence = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -179,23 +186,27 @@ export function LeadList({
     rememberList(listKey, { filter, query, page, pendingCount });
   }, [listKey, filter, query, page, pendingCount]);
 
-  // 整理中的客户：轮询当前条件的第一页，只更新状态。
-  const updateStates = useCallback((states: Map<string, Lead["processing_state"]>) => {
-    setPage(
-      (old) =>
-        old && {
-          ...old,
-          items: old.items.map((item) =>
-            states.has(item.id) ? { ...item, processing_state: states.get(item.id) } : item,
-          ),
-        },
-    );
-  }, []);
+  // 整理中的客户：轮询当前条件的第一页。读到的行整行替换（名字、卡片字段、confirmation_state、
+  // 整理状态都可能变了），“待确认”数量也换成新的；没读到的行（例如后面几页）不动，不重排。
+  const updateRows = useCallback(
+    (fresh: { items: Lead[]; counts?: { pending: number } | null }) => {
+      const rows = new Map(fresh.items.map((item) => [item.id, item]));
+      setPage(
+        (old) =>
+          old && {
+            ...old,
+            items: old.items.map((item) => rows.get(item.id) ?? item),
+          },
+      );
+      if (fresh.counts) setPendingCount(fresh.counts.pending);
+    },
+    [],
+  );
   const pollPath = useMemo(
     () => leadListPath(exhibitionId, { filter, q: searchText }),
     [exhibitionId, filter, searchText],
   );
-  useLeadProcessingPoll(pollPath, page?.items ?? [], updateStates);
+  useLeadProcessingPoll(pollPath, page?.items ?? [], updateRows);
 
   // 成功提示条 4 秒消失；带按钮的（有跳过的行、导出失败）由用户关掉。
   useEffect(() => {
@@ -287,7 +298,7 @@ export function LeadList({
   const filterLabel = FILTER_LABELS[page?.filter ?? filter];
 
   return (
-    <section aria-label="客户列表" className="grid gap-0">
+    <section aria-label="客户列表" className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0">
       {noCustomers ? (
         <EmptyState
           title="这个展会还没有客户"
@@ -313,7 +324,8 @@ export function LeadList({
               aria-describedby={tooLong ? "lead-search-error" : undefined}
               aria-invalid={tooLong || undefined}
               className={cx(
-                "min-h-12 w-full rounded-md border-[1.5px] border-line-strong bg-surface px-3.5 text-body text-ink",
+                // 占位文字是这个输入框唯一的说明，用 muted（白底 5.63:1）。
+                "min-h-12 w-full rounded-md border-[1.5px] border-line-strong bg-surface px-3.5 text-body text-ink placeholder:text-muted",
                 focusRing,
               )}
             />
@@ -326,7 +338,8 @@ export function LeadList({
           <div
             role="group"
             aria-label="筛选"
-            className="relative flex gap-2 pt-0.5 pb-1.5"
+            // 360 宽、待确认三位数时四个按钮也要放在一行里、不越过右边距（Designer EA-19 复核）。
+            className="relative flex gap-1.5 pt-0.5 pb-1.5"
             data-loading={loading || undefined}
           >
             {FILTERS.map((value) => {
@@ -338,7 +351,7 @@ export function LeadList({
                   aria-pressed={filter === value}
                   onClick={() => setFilter(value)}
                   className={cx(
-                    "min-h-11 cursor-pointer rounded-full border-[1.5px] px-3.5 text-[15px] whitespace-nowrap tabular-nums",
+                    "min-h-11 min-w-11 cursor-pointer rounded-full border-[1.5px] px-3 text-[15px] whitespace-nowrap tabular-nums",
                     filter === value
                       ? "border-ink bg-ink font-semibold text-white"
                       : "border-line-strong bg-surface text-ink",
@@ -550,7 +563,12 @@ function NoResults({
   const scoped = page.filter !== "all";
   return (
     <EmptyState
-      title={scoped ? `“${label}”里没有找到 “${page.q}”` : `没有找到 “${page.q}”`}
+      // 搜索词可能是很长、不带空格的邮箱：任意位置折行，不撑宽页面。
+      title={
+        <span className="[overflow-wrap:anywhere]">
+          {scoped ? `“${label}”里没有找到 “${page.q}”` : `没有找到 “${page.q}”`}
+        </span>
+      }
       description={
         scoped
           ? "只按公司名和联系人搜索。可以换个写法，或在全部客户里找。"
