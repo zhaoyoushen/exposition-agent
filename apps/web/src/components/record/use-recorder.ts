@@ -25,7 +25,7 @@ import {
 import {
   appendChunk,
   finishRecording,
-  saveRecording,
+  replaceRecording,
   startRecording,
 } from "@/lib/local-queue/store";
 import type { CaptureContext, LocalItem } from "@/lib/local-queue/types";
@@ -95,11 +95,14 @@ export function useRecorder({
   const meter = useRef<ReturnType<typeof levelMeter>>(null);
   const startedAt = useRef(0);
   const chunks = useRef<Blob[]>([]);
-  const draft = useRef<{ item: LocalItem | null; seq: number; writes: Promise<void> }>({
-    item: null,
-    seq: 0,
-    writes: Promise.resolve(),
-  });
+  // 边录边写的草稿：写入一旦失败（配额、无痕模式）就不再往库里写，`failed` 记下；录音照样留在内存里
+  // （`chunks`），停止时整段一次写入，失败就显示 08-05、“再存一次”再整段写（Designer PR #49 第 1 处）。
+  const draft = useRef<{
+    item: LocalItem | null;
+    seq: number;
+    writes: Promise<void>;
+    failed: boolean;
+  }>({ item: null, seq: 0, writes: Promise.resolve(), failed: false });
   const reason = useRef<StopReason>("done");
   const context = useRef<CaptureContext | null>(null);
   const pending = useRef<Blob | null>(null);
@@ -133,10 +136,15 @@ export function useRecorder({
     current.stop();
   }, []);
 
-  const persistOnStop = useCallback(async (blob: Blob, durationMs: number) => {
+  /** 整段一次写入（停止时写入的模式，或边录边写中途失败后），同一事务去掉半截草稿。 */
+  const persistWhole = useCallback(async (blob: Blob, durationMs: number) => {
     const ctx = context.current;
     if (!ctx) throw new Error("no context");
-    return saveRecording(ctx, blob, durationMs);
+    const partial = draft.current.item;
+    const first = partial ? Date.parse(partial.firstSavedAt) : startedAt.current;
+    const item = await replaceRecording(ctx, partial?.id ?? null, blob, durationMs, first);
+    draft.current = { item: null, seq: 0, writes: Promise.resolve(), failed: false };
+    return item;
   }, []);
 
   /** 写入失败后“再存一次”（08-05）：录音还在内存里。 */
@@ -146,14 +154,14 @@ export function useRecorder({
     setPhase("saving");
     const durationMs = Date.now() - startedAt.current;
     try {
-      const item = await persistOnStop(blob, durationMs);
+      const item = await persistWhole(blob, durationMs);
       pending.current = null;
       setPhase("idle");
       onSavedRef.current({ item, reason: reason.current, durationMs });
     } catch {
       setPhase("write_failed");
     }
-  }, [persistOnStop]);
+  }, [persistWhole]);
 
   const start = useCallback(async () => {
     if (phase !== "idle") return;
@@ -177,7 +185,7 @@ export function useRecorder({
     const rec = mime ? new MediaRecorder(media, { mimeType: mime }) : new MediaRecorder(media);
     recorder.current = rec;
     chunks.current = [];
-    draft.current = { item: null, seq: 0, writes: Promise.resolve() };
+    draft.current = { item: null, seq: 0, writes: Promise.resolve(), failed: false };
     reason.current = "done";
     startedAt.current = Date.now();
     setElapsed(0);
@@ -185,21 +193,26 @@ export function useRecorder({
 
     rec.ondataavailable = (event) => {
       if (!event.data || event.data.size === 0) return;
-      if (mode === "on_stop") {
-        chunks.current.push(event.data);
-        return;
-      }
+      // 两种方式都把录音留在内存里：写入手机失败时，页面开着就不会丢（“再存一次”整段写）。
+      chunks.current.push(event.data);
+      if (mode === "on_stop") return;
       // chunked：每一块一条记录；写入按顺序串起来，第一块建草稿（first_saved_at 就是这一刻）。
       const piece = event.data;
       const state = draft.current;
       state.writes = state.writes.then(async () => {
+        if (state.failed) return;
         const duration = Date.now() - startedAt.current;
-        if (!state.item) {
-          state.item = await startRecording(ctx, piece, rec.mimeType || mime);
-          state.seq = 1;
-        } else {
-          await appendChunk(state.item.id, state.seq, piece, duration);
-          state.seq += 1;
+        try {
+          if (!state.item) {
+            state.item = await startRecording(ctx, piece, rec.mimeType || mime);
+            state.seq = 1;
+          } else {
+            await appendChunk(state.item.id, state.seq, piece, duration);
+            state.seq += 1;
+          }
+        } catch {
+          // QuotaExceededError 等：不再分块写，停止时整段写（不留未处理的异常）。
+          state.failed = true;
         }
       });
     };
@@ -208,25 +221,23 @@ export function useRecorder({
       release();
       const durationMs = Date.now() - startedAt.current;
       void (async () => {
+        const blob = new Blob(chunks.current, {
+          type: rec.mimeType || mime || (mode === "on_stop" ? "audio/mp4" : "audio/webm"),
+        });
+        // 写入失败时“再存一次”用它：录音一直在内存里，直到真正存进手机。
+        pending.current = blob;
         try {
-          if (mode === "on_stop") {
-            const blob = new Blob(chunks.current, { type: rec.mimeType || mime || "audio/mp4" });
-            pending.current = blob;
-            const item = await persistOnStop(blob, durationMs);
-            pending.current = null;
-            setPhase("idle");
-            onSavedRef.current({ item, reason: reason.current, durationMs });
-          } else {
-            await draft.current.writes;
-            const id = draft.current.item?.id;
-            const item = id ? await finishRecording(id, durationMs) : null;
-            if (!item) throw new Error("nothing saved");
-            setPhase("idle");
-            onSavedRef.current({ item, reason: reason.current, durationMs });
+          await draft.current.writes;
+          let item: LocalItem | null = null;
+          if (mode === "chunked" && !draft.current.failed && draft.current.item) {
+            item = await finishRecording(draft.current.item.id, durationMs).catch(() => null);
           }
+          // 停止时写入的模式；或边录边写中途写入失败：整段一次写入，同一事务去掉半截草稿。
+          item ??= await persistWhole(blob, durationMs);
+          pending.current = null;
+          setPhase("idle");
+          onSavedRef.current({ item, reason: reason.current, durationMs });
         } catch {
-          // chunked 模式写入失败：退回整段一次写入（块都还在 MediaRecorder 给过的 Blob 里就不行了），
-          // 所以这里只能提示写入失败；on_stop 模式录音还在内存里，可以“再存一次”。
           setPhase("write_failed");
         }
       })();
@@ -266,7 +277,7 @@ export function useRecorder({
       setSilentFor((old) => (value < 0.02 ? old + 250 : 0));
       if (ms >= MAX_RECORDING_MS) stop("limit");
     }, 250);
-  }, [phase, getContext, persistOnStop, release, stop]);
+  }, [phase, getContext, persistWhole, release, stop]);
 
   /** 放弃这段录音（二次确认后）：停止，不写入；已经写进去的草稿块删掉。 */
   const discard = useCallback(async () => {
@@ -279,7 +290,7 @@ export function useRecorder({
     release();
     await draft.current.writes.catch(() => undefined);
     const id = draft.current.item?.id;
-    draft.current = { item: null, seq: 0, writes: Promise.resolve() };
+    draft.current = { item: null, seq: 0, writes: Promise.resolve(), failed: false };
     pending.current = null;
     setPhase("idle");
     return id ?? null;

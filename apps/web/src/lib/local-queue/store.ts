@@ -130,6 +130,36 @@ export async function saveRecording(
   return item;
 }
 
+/**
+ * 整段录音一次写入，同一个事务里去掉写了一半的草稿（边录边写中途写入失败后的“再存一次”，
+ * Designer PR #49 第 1 处）。原子：要么新内容写进去、半截草稿去掉，要么都不变，不会出现两条。
+ * `firstSavedAt`：录音开始的时刻（草稿第一次写入的时刻，没写进去过就是开始录音的时刻）。
+ */
+export async function replaceRecording(
+  context: CaptureContext,
+  draftId: string | null,
+  blob: Blob,
+  durationMs: number,
+  firstSavedAt: number,
+): Promise<LocalItem> {
+  const item = newItem(
+    context,
+    "voice",
+    { durationMs, mime: blob.type || "audio/webm", chunkCount: 1 },
+    firstSavedAt,
+  );
+  const data = await storable(blob);
+  await write(["items", "chunks"], (tx) => {
+    if (draftId) {
+      tx.objectStore("items").delete(draftId);
+      deleteChunks(tx, draftId);
+    }
+    tx.objectStore("items").add(item);
+    tx.objectStore("chunks").add({ itemId: item.id, seq: 0, data, mime: item.mime } as Chunk);
+  });
+  return item;
+}
+
 /** 边录边写（Chromium）：第一块写入时建 `recording` 状态的草稿；`first_saved_at` 就是这一刻。 */
 export async function startRecording(
   context: CaptureContext,
