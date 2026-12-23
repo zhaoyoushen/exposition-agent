@@ -21,16 +21,16 @@
         <div class="sheet" role="dialog" aria-label="导出 Excel">
           <div class="grab"></div>
           <h2>导出 Excel</h2>
-          <p>导出只含已确认的 <b class="num">18</b> 位，还有 <b class="num">5</b> 位待确认。</p>
+          <p style="text-wrap:pretty">导出只含已确认的 <b class="num">18</b> 位，还有 <b class="num">7</b> 位没有确认过。</p>
           <div style="display:grid;gap:8px">
             <button class="btn primary block" type="button">导出 18 位</button>
-            <button class="btn secondary block" type="button">先去确认 5 位</button>
+            <button class="btn secondary block" type="button">先去确认</button>
           </div>
           <p style="font-size:14px;margin:10px 0 0;color:var(--muted)">表里包含记录时间（中欧时间）、展会名称和录入人。</p>
         </div>
       </div>
     </div>
-    <p class="frame-caption">导出前提示（PO：不拦截，只提示）：主按钮写明导出多少位；“去确认”跳到客户列表的“待确认”筛选。没有待确认时不弹面板，直接导出。</p>
+    <p class="frame-caption">12-01 导出前提示（PO：不拦截，只提示；EA-19 修订 2026-12-23）：主按钮写明导出多少位；次按钮“先去确认”不带数字，跳到客户列表的“待确认”筛选。正文说的是全队所有没确认过的客户（这里 7 位），和筛选里“待确认 5”（轮到本人确认的）不是同一个范围，所以不用“待确认”这个词。全队都确认过时不弹面板，直接导出。</p>
   </div>
 
   <div class="frame-wrap">
@@ -42,10 +42,10 @@
         <div class="sheet" role="dialog" aria-label="导出 Excel">
           <div class="grab"></div>
           <h2>导出 Excel</h2>
-          <p>导出只含已确认的 <b class="num">18</b> 位，还有 <b class="num">5</b> 位待确认。</p>
+          <p style="text-wrap:pretty">导出只含已确认的 <b class="num">18</b> 位，还有 <b class="num">7</b> 位没有确认过。</p>
           <div style="display:grid;gap:8px">
             <button class="btn primary block" type="button" aria-busy="true" disabled style="background:var(--booth);color:#fff;opacity:.85"><span class="spin"></span>正在生成表格…</button>
-            <button class="btn secondary block" type="button" disabled>先去确认 5 位</button>
+            <button class="btn secondary block" type="button" disabled>先去确认</button>
           </div>
         </div>
       </div>
