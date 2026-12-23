@@ -3,7 +3,7 @@
 - ``POST /exhibitions`` → ``id``（直接作为展会 id）
 - ``PATCH /exhibitions/{id}``、``PATCH /lead-drafts/{id}``、``POST /lead-drafts/{id}/confirm``
   → ``request_id``
-- ``POST /messages/{id}/process`` → ``attempt_id``
+- ``POST /leads/{id}/process`` → ``attempt_id``（EA-05/06 起按客户重新整理）
 
 调用方已经写了这个字段（例如测试重放时故意复用同一个 ID）就原样保留。
 只用于测试：生产前端按“每次用户操作一个 ID、重试复用”生成（apps/web/src/lib/submission.ts）。
@@ -19,7 +19,7 @@ _ID_FIELDS = (
     ("PATCH", re.compile(r"^/exhibitions/[^/]+$"), "request_id"),
     ("PATCH", re.compile(r"^/lead-drafts/[^/]+$"), "request_id"),
     ("POST", re.compile(r"^/lead-drafts/[^/]+/confirm$"), "request_id"),
-    ("POST", re.compile(r"^/messages/[^/]+/process$"), "attempt_id"),
+    ("POST", re.compile(r"^/leads/[^/]+/process$"), "attempt_id"),
 )
 
 

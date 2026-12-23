@@ -28,12 +28,17 @@ def test_public_selection_replay_isolation_and_deleted_target(local_users):  # n
 
         async def extract(self, source):
             seen.append(source)
+            changed = tuple(LeadFieldsV1.model_fields) if source.baseline is not None else None
             return ExtractionResult(
-                LeadFieldsV1.model_validate(sample_fields()), self.model_id, {}, 1
+                LeadFieldsV1.model_validate(sample_fields()), self.model_id, {}, 1, changed
             )
 
     app.state.extractor = Model()
     with TestClient(app) as client:
+        app.state.processing.time_scale = 0
+
+        def drain():
+            client.portal.call(app.state.processing.drain)
 
         def post(path, data, status=200, user=alice):
             data = with_ids("POST", path, data)
@@ -60,7 +65,7 @@ def test_public_selection_replay_isolation_and_deleted_target(local_users):  # n
         post(messages, {**payload, "content": "不同原文"}, 409)
         get(messages, 404, bob)
         post(messages, {"client_message_id": str(uuid4()), "content": "越权"}, 404, bob)
-        post(f"/messages/{first['id']}/process", {"attempt_id": str(uuid4())}, 409)
+        assert "processing_state" not in first  # 随手记不整理，分配给客户后才整理。
         assert seen == []
         assert get(f"/exhibitions/{fair}/leads")["items"] == []
 
@@ -84,20 +89,26 @@ def test_public_selection_replay_isolation_and_deleted_target(local_users):  # n
         post(resolve, {"target": "new", "lead_id": str(uuid4())}, 409)
         post(note_path, selection, 409)
 
-        third = post(messages, {"client_message_id": str(uuid4()), "content": "再补充"}, 201)
-        third_path = f"/messages/{third['id']}/resolve"
-        # 上条未整理成功时，分配失败完整回滚，公共原文仍待选择。
-        post(third_path, {"target": "existing", "lead_id": lead_id}, 409)
-        assert get(path)["messages"][-1]["resolution"] == "needs_selection"
-        foreign = post(f"/exhibitions/{other}/leads", {"client_lead_id": str(uuid4())}, 201)
-        post(third_path, {"target": "existing", "lead_id": foreign["id"]}, 409)
-        routed_id = responses[0]["routed_message_id"]
-        assert (
-            post(f"/messages/{routed_id}/process", {"attempt_id": str(uuid4())})["status"]
-            == "succeeded"
-        )
+        # 分配到客户时同一事务登记了整理；后台做完后这条记录已整理。
+        drain()
+        assert [m["processing_state"] for m in get(f"/leads/{lead_id}")["messages"]] == [
+            "processed"
+        ]
         assert seen[0].content == payload["content"] and seen[0].history == ()
         assert seen[0].baseline is None  # 未把公共笔记或其他客户送入模型。
+        third = post(messages, {"client_message_id": str(uuid4()), "content": "再补充"}, 201)
+        third_path = f"/messages/{third['id']}/resolve"
+        foreign = post(f"/exhibitions/{other}/leads", {"client_lead_id": str(uuid4())}, 201)
+        post(third_path, {"target": "existing", "lead_id": foreign["id"]}, 409)
+        assert get(path)["messages"][-1]["resolution"] == "needs_selection"
+        # EA-06：客户的上一条记录整理失败或还在整理，也能继续分配；运行覆盖所有未整理的记录。
+        post(third_path, {"target": "existing", "lead_id": lead_id})
+        drain()
+        details = get(f"/leads/{lead_id}")
+        assert [m["processing_state"] for m in details["messages"]] == ["processed"] * 2
+        assert details["processing"]["state"] == "idle"
+        assert [item["content"] for item in seen[1].inputs] == ["再补充"]
+        assert seen[1].baseline is not None
         post(third_path, {"target": "existing", "lead_id": lead_id})
         assert len(get(f"/leads/{lead_id}")["messages"]) == 2
         older = get(messages + "?before=3")

@@ -12,6 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from openrouter import OpenRouter
+from processing_support import run_all, unfinished
 from pydantic import SecretStr
 from test_lead_contracts import sample_fields, source
 from test_workspace_integration import local_users  # noqa: F401
@@ -236,9 +237,7 @@ def test_rolling_summary_reuse_failure_and_stale_result(local_users):  # noqa: F
                     id=uuid4(),
                 )
                 lead = await repo.create(exhibition["id"], uuid4())
-                # 已确认资料只能经“确认草稿”写入（客户确认触发器），不能直接 UPDATE leads。
-                baseline = await repo.new_draft(lead, {**sample_fields(), "quantity": "800 个"})
-                await repo.confirm(lead["id"], baseline["id"])
+                history = []
                 for n in range(1, 14):
                     latest = await repo.one(
                         "INSERT INTO app.messages"
@@ -252,13 +251,23 @@ def test_rolling_summary_reuse_failure_and_stale_result(local_users):  # noqa: F
                         content="产品改成有机棉袋" if n == 13 else f"历史记录{n}",
                         sequence=n,
                     )
-            first = await service.process(latest["id"], uuid4())
+                    history.append(str(latest["id"]))
+                # 已确认资料只能经“确认草稿”写入（客户确认触发器），不能直接 UPDATE leads。
+                # 已确认草稿包含前 12 条（EA-06b：按记录集合判断已整理），只剩第 13 条要整理。
+                baseline = await repo.new_draft(
+                    lead, {**sample_fields(), "quantity": "800 个"}, included=history[:12]
+                )
+                await repo.confirm(lead["id"], baseline["id"])
+            # 记录是直接写入的，没有经过提交；手动“重新整理”登记运行，再由测试执行。
+            await service.retry(lead["id"], uuid4())
+            first = await run_all(service, unit, lead["id"])
             assert first["status"] == "failed"
             assert [m["sequence"] for m in batches[0].messages] == [1, 2]
             assert seen[-1].summary_through_sequence == 2
             assert [m["sequence"] for m in seen[-1].history] == list(range(3, 13))
             extractor.fail = False
-            repeated = await service.process(latest["id"], uuid4())
+            await service.retry(lead["id"], uuid4())
+            repeated = await run_all(service, unit, lead["id"])
             assert repeated["status"] == "succeeded" and len(batches) == 1
             assert repeated["prompt_version"] == "lead-update-summary-v2"
             assert repeated["context_snapshot"]["summary_processing"]["status"] == "cached"
@@ -266,14 +275,14 @@ def test_rolling_summary_reuse_failure_and_stale_result(local_users):  # noqa: F
                 "quantity"
             ] == "800 个"
             summarizer.fail = True
-            message = await service.submit(lead["conversation_id"], uuid4(), "再次说明产品")
-            failed_summary = await service.process(message["id"], uuid4())
+            await service.submit(lead["conversation_id"], uuid4(), "再次说明产品")
+            failed_summary = await run_all(service, unit, lead["id"])
             assert failed_summary["status"] == "succeeded"
             assert failed_summary["context_snapshot"]["summary_processing"]["status"] == "failed"
             assert seen[-1].unsummarized_history_count == 1
             summarizer.fail = False
-            message = await service.submit(lead["conversation_id"], uuid4(), "产品确认")
-            assert (await service.process(message["id"], uuid4()))["status"] == "succeeded"
+            await service.submit(lead["conversation_id"], uuid4(), "产品确认")
+            assert (await run_all(service, unit, lead["id"]))["status"] == "succeeded"
             assert [m["sequence"] for m in batches[-1].messages] == [3, 4]
             assert seen[-1].summary_version == 2
 
@@ -287,23 +296,28 @@ def test_rolling_summary_reuse_failure_and_stale_result(local_users):  # noqa: F
                     await release.wait()
                     return SummaryResult("过期结果不得保存", self.model_id, {})
 
-            message = await service.submit(lead["conversation_id"], uuid4(), "新的产品补充")
+            await service.submit(lead["conversation_id"], uuid4(), "新的产品补充")
+            stale_run = await unfinished(unit, lead["id"])
             stale_service = LeadService(unit, extractor, Delayed())
-            task = asyncio.create_task(stale_service.process(message["id"], uuid4()))
+            task = asyncio.create_task(stale_service.execute(stale_run["id"]))
             try:
                 await asyncio.wait_for(entered.wait(), 5)
-                duplicate = await service.process(message["id"], uuid4())
-                assert duplicate["status"] == "running"
+                # 租约内：读取状态不接手。
+                current = (await service.details(lead["id"]))["processing"]
+                assert current["run_id"] == stale_run["id"]
                 async with unit() as repo:
                     await repo.rows(
                         "UPDATE app.processing_runs SET started_at=now()-interval '121 seconds' "
                         "WHERE team_id=:team AND id=:id RETURNING id",
-                        id=duplicate["id"],
+                        id=stale_run["id"],
                     )
-                assert (await service.process(message["id"], uuid4()))["status"] == "succeeded"
+                # 租约过期：读取状态接手（RUN_EXPIRED + 第 2 次尝试），执行后成功。
+                await service.details(lead["id"])
+                resumed = await unfinished(unit, lead["id"])
+                assert resumed["attempt_no"] == 2
+                assert (await run_all(service, unit, lead["id"]))["status"] == "succeeded"
                 release.set()
-                with pytest.raises(Conflict):
-                    await task
+                assert await task is None  # 晚到的旧摘要什么都不写，安静结束。
             finally:
                 release.set()
                 if not task.done():
@@ -330,8 +344,8 @@ def test_rolling_summary_reuse_failure_and_stale_result(local_users):  # noqa: F
                     await repo.summary(lead["conversation_id"])
                 assert await repo.rows("SELECT * FROM app.conversation_summaries") == []
             new = await service.create(exhibition["id"], uuid4())
-            message = await service.submit(new["conversation_id"], uuid4(), "另一个客户")
-            await service.process(message["id"], uuid4())
+            await service.submit(new["conversation_id"], uuid4(), "另一个客户")
+            await run_all(service, unit, new["id"])
             assert seen[-1].history_summary is None and seen[-1].history == ()
             return lead["id"], lead["conversation_id"]
 

@@ -182,8 +182,27 @@ def test_real_chain_incremental_schema():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("status,expected_calls", [(400, 1), (401, 1), (429, 3), (500, 3)])
-def test_provider_retries_are_bounded(status, expected_calls):
+@pytest.mark.parametrize(
+    "status,code,calls_with_retry,code_without_retry",
+    [
+        (400, "PROVIDER_REJECTED", 1, "PROVIDER_REJECTED"),
+        (401, "MODEL_NOT_CONFIGURED", 1, "MODEL_NOT_CONFIGURED"),
+        (403, "MODEL_NOT_CONFIGURED", 1, "MODEL_NOT_CONFIGURED"),
+        (429, "PROVIDER_UNAVAILABLE", 3, "PROVIDER_RETRY_LATER"),
+        (500, "PROVIDER_UNAVAILABLE", 3, "PROVIDER_UNAVAILABLE"),
+        (503, "PROVIDER_UNAVAILABLE", 3, "PROVIDER_UNAVAILABLE"),
+    ],
+)
+@pytest.mark.parametrize("inner_retry", [True, False])
+def test_provider_retries_are_bounded(
+    status, code, calls_with_retry, code_without_retry, inner_retry
+):
+    """OpenRouter 适配器：默认（后台整理）瞬态错误只发一次（QA EA-QA-17 D1）；
+    评估脚本打开 retry_transient 后最多三次。4xx 拒绝的映射见 D2。
+
+    走真实的链：OpenRouter SDK（``async_client`` 用 httpx.MockTransport 替身）+ LangChain
+    ``ChatOpenRouter.with_structured_output``，经 ``chain.ainvoke``；SDK 抛出的异常带
+    ``status_code``，错误分类在 ``structured.invoke_extraction``。"""
     calls = []
 
     def respond(request):
@@ -196,10 +215,12 @@ def test_provider_retries_are_bounded(status, expected_calls):
 
     async def run():
         adapter = OpenRouterLeadExtractor(SecretStr("test-key"), "test/model", "lead-extraction-v1")
+        adapter.retry_transient = inner_retry
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             with OpenRouter(api_key="test-key", async_client=client, retry_config=None) as sdk:
-                with pytest.raises(ExtractionFailed):
+                with pytest.raises(ExtractionFailed) as caught:
                     await adapter.invoke_chain(adapter.build_chain(sdk), source())
+        assert caught.value.code == (code if inner_retry else code_without_retry)
 
     asyncio.run(run())
-    assert len(calls) == expected_calls
+    assert len(calls) == (calls_with_retry if inner_retry else 1)

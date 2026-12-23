@@ -28,7 +28,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from local_stack import alembic_child_env
 from test_workspace_integration import local_users  # noqa: F401
+
+from app.shared.infrastructure.config import Settings
 
 pytestmark = pytest.mark.skipif(
     os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Requires explicit local integration opt-in"
@@ -47,7 +50,10 @@ EXTRA_MIGRATION = (
 def run_production_upgrade(backend: Path, tmp_path: Path) -> dict:
     """在 ``backend`` 目录按生产方式运行 upgrade head，返回驱动脚本写出的 JSON。"""
     output = tmp_path / "load-set.json"
-    env = {key: value for key, value in os.environ.items() if key != "ALEMBIC_CONFIG"}
+    # 子进程环境（EA-SEC-05）：去掉全部 PG* 变量，迁移连接串（与 env.py 一样取自 Settings，
+    # 必须是字面回环地址）显式传入；alembic 找配置和迁移的方式不变，仍然不带 ALEMBIC_CONFIG。
+    url = Settings().migration_database_url.get_secret_value()
+    env = {key: value for key, value in alembic_child_env(url).items() if key != "ALEMBIC_CONFIG"}
     env["LOAD_SET_OUTPUT"] = str(output)
     result = subprocess.run(
         [sys.executable, str(DRIVER)],

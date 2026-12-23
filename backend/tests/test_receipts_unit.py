@@ -60,7 +60,8 @@ def test_test_helper_adds_ids_only_to_the_five_endpoints():
     assert id_field("PATCH", "/api/v1/exhibitions/x") == "request_id"
     assert id_field("PATCH", "/lead-drafts/x") == "request_id"
     assert id_field("POST", "/lead-drafts/x/confirm") == "request_id"
-    assert id_field("POST", "/messages/x/process") == "attempt_id"
+    assert id_field("POST", "/leads/x/process") == "attempt_id"
+    assert id_field("POST", "/messages/x/process") is None  # EA-05/06 删除的旧接口
     assert id_field("POST", "/exhibitions/x/leads") is None
     assert id_field("GET", "/exhibitions") is None
     kept = with_ids("POST", "/exhibitions", {"name": "x", "id": "fixed"})

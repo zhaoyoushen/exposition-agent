@@ -56,9 +56,10 @@ from psycopg.rows import dict_row
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend" / "tests"))
 sys.path.insert(0, str(ROOT / "backend" / "src"))
+# 本机连接工具在 scripts/local_stack.py（EA-SEC-05 第二个 PR 从 backend/tests 移过来）；
+# 放在最前面，明确从这里导入。
+sys.path.insert(0, str(ROOT / "scripts"))
 
-# 本机连接工具目前在 backend/tests（EA-SEC-05）；后续 PR 会把 local_stack.py 移到 scripts/，
-# 到时只改上面的 sys.path 和这一行。
 from local_stack import connect_local, local_http_client, stack_status  # noqa: E402
 from team_support import delete_test_users  # noqa: E402
 
