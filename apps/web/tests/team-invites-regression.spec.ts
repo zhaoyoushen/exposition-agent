@@ -313,8 +313,11 @@ test("S8 第 26 条：内存里的邮箱和密码在登录成功、重新注册�
     await registerFromInvite(p, testEmail("s8c"), testPassword());
     await p.getByRole("link").first().click();
     await p.waitForURL((u) => u.pathname !== "/join");
-    // 等新页面真正换上（等待页已卸载）再后退；地址先变、页面后换，太快后退等于没离开。
+    // 等新页面真正换上（等待页已卸载），再像真人一样停一会儿才后退（QA 原用例也停 1.5 秒）：
+    // 清空放在等待页卸载后的 effect 清理里，在页面换上之后才执行；在负载高的整套运行中，
+    // 换上后立刻后退偶尔会赶在清理之前（WebKit 上见过两次，单独重复 18 次没有复现），那不算“离开了加入流程”。
     await expect(p.getByRole("heading", { name: "去邮箱确认，再回到这一页" })).toHaveCount(0);
+    await p.waitForTimeout(1500);
     await p.goBack();
     await p.waitForURL(/\/join/);
     await expect(firstHeading(p)).toHaveText("先登录，再加入团队");
