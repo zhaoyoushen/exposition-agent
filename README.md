@@ -280,9 +280,25 @@ npm.cmd run test:e2e
 
 已登录外壳（EA-16）的布局、导航、当前展会规则和跳转用 `npx.cmd playwright test -c playwright.shell.config.ts` 检查：只启动 Next.js 开发服务器（3101 端口），`/api/v1` 和 `/auth/v1` 都在浏览器里用替身数据拦截，不需要后端和 Supabase，也就不验证真实接口。加 `$env:SHELL_SCREENSHOTS='1'` 时在 `docs/ux/screenshots/ea-16/` 生成 360×640、390×844 截图供视觉验收。
 
-M2 页面全流程测试另外执行 `npx.cmd playwright test --config=playwright.workflow.config.ts`（同样要求 `TEST_LOCAL_SUPABASE=1`）。它在独立测试进程中替换 AI 端口，账号、数据库、确认和 Excel 仍使用实际实现；正式 `app.main` 不包含测试 AI 开关。请勿同时运行两个浏览器测试命令，它们使用相同独立端口。
+M2 页面全流程测试另外执行 `npx.cmd playwright test --config=playwright.workflow.config.ts`（同样要求 `TEST_LOCAL_SUPABASE=1`）。它在独立测试进程中替换 AI 端口，账号、数据库、确认和 Excel 仍使用实际实现；正式 `app.main` 不包含测试 AI 开关。两个浏览器测试命令默认使用相同的独立端口，不要同时运行；需要同时跑两套（例如两个 worktree）时，给其中一套设置 `E2E_BACKEND_PORT`、`E2E_WEB_PORT`、`E2E_SHELL_PORT`（默认 8100、3100、3101，见 [playwright.config.ts](apps/web/playwright.config.ts)）。
 
 浏览器测试使用已安装的 **Microsoft Edge**，自动在 3100/8100 启动独立前后端并在结束后关闭，不复用你的 3000/8000 服务。无需下载 Playwright Chromium。需要让 `python` 指向已安装后端依赖的 Python 3.13 环境。测试配置见 [playwright.config.ts](apps/web/playwright.config.ts)。
+
+邀请流程（EA-03、EA-03b）的端到端测试在 `apps/web/tests/team-invites*.spec.ts`（68 个，另有 3 个 `test.fixme` 标出还没决定的缺陷 D2、D4、D5），用单独的配置运行，同样要求本机 Supabase（含 Mailpit）已启动并配置好、`TEST_LOCAL_SUPABASE=1`：
+
+```powershell
+cd apps/web
+$env:TEST_LOCAL_SUPABASE='1'
+npx.cmd playwright test -c playwright.invites.config.ts --project=edge            # 桌面 Edge
+npx.cmd playwright install webkit chromium                                         # 第一次跑移动项目前下载浏览器
+npx.cmd playwright test -c playwright.invites.config.ts --project=webkit-iphone   # WebKit + iPhone 13 参数
+npx.cmd playwright test -c playwright.invites.config.ts --project=android-pixel   # Chromium + Pixel 7 参数
+```
+
+- 不加 `--project` 时三个项目都跑（Edge 单个项目本机约 8 分钟）。移动项目是引擎加设备参数的模拟，不等于真机。
+- 非默认的 Supabase 栈用 `TEST_SUPABASE_WORKDIR` 指定 `--workdir`（测试和账号清理都读它），`SUPABASE_CLI` 可指定 CLI 可执行文件；后端和前端仍读 `backend/.env`、`apps/web/.env.local`。换了 `E2E_WEB_PORT` 时，这个栈 `supabase/config.toml` 的 `additional_redirect_urls` 也要允许新端口的 `/auth/callback`，否则邮件确认用例会跳到 3000。
+- 测试账号的邮箱是 `e2e-<本次运行编号>-…@example.test`；跑完由 `tests/support/invites-teardown.ts` 按运行编号删除（先删团队再删账号，与其他 e2e 共用 `backend/tests/cleanup_test_users.py`）。
+- CI 的 `e2e-invites` 任务在 `apps/web/**` 或工作流变化时，用一次性的本地 Supabase 并行跑 `webkit-iphone`、`android-pixel` 两个项目；它不是必需检查。
 
 `npm run build` 构建生产版本；随后 `npm run start` 启动。生产首页不显示联调入口，`/dev/health` 返回 404。这些是本地生产构建验证，尚未部署公网服务。
 

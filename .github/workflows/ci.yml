@@ -4,6 +4,10 @@
 #   scripts/test-integration.py 会在被跳过时让任务失败）。其中 tests/test_migration_load_set.py 按生产方式
 #   把库升级到 head，断言 Alembic 实际加载的迁移恰好是 HEAD 跟踪的 versions/ 文件（迁移冻结的配置兜底，
 #   EA-SEC-04）；生产迁移命令在 deploy/compose.yaml，所以 deploy/** 也触发 backend。
+# - e2e-invites：邀请流程端到端测试（apps/web/tests/team-invites*.spec.ts，48 个邀请用例加 EA-03b 回归用例），
+#   真实后端 + 一次性本地 Supabase（含 Mailpit），两个 Playwright 项目并行：WebKit + iPhone 13 参数、Chromium + Pixel 7 参数。
+#   只在 apps/web/**、它用到的后端测试账号清理脚本或本工作流变化时运行；不是必需检查，必需检查（changes、web、backend、
+#   migrations）的名字和内容不变。浏览器按 Playwright 版本缓存。
 # - lan-gateway：用真实 deploy/Caddyfile.lan 和回显桩检查 /auth/v1 允许清单不能被路径编码绕过
 #   （scripts/test-lan-gateway.py，HTTP/1.1、HTTP/2、局域网与隧道入口；只需 Docker）。
 # 只在 push 到 main 和 pull_request 时触发，因此较重的数据库任务也只在这两种场景运行。
@@ -57,6 +61,7 @@ jobs:
       pull-requests: read
     outputs:
       web: ${{ steps.filter.outputs.web }}
+      e2e: ${{ steps.filter.outputs.e2e }}
       backend: ${{ steps.filter.outputs.backend }}
       gateway: ${{ steps.filter.outputs.gateway }}
     steps:
@@ -67,6 +72,11 @@ jobs:
           filters: |
             web:
               - 'apps/web/**'
+              - '.github/workflows/ci.yml'
+            e2e:
+              - 'apps/web/**'
+              - 'backend/tests/cleanup_test_users.py'
+              - 'backend/tests/team_support.py'
               - '.github/workflows/ci.yml'
             gateway:
               - 'deploy/**'
@@ -103,6 +113,71 @@ jobs:
       - run: npm run test:unit
       - run: npm audit --audit-level=critical
       - run: npm run build
+
+  # 邀请流程端到端测试（不是必需检查）。每个项目一台机器：各自起一次性的本地 Supabase（与 backend 任务同一版本的
+  # Supabase CLI、同一批排除的服务），用 scripts/configure-local.py 写本机配置并执行迁移，再由
+  # playwright.invites.config.ts 启动后端（8100）和 next dev（3100）。栈随机器销毁，测试账号仍按运行编号清理一遍。
+  e2e-invites:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [webkit-iphone, android-pixel]
+    env:
+      SUPABASE_CLI: supabase
+      TEST_LOCAL_SUPABASE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+          python-version: "3.13"
+      - uses: supabase/setup-cli@v1
+        with:
+          # 与根 package.json 的 devDependencies 保持同一版本。
+          version: 2.117.0
+      - name: Start local Supabase (output has local keys, kept out of the log)
+        run: supabase start -x studio,imgproxy,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta > "$RUNNER_TEMP/supabase-start.log" 2>&1 || { tail -n 20 "$RUNNER_TEMP/supabase-start.log" | grep -vi key; exit 1; }
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          uv sync --frozen
+          # playwright.config.ts 用 `python` 启动后端，测试账号清理也用它。
+          echo "$GITHUB_WORKSPACE/backend/.venv/bin" >> "$GITHUB_PATH"
+      - name: Configure backend/web for the local stack and apply migrations
+        run: uv run --project backend python scripts/configure-local.py
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Read Playwright version
+        id: pw
+        working-directory: apps/web
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-${{ matrix.project }}
+      - name: Install browser and its system libraries
+        working-directory: apps/web
+        run: npx playwright install --with-deps ${{ matrix.project == 'webkit-iphone' && 'webkit' || 'chromium' }}
+      - name: Invite flow e2e (${{ matrix.project }})
+        working-directory: apps/web
+        run: npx playwright test -c playwright.invites.config.ts --project=${{ matrix.project }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-invites-${{ matrix.project }}
+          path: apps/web/test-results/
+          retention-days: 7
 
   lan-gateway:
     needs: changes
