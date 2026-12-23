@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { holdSignup, takePrefillEmail } from "@/lib/pending-signup";
 import { getSupabase, authMessage } from "@/lib/supabase";
+import { excessChars } from "@/lib/text-limits";
 import { useAuth } from "./auth-provider";
+import { FieldError } from "./ui/field";
 
 type Mode = "login" | "register" | "forgot" | "reset" | "callback";
 const titles = {
@@ -20,13 +22,45 @@ const titles = {
  * 登录后回到哪里：只接受已知的站内已登录路径（白名单正则），避免登录链接形成开放跳转；
  * 其他情况进入记录首页（backlog EA-16：已登录用户直接到记录首页）。
  * 旧的 /exhibitions/... 仍接受：它们会设好当前展会再跳到新地址，旧书签登录后也能用。
- * /join（接受邀请，EA-03）和 /team（团队成员）也在白名单里：邀请链接登录或注册后要回到 /join 继续加入。
+ * /me/company（公司背景与术语，EA-20）、/join（接受邀请，EA-03）和 /team（团队成员）也在白名单里：邀请链接登录或注册后要回到 /join 继续加入。
  */
 const NEXT_PATH =
-  /^\/(?:record|inbox|leads(?:\/[0-9a-f-]+)?|me(?:\/exhibitions(?:\/(?:new|[0-9a-f-]+))?)?|exhibitions(?:\/[0-9a-f-]+(?:\/notes)?)?|join|team)$/;
+  /^\/(?:record|inbox|leads(?:\/[0-9a-f-]+)?|me(?:\/company|\/exhibitions(?:\/(?:new|[0-9a-f-]+))?)?|exhibitions(?:\/[0-9a-f-]+(?:\/notes)?)?|join|team)$/;
 
 export function safeNext(next: string | null): string {
   return next && NEXT_PATH.test(next) ? next : "/record";
+}
+
+type AuthField = "email" | "password";
+type AuthErrors = Partial<Record<AuthField, string>>;
+const EMAIL_MAX = 254;
+const PASSWORD_MAX = 128;
+const PASSWORD_MIN = 8;
+
+/**
+ * 登录、注册、找回密码、设置新密码的前端校验（EA-20 第 8 条，tokens.md §6“表单校验”）：
+ * 不用浏览器原生的英文气泡，说清要填什么。登录不检查密码最短长度（旧账号可能更短，由服务器判断）；
+ * 注册和设置新密码要求至少 8 个字符。邮箱先去首尾空白；密码不去（空格也是密码的一部分）。
+ */
+export function validateAuth(mode: Mode, values: Record<AuthField, string>): AuthErrors {
+  const errors: AuthErrors = {};
+  if (mode !== "reset") {
+    const email = values.email.trim();
+    if (!email) errors.email = "请填写邮箱";
+    else if (excessChars(email, EMAIL_MAX))
+      errors.email = `最多 ${EMAIL_MAX} 个字符，现在多了 ${excessChars(email, EMAIL_MAX)} 个。`;
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+      errors.email = "请填写完整的邮箱地址，例如 name@example.com";
+  }
+  if (mode !== "forgot") {
+    const password = values.password;
+    const excess = excessChars(password, PASSWORD_MAX, false);
+    if (!password) errors.password = mode === "reset" ? "请填写新密码" : "请填写密码";
+    else if (excess) errors.password = `最多 ${PASSWORD_MAX} 个字符，现在多了 ${excess} 个。`;
+    else if (mode !== "login" && [...password].length < PASSWORD_MIN)
+      errors.password = `密码至少 ${PASSWORD_MIN} 个字符`;
+  }
+  return errors;
 }
 
 export function AuthForm({ mode }: { mode: Mode }) {
@@ -38,6 +72,12 @@ export function AuthForm({ mode }: { mode: Mode }) {
   // 登录和注册互相切换时保留 next（第 23 条）：从邀请页来的，切换后登录仍回 /join。
   const [nextQuery, setNextQuery] = useState("");
   const emailRef = useRef<HTMLInputElement>(null);
+  const [fieldErrors, setFieldErrors] = useState<AuthErrors>({});
+
+  const readValues = (form: HTMLFormElement): Record<AuthField, string> => {
+    const data = new FormData(form);
+    return { email: String(data.get("email") ?? ""), password: String(data.get("password") ?? "") };
+  };
 
   useEffect(() => {
     const next = new URLSearchParams(window.location.search).get("next");
@@ -61,6 +101,15 @@ export function AuthForm({ mode }: { mode: Mode }) {
     setBusy(true);
     setMessage("");
     setError("");
+    // 第一次提交时校验全部字段，焦点落到第一个出错的字段，不发请求（tokens.md §6）。
+    const found = validateAuth(mode, readValues(event.currentTarget));
+    setFieldErrors(found);
+    const first = (["email", "password"] as const).find((key) => found[key]);
+    if (first) {
+      event.currentTarget.querySelector<HTMLInputElement>(`[name="${first}"]`)?.focus();
+      setBusy(false);
+      return;
+    }
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email") ?? "").trim();
     const password = String(form.get("password") ?? "");
@@ -123,40 +172,68 @@ export function AuthForm({ mode }: { mode: Mode }) {
           </p>
         )}
         {mode === "callback" ? (
-          <p>
-            {loading || session ? "正在确认并进入工作区…" : "链接无效或已过期，请重新注册或登录。"}
-          </p>
+          // 出错时只显示错误，不同时显示“正在确认…”（EA-20 第 9 条）。
+          configError || error ? null : (
+            <p>
+              {loading || session
+                ? "正在确认并进入工作区…"
+                : "链接无效或已过期，请重新注册或登录。"}
+            </p>
+          )
         ) : mode === "reset" && !loading && !session ? (
           <p>
             请从有效的密码重置邮件进入此页面。<Link href="/forgot-password">重新发送邮件</Link>
           </p>
         ) : (
-          <form onSubmit={submit} className="form-stack">
+          <form
+            onSubmit={submit}
+            noValidate
+            className="form-stack"
+            // 出错说明出现之后，输入时按当前内容重新校验这个字段（改对了马上去掉）；
+            // 失去焦点时不动它，免得说明在点按钮的那一下消失、按钮跟着移动（tokens.md §6“时机”）。
+            onInput={(event) => {
+              const name = (event.target as HTMLInputElement).name as AuthField;
+              if (!fieldErrors[name]) return;
+              const next = validateAuth(mode, readValues(event.currentTarget))[name];
+              setFieldErrors((old) => ({ ...old, [name]: next }));
+            }}
+          >
             {mode !== "reset" && (
-              <label>
-                邮箱
-                <input
-                  ref={emailRef}
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  maxLength={254}
-                />
-              </label>
+              <div className="grid gap-1.5">
+                <label>
+                  邮箱
+                  <input
+                    ref={emailRef}
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    aria-invalid={fieldErrors.email ? true : undefined}
+                    aria-describedby={fieldErrors.email ? "auth-email-error" : undefined}
+                    className="aria-invalid:border-2 aria-invalid:border-alert"
+                  />
+                </label>
+                {fieldErrors.email ? (
+                  <FieldError id="auth-email-error">{fieldErrors.email}</FieldError>
+                ) : null}
+              </div>
             )}
             {mode !== "forgot" && (
-              <label>
-                {mode === "reset" ? "新密码" : "密码"}
-                <input
-                  name="password"
-                  type="password"
-                  autoComplete={mode === "login" ? "current-password" : "new-password"}
-                  required
-                  minLength={8}
-                  maxLength={128}
-                />
-              </label>
+              <div className="grid gap-1.5">
+                <label>
+                  {mode === "reset" ? "新密码" : "密码"}
+                  <input
+                    name="password"
+                    type="password"
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
+                    aria-invalid={fieldErrors.password ? true : undefined}
+                    aria-describedby={fieldErrors.password ? "auth-password-error" : undefined}
+                    className="aria-invalid:border-2 aria-invalid:border-alert"
+                  />
+                </label>
+                {fieldErrors.password ? (
+                  <FieldError id="auth-password-error">{fieldErrors.password}</FieldError>
+                ) : null}
+              </div>
             )}
             <button className="button primary" disabled={busy || loading || !!configError}>
               {busy
@@ -171,9 +248,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
             </button>
           </form>
         )}
+        {/* 不链接到自己所在的页面：登录页不再出现“登录”，注册页不再出现“注册账号”（EA-20 第 10 条）。 */}
         <nav className="auth-links">
-          <Link href={`/login${nextQuery}`}>登录</Link>
-          <Link href={`/register${nextQuery}`}>注册账号</Link>
+          {mode !== "login" ? <Link href={`/login${nextQuery}`}>登录</Link> : null}
+          {mode !== "register" ? <Link href={`/register${nextQuery}`}>注册账号</Link> : null}
           <Link href="/forgot-password">忘记密码</Link>
         </nav>
       </section>

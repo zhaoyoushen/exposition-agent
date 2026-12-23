@@ -150,8 +150,10 @@ export function shortDateRange(start: string, end: string | null): string {
 
 /**
  * 顶部条和切换面板的副标题（states.md §0）：
- * 展期内“第 N 天 · 时区通称”；开始之前“M月D日开始 · 时区通称”；结束之后“已结束 · 短格式日期范围”；
- * 没填开始日期“日期待定 · 时区通称”。前后都按展会时区的日历日期判断。
+ * 展期内“第 N 天 · 时区通称”；开始之前“M月D日开始 · 时区通称”；没填开始日期“日期待定 · 时区通称”；
+ * 结束之后“已结束 · 开始日期”——只写开始日期，开始日期不在今年（按展会时区）时带年份，例如
+ * “已结束 · 2025年12月30日”（EA-20：完整的跨年日期范围在 360 宽的顶部条里放不下，往年的展会又必须
+ * 看得出是哪一年）。完整的日期范围只在“我的展会”列表里显示（exhibitionListSubtitle）。
  */
 export function exhibitionSubtitle(exhibition: Exhibition, now: Date): string {
   const zone = timezoneLabel(exhibition.timezone, now);
@@ -160,6 +162,18 @@ export function exhibitionSubtitle(exhibition: Exhibition, now: Date): string {
   if (!exhibition.start_date) return `日期待定 · ${zone}`;
   const today = exhibitionToday(exhibition.timezone, now);
   if (today < exhibition.start_date) return `${shortDate(exhibition.start_date)}开始 · ${zone}`;
+  const [year, month, dayOfMonth] = ymd(exhibition.start_date);
+  const sameYear = String(year) === today.slice(0, 4);
+  return `已结束 · ${sameYear ? "" : `${year}年`}${month}月${dayOfMonth}日`;
+}
+
+/**
+ * “我的展会”列表的副标题：和顶部条相同，只是已结束的展会写完整的短格式日期范围
+ * （states.md 通用规则“展会日期（短格式）”：完整范围只在“我的展会”列表和展会设置里显示）。
+ */
+export function exhibitionListSubtitle(exhibition: Exhibition, now: Date): string {
+  const subtitle = exhibitionSubtitle(exhibition, now);
+  if (!subtitle.startsWith("已结束") || !exhibition.start_date) return subtitle;
   return `已结束 · ${shortDateRange(exhibition.start_date, exhibition.end_date)}`;
 }
 

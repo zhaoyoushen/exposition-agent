@@ -45,11 +45,18 @@ vi.mock("@/lib/supabase", () => ({
 }));
 
 const router = { push: vi.fn(), replace: vi.fn() };
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
+// 当前路径：根布局的 SignupRouteGuard 按它判断是否离开了 /join（S8）。
+const route = { pathname: "/join" };
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => route.pathname,
+}));
 
 const { JoinPage, PENDING_INVITE_KEY } = await import("./join-page");
 const { holdSignup, peekSignup, takePrefillEmail } = await import("@/lib/pending-signup");
 const { takeFlashNotice } = await import("@/lib/flash-notice");
+const { forgetJoins } = await import("@/lib/join-in-flight");
+const { SignupRouteGuard } = await import("@/components/signup-route-guard");
 
 // ---- 后端替身：按路径排队的回应；记录每个请求 ----
 type Reply = { status: number; body?: unknown } | "network" | Promise<never>;
@@ -86,6 +93,9 @@ const joined: Reply = { status: 200, body: { team_name: TEAM, status: "joined" }
 const count = (path: string) => calls.filter((c) => c.url === `/api/v1${path}`).length;
 
 beforeEach(() => {
+  // 模块里的“正在路上的加入”（D4）属于上一个测试的页面，真实浏览器里刷新页面就没有了。
+  forgetJoins();
+  route.pathname = "/join";
   for (const key of Object.keys(replies)) delete replies[key];
   calls.length = 0;
   sessionStorage.clear();
@@ -362,6 +372,7 @@ describe("加入中重新打开 /join（第 17 条）", () => {
     await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
     await userEvent.click(joinButton());
     view.unmount(); // 加入请求在路上时关掉或刷新页面
+    forgetJoins(); // 刷新页面：模块内存（包括正在路上的加入）随页面重新加载清空
     expect(sessionStorage.getItem(PENDING_INVITE_KEY)).toBe(TOKEN);
     render(<JoinPage />);
     expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
@@ -458,10 +469,17 @@ describe("注册后等待确认邮箱（第 21–27 条）", () => {
     expect(supabaseAuth.signInWithPassword).not.toHaveBeenCalled();
   });
 
-  it("离开加入流程（卸载 /join）：持有处清空；刷新后（没有持有处）显示 15-14", async () => {
+  it("离开加入流程（路由离开 /join）：新页面绘制之前持有处已清空；之后回来显示 15-14（S8）", async () => {
+    const guard = render(<SignupRouteGuard />);
     const view = render(<JoinPage />);
+    expect(peekSignup()).not.toBeNull(); // 在 /join 上（含开发模式的重复挂载）不清
+    route.pathname = "/";
     view.unmount();
-    await waitFor(() => expect(peekSignup()).toBeNull());
+    // 同步清：路径变化的那一次提交里（layout effect，绘制之前）就清掉，不等定时器。
+    guard.rerender(<SignupRouteGuard />);
+    expect(peekSignup()).toBeNull();
+    route.pathname = "/join";
+    guard.rerender(<SignupRouteGuard />);
     render(<JoinPage />);
     expect(screen.getByRole("heading", { name: "先登录，再加入团队" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "登录" }).getAttribute("href")).toBe(
@@ -541,24 +559,88 @@ describe("同一个标签页里换了邀请链接（hashchange，QA D1）", () =
     expect(count("/invites/accept")).toBe(0);
   });
 
-  it("加入请求在路上时换了令牌：不自动接受新令牌，旧令牌的“已加入”不覆盖新页面", async () => {
-    const stale = deferred();
-    reply("/invites/preview", canJoin(), canJoin(false));
-    reply("/invites/accept", stale.promise);
+  /*
+   * D4（EA-20 第 12 条）：加入 A 的请求还在路上时同一标签页打开了 B。B 先等 A 有结果，用浮动提示条
+   * 告诉用户 A 的结果，再显示 B 自己的状态；任何情况下都不经点击加入 B（架构师条件 1–4）。
+   */
+  async function joinAThenOpenB(acceptReply: ReturnType<typeof deferred>) {
+    reply("/invites/accept", acceptReply.promise);
     openWithToken();
     await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
     await userEvent.click(joinButton());
     changeHash(`#t=${OTHER}`);
-    await waitFor(() => expect(count("/invites/preview")).toBe(2));
-    await waitFor(() => expect(screen.queryByText(/个人团队会被删除/)).toBeNull());
-    expect(joinButton()).toBeTruthy();
+    // B 在等 A：还没核对 B（预览只有打开 A 时那一次），页面是“正在核对邀请链接…”。
+    expect(await screen.findByText("正在核对邀请链接…")).toBeTruthy();
+    expect(count("/invites/preview")).toBe(1);
+  }
+
+  it("D4 A 加入成功：先告诉用户已加入 A，再显示 B 的确认页；不自动接受 B", async () => {
+    const accept = deferred();
+    reply("/invites/preview", canJoin(), canJoin(false));
+    await joinAThenOpenB(accept);
     await act(async () =>
-      stale.resolve({ status: 200, body: { team_name: TEAM, status: "joined" } }),
+      accept.resolve({ status: 200, body: { team_name: TEAM, status: "joined" } }),
     );
+    expect(await screen.findByText(`你已加入“${TEAM}”。`)).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: `已加入“${TEAM}”` })).toBeNull();
-    expect(joinButton()).toBeTruthy();
+    expect(count("/invites/preview")).toBe(2);
     expect(count("/invites/accept")).toBe(1);
+    expect(calls.every((c) => !(c.body ?? "").includes(OTHER) || c.url.endsWith("/preview"))).toBe(
+      true,
+    );
     expect(sessionStorage.getItem(PENDING_INVITE_KEY)).toBe(OTHER);
+    // 条件 3：请求一结束记录就删掉；令牌只在 sessionStorage（B 的），不在 localStorage。
+    const { pendingJoin } = await import("@/lib/join-in-flight");
+    expect(pendingJoin(ME.user.id)).toBeNull();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("D4 A 被拒绝：“没有加入“A”。”接原因，不自动消失，“知道了”关掉；B 照常核对", async () => {
+    const accept = deferred();
+    reply("/invites/preview", canJoin(), canJoin(false));
+    await joinAThenOpenB(accept);
+    await act(async () =>
+      accept.resolve({
+        status: 409,
+        body: {
+          error: { code: "HAS_OTHER_MEMBERS", message: "x", details: { team_name: TEAM } },
+        },
+      }),
+    );
+    const toast = (await screen.findByText(/没有加入“/)).closest("[role=status]")!;
+    expect(toast.textContent).toContain(`没有加入“${TEAM}”。你所在的团队还有其他成员`);
+    expect(await screen.findByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "知道了" }));
+    expect(screen.queryByText(/没有加入“/)).toBeNull();
+    expect(count("/invites/accept")).toBe(1);
+  });
+
+  it("D4 A 结果不明确、重新核对也失败：说“没能确认是否已加入”，不说“没加入”，给“查看团队”（条件 1）", async () => {
+    const accept = deferred();
+    reply("/invites/preview", canJoin(), "network", canJoin(false));
+    await joinAThenOpenB(accept);
+    await act(async () => accept.resolve({ status: 503 }));
+    expect(await screen.findByText(`没能确认是否已加入“${TEAM}”。`)).toBeTruthy();
+    expect(screen.queryByText(/没有加入“/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "查看团队" }));
+    expect(router.push).toHaveBeenCalledWith("/team");
+    expect(await screen.findByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
+    expect(count("/invites/accept")).toBe(1);
+  });
+
+  it("D4 A 在路上时换了账号：A 的结果不显示给另一个账号（条件 2）", async () => {
+    const accept = deferred();
+    reply("/invites/preview", canJoin(), canJoin(false), canJoin(false));
+    await joinAThenOpenB(accept);
+    act(() => auth.set({ access_token: "jwt2", user: { id: "u-2", email: "other@example.com" } }));
+    expect(await screen.findByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
+    await act(async () =>
+      accept.resolve({ status: 200, body: { team_name: TEAM, status: "joined" } }),
+    );
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByText(`你已加入“${TEAM}”。`)).toBeNull();
+    expect(count("/invites/accept")).toBe(1);
   });
 
   it("片段为空、取不到令牌或还是同一个令牌：不发请求，页面不变", async () => {
@@ -579,5 +661,89 @@ describe("同一个标签页里换了邀请链接（hashchange，QA D1）", () =
     view.unmount();
     changeHash(`#t=${OTHER}`);
     expect(calls).toHaveLength(0);
+  });
+});
+
+/*
+ * QA EA-QA-19 F1 和架构师 2026-12-23 的结果表：加入结果不明确之后，预览说不了话（例如管理员刚生成了
+ * 新链接，旧令牌失效）时按“加入前后团队 id 是否变了”判断；不按团队名比较；读取失败说“没能确认”。
+ */
+describe("加入结果不明确后按团队 id 判断（F1）", () => {
+  const OLD = { status: 200, body: { id: "team-old", name: TEAM } }; // 自己原来的团队，名字和 A 一样
+  const NEW = { status: 200, body: { id: "team-a", name: TEAM } };
+  const invalid = rejected("INVITE_INVALID", 404);
+
+  async function joinWithLostResponse(acceptReply: Reply) {
+    reply("/invites/accept", acceptReply);
+    openWithToken();
+    await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
+    await waitFor(() => expect(count("/team")).toBe(1)); // 确认页出现时记下加入前的团队
+    await userEvent.click(joinButton());
+  }
+
+  it("接受在服务器上成功、回应丢失、链接已被重新生成：团队 id 变了 → 已加入", async () => {
+    reply("/invites/preview", canJoin(false), invalid);
+    reply("/team", OLD, NEW);
+    await joinWithLostResponse({ status: 502 });
+    expect(await screen.findByRole("heading", { name: `已加入“${TEAM}”` })).toBeTruthy();
+    expect(screen.queryByText(/没有加入|这个邀请链接用不了/)).toBeNull();
+    expect(count("/invites/accept")).toBe(1);
+  });
+
+  it("接受没到服务器、链接已被重新生成：团队 id 没变 → 没加入（按预览显示链接用不了）", async () => {
+    reply("/invites/preview", canJoin(false), invalid);
+    reply("/team", OLD, OLD);
+    await joinWithLostResponse("network");
+    expect(await screen.findByRole("heading", { name: "这个邀请链接用不了" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /已加入/ })).toBeNull();
+  });
+
+  it("自己的团队和 A 同名、没加入：不会因为名字相同说“已加入”", async () => {
+    reply("/invites/preview", canJoin(false), invalid);
+    reply("/team", OLD, { status: 200, body: { id: "team-old", name: TEAM } });
+    await joinWithLostResponse({ status: 504 });
+    expect(await screen.findByRole("heading", { name: "这个邀请链接用不了" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /已加入/ })).toBeNull();
+  });
+
+  it("团队也读不到：没能确认（15-07），不说没加入", async () => {
+    reply("/invites/preview", canJoin(false), invalid);
+    reply("/team", OLD, "network");
+    await joinWithLostResponse({ status: 502 });
+    expect(await screen.findByText("没能确认是否加入成功")).toBeTruthy();
+    expect(screen.queryByText(/没有加入“|没加入成功/)).toBeNull();
+    expect(screen.getByRole("button", { name: "重新确认" })).toBeTruthy();
+  });
+
+  it("新的预览说得清时不用团队读取：可以加入 → 没加入；已是成员 → 已加入", async () => {
+    reply("/invites/preview", canJoin(false), canJoin(false));
+    reply("/team", OLD);
+    await joinWithLostResponse({ status: 502 });
+    expect(await screen.findByText("没加入成功，请再试一次。")).toBeTruthy();
+    expect(count("/team")).toBe(1); // 只有确认页出现时那一次
+  });
+
+  it("D4：A 的回应丢失时打开了 B，链接已被重新生成：提示条说“你已加入 A”", async () => {
+    const OTHER = "T3RoZXJfaW52aXRlX3Rva2VuX2Zvcl90ZXN0X29ubHk-_cd";
+    let release!: () => void;
+    const lost = new Promise<Response>((r) => {
+      release = () => r(new Response("{}", { status: 502 }));
+    });
+    reply("/invites/preview", canJoin(false), invalid, {
+      status: 409,
+      body: {
+        error: { code: "HAS_OTHER_MEMBERS", message: "x", details: { team_name: "B 团队" } },
+      },
+    });
+    reply("/team", OLD, NEW);
+    await joinWithLostResponse(lost as unknown as Promise<never>);
+    act(() => {
+      window.history.replaceState(null, "", `/join#t=${OTHER}`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await act(async () => release());
+    expect(await screen.findByText(`你已加入“${TEAM}”。`)).toBeTruthy();
+    expect(screen.queryByText(/没有加入“/)).toBeNull();
+    expect(count("/invites/accept")).toBe(1);
   });
 });
