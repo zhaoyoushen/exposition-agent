@@ -574,6 +574,44 @@ describe("两个标签页换账号（D1）", () => {
     expect(await getItem(toLead.id)).toBeNull();
   });
 
+  it("一轮开始时会话已是 B：A 的到期内容不删除、不进清单（不当成没网），A 回来后补传", async () => {
+    const item = await saveText(context(), "A 的到期内容", T0);
+    const api = new TwoTabApi();
+    api.account = BOB;
+    const later = T0 + 7 * DAY_MS + 3600_000; // 满 7 天、未满 30 天
+    const sync = new SyncEngine({
+      api,
+      sessionUser: () => ALICE,
+      currentAccount: async () => api.account,
+      now: () => later,
+    });
+    await sync.run();
+    expect(await getItem(item.id)).not.toBeNull();
+    expect(await listDeleted(ALICE, later)).toEqual([]);
+    expect(api.submits).toEqual([]);
+
+    api.account = ALICE;
+    await sync.run();
+    expect(await getItem(item.id)).toBeNull();
+    expect(api.stored.get(item.id)).toBe("A 的到期内容");
+    expect(await listDeleted(ALICE, later)).toEqual([]);
+  });
+
+  it("真的没网（/me 读不到、会话还是 A）：到期内容照旧删除并记清单", async () => {
+    const item = await saveText(context(), "A 的到期内容", T0);
+    const api = new TwoTabApi();
+    api.meInfo = { status: 0, code: "NETWORK" };
+    const later = T0 + 7 * DAY_MS + 3600_000;
+    await new SyncEngine({
+      api,
+      sessionUser: () => ALICE,
+      currentAccount: async () => api.account,
+      now: () => later,
+    }).run();
+    expect(await getItem(item.id)).toBeNull();
+    expect((await listDeleted(ALICE, later)).map((entry) => entry.reason)).toEqual(["expired"]);
+  });
+
   it("随手记会话 id 的回答到达时账号已经换了：不缓存、不上传，内容原样", async () => {
     const item = await saveText(context(), "A 的客户", T0);
     const api = new TwoTabApi();

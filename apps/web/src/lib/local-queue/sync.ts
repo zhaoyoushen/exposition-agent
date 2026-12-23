@@ -216,7 +216,11 @@ export class SyncEngine {
     let me: MeInfo | null = null;
     try {
       me = await this.api.me(owner);
-    } catch {
+    } catch (error) {
+      // 账号换了（别的标签页换成别人登录）不是“没网”：这一轮直接结束，什么都不删、不标。
+      // 否则下面的到期处理会把 me 为 null 当成没网，把到期内容不补传就删掉（架构师复核 D1 的回归）。
+      if ((error as Partial<SyncError> | null)?.code === "ACCOUNT_CHANGED") return;
+      if ((await this.currentAccount().catch(() => null)) !== owner) return;
       me = null;
     }
     if (me && me.userId !== owner) return; // 账号刚换过：这一轮作废。
