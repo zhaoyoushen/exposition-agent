@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import {
@@ -16,11 +16,16 @@ import {
   type InviteStatus,
   type MemberList,
 } from "@/lib/team-api";
-import { TeamView } from "./team-view";
+import { useOnForeground } from "@/lib/use-on-foreground";
+import { TeamView, type StaleList } from "./team-view";
 
 /**
  * /team：加载成员列表（任何成员）和邀请状态（只有管理员能读），把接口调用注入 TeamView。
  * 每次变更后重新读取列表，能力位（can_*）以服务端最新结果为准。
+ *
+ * 列表已经显示过之后的重新读取（移除后、回到前台时、点“重新读取”）失败，不把整页换成出错块：
+ * 页面上的列表还在，只是可能不是最新的，显示黄色横幅“成员列表可能不是最新的”和“重新读取”
+ * （D5，EA-20 第 13 条，Designer 2026-12-23）。“重新读取”只读列表，不重发任何修改请求。
  */
 export function TeamPage() {
   const router = useRouter();
@@ -29,17 +34,41 @@ export function TeamPage() {
   const [invite, setInvite] = useState<InviteStatus | null>(null);
   const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState("");
+  const [stale, setStale] = useState<StaleList | null>(null);
+  // 列表是否已经显示过：决定读取失败时整页出错（首次）还是黄色横幅（之后）。
+  const shown = useRef(false);
 
   const load = useCallback(async () => {
     try {
       const list = await listMembers();
       setMembers(list);
+      shown.current = true;
+      setStale(null);
       setInvite(list.can_manage ? await inviteStatus() : null);
       setLoadError("");
     } catch (error) {
-      setLoadError(FAILURE_TEXT[failureReason(error)]);
+      if (shown.current) setStale({ reloading: false });
+      else setLoadError(FAILURE_TEXT[failureReason(error)]);
     }
   }, []);
+
+  // 横幅上的“重新读取”：失败时横幅留着，加一行原因（按通用原因句）。
+  const reloadStale = useCallback(async () => {
+    setStale({ reloading: true });
+    try {
+      const list = await listMembers();
+      setMembers(list);
+      setStale(null);
+      setInvite(list.can_manage ? await inviteStatus().catch(() => null) : null);
+    } catch (error) {
+      setStale({ reloading: false, reason: failureReason(error) });
+    }
+  }, []);
+
+  // 回到前台时重新读取（EA-20 第 6、13 条）：别的管理员可能刚移除了人或改了角色。
+  useOnForeground(() => {
+    if (shown.current) void load();
+  });
 
   useEffect(() => {
     if (loading) return;
@@ -62,6 +91,8 @@ export function TeamPage() {
       loadError={loadError}
       onReload={() => void load()}
       notice={notice}
+      stale={stale}
+      onReloadStale={() => void reloadStale()}
       actions={{
         createInvite: async () => {
           const created = await createInvite();
@@ -98,6 +129,7 @@ export function TeamPage() {
           return list;
         },
         notify: setNotice,
+        listStale: () => setStale({ reloading: false }),
       }}
     />
   );

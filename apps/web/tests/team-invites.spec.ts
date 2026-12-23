@@ -65,7 +65,7 @@ test("新用户：未登录看不到团队名 → 注册 → 同一标签页确�
   const admin = await createUser(request, "owner");
   await me(request, admin);
   const teamName = `E2E 秘密团队 ${randomUUID().slice(0, 4)}`;
-  await api(request, admin, "PATCH", "/team", { name: teamName });
+  await api(request, admin, "PATCH", "/team", { name: teamName, request_id: randomUUID() });
   const token = await newInvite(request, admin);
   const seen: string[] = [];
   page.on("request", (r) =>
@@ -159,7 +159,7 @@ test("已有空的个人团队的用户打开链接后切换到新团队", async
   const admin = await createUser(request, "owner3");
   await me(request, admin);
   const teamName = `E2E 目标 ${randomUUID().slice(0, 4)}`;
-  await api(request, admin, "PATCH", "/team", { name: teamName });
+  await api(request, admin, "PATCH", "/team", { name: teamName, request_id: randomUUID() });
   const user = await createUser(request, "solo");
   const before = await me(request, user); // 自动建好的个人团队
   const token = await newInvite(request, admin);
@@ -186,7 +186,7 @@ test("被拒绝：个人团队里已有客户 → 还不能加入，原团队不
   const admin = await createUser(request, "owner4");
   await me(request, admin);
   const teamName = `E2E 目标 <b>${randomUUID().slice(0, 4)}</b> & "引号"`;
-  await api(request, admin, "PATCH", "/team", { name: teamName });
+  await api(request, admin, "PATCH", "/team", { name: teamName, request_id: randomUUID() });
   const user = await createUser(request, "has-data");
   const mine = await addCustomer(request, user);
   const token = await newInvite(request, admin);

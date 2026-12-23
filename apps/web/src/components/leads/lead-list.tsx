@@ -28,7 +28,7 @@ import { Banner, BannerAction } from "../ui/banner";
 import { Button, buttonClassName } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { EmptyState } from "../ui/empty-state";
-import { FloatingToast, ToastAction } from "../ui/floating-toast";
+import { FloatingToast } from "../ui/floating-toast";
 import { Sheet } from "../ui/sheet";
 import { LeadCard } from "./lead-card";
 import { useLeadProcessingPoll } from "./lead-processing-tag";
@@ -259,13 +259,6 @@ export function LeadList({
     [exhibitionId, filter, searchText],
   );
   useLeadProcessingPoll(pollPath, page?.items ?? [], updateRows);
-
-  // 成功提示条 4 秒消失；带按钮的（有跳过的行、导出失败）由用户关掉。
-  useEffect(() => {
-    if (toast?.kind !== "done") return;
-    const timer = window.setTimeout(() => setToast(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
 
   async function more() {
     if (!page || page.next_offset === null) return;
@@ -520,9 +513,11 @@ export function LeadList({
           </p>
         </div>
       </Sheet>
+      {/* 位置由外壳的底部栏高度决定（PR #46 的 FloatingToast）：浮在底部导航上面，不盖住它。 */}
       <FloatingToast
-        aboveNav
         tone={toast?.kind === "failed" ? "fail" : "ink"}
+        stays={toast?.kind === "skipped" || toast?.kind === "failed"}
+        onHide={() => setToast(null)}
         text={
           toast?.kind === "done"
             ? toast.text
@@ -533,11 +528,11 @@ export function LeadList({
                 : null
         }
         action={
-          toast?.kind === "skipped" ? (
-            <ToastAction onClick={() => setToast(null)}>知道了</ToastAction>
-          ) : toast?.kind === "failed" ? (
-            <ToastAction onClick={() => void startExport()}>重试</ToastAction>
-          ) : undefined
+          toast?.kind === "skipped"
+            ? { label: "知道了", onClick: () => setToast(null) }
+            : toast?.kind === "failed"
+              ? { label: "重试", onClick: () => void startExport() }
+              : undefined
         }
       />
     </section>
