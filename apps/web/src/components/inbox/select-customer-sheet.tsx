@@ -8,7 +8,7 @@
  * 不自动聚焦搜索框（避免一打开就弹键盘）。每行“联系人 · 公司”，下面小字“国家 · 产品”，行高 ≥ 56px。
  */
 import { useEffect, useState } from "react";
-import { customerName, searchCustomers, shownFields, type CustomerRow } from "@/lib/pending-api";
+import { customerLabel, searchCustomers, shownFields, type CustomerRow } from "@/lib/pending-api";
 import { readFailureText } from "@/lib/request-failure";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
@@ -32,6 +32,7 @@ export function SelectCustomerSheet({
 }) {
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<CustomerRow[] | null>(null);
+  const [timezone, setTimezone] = useState<string | undefined>(undefined);
   const [failure, setFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -44,6 +45,7 @@ export function SelectCustomerSheet({
           .then((body) => {
             if (!active) return;
             setRows(body.items);
+            setTimezone(body.exhibition_timezone);
             setFailure(null);
           })
           .catch((error: unknown) => {
@@ -113,7 +115,7 @@ export function SelectCustomerSheet({
                   )}
                 >
                   <span className="text-body font-semibold text-ink">
-                    {customerName(fields) || "未命名客户"}
+                    {customerLabel(row, timezone)}
                   </span>
                   {detail ? <span className="text-meta text-muted">{detail}</span> : null}
                 </button>

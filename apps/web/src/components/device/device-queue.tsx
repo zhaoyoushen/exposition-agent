@@ -51,7 +51,7 @@ import type {
 } from "@/lib/local-queue/types";
 
 export { LAST_SESSION_KEY } from "@/lib/sign-out";
-import { LAST_SESSION_KEY } from "@/lib/sign-out";
+import { LAST_SESSION_KEY, refreshImpossible } from "@/lib/sign-out";
 
 export type DiscardResult =
   { ok: true; deleted: number } | { ok: false; deleted: number; remaining: number };
@@ -333,7 +333,9 @@ export function DeviceQueueProvider({
   const discard = useCallback(
     async (filter: (item: LocalItem) => boolean = () => true): Promise<DiscardResult> => {
       if (!userId) return { ok: true, deleted: 0 };
-      await engine.stop();
+      // 令牌不可能刷新时不等进行中的一轮（它卡在刷新重试里约 25 秒，发不出请求；PO 2026-12-24）。
+      // 它之后在每个请求前都会发现自己被叫停、内容已不在，什么都不发。其余情况照旧等它结束。
+      await engine.stop({ wait: !refreshImpossible() });
       try {
         const result = await deleteItems(userId, filter);
         return result.remaining > 0

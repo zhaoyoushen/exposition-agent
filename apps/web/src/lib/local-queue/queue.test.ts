@@ -432,6 +432,56 @@ describe("放弃本机内容（ea08b 第 2 点）", () => {
     expect(stopped).toBe(true);
     expect(sync.inFlight).toBeNull();
   });
+
+  it("令牌能刷新（默认）：stop() 仍然等进行中的一轮——卡在 /me 时也等", async () => {
+    await saveText(context(), "x", T0);
+    const api = new FakeApi();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const original = api.me.bind(api);
+    api.me = async () => {
+      await gate;
+      return original();
+    };
+    const sync = engine(api, { now: T0 });
+    const running = sync.run();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    let stopped = false;
+    const stopping = sync.stop().then(() => (stopped = true));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    await running;
+  });
+
+  it("令牌不可能刷新：stop({ wait: false }) 立刻返回；进行中的一轮之后不会把已放弃的内容传上去", async () => {
+    const kept = await saveText(context(), "放弃前就有的另一条", T0);
+    const discarded = await saveText(context(), "要放弃的这一条", T0 - 1000);
+    const api = new FakeApi();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const original = api.me.bind(api);
+    api.me = async () => {
+      await gate; // 卡在刷新令牌（拿到令牌之前发不出请求）
+      return original();
+    };
+    const sync = engine(api, { now: T0 });
+    const running = sync.run();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    let stopped = false;
+    await sync.stop({ wait: false }).then(() => (stopped = true));
+    expect(stopped).toBe(true); // 没等那一轮
+    await deleteItems(ALICE, (item) => item.id === discarded.id);
+    sync.resume();
+    release(); // 这时令牌又能用了：那一轮接着跑
+    await running;
+    expect(api.submits.map((sent) => sent.id)).not.toContain(discarded.id);
+    // 被叫停的那一轮什么都不传；下一轮照常传还在的内容。
+    expect(api.submits).toEqual([]);
+    await sync.run();
+    expect(api.submits.map((sent) => sent.id)).toEqual([kept.id]);
+  });
 });
 
 /**

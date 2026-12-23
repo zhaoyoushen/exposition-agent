@@ -37,6 +37,10 @@ export function takeLogoutOutcome(): LogoutOutcome | null {
  */
 export async function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  // 退出之后（存储里已经没有会话）不再发刷新令牌的请求：离线退出时 auth-js 可能还在退避重试刷新，
+  // 联网后那一次重试会带着旧账号的刷新令牌发出去。正常的刷新一定有存着的会话，不受影响。
+  if (/\/auth\/v1\/token\?(.*&)?grant_type=refresh_token/.test(url) && !hasStoredSession())
+    throw new TypeError("signed out: refresh not sent");
   if (!/\/auth\/v1\/logout(\?|$)/.test(url)) return fetch(input, init);
   const controller = new AbortController();
   let timedOut = false;
@@ -63,6 +67,46 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
  */
 export const AUTH_STORAGE_KEY = "ea-auth-session";
 
+/** supabase-js 默认存储键（改成固定键之前用的）：`sb-<主机名第一段>-auth-token`，PKCE 时还有 `-code-verifier`。 */
+const LEGACY_AUTH_KEY = /^sb-.+-auth-token(-code-verifier)?$/;
+
+/**
+ * 删掉旧存储键下的登录会话（QA EA-QA-21）：改成 `ea-auth-session` 之后，旧键里的会话没人再读，可是它带着
+ * 服务器仍然接受的刷新令牌，退出也清不到它。建客户端时和退出时都删，只删匹配旧格式的键，不碰
+ * `ea-auth-session`。返回删掉了哪些键。
+ */
+export function removeLegacyAuthKeys(storage: Storage | undefined = safeLocalStorage()): string[] {
+  if (!storage) return [];
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key && key !== AUTH_STORAGE_KEY && LEGACY_AUTH_KEY.test(key)) keys.push(key);
+    }
+    for (const key of keys) storage.removeItem(key);
+  } catch {
+    // 存储读写不了：没有可删的。
+    return [];
+  }
+  return keys;
+}
+
+function hasStoredSession(): boolean {
+  try {
+    return safeLocalStorage()?.getItem(AUTH_STORAGE_KEY) != null;
+  } catch {
+    return true;
+  }
+}
+
+function safeLocalStorage(): Storage | undefined {
+  try {
+    return typeof window === "undefined" ? undefined : window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 let client: SupabaseClient | undefined;
 export function getSupabase(): SupabaseClient {
   const url = resolveSupabaseUrl(
@@ -71,6 +115,7 @@ export function getSupabase(): SupabaseClient {
   );
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) throw new Error("本地认证服务尚未配置，请先完成开发环境初始化。");
+  if (!client) removeLegacyAuthKeys();
   client ??= createClient(url, key, {
     auth: {
       persistSession: true,

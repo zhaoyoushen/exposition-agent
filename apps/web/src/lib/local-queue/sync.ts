@@ -21,6 +21,7 @@
  */
 import {
   deleteToList,
+  getItem,
   listAllItems,
   listItems,
   markAttemptFailed,
@@ -129,6 +130,9 @@ export class SyncEngine {
    */
   private readonly notesCache = new Map<string, string>();
   private current: Promise<void> | null = null;
+  /** 每次 `stop()` 加一；一轮开始时记下（`roundGeneration`），之后变了就说明这一轮已经被叫停。 */
+  private generation = 0;
+  private roundGeneration = 0;
   private stopped = false;
   private hiddenAt: number | null = null;
   /** 正在上传的那一条（30 天上限等它结束再处理，提案 §5.3）。 */
@@ -191,8 +195,14 @@ export class SyncEngine {
    * 停止同步，**等**正在进行的一轮结束（不中止请求：中止后服务器可能已经提交，结果反而不明确），
    * 返回时没有请求在路上（ea08b 第 2 点）。之后 `resume()` 才会再跑。
    */
-  async stop(): Promise<void> {
+  async stop(options: { wait?: boolean } = {}): Promise<void> {
     this.stopped = true;
+    this.generation += 1;
+    // `wait: false`（PO 2026-12-24）：只在令牌**不可能**刷新时用（明知离线、存着的令牌已过期或在 90 秒余量内）。
+    // 这时进行中的一轮卡在 auth-js 刷新令牌的退避重试里（约 25 秒），拿到令牌之前发不出任何请求，所以不等它。
+    // 为了让它之后也不会上传：每次停止都换一“代”，进行中的一轮在每个请求之前核对代没变、这条内容还在手机上
+    // （`cancelledFor`），否则什么都不发就结束。
+    if (options.wait === false) return;
     await this.current?.catch(() => undefined);
   }
 
@@ -207,7 +217,19 @@ export class SyncEngine {
     }
   }
 
+  /** 这一轮被叫停了（停止过，哪怕之后又 `resume()`）。 */
+  private cancelled(): boolean {
+    return this.stopped || this.generation !== this.roundGeneration;
+  }
+
+  /** 发请求之前：这一轮被叫停了，或这条内容已经不在手机上（放弃了），就什么都不发。 */
+  private async cancelledFor(item: LocalItem): Promise<boolean> {
+    if (this.cancelled()) return true;
+    return (await getItem(item.id).catch(() => null)) === null;
+  }
+
   private async round(manual: boolean): Promise<void> {
+    this.roundGeneration = this.generation;
     const owner = this.sessionUser();
     if (!owner) return;
     // 这台手机上没有这个账号的内容：什么都不做，也不读 /me（/me 会给还没有团队的人建个人团队，
@@ -233,7 +255,7 @@ export class SyncEngine {
     if (!me) return;
     const items = await listItems(owner);
     for (const item of items) {
-      if (this.stopped || this.sessionUser() !== owner) return;
+      if (this.cancelled() || this.sessionUser() !== owner) return;
       if (!this.uploadable(item, manual)) continue;
       const outcome = await this.uploadOne(item);
       if (outcome === "auth") return;
@@ -293,7 +315,7 @@ export class SyncEngine {
       (item) => now >= deleteAt(item) && now < hardLimitAt(item) && item.state !== "recording",
     );
     for (const item of expired) {
-      if (this.stopped || this.sessionUser() !== owner) return;
+      if (this.cancelled() || this.sessionUser() !== owner) return;
       const again = manual && item.expiry === "waiting";
       if (this.triedThisOpen.has(item.id) && !again) continue;
       this.triedThisOpen.add(item.id);
@@ -410,6 +432,7 @@ export class SyncEngine {
   }
 
   private async upload(item: LocalItem, expired: boolean): Promise<UploadOutcome> {
+    if (await this.cancelledFor(item)) return "auth";
     let conversationId: string;
     try {
       conversationId = await this.conversationFor(item);
@@ -429,6 +452,7 @@ export class SyncEngine {
         await deleteToList(item.id, "storage_lost", this.now());
         return "lost";
       }
+      if (await this.cancelledFor(item)) return "auth";
       try {
         text = await this.api.transcribe(conversationId, audio, item.ownerUserId);
       } catch (error) {
@@ -451,10 +475,13 @@ export class SyncEngine {
         if (!expired) await markTranscribeFailed(item.id, "no_speech");
         return "transcribe_failed";
       }
+      if (await this.cancelledFor(item)) return "auth";
       await storeTranscript(item.id, text);
     }
     if (text === null) return "unclear";
 
+    // 提交前最后核对一次：放弃之后，进行中的一轮绝不能把已放弃的内容传上去。
+    if (await this.cancelledFor(item)) return "auth";
     await setMaybeSent(item.id, true);
     try {
       await this.api.submit(

@@ -198,7 +198,11 @@ async function stub(page: Page, state: Backend) {
     if (p === `/exhibitions/${FAIR}/notes`)
       return json(route, { items: [], exhibition_timezone: "Europe/Berlin" });
     if (p === `/exhibitions/${FAIR}/leads`)
-      return json(route, { items: state.leads, next_offset: null });
+      return json(route, {
+        items: state.leads,
+        next_offset: null,
+        exhibition_timezone: "Europe/Berlin",
+      });
     if (p === `/conversations/${NOTES}/messages` && method === "POST") {
       const body = request.postDataJSON() as Record<string, unknown>;
       const epoch = request.headers()["x-membership-epoch"] ?? null;
@@ -1291,9 +1295,8 @@ test("离线、访问令牌已过期时“放弃并退出”：会话从存储�
 }) => {
   const state = backend();
   await stub(page, state);
-  // 时间要走：放弃时要等同步停下，而同步这时卡在 auth-js 刷新令牌的退避重试里（真实时间约 25 秒结束；
-  // 固定时钟下永远不结束）。
-  await page.clock.install({ time: NOW });
+  // 固定时钟下 auth-js 刷新令牌的退避重试永远不结束（真实时间约 25 秒）：放弃时如果还等同步这一轮，
+  // 这个测试就会卡住——令牌不可能刷新时不等（PO 2026-12-24），2 秒内完成。
   await page.goto("/record");
   await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
   state.online = false;
@@ -1304,10 +1307,139 @@ test("离线、访问令牌已过期时“放弃并退出”：会话从存储�
   await expireStoredSession(page);
   await page.getByRole("button", { name: "退出登录" }).click();
   await page.getByRole("button", { name: "放弃这 1 条并退出" }).click();
+  const started = Date.now();
   await page.getByRole("button", { name: "放弃这 1 条并退出" }).click();
-  await page.clock.runFor(30_000);
-  await expect(page.getByRole("heading", { name: "已退出登录", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "已退出登录", level: 1 })).toBeVisible({
+    timeout: 2000,
+  });
+  expect(Date.now() - started).toBeLessThan(2000);
   expect(await page.evaluate(() => localStorage.getItem("ea-auth-session"))).toBeNull();
-  await page.clock.resume();
+  expect(await localItemCount(page)).toBe(0);
   await expectAccountGone(page, context);
+});
+
+/** 手机上还有几条内容（所有账号）。 */
+function localItemCount(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const open = indexedDB.open("ea-device");
+        open.onsuccess = () => {
+          const count = open.result.transaction("items").objectStore("items").count();
+          count.onsuccess = () => resolve(count.result);
+        };
+      }),
+  );
+}
+
+test("被移除成员（16-05）离线、访问令牌已过期时退出：2 秒内完成，内容和会话都删掉，联网后不会被登录回来", async ({
+  page,
+  context,
+}) => {
+  const state = backend();
+  await stub(page, state);
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  state.online = false;
+  await typeRecord(page, "离开团队前记下的");
+  // 被移除：epoch 变了，这一条成了“无法上传”。
+  state.epoch = "e0000000-0000-4000-8000-0000000000ff";
+  state.teamId = "7ea70000-0000-4000-8000-0000000000ff";
+  state.online = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.getByRole("button", { name: /1 条无法上传/ })).toBeVisible();
+  await page.getByRole("link", { name: "我的" }).click();
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await context.setOffline(true);
+  await expireStoredSession(page);
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await expect(page.getByRole("dialog", { name: "退出后，这 1 条内容会被删除" })).toBeVisible();
+  const started = Date.now();
+  await page.getByRole("button", { name: "删除这 1 条并退出" }).click();
+  await expect(page.getByRole("heading", { name: "已退出登录", level: 1 })).toBeVisible({
+    timeout: 2000,
+  });
+  expect(Date.now() - started).toBeLessThan(2000);
+  expect(await page.evaluate(() => localStorage.getItem("ea-auth-session"))).toBeNull();
+  expect(await localItemCount(page)).toBe(0);
+  await expectAccountGone(page, context);
+});
+
+test("旧存储键（sb-…-auth-token）里的会话：打开应用时删掉，新键里的会话不动", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("legacy-seeded")) {
+      localStorage.setItem(
+        "sb-127-auth-token",
+        JSON.stringify({ access_token: "old", refresh_token: "old-refresh", expires_at: 1 }),
+      );
+      localStorage.setItem("sb-127-auth-token-code-verifier", "verifier");
+      sessionStorage.setItem("legacy-seeded", "1");
+    }
+  });
+  await stub(page, backend());
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  const keys = await page.evaluate(() => Object.keys(localStorage));
+  expect(keys).not.toContain("sb-127-auth-token");
+  expect(keys).not.toContain("sb-127-auth-token-code-verifier");
+  expect(keys).toContain("ea-auth-session");
+});
+
+test("选择客户：两位没有名字和公司的客户写“未命名客户 · 记录时间”，两个不同，不显示 ID", async ({
+  page,
+}) => {
+  const unnamed = (id: string, values: Record<string, unknown>) => ({
+    id,
+    exhibition_id: FAIR,
+    conversation_id: `c-${id}`,
+    version: 1,
+    confirmed_data: null,
+    draft_data: null,
+    ...values,
+  });
+  const state = backend({
+    pending: {
+      retry: [],
+      review: [
+        {
+          id: "a0000000-0000-4000-8000-000000000009",
+          content: "又来了一位，没留名片",
+          original_content: "又来了一位，没留名片",
+          capture_kind: "voice",
+          captured_at: "2026-03-12T08:50:00Z",
+          created_by: USER_ID,
+          created_by_name: "王小雨",
+          is_mine: true,
+          resolution: "needs_selection",
+        },
+      ],
+      confirm: [],
+      processing: [],
+      notes_count: 0,
+      needs_action: 1,
+      exhibition_timezone: "Europe/Berlin",
+    },
+    leads: [
+      unnamed("1ead0000-0000-4000-8000-0000000000a1", {
+        first_captured_at: "2026-03-12T08:14:00Z",
+        created_at: "2026-03-12T08:14:05Z",
+      }),
+      unnamed("1ead0000-0000-4000-8000-0000000000b2", {
+        first_captured_at: null,
+        created_at: "2026-03-12T09:41:00Z",
+      }),
+    ],
+  });
+  await stub(page, state);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/inbox/review/a0000000-0000-4000-8000-000000000009");
+  await page.getByText("补充给已有客户…").click();
+  const sheet = page.getByRole("dialog", { name: "选择客户" });
+  await expect(sheet.getByRole("button", { name: "未命名客户 · 03-12 09:14" })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "未命名客户 · 03-12 10:41" })).toBeVisible();
+  expect(await sheet.innerText()).not.toMatch(/1ead0000/);
+  if (process.env.SHELL_SCREENSHOTS)
+    await page.screenshot({
+      path: path.join(SHOT_DIR, "23-select-customer-unnamed-360x640-android-pixel.png"),
+    });
 });

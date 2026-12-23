@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearAccountRecords, deleteMeta } from "./local-queue/store";
-import { loginReachable, signOutWithStatus } from "./sign-out";
+import { loginReachable, refreshImpossible, signOutWithStatus } from "./sign-out";
 import {
   AUTH_STORAGE_KEY,
   authFetch,
@@ -154,5 +154,97 @@ describe("signOutWithStatus：离线且访问令牌已过期（架构师 2026-12
       expect.arrayContaining([`shell:${userId}`, `notice_seen:${userId}`]),
     );
     expect(clearAccountRecords).toHaveBeenCalledWith(userId);
+  });
+});
+
+describe("removeLegacyAuthKeys（旧存储键里的会话）", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("只删 sb-…-auth-token 和它的 -code-verifier，留下 ea-auth-session 和别的键", async () => {
+    const { removeLegacyAuthKeys: remove } =
+      await vi.importActual<typeof import("./supabase")>("./supabase");
+    localStorage.setItem("sb-127-auth-token", "{}");
+    localStorage.setItem("sb-127-auth-token-code-verifier", "v");
+    localStorage.setItem("sb-abcdefghij-auth-token", "{}");
+    localStorage.setItem(AUTH_STORAGE_KEY, "{}");
+    localStorage.setItem("sb-127-auth-token-other", "keep");
+    localStorage.setItem("ea08-other", "keep");
+    expect(remove().sort()).toEqual([
+      "sb-127-auth-token",
+      "sb-127-auth-token-code-verifier",
+      "sb-abcdefghij-auth-token",
+    ]);
+    expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe("{}");
+    expect(localStorage.getItem("sb-127-auth-token-other")).toBe("keep");
+    expect(localStorage.getItem("ea08-other")).toBe("keep");
+    expect(localStorage.getItem("sb-127-auth-token")).toBeNull();
+  });
+
+  it("建客户端时删旧键，保留 ea-auth-session", async () => {
+    vi.resetModules();
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:54399");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "test-key");
+    localStorage.setItem("sb-127-auth-token", "{}");
+    localStorage.setItem(AUTH_STORAGE_KEY, "{}");
+    const real = await vi.importActual<typeof import("./supabase")>("./supabase");
+    real.getSupabase();
+    expect(localStorage.getItem("sb-127-auth-token")).toBeNull();
+    expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe("{}");
+    vi.unstubAllEnvs();
+  });
+});
+
+describe("refreshImpossible（放弃时要不要等同步这一轮）", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+  const store = (expiresInSeconds: number) =>
+    localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({ expires_at: Math.floor(Date.now() / 1000) + expiresInSeconds }),
+    );
+
+  it("在线、令牌能刷新：false（照旧等）", () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    store(-600);
+    expect(refreshImpossible()).toBe(false);
+  });
+
+  it("离线、令牌还新：false", () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    store(3600);
+    expect(refreshImpossible()).toBe(false);
+  });
+
+  it("离线、令牌已过期或在 90 秒余量内：true", () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    store(-600);
+    expect(refreshImpossible()).toBe(true);
+    store(60);
+    expect(refreshImpossible()).toBe(true);
+  });
+});
+
+describe("authFetch：退出之后不再发刷新令牌的请求", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+  const refresh = "http://127.0.0.1:54399/auth/v1/token?grant_type=refresh_token";
+
+  it("存储里没有会话：不发，按网络失败", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    await expect(authFetch(refresh, { method: "POST" })).rejects.toThrow();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("存储里有会话：照常发", async () => {
+    localStorage.setItem(AUTH_STORAGE_KEY, "{}");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    await authFetch(refresh, { method: "POST" });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });

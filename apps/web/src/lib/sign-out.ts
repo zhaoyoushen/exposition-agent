@@ -15,7 +15,7 @@
  * 被动的登录过期不删（还是同一个人，重新登录后要接着用）。删不掉（存储坏了）不影响退出。
  */
 import { clearAccountRecords, deleteMeta, getMeta } from "./local-queue/store";
-import { AUTH_STORAGE_KEY, getSupabase, takeLogoutOutcome } from "./supabase";
+import { AUTH_STORAGE_KEY, getSupabase, removeLegacyAuthKeys, takeLogoutOutcome } from "./supabase";
 
 /** 手机上按账号存的小数据的键（外壳、录音前说明、登录页“登录已过期”横幅用）。 */
 export const LAST_SESSION_KEY = "last_session_user";
@@ -47,8 +47,7 @@ export async function signOutWithStatus(): Promise<{ failure: string | null; off
   const auth = getSupabase().auth;
   // 明知离线、令牌又已过期（或在 auth-js 的 90 秒余量内）：`getSession()` 和 `signOut()` 都会先去刷新令牌，
   // 按退避重试约 25 秒才返回，而且什么都不删。这时两个都不调，直接走下面“存储里还有会话就删”的路。
-  const offlineExpired =
-    typeof navigator !== "undefined" && navigator.onLine === false && storedSessionExpiring();
+  const offlineExpired = refreshImpossible();
   let userId = storedUserId();
   takeLogoutOutcome();
   if (!offlineExpired) {
@@ -76,6 +75,8 @@ export async function signOutWithStatus(): Promise<{ failure: string | null; off
     offline = true;
   }
   if (storedSession()) return { failure: "没能退出，请再试一次。", offline };
+  // 旧存储键下可能还留着一份会话（带刷新令牌）：退出时一起删。
+  removeLegacyAuthKeys();
   if (userId) await forgetAccount(userId).catch(() => undefined);
   return { failure: null, offline };
 }
@@ -101,6 +102,15 @@ function storedSessionExpiring(): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * 令牌现在不可能刷新：明知离线（`navigator.onLine === false`），且存着的令牌已过期或在 auth-js 的 90 秒余量内。
+ * 这时 auth-js 的 `getSession()`/`signOut()` 和需要令牌的请求都会卡在刷新的退避重试里约 25 秒。
+ * 退出（不调 auth-js）和“放弃”（不等同步这一轮，`SyncEngine.stop({ wait: false })`）用同一个判断。
+ */
+export function refreshImpossible(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false && storedSessionExpiring();
 }
 
 /** 存储里那份会话属于谁（读不出时 null）。 */

@@ -9,6 +9,7 @@
  */
 import { apiRequest } from "./api-client";
 import type { Lead, LeadFields } from "./lead-fields";
+import { leadTitle } from "./lead-title";
 
 export type PendingRecord = {
   id: string;
@@ -90,17 +91,29 @@ export function submitReview(
   );
 }
 
-export type CustomerRow = Lead & { draft_data?: LeadFields | null };
+export type CustomerRow = Lead & { draft_data?: LeadFields | null; created_at?: string };
 
 /** 选择客户面板：没输入时最近更新的 20 位；输入后按公司名和联系人搜索（D3）。 */
 export function searchCustomers(
   exhibitionId: string,
   q: string,
-): Promise<{ items: CustomerRow[] }> {
+): Promise<{ items: CustomerRow[]; exhibition_timezone?: string }> {
   const query = q.trim() ? `&q=${encodeURIComponent(q.trim())}` : "";
   return apiRequest(`/exhibitions/${exhibitionId}/leads?limit=20${query}`) as Promise<{
     items: CustomerRow[];
+    exhibition_timezone?: string;
   }>;
+}
+
+/**
+ * 选择客户面板里一位客户的名称（EA-14 第 2 条）：有联系人或公司就写“联系人 · 公司”（草稿优先）；
+ * 两样都没有时写“未命名客户 · 03-12 10:14”，和客户详情的标题、客户列表“录入人 · 记录时间”那一行同一个时间：
+ * 第一条记录的时间，按展会时区；没有记录时用客户的创建时间。绝不显示 ID。
+ */
+export function customerLabel(row: CustomerRow, timezone?: string): string {
+  const name = customerName(shownFields(row));
+  if (name) return name;
+  return leadTitle(null, null, row.first_captured_at ?? row.created_at ?? null, timezone);
 }
 
 /** 一位客户在列表里显示的值：没确认的用草稿的值（样稿 05、21）。 */
