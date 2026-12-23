@@ -279,7 +279,14 @@ function lead() {
       },
     ],
     older_messages_before: null,
-    runs: [],
+    processing: {
+      state: "idle",
+      count: 0,
+      run_id: null,
+      error_code: null,
+      failure_kind: null,
+      has_pending_draft: false,
+    },
   };
 }
 

@@ -244,16 +244,16 @@ export function AudioRecorder({
       setNotice(
         guide === "exhibition"
           ? "文字已保存。请在下方展会记录中选择客户或保留为笔记。"
-          : "文字已保存，正在自动整理…",
+          : "文字已保存，会在后台自动整理，不用等。",
       );
       try {
+        // EA-05：服务器在保存记录时已登记后台整理；这里只让页面刷新出新记录和“整理中”。
         await onMessageSaved?.(message.id);
-        if (onMessageSaved && guide !== "exhibition") setNotice("自动整理完成，请核对结果并确认。");
       } catch {
         setNotice(
           guide === "exhibition"
             ? "文字已保存；列表刷新失败，请刷新页面查看记录。"
-            : "文字已保存，但自动整理未完成。请在下方点“整理 / 重试”。",
+            : "文字已保存，会在后台自动整理；页面刷新失败，请点“重新加载记录”。",
         );
       }
     } catch (err) {

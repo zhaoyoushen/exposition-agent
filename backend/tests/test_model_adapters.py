@@ -135,8 +135,23 @@ def test_invalid_output_repairs_once_and_rejects_truncation(provider, bad):
 
 
 @pytest.mark.parametrize("provider", ["deepseek", "ollama"])
-@pytest.mark.parametrize("status,expected", [(401, 1), (400, 1), (404, 1), (429, 3), (503, 3)])
-def test_http_retry_bound_and_safe_error(provider, status, expected, monkeypatch):
+@pytest.mark.parametrize("inner_retry", [True, False])
+@pytest.mark.parametrize(
+    "status,code,calls_with_retry,code_without_retry",
+    [
+        # QA EA-QA-17 D2（PO 2026-12-23）：401/403 是密钥或权限问题，其他 4xx（429 除外）是拒绝。
+        (401, "MODEL_NOT_CONFIGURED", 1, "MODEL_NOT_CONFIGURED"),
+        (403, "MODEL_NOT_CONFIGURED", 1, "MODEL_NOT_CONFIGURED"),
+        (400, "PROVIDER_REJECTED", 1, "PROVIDER_REJECTED"),
+        (404, "PROVIDER_REJECTED", 1, "PROVIDER_REJECTED"),
+        # 瞬态：评估脚本（请求内重试）最多三次；后台整理（D1）只发一次，交给运行的自动重试。
+        (429, "PROVIDER_UNAVAILABLE", 3, "PROVIDER_RETRY_LATER"),
+        (503, "PROVIDER_UNAVAILABLE", 3, "PROVIDER_UNAVAILABLE"),
+    ],
+)
+def test_http_retry_bound_and_safe_error(
+    provider, inner_retry, status, code, calls_with_retry, code_without_retry, monkeypatch
+):
     async def no_sleep(_):
         pass
 
@@ -147,15 +162,33 @@ def test_http_retry_bound_and_safe_error(provider, status, expected, monkeypatch
         calls.append(request)
         return httpx.Response(status, json={"error": "private-provider-body"})
 
+    expected_code = code if inner_retry else code_without_retry
+
     async def run():
         item = adapter(provider)
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            with pytest.raises(ExtractionFailed, match="PROVIDER_UNAVAILABLE") as caught:
-                await invoke_extraction(item.build_chain(client), source(), item.model_id)
+            with pytest.raises(ExtractionFailed, match=expected_code) as caught:
+                await invoke_extraction(
+                    item.build_chain(client),
+                    source(),
+                    item.model_id,
+                    transient_retries=inner_retry,
+                )
             assert "private" not in str(caught.value)
 
     asyncio.run(run())
-    assert len(calls) == expected
+    assert len(calls) == (calls_with_retry if inner_retry else 1)
+
+
+def test_adapters_do_not_retry_transient_errors_inside_a_request_by_default():
+    """应用装配的适配器默认不在请求内重试（D1）；只有评估脚本打开。"""
+    from app.modules.leads.infrastructure.extractor import OpenRouterLeadExtractor
+    from app.modules.leads.infrastructure.json_model import JsonModelAdapter
+
+    assert OpenRouterLeadExtractor.retry_transient is False
+    assert JsonModelAdapter.retry_transient is False
+    assert adapter("deepseek").retry_transient is False
+    assert adapter("ollama").retry_transient is False
 
 
 @pytest.mark.parametrize("provider", ["deepseek", "ollama"])

@@ -61,6 +61,8 @@
   /* 录音计时：随视口高度缩放，360×640 这类矮屏上不把停止键挤出首屏；最大 72px。 */
   --text-timer: clamp(48px, 9dvh, 72px);
   --text-timer--line-height: 1;
+  /* 浮层阴影（tokens.md §5）：只用于提示条和底部面板。EA-05+06 的浮动提示条第一个用到。 */
+  --shadow-overlay: 0 10px 30px rgba(21, 40, 42, 0.3);
 }
 
 /*

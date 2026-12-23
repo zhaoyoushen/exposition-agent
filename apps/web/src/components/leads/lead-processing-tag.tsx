@@ -1,0 +1,50 @@
+"use client";
+
+import { useEffect } from "react";
+import { apiRequest } from "@/lib/api-client";
+import type { Lead } from "@/lib/lead-fields";
+import { StatusChip } from "../ui/status-chip";
+
+/**
+ * 客户列表里每位客户的整理汇总标签（states.md §4.2 E，EA-05+06）：整理中 / 整理失败 / 不显示。
+ *
+ * 单独放一个文件，列表本身只插一行：EA-02b 同时在改列表的行（录入人 · 时间），合并时只需把
+ * 这个标签放进他们那一行的右端，并在有状态标签时隐藏“时间已校正”（一行只放一个标签）。
+ * 读屏：标签前有看不见的逗号，接在前面的文字后面读。
+ */
+export function LeadProcessingTag({ state }: { state: Lead["processing_state"] }) {
+  if (state !== "processing" && state !== "failed") return null;
+  return (
+    <>
+      <span className="sr-only">，</span>
+      <StatusChip tone={state} className="shrink-0">
+        {state === "processing" ? "整理中" : "整理失败"}
+      </StatusChip>
+    </>
+  );
+}
+
+/**
+ * 列表里有“整理中”的行时，每 4 秒重读第一页，只更新已加载行的汇总状态；没有就停。
+ * 读不到时静默跳过下一次再读（列表不显示连接提示）。
+ */
+export function useLeadProcessingPoll(
+  exhibitionId: string,
+  items: Lead[],
+  update: (states: Map<string, Lead["processing_state"]>) => void,
+) {
+  const anyProcessing = items.some((item) => item.processing_state === "processing");
+  const limit = Math.min(Math.max(items.length, 1), 100);
+  useEffect(() => {
+    if (!anyProcessing) return;
+    const timer = window.setInterval(() => {
+      apiRequest(`/exhibitions/${exhibitionId}/leads?limit=${limit}`)
+        .then((value) => {
+          const data = value as { items: Lead[] };
+          update(new Map(data.items.map((item) => [item.id, item.processing_state])));
+        })
+        .catch(() => undefined);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [anyProcessing, exhibitionId, limit, update]);
+}

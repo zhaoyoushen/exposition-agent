@@ -22,6 +22,7 @@ export default defineConfig({
     "leads-workflow.spec.ts",
     "audio-auto-process.spec.ts",
     "app-shell.spec.ts",
+    "processing-states.spec.ts",
     // 邀请流程的端到端测试由 playwright.invites.config.ts 单独运行（多浏览器项目、测试账号清理）。
     "team-invites*.spec.ts",
   ],

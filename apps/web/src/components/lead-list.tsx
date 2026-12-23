@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
+import { LeadProcessingTag, useLeadProcessingPoll } from "./leads/lead-processing-tag";
 import { RecorderLine } from "./leads/record-meta";
 
 type LeadPage = { items: Lead[]; next_offset: number | null; exhibition_timezone?: string };
@@ -36,6 +37,16 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
       active = false;
     };
   }, [exhibitionId]);
+
+  // EA-05+06：有“整理中”的客户时轮询汇总状态（只改状态，不重排、不动滚动位置）。
+  const updateStates = useCallback((states: Map<string, Lead["processing_state"]>) => {
+    setItems((old) =>
+      old.map((item) =>
+        states.has(item.id) ? { ...item, processing_state: states.get(item.id) } : item,
+      ),
+    );
+  }, []);
+  useLeadProcessingPoll(exhibitionId, items, updateStates);
 
   async function create() {
     setBusy(true);
@@ -208,7 +219,8 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
                     </div>
                   </td>
                 </tr>
-                {/* EA-02b：录入人 · 记录时间（所有宽度都显示；分隔线只画在这一行下面，样稿 18）。 */}
+                {/* EA-02b：录入人 · 记录时间（所有宽度都显示；分隔线只画在这一行下面，样稿 18）。
+                    EA-05+06：这一行右端放整理状态标签；一行只放一个标签（样稿 19-09）。 */}
                 <tr className="lead-rec">
                   <td colSpan={6}>
                     <RecorderLine
@@ -216,6 +228,11 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
                       capturedAt={lead.first_captured_at}
                       corrected={lead.first_captured_at_corrected}
                       timezone={timezone}
+                      status={
+                        lead.processing_state && lead.processing_state !== "idle" ? (
+                          <LeadProcessingTag state={lead.processing_state} />
+                        ) : null
+                      }
                     />
                   </td>
                 </tr>

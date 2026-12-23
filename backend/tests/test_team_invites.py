@@ -428,11 +428,8 @@ def test_remove_member_transfers_notes_and_blocks_later_uploads(env):
     assert [m["sequence"] for m in after] == [1, 2, 3]
     assert {m["id"] for m in after[1:]} == {m["id"] for m in open_notes}
     assert all(m["created_by"] == a3["id"] for m in after[1:])
-    # 随手记没有整理运行：只能先分配给客户再整理（processing_runs 只能指向客户记录）。
-    blocked = api(
-        "POST", f"/messages/{after[1]['id']}/process", a1, {"attempt_id": str(uuid4())}, 409
-    )
-    assert blocked["error"]["code"] == "CONFLICT"
+    # 随手记没有整理运行：分配给客户后才整理（processing_runs 只能指向客户记录）。
+    assert all("processing_state" not in m for m in after)
     # 历史客户和录入人留在团队里；成员列表不再有 a3。
     assert api("GET", f"/leads/{lead['id']}", a2)["created_by"] == a3["id"]
     assert a3["id"] not in {m["user_id"] for m in api("GET", "/team/members", a1)["items"]}

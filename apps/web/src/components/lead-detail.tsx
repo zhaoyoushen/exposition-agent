@@ -1,21 +1,31 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiRequest } from "@/lib/api-client";
+import { ApiError, apiRequest } from "@/lib/api-client";
 import {
   leadFields,
-  runMessage,
   type Draft,
   type Lead,
   type LeadFields,
-  type Run,
+  type LeadMessage,
+  type Processing,
 } from "@/lib/lead-fields";
 import { leadTitle } from "@/lib/lead-title";
 import { useAuth } from "./auth-provider";
 import { RecordTitleLine } from "./leads/record-meta";
 import { useShell } from "./shell/shell-provider";
 import { AudioRecorder } from "./audio-recorder";
+import {
+  DeleteRecordSheet,
+  type DeleteFailure,
+  type DeletePhase,
+} from "./leads/delete-record-sheet";
+import { failureCause, isRejection, retryUnclearReason } from "@/lib/request-failure";
+import { ProcessingBanner } from "./leads/processing-banner";
+import { Button } from "./ui/button";
+import { FloatingToast } from "./ui/floating-toast";
+import { StatusChip } from "./ui/status-chip";
 
 /**
  * 客户详情（核对确认页的重排归 EA-18）。登录检查由已登录外壳 (app) 负责，这里不再重复。
@@ -26,33 +36,88 @@ export function LeadDetail({ leadId }: { leadId: string }) {
   return <Editor key={`${session?.user.id}:${leadId}`} leadId={leadId} />;
 }
 
+/** 轮询间隔：有记录在整理中时 3–5 秒读一次（states.md §4.2 C）。 */
+const POLL_MS = 4000;
+/** 连续读不到几次算“连接不上”。 */
+const POLL_FAILURES = 3;
+const IDLE: Processing = {
+  state: "idle",
+  count: 0,
+  run_id: null,
+  error_code: null,
+  failure_kind: null,
+  has_pending_draft: false,
+};
+
 function Editor({ leadId }: { leadId: string }) {
   const router = useRouter();
   const { status: shellStatus, current, switchExhibition } = useShell();
   const [lead, setLead] = useState<Lead | null>(null);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
   const [text, setText] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [draftDirty, setDraftDirty] = useState(false);
+  // 轮询读到更新的草稿、而表单有没保存的修改：先不替换表单，存在这里（states.md §4.2 C）。
+  const [newerLead, setNewerLead] = useState<Lead | null>(null);
+  const [connectionLost, setConnectionLost] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryReason, setRetryReason] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<LeadMessage | null>(null);
+  const [deletePhase, setDeletePhase] = useState<DeletePhase>("idle");
+  const [deleteFailure, setDeleteFailure] = useState<DeleteFailure | null>(null);
+  // PO 决定：放弃修改载入新结果后、删除成功后，焦点分别落到这两个标题（tabindex=-1）。
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const sourceHeading = useRef<HTMLHeadingElement>(null);
+  const focusAfterRender = useRef<"review" | "source" | null>(null);
   const draftDirtyRef = useRef(false);
+  const leadRef = useRef<Lead | null>(null);
+  const failures = useRef(0);
   const messageId = useRef<string | null>(null);
-  // 整理的提交编号绑定到记录：同一条记录的重试复用，换了记录就用新编号（EA-22）。
-  const attemptId = useRef<{ messageId: string; key: string } | null>(null);
+  // 重新整理的提交编号绑定到客户（EA-22 修订）：没收到明确结果前重试复用同一个编号。
+  const attemptId = useRef<string | null>(null);
   const alive = useRef(true);
+
+  /**
+   * 收下服务器的客户状态。表单有没保存的修改且草稿换了：不替换表单（保留旧草稿），
+   * 记下新结果，由“放弃我的修改，载入新结果”载入。整理中 → 全部整理好：4 秒提示条。
+   */
+  const accept = useCallback((data: Lead) => {
+    // 老版本服务器没有 processing 字段：按“全部整理好”处理，不让页面崩溃。
+    data = { ...data, processing: data.processing ?? IDLE };
+    if (data.messages.some((item) => item.client_message_id === messageId.current))
+      messageId.current = null;
+    const previous = leadRef.current;
+    // 表单有没保存的修改时不弹：表单上方已经写着“你正在改的是旧的一份”（Designer 复核第 8 处）。
+    if (
+      previous?.processing.state === "processing" &&
+      data.processing.state === "idle" &&
+      data.draft &&
+      !draftDirtyRef.current
+    )
+      setToast("整理好了，请核对。");
+    const formDraft = previous?.draft;
+    const changed =
+      formDraft && (data.draft?.id !== formDraft.id || data.draft?.revision !== formDraft.revision);
+    if (draftDirtyRef.current && changed) {
+      if (data.draft) setNewerLead(data);
+      data = { ...data, draft: formDraft };
+    } else {
+      setNewerLead(null);
+    }
+    leadRef.current = data;
+    setLead(data);
+  }, []);
+
   useEffect(() => {
     alive.current = true;
     let active = true;
     apiRequest(`/leads/${leadId}`)
       .then((data) => {
-        if (active) {
-          const restored = data as Lead;
-          if (restored.messages.some((item) => item.client_message_id === messageId.current))
-            messageId.current = null;
-          setLead(restored);
-        }
+        if (active) accept(data as Lead);
       })
       .catch((err) => {
         if (active) setError(err.message);
@@ -61,7 +126,42 @@ function Editor({ leadId }: { leadId: string }) {
       active = false;
       alive.current = false;
     };
-  }, [leadId, reload]);
+  }, [leadId, reload, accept]);
+
+  // 有记录在整理中时轮询；没有了就停。轮询只更新状态和结果，不动滚动位置、焦点和输入框。
+  const processingNow = lead?.processing.state === "processing";
+  useEffect(() => {
+    if (!processingNow) return;
+    const timer = window.setInterval(() => {
+      apiRequest(`/leads/${leadId}`)
+        .then((data) => {
+          failures.current = 0;
+          setConnectionLost(false);
+          if (alive.current) accept(data as Lead);
+        })
+        .catch(() => {
+          failures.current += 1;
+          if (failures.current >= POLL_FAILURES) setConnectionLost(true);
+        });
+    }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [processingNow, leadId, accept]);
+
+  // 放弃修改载入新结果、删除成功之后，等新内容渲染完再移焦点（标题 tabindex=-1，读屏会读出）。
+  useEffect(() => {
+    const target = focusAfterRender.current;
+    if (!target) return;
+    const heading = target === "review" ? reviewHeading.current : sourceHeading.current;
+    if (!heading) return;
+    focusAfterRender.current = null;
+    heading.focus();
+  });
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   // 直接打开客户链接时，当前展会跟着这位客户走：返回“客户”列表看到的是同一个展会。
   const leadExhibitionId = lead?.exhibition_id;
@@ -72,91 +172,125 @@ function Editor({ leadId }: { leadId: string }) {
 
   async function refresh() {
     const data = (await apiRequest(`/leads/${leadId}`)) as Lead;
-    if (data.messages.some((item) => item.client_message_id === messageId.current))
-      messageId.current = null;
-    if (alive.current) setLead(data);
+    if (alive.current) accept(data);
+    return data;
   }
 
-  async function processAfterAudio(messageId: string) {
-    // 录音文字已经由子组件单独提交；这里复用文字入口的整理用例，不再提交一份原文。
-    // 与 .NET 的提交后异步调用相似：AI 失败不能回滚已保存的消息。
-    const data = (await apiRequest(`/leads/${leadId}`)) as Lead;
-    if (!alive.current) return;
-    // 保存转写期间用户可能开始编辑草稿，不能让晚到的刷新覆盖本页输入。
-    if (draftDirtyRef.current) {
-      setNotice("转写文字已保存。请先保存当前草稿，再刷新查看新消息。");
-      throw new Error("草稿正在编辑，暂不自动整理。");
-    }
-    setLead(data);
-    setBusy(true);
-    setNotice("转写文字已保存，正在自动整理…");
-    setError("");
-    try {
-      const run = await process(messageId);
-      if (run.status !== "succeeded") throw new Error(runMessage(run));
-      setNotice("");
-    } catch (err) {
-      await refresh().catch(() => undefined);
-      setError(err instanceof Error ? err.message : "自动整理失败，原文已保存。");
-      setNotice("");
-      throw err;
-    } finally {
-      setBusy(false);
-    }
+  function markClean() {
+    draftDirtyRef.current = false;
+    setDraftDirty(false);
   }
 
-  async function process(id: string): Promise<Run> {
-    const key = attemptId.current?.messageId === id ? attemptId.current.key : crypto.randomUUID();
-    attemptId.current = { messageId: id, key };
-    const run = (await apiRequest(
-      `/messages/${id}/process`,
-      { method: "POST", body: JSON.stringify({ attempt_id: key }) },
-      { timeoutMs: 90000 },
-    )) as Run;
-    attemptId.current = null; // 明确收到结果后才允许下一次显式尝试使用新标识。
-    await refresh();
-    return run;
+  /** 放弃表单里没保存的修改，载入新的整理结果（不再确认，按钮上的字已说明后果）。 */
+  function loadNewer() {
+    markClean();
+    focusAfterRender.current = "review";
+    const next = newerLead;
+    setNewerLead(null);
+    if (next) {
+      leadRef.current = next;
+      setLead(next);
+    }
+    void refresh().catch(() => undefined);
   }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!lead) return;
-    setBusy(true);
+    setSaving(true);
     setError("");
-    setNotice("正在保存原文…");
     try {
       const key = messageId.current ?? crypto.randomUUID();
       messageId.current = key;
-      const message = (await apiRequest(`/conversations/${lead.conversation_id}/messages`, {
+      // EA-05：服务器保存记录时就登记后台整理，这里不再调用整理接口、不等 AI。
+      await apiRequest(`/conversations/${lead.conversation_id}/messages`, {
         method: "POST",
         body: JSON.stringify({ content: text, client_message_id: key }),
-      })) as { id: string };
+      });
       messageId.current = null;
-      attemptId.current = null;
       setText("");
-      setNotice("原文已保存，正在整理…");
-      await refresh();
-      await process(message.id);
-      setNotice("");
+      await refresh().catch(() => undefined);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "操作失败。");
-      setNotice("");
+      setError(err instanceof Error ? err.message : "原文没有保存，文字还在输入框里。");
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   }
 
   async function retry() {
-    if (!lead?.messages.length) return;
-    setBusy(true);
-    setError("");
+    if (!lead) return;
+    setRetrying(true);
+    // 原因句保持上一次的，直到有新的结果（不闪回默认的原因句，Designer 复核第 5 处）。
+    const key = attemptId.current ?? crypto.randomUUID();
+    attemptId.current = key;
     try {
-      await process(lead.messages[lead.messages.length - 1].id);
+      const result = (await apiRequest(`/leads/${lead.id}/process`, {
+        method: "POST",
+        body: JSON.stringify({ attempt_id: key }),
+      })) as { processing: Processing };
+      attemptId.current = null;
+      setRetryReason(null);
+      setLead((old) => (old ? { ...old, processing: result.processing } : old));
+      await refresh().catch(() => undefined);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "处理失败，请刷新查看已保存的状态。");
+      if (isRejection(err)) {
+        attemptId.current = null;
+        setRetryReason(err.message);
+      } else {
+        // 没有明确结果：先读一次状态，已经在整理中就按整理中显示；原因句按第一次失败的原因选。
+        const cause = failureCause(err);
+        const data = await refresh().catch(() => null);
+        if (data?.processing.state === "processing") setRetryReason(null);
+        else setRetryReason(retryUnclearReason(cause, data !== null));
+      }
     } finally {
-      setBusy(false);
+      setRetrying(false);
     }
+  }
+
+  async function confirmDelete() {
+    const target = deleteTarget;
+    if (!target) return;
+    setDeletePhase("deleting");
+    try {
+      await apiRequest(`/lead-messages/${target.id}`, { method: "DELETE" });
+      setDeletePhase("idle");
+      finishDelete(target);
+    } catch (err) {
+      if (isRejection(err)) {
+        setDeletePhase("idle");
+        setDeleteFailure({ kind: "rejected", message: err.message });
+      } else {
+        await recheckDelete();
+      }
+    }
+  }
+
+  /** 删除结果不明确：重新读取这位客户；记录不在了就按成功处理（Designer 复核第 3 处）。 */
+  async function recheckDelete() {
+    const target = deleteTarget;
+    if (!target) return;
+    setDeletePhase("checking");
+    try {
+      const data = await refresh();
+      setDeletePhase("idle");
+      if (data.messages.some((item) => item.id === target.id))
+        setDeleteFailure({ kind: "still_there" });
+      else finishDelete(target);
+    } catch (err) {
+      setDeletePhase("idle");
+      setDeleteFailure({ kind: "unknown", cause: failureCause(err) });
+    }
+  }
+
+  function finishDelete(target: LeadMessage) {
+    setDeleteTarget(null);
+    setDeleteFailure(null);
+    setToast(`已删除第 ${target.sequence} 条记录`);
+    focusAfterRender.current = "source";
+    // 草稿可能已作废或要重建：表单里没保存的修改已经在确认面板里提醒过。
+    if (target.delete_effect !== "none") markClean();
+    void refresh().catch(() => undefined);
   }
 
   async function editConfirmed() {
@@ -182,12 +316,14 @@ function Editor({ leadId }: { leadId: string }) {
     try {
       const page = (await apiRequest(
         `/conversations/${lead.conversation_id}/messages?before=${lead.older_messages_before}`,
-      )) as { items: Lead["messages"]; next_before: number | null };
-      setLead({
+      )) as { items: LeadMessage[]; next_before: number | null };
+      const next = {
         ...lead,
         messages: [...page.items, ...lead.messages],
         older_messages_before: page.next_before,
-      });
+      };
+      leadRef.current = next;
+      setLead(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : "历史加载失败。");
     } finally {
@@ -208,6 +344,8 @@ function Editor({ leadId }: { leadId: string }) {
     }
   }
 
+  const edited = !!lead?.draft && (lead.draft.revision > 1 || draftDirty);
+
   return (
     <div>
       {lead && <p className="eyebrow">{lead.exhibition_name} · 当前客户</p>}
@@ -225,14 +363,21 @@ function Editor({ leadId }: { leadId: string }) {
           "客户记录"
         )}
       </h1>
+      {lead && (
+        <ProcessingBanner
+          key={`${lead.processing.state}:${lead.processing.count}`}
+          processing={lead.processing}
+          connectionLost={connectionLost}
+          retryReason={retryReason}
+          retrying={retrying}
+          retryBlocked={draftDirty}
+          onRetry={() => void retry()}
+        />
+      )}
+      <FloatingToast text={toast} />
       {error && (
         <p role="alert" className="error-message">
           {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="notice">
-          {notice}
         </p>
       )}
       <button
@@ -251,11 +396,15 @@ function Editor({ leadId }: { leadId: string }) {
         <>
           <div className="lead-columns">
             <section className="panel">
-              <h2>交流原文</h2>
+              <h2 ref={sourceHeading} tabIndex={-1} className="focus:outline-none">
+                交流原文
+              </h2>
               <AudioRecorder
                 conversationId={lead.conversation_id}
                 guide={lead.confirmed_data ? "customer_update" : "new_customer"}
-                onMessageSaved={processAfterAudio}
+                onMessageSaved={async () => {
+                  await refresh();
+                }}
                 blocked={busy || draftDirty}
               />
               {lead.messages.length ? (
@@ -271,84 +420,96 @@ function Editor({ leadId }: { leadId: string }) {
                       key={message.id}
                       aria-label={`第 ${message.sequence} 条记录`}
                     >
-                      <RecordTitleLine
-                        sequence={message.sequence}
-                        name={message.created_by_name}
-                        capturedAt={message.captured_at ?? message.recorded_at}
-                        corrected={message.captured_at_corrected}
-                        timezone={leadTimezone(lead, current)}
-                      />
+                      {/* 标题行（EA-02b）左边折行，整理状态标签留在第一行右端（EA-05+06）。 */}
+                      <div className="mt-5 flex items-start justify-between gap-2 [&>p]:mt-0 [&>p]:min-w-0">
+                        <RecordTitleLine
+                          sequence={message.sequence}
+                          name={message.created_by_name}
+                          capturedAt={message.captured_at ?? message.recorded_at}
+                          corrected={message.captured_at_corrected}
+                          timezone={leadTimezone(lead, current)}
+                        />
+                        <RecordStateChip state={message.processing_state} />
+                      </div>
                       <pre className="source-text">{message.content}</pre>
+                      {message.can_delete && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            className="min-h-11 min-w-11 cursor-pointer bg-transparent px-1 text-meta font-semibold text-ink-2"
+                            aria-label={`删除第 ${message.sequence} 条记录`}
+                            onClick={() => {
+                              setDeleteFailure(null);
+                              setDeleteTarget(message);
+                            }}
+                          >
+                            删除
+                          </button>
+                        </div>
+                      )}
                     </article>
                   ))}
-                  <p className="fine-print">原文已保存，刷新或重新登录后仍可查看。</p>
-                  {lead.runs[0]?.status !== "succeeded" && (
-                    <>
-                      <p role="status" className="notice">
-                        {runMessage(lead.runs[0])}
-                      </p>
-                      {draftDirty && (
-                        <p className="fine-print">请先保存正在编辑的草稿，再重试整理。</p>
-                      )}
-                      <button
-                        className="button primary"
-                        disabled={busy || draftDirty}
-                        onClick={retry}
-                      >
-                        {busy ? "正在整理…" : "整理 / 重试"}
-                      </button>
-                    </>
-                  )}
                 </>
               ) : null}
-              {(!lead.messages.length || lead.runs[0]?.status === "succeeded") && (
-                <form className="form-stack" onSubmit={submit}>
-                  <label>
-                    {lead.messages.length ? "继续补充这位客户" : "刚才聊了什么？"}
-                    <textarea
-                      disabled={busy}
-                      required
-                      maxLength={12000}
-                      rows={8}
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                      placeholder="例如：John 来自法国，需要 500 个棉布袋，明天发送报价。"
-                    />
-                  </label>
-                  <button className="button primary" disabled={busy || draftDirty || !text.trim()}>
-                    {busy
-                      ? "保存和整理中…"
-                      : lead.messages.length
-                        ? "保存补充并整理"
-                        : "保存原文并整理"}
-                  </button>
-                  {draftDirty && (
-                    <p className="fine-print">请先保存右侧正在编辑的草稿，再追加交流。</p>
-                  )}
-                  <p className="fine-print">先保存原文，再进行 AI 整理。请勿关闭尚未保存的页面。</p>
-                </form>
-              )}
+              <form className="form-stack" onSubmit={submit}>
+                <label>
+                  {lead.messages.length ? "继续补充这位客户" : "刚才聊了什么？"}
+                  <textarea
+                    disabled={saving}
+                    required
+                    maxLength={12000}
+                    rows={8}
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    placeholder="例如：John 来自法国，需要 500 个棉布袋，明天发送报价。"
+                  />
+                </label>
+                <button className="button primary" disabled={saving || draftDirty || !text.trim()}>
+                  {saving ? "正在保存…" : lead.messages.length ? "保存补充" : "保存原文"}
+                </button>
+                {draftDirty && (
+                  <p className="fine-print">请先保存右侧正在编辑的草稿，再追加交流。</p>
+                )}
+                <p className="m-0 text-meta text-muted">保存后会在后台自动整理，不用等。</p>
+              </form>
             </section>
             <section className="panel">
-              <h2>
+              <h2 ref={reviewHeading} tabIndex={-1} className="focus:outline-none">
                 {lead.draft ? "核对整理结果" : lead.confirmed_data ? "已确认资料" : "等待整理结果"}
               </h2>
               {lead.draft ? (
-                <DraftForm
-                  key={`${lead.draft.id}:${lead.draft.revision}`}
-                  draft={lead.draft}
-                  confirmed={lead.confirmed_data}
-                  processing={busy}
-                  onDirty={() => {
-                    draftDirtyRef.current = true;
-                    setDraftDirty(true);
-                  }}
-                  onSaved={async () => {
-                    await refresh();
-                    setDraftDirty(false);
-                    draftDirtyRef.current = false;
-                  }}
-                />
+                <>
+                  {newerLead && (
+                    <div className="mt-4 mb-4 text-body text-ink">
+                      <p className="m-0">
+                        <span className="font-semibold">有新的整理结果。</span>
+                        你正在改的是旧的一份，保存不了。
+                      </p>
+                      <Button variant="secondary" className="mt-2" onClick={loadNewer}>
+                        放弃我的修改，载入新结果
+                      </Button>
+                    </div>
+                  )}
+                  <DraftForm
+                    key={`${lead.draft.id}:${lead.draft.revision}`}
+                    draft={lead.draft}
+                    confirmed={lead.confirmed_data}
+                    processing={busy}
+                    newerAvailable={!!newerLead}
+                    onLoadNewer={loadNewer}
+                    onConflict={async () => {
+                      await refresh().catch(() => undefined);
+                    }}
+                    onDirty={() => {
+                      draftDirtyRef.current = true;
+                      setDraftDirty(true);
+                    }}
+                    onSaved={async () => {
+                      markClean();
+                      await refresh();
+                    }}
+                  />
+                </>
               ) : lead.confirmed_data ? (
                 <>
                   <dl className="lead-values">
@@ -385,31 +546,72 @@ function Editor({ leadId }: { leadId: string }) {
               </>
             )}
           </div>
+          <DeleteRecordSheet
+            sequence={deleteTarget?.sequence ?? null}
+            effect={deleteTarget?.delete_effect ?? "none"}
+            edited={edited}
+            phase={deletePhase}
+            failure={deleteFailure}
+            onConfirm={() => void confirmDelete()}
+            onRecheck={() => void recheckDelete()}
+            onClose={() => {
+              setDeleteTarget(null);
+              setDeleteFailure(null);
+            }}
+          />
         </>
       )}
     </div>
   );
 }
 
+/** 记录标题行右端的状态标签：已整理不显示（states.md §4.2 A）。 */
+function RecordStateChip({ state }: { state?: LeadMessage["processing_state"] }) {
+  if (state === "processing")
+    return (
+      <StatusChip tone="processing" className="shrink-0">
+        整理中
+      </StatusChip>
+    );
+  if (state === "failed")
+    return (
+      <StatusChip tone="failed" className="shrink-0">
+        整理失败
+      </StatusChip>
+    );
+  return null;
+}
+
 function DraftForm({
   draft,
   confirmed,
   processing,
+  newerAvailable,
+  onLoadNewer,
+  onConflict,
   onDirty,
   onSaved,
 }: {
   draft: Draft;
   confirmed: LeadFields | null;
   processing: boolean;
+  /** 已经有更新的整理结果（父组件轮询读到，表单有没保存的修改所以没替换）。 */
+  newerAvailable: boolean;
+  onLoadNewer: () => void;
+  /** 保存/确认被 409 拒绝（草稿已作废）：让父组件重新读取，发现新结果。 */
+  onConflict: () => Promise<void>;
   onDirty: () => void;
   onSaved: () => Promise<void>;
 }) {
   const [fields, setFields] = useState<LeadFields>(draft.candidate_data);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // 409 的原因（架构师 2026-12-23）：有更新的结果 / 有记录被删、正在重新整理。
+  const [conflict, setConflict] = useState<"DRAFT_SUPERSEDED" | "RECORD_DELETED" | null>(null);
   async function save(confirm: boolean) {
     setBusy(true);
     setError("");
+    setConflict(null);
     try {
       // 提交编号（EA-22）：存草稿和确认各一个；按编号查询的交互在 EA-20 接入（src/lib/submission.ts）。
       const saved = (await apiRequest(`/lead-drafts/${draft.id}`, {
@@ -427,7 +629,13 @@ function DraftForm({
         });
       await onSaved();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "保存失败。输入仍保留，请核对最新记录。");
+      const reason = err instanceof ApiError ? err.details?.reason : undefined;
+      if (reason === "DRAFT_SUPERSEDED" || reason === "RECORD_DELETED") {
+        setConflict(reason);
+        await onConflict();
+      } else {
+        setError(err instanceof Error ? err.message : "保存失败。输入仍保留，请核对最新记录。");
+      }
     } finally {
       setBusy(false);
     }
@@ -435,12 +643,16 @@ function DraftForm({
   return (
     <form
       className="form-stack"
+      // 上方有“有新的整理结果”那一行时，按钮下面到第一行说明 16px（Designer 复核第 6 处）。
+      style={newerAvailable ? { marginTop: 0 } : undefined}
       onSubmit={(e) => {
         e.preventDefault();
         void save(true);
       }}
     >
-      <p className="fine-print">AI 可能理解有误，请对照原文。空白表示未知；确认后才加入导出。</p>
+      <p className="fine-print" style={newerAvailable ? { marginTop: 0 } : undefined}>
+        AI 可能理解有误，请对照原文。空白表示未知；确认后才加入导出。
+      </p>
       {confirmed && (
         <div className="change-review" aria-label="变更对照">
           <h3>相对已确认资料的变更</h3>
@@ -480,6 +692,21 @@ function DraftForm({
         <p role="alert" className="error-message">
           {error}
         </p>
+      )}
+      {conflict && (
+        // 保存按钮上方、表单现有的出错位置：用户这时在表单底部，看不到表单顶部。
+        <div role="alert" className="text-meta text-alert-ink">
+          {conflict === "RECORD_DELETED" && !newerAvailable ? (
+            <p className="m-0">这次没有保存。有记录被删除，资料正在重新整理。</p>
+          ) : (
+            <>
+              <p className="m-0">这次没有保存。有新的整理结果，你正在改的是旧的一份。</p>
+              <Button variant="secondary" className="mt-2" onClick={onLoadNewer}>
+                放弃我的修改，载入新结果
+              </Button>
+            </>
+          )}
+        </div>
       )}
       <div className="lead-actions">
         <button className="button primary" disabled={busy || processing}>
