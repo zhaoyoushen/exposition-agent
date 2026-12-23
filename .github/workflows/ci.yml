@@ -6,7 +6,7 @@
 #   EA-SEC-04）；生产迁移命令在 deploy/compose.yaml，所以 deploy/** 也触发 backend。
 # - e2e-invites：邀请流程端到端测试（apps/web/tests/team-invites*.spec.ts，48 个邀请用例加 EA-03b 回归用例），
 #   真实后端 + 一次性本地 Supabase（含 Mailpit），两个 Playwright 项目并行：WebKit + iPhone 13 参数、Chromium + Pixel 7 参数。
-#   只在 apps/web/**、它用到的后端测试账号清理脚本或本工作流变化时运行；不是必需检查，必需检查（changes、web、backend、
+#   只在 apps/web/**、后端源码和迁移、supabase/**、本机栈配置脚本、它用到的后端测试账号清理脚本或本工作流变化时运行；不是必需检查，必需检查（changes、web、backend、
 #   migrations）的名字和内容不变。浏览器按 Playwright 版本缓存。
 # - lan-gateway：用真实 deploy/Caddyfile.lan 和回显桩检查 /auth/v1 允许清单不能被路径编码绕过
 #   （scripts/test-lan-gateway.py，HTTP/1.1、HTTP/2、局域网与隧道入口；只需 Docker）。
@@ -75,6 +75,11 @@ jobs:
               - '.github/workflows/ci.yml'
             e2e:
               - 'apps/web/**'
+              - 'backend/src/**'
+              - 'backend/alembic/**'
+              - 'supabase/**'
+              - 'scripts/configure-local.py'
+              - 'scripts/local_supabase.py'
               - 'backend/tests/cleanup_test_users.py'
               - 'backend/tests/team_support.py'
               - '.github/workflows/ci.yml'
@@ -121,7 +126,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
