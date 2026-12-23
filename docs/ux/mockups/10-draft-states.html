@@ -270,8 +270,9 @@ body {
 .sync-pill.flow { background: var(--flow-tint); color: var(--flow-ink); } /* “上传中”：带转圈（tokens.md §6 SyncPill） */
 
 /* 2026-12-22：返回条（BackBar，tokens.md §6）。二级页面顶部，只有一个返回链接，不放标题（标题是正文 h1）。
+   底色用 paper（和页面底色相同），不用 surface 白底（UI/UX Designer 2026-12-22）；下边线、高度、文字不变。
    用在 /team（“‹ 我的”）和已登录用户的 /join（“‹ 回到首页”，EA-03b）。 */
-.backbar { flex-shrink: 0; display: flex; align-items: center; min-height: 56px; padding: 6px 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.backbar { flex-shrink: 0; display: flex; align-items: center; min-height: 56px; padding: 6px 8px; background: var(--paper); border-bottom: 1px solid var(--line); }
 .backbar a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: var(--radius-s); color: var(--booth-deep); font-weight: 600; text-decoration: none; font-size: 16px; }
 .backbar a::before { content: "‹"; font-size: 24px; line-height: 1; margin-top: -2px; }
 .backbar a:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
@@ -292,11 +293,16 @@ body {
   .f .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
   .f.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
   .f.error { background: var(--alert-tint); }
+  .f .err-text { margin-top: 4px; } /* 加上 .f 的 2px 行距，离输入框 6px，和其他出错说明一致 */
   .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
+  /* 第 7、10 屏：面板右上“关闭”（Sheet 组件规则，和 14、15、16 的面板同样画法） */
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
 </style>
 <div class="board-title">
   <h1>10 核对并确认资料的补充状态</h1>
-  <p>补齐 04 没画的状态：读取中、确认中、确认成功、版本冲突、确认失败、未保存离开（EA-14 D-01）、超长输入（D-05）、长公司名和中英混排，以及确认后查询也失败（第 9 屏，2026-12-22 补充）。修订：字段不再逐个标“AI 填写”，只标“你改过”（评审 P1-3）。</p>
+  <p>补齐 04 没画的状态：读取中、确认中、确认成功、版本冲突、确认失败、未保存离开（EA-14 D-01）、超长输入（D-05）、长公司名和中英混排，以及确认后查询也失败（第 9 屏，2026-12-22 补充）、有字段超限时的未保存离开（第 10 屏，2026-12-23 补充）。修订：字段不再逐个标“AI 填写”，只标“你改过”（评审 P1-3）。</p>
 </div>
 <div class="board">
 
@@ -352,9 +358,9 @@ body {
           <label class="f"><span>数量</span><span class="v">每色 2000 个</span></label>
         </div>
       </div>
-      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button" disabled>确认客户资料</button></div></div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
-    <p class="frame-caption">出错 · 超长（EA-14 D-05）：就地标红并说明超出字数；不截断。各字段上限以接口契约为准，样稿不写具体数字。确认按钮禁用，但“存草稿”仍可用，改到一半的内容不丢。</p>
+    <p class="frame-caption">出错 · 超长（EA-14 D-05）：就地标红并说明超出字数；不截断。每个字段最多 2000 字，按 Unicode 字符计，先去掉首尾的空格和换行再计（Product Owner 2026-12-23，按服务器的规则）；样稿里的“86 字”是超出的数量。超限的字段是“备注”本身时，说明不写“或把细节放到‘备注’”，只写“这一项超出上限 N 字。请删掉重复内容。”（不另画）。超限在输入时就显示。“确认客户资料”和“存草稿”都不禁用（页面会滚动，超限的字段可能不在屏幕上）：有字段超限时点哪一个都不发请求，焦点和滚动位置落到第一个超限的字段（tokens.md §6“表单校验 · 字数超限”）。存草稿也不提交，是因为服务器对草稿和确认用同一套字段规则，超限的草稿存不进去（Product Owner 2026-12-23；原来的“存草稿仍可用”作废）。这时要离开，走第 10 屏；客户说的原文另外保存，不会丢。</p>
   </div>
 
   <div class="frame-wrap">
@@ -415,10 +421,10 @@ body {
       <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
       <div class="scroll" style="filter:saturate(.7)"><div class="lead-h"><h2>Lena Vogt</h2></div><div class="card" style="height:420px"></div></div>
       <div class="sheet-scrim">
-        <div class="sheet" role="alertdialog" aria-label="还没保存">
+        <div class="sheet" role="alertdialog" aria-labelledby="d07-t" aria-describedby="d07-d">
           <div class="grab"></div>
-          <h2>改了 2 处，还没保存</h2>
-          <p>离开后这 2 处修改会丢掉。</p>
+          <div class="sh"><h2 id="d07-t">改了 <span class="num">2</span> 处，还没保存</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="d07-d">离开后这 <span class="num">2</span> 处修改会丢掉。</p>
           <div style="display:grid;gap:8px">
             <button class="btn primary block" type="button">存草稿再离开</button>
             <button class="btn danger-v2 block" type="button">不保存，离开</button>
@@ -427,7 +433,7 @@ body {
         </div>
       </div>
     </div>
-    <p class="frame-caption">未保存离开（EA-14 D-01）：点返回或底部导航时出现。刷新或关标签页时只能用浏览器自带的确认框，文案不可定制。</p>
+    <p class="frame-caption">未保存离开（EA-14 D-01）：有修改、没有字段超限时，点返回或底部导航时出现（有字段超限时走第 10 屏）。右上“关闭”、Esc、点遮罩的效果同“留在这里”，打开时焦点在“关闭”，危险按钮不是第一个可聚焦元素（Sheet 组件规则，和第 10 屏一致）。刷新或关标签页时只能用浏览器自带的确认框，文案不可定制。</p>
   </div>
 
   <div class="frame-wrap">
@@ -449,13 +455,33 @@ body {
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
       <div class="scroll">
-        <div class="banner alert" role="alert"><p><b>不确定客户资料有没有确认成功</b>连接不上，请检查网络后再试一次。你的修改还在这一页。</p></div>
+        <div class="banner alert" role="alert"><p><b>不确定客户资料有没有确认成功</b>连接不上，请检查网络后重新核对。你的修改还在这一页。</p></div>
         <div class="lead-h"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
         <div class="card"><label class="f edited"><span>需求</span><span class="v">3 种颜色，外箱印客户 logo</span></label><label class="f"><span>数量</span><span class="v">每色 2000 个</span></label><label class="f"><span>跟进日期</span><span class="v">2027-03-16（周二）</span><span style="font-size:14px;color:var(--signal-ink);font-weight:600">记录时间已校正，请核对这个日期</span></label></div>
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button" disabled>存草稿</button><button class="btn primary" type="button">重新核对</button></div></div>
     </div>
-    <p class="frame-caption">出错 · 确认后查询也失败（2026-12-22 补充）：不知道确认有没有成功，标题避开“没能确认是否确认成功”的绕口说法。主按钮换成“重新核对”，只再查询一次这次确认，不重新提交；“存草稿”禁用，免得把可能已经确认的资料改回草稿。读到结果后按上一屏或成功处理。</p>
+    <p class="frame-caption">出错 · 确认后查询也失败（2026-12-22 补充）：不知道确认有没有成功，标题避开“没能确认是否确认成功”的绕口说法。主按钮换成“重新核对”，只再查询一次这次确认，不重新提交；“存草稿”禁用，免得把可能已经确认的资料改回草稿。读到结果后按上一屏或成功处理。原因句跟着主按钮说“重新核对”，不说“再试一次”（2026-12-22）。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)"><div class="lead-h"><h2>Lena Vogt</h2></div><div class="card" style="height:420px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="d10-t" aria-describedby="d10-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="d10-t">改了 <span class="num">2</span> 处，还没保存</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="d10-d">有 <span class="num">1</span> 项超出字数上限，删到上限内才能存草稿。离开后这 <span class="num">2</span> 处修改会丢掉。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn primary block" type="button">回去删减</button>
+            <button class="btn danger-v2 block" type="button">不保存，离开</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">未保存离开 · 有字段超限（EA-14 D-01，UI/UX Designer 2026-12-23 决定）：有修改、且至少一个字段超限时点返回或底部导航。超限的草稿存不进去，所以没有“存草稿再离开”；“回去删减”关闭面板，焦点和滚动位置落到第一个超限的字段，它本身就是留下，不再另放“留在这里”。右上“关闭”、Esc、点遮罩只关闭面板，留在页面上；打开时焦点在“关闭”，危险按钮不是第一个可聚焦元素。没有字段超限时仍是第 7 屏。客户说的原文另外保存，选“不保存，离开”只丢这几处修改。</p>
   </div>
 </div>
 

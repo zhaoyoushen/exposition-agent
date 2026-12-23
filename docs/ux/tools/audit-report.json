@@ -476,6 +476,17 @@
     "truncated": []
   },
   {
+    "file": "10-draft-states.html",
+    "frame": 10,
+    "viewport": "360x640",
+    "shot": "screenshots/states/10-draft-states-10-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "11-leads-detail-states.html",
     "frame": 1,
     "viewport": "360x640",
@@ -828,6 +839,28 @@
     "truncated": []
   },
   {
+    "file": "14-team-states.html",
+    "frame": 16,
+    "viewport": "360x640",
+    "shot": "screenshots/states/14-team-states-16-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "14-team-states.html",
+    "frame": 17,
+    "viewport": "360x640",
+    "shot": "screenshots/states/14-team-states-17-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "15-join-confirm.html",
     "frame": 1,
     "viewport": "360x640",
@@ -1019,6 +1052,17 @@
     "frame": 18,
     "viewport": "360x640",
     "shot": "screenshots/states/15-join-confirm-18-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "15-join-confirm.html",
+    "frame": 19,
+    "viewport": "360x640",
+    "shot": "screenshots/states/15-join-confirm-19-360x640.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
@@ -1656,6 +1700,17 @@
     "truncated": []
   },
   {
+    "file": "10-draft-states.html",
+    "frame": 10,
+    "viewport": "390x844",
+    "shot": "screenshots/states/10-draft-states-10-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "11-leads-detail-states.html",
     "frame": 1,
     "viewport": "390x844",
@@ -2008,6 +2063,28 @@
     "truncated": []
   },
   {
+    "file": "14-team-states.html",
+    "frame": 16,
+    "viewport": "390x844",
+    "shot": "screenshots/states/14-team-states-16-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "14-team-states.html",
+    "frame": 17,
+    "viewport": "390x844",
+    "shot": "screenshots/states/14-team-states-17-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "15-join-confirm.html",
     "frame": 1,
     "viewport": "390x844",
@@ -2199,6 +2276,17 @@
     "frame": 18,
     "viewport": "390x844",
     "shot": "screenshots/states/15-join-confirm-18-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "15-join-confirm.html",
+    "frame": 19,
+    "viewport": "390x844",
+    "shot": "screenshots/states/15-join-confirm-19-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
