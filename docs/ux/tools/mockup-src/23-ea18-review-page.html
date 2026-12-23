@@ -1,0 +1,546 @@
+<!-- title: 23 EA-18 + EA-12 核对页：没提到的、原话、多位客户、拆分、冲突 -->
+<style>
+  /* 同样稿 04 的原有样式（原文、冲突、没提到的、只读说明） */
+  .src { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin: 8px 0; border-left: 4px solid var(--line); }
+  .src summary { cursor: pointer; font-weight: 600; font-size: 15px; display: flex; justify-content: space-between; min-height: 44px; align-items: center; }
+  .src p { margin: 8px 0 0; font-size: 15px; color: var(--ink-2); }
+  .conflict { background: var(--signal-tint); border-radius: var(--radius-m); padding: 12px 14px; margin: 10px 0; }
+  .conflict h3 { margin: 0 0 6px; font-size: 15px; color: var(--signal-ink); }
+  .conflict .opt { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; background: #fff; border-radius: 10px; margin-top: 6px; border: 1.5px solid transparent; }
+  .conflict .opt[aria-checked="true"] { border-color: var(--booth); font-weight: 600; }
+  .conflict .opt small { color: var(--muted); font-weight: 400; margin-left: auto; }
+  .empty { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 14px; font-size: 15px; color: var(--muted); }
+  .empty button { border: none; background: none; color: var(--booth-deep); font: inherit; font-weight: 600; min-height: 44px; min-width: 44px; }
+  .raw { font-size: 13px; color: var(--muted); }
+  .readonly { background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
+
+  /* ---- EA-18 核对页（2026-12-23，states.md §3）：返回条照现在的写法，右端加“待确认”；客户名 → “核对整理结果” → 一句说明 → 提示块 → 原文 → 三组字段 → 没提到的 ---- */
+  .backbar .bb-chip { margin-left: auto; margin-right: 8px; }
+  .rv-lead { padding: 12px 4px 4px; }
+  .rv-lead h1 { font-size: 24px; margin: 0; line-height: 1.25; overflow-wrap: anywhere; }
+  .rv-lead p { margin: 2px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
+  .rv-h { font-size: 18px; margin: 14px 4px 2px; line-height: 1.4; }
+  .rv-h:focus-visible, .rv-h.focus, .multi h3.focus { outline: 3px solid var(--flow); outline-offset: 3px; border-radius: 4px; }
+  .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 8px; }
+  /* 多位客户（EA-12）：核对区顶部一块黄色提示，画法同“名片和口述不一致”（.conflict） */
+  .multi { background: var(--signal-tint); border-radius: var(--radius-m); padding: 12px 14px; margin: 4px 0 10px; }
+  .multi h3 { margin: 0 0 6px; font-size: 15px; line-height: 1.45; color: var(--signal-ink); }
+  .multi p { margin: 0; font-size: 15px; color: var(--ink-2); }
+  .multi ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+  .multi li { background: #fff; border-radius: 10px; padding: 8px 12px; display: grid; }
+  .multi li b { font-weight: 600; overflow-wrap: anywhere; }
+  .multi li span { font-size: 14px; color: var(--muted); }
+  .multi .more { margin-top: 8px; }
+  .multi .acts { display: grid; gap: 8px; margin-top: 12px; }
+  .multi .note { font-size: 14px; color: var(--ink-2); margin-top: 10px; }
+  .multi .err-text { margin: 0 0 8px; }
+  /* 字段 */
+  .field .raw { font-size: 14px; color: var(--muted); }
+  .field .fix { font-size: 14px; color: var(--signal-ink); font-weight: 600; }
+  .field.focus { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+  .field input:placeholder-shown { min-height: 26px; }
+  .rec-meta { font-size: 14px; color: var(--muted); margin: 14px 4px; }
+  /* DRAFT_SUPERSEDED：表单上方一行 + 次按钮（同 19-07）；保存按钮上方的红字（同 19-16，新布局里在底部操作栏里） */
+  .form-note { margin: 12px 4px 12px; display: grid; gap: 10px; justify-items: start; }
+  .form-note p { margin: 0; }
+  .actionbar .save-err { margin: 0; display: grid; gap: 8px; justify-items: start; }
+  .actionbar .save-err p { margin: 0; color: var(--alert-ink); font-size: 14px; }
+  /* 面板（同 16、17、19）：标题 + 右上“关闭” */
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  .sheet p + p { margin-top: -6px; }
+  /* 面板里的横幅：同样稿 19 的 Banner */
+  .bn { display: flex; align-items: flex-start; gap: 10px; border-left: 4px solid; border-radius: var(--radius-m); padding: 12px 14px; margin: 0 0 14px; font-size: 14px; line-height: 1.5; }
+  .bn.alert { border-color: var(--alert); background: var(--alert-tint); color: var(--alert-ink); }
+  .bn.warn { border-color: var(--signal); background: var(--signal-tint); color: var(--signal-ink); }
+  .bn .ic { display: flex; margin-top: 4px; flex-shrink: 0; }
+  .bn .tx { flex: 1; min-width: 0; }
+  .bn .tx b { display: block; font-size: 16px; line-height: 1.55; }
+  .sheet .bn .tx p { margin: 2px 0 0; color: inherit; }
+  .toast.keep > span { flex: 1; min-width: 0; }
+  .toast.keep .info-ic { width: 22px; height: 22px; flex-shrink: 0; color: #fff; }
+  .toast.keep .btn.text { flex-shrink: 0; padding: 0 4px 0 8px; margin: -6px -4px -6px 0; }
+</style>
+<div class="board-title">
+  <h1>23 EA-18 + EA-12 核对页的其余状态</h1>
+  <p>接 04-01、04-02 和 10-06（2026-12-23）：“没提到的”展开、原话有值而跟进日期为空、多位客户提示的几种（补充的记录引起、不能拆分的人、没选就点确认、只读查看者）、拆分前的确认面板和拆分中 / 失败、拆分成功后的提示条、版本冲突的另外两种、<code>DRAFT_SUPERSEDED</code> 带“谁、何时”。规则见 states.md §3、§4.2 C。</p>
+</div>
+<div class="board">
+
+  <!-- 23-01 没提到的 · 展开 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll">
+        <div class="group-h">下一步</div>
+        <div class="card">
+          <label class="field"><span>下一步</span><input value="发报价和样品照片"></label>
+          <label class="field"><span>跟进日期</span><input value="2027-03-16（周二）"><span class="raw">原话：“下周二”</span><span class="fix">记录时间已校正，请核对这个日期。</span></label>
+        </div>
+        <div class="group-h">没提到的 <small>留空不会导出猜测值</small></div>
+        <div class="card">
+          <label class="field focus"><span>起订量</span><input value="" placeholder=""></label>
+          <label class="field"><span>负责人</span><input value="" placeholder=""></label>
+          <label class="field"><span>备注</span><input value="" placeholder=""></label>
+        </div>
+        <p class="rec-meta">录入人 王小雨 · 记录时间 03-12 10:14 中欧时间</p>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">23-01 点“填写”后（页面已向下滚动）：没提到的字段就在“没提到的”这一块里展开成输入框，不挪回各自的组，页面别处不跳动；焦点落到第一个（起订量）。填了值、保存之后，下次打开时它们出现在各自的组里（起订量在“要什么”，负责人、备注在“下一步”）。</p>
+  </div>
+
+  <!-- 23-02 原话有值、跟进日期为空 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll">
+        <div class="group-h">要什么</div>
+        <div class="card">
+          <label class="field"><span>产品</span><input value="硅胶折叠收纳盒"></label>
+          <label class="field edited"><span>需求</span><input value="3 种颜色，外箱印客户 logo"></label>
+          <label class="field"><span>数量</span><input value="每色 2000 个"></label>
+          <label class="field"><span>目标价格</span><input value="EUR 1.80 / 个"></label>
+          <label class="field"><span>交付要求</span><input value="6 月底前到汉堡港"></label>
+        </div>
+        <div class="group-h">下一步</div>
+        <div class="card">
+          <label class="field"><span>下一步</span><input value="发报价和样品照片"></label>
+          <label class="field"><span>跟进日期</span><input value="" placeholder=""><span class="raw">原话：“展会结束后两周左右”</span></label>
+        </div>
+        <div class="group-h">没提到的 <small>留空不会导出猜测值</small></div>
+        <div class="card"><div class="empty"><span>起订量、负责人、备注</span><button type="button">填写</button></div></div>
+        <p class="rec-meta">录入人 王小雨 · 记录时间 03-12 10:14 中欧时间</p>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">23-02 原话有值、跟进日期为空（AI 没能算出日期，页面已向下滚动）：“跟进日期”这一行不收起，空着显示，下面照常有原话，让用户自己填日期。跟进日期为空时不显示“记录时间已校正，请核对这个日期。”。原话和跟进日期都空时才收进“没提到的”。</p>
+  </div>
+
+  <!-- 23-03 补充的记录引起 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Jonas Berg</h1><p>Hemma AB</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这条补充里好像提到了另一位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Jonas Berg</b><span>瑞典 · Hemma AB</span></li><li><b>Erik Lund</b><span>挪威 · 家居连锁采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 2 段</span><span aria-hidden="true">▾</span></summary><p>第 2 段：Jonas 下午带了挪威的 Erik 过来，Erik 做家居连锁采购，也想要样品……</p></details>
+        <div class="group-h">客户是谁</div>
+        <div class="card">
+          <label class="field"><span>公司</span><input value="Hemma AB"></label>
+          <label class="field"><span>联系人</span><input value="Jonas Berg"></label>
+          <label class="field"><span>国家</span><input value="Sweden"></label>
+        </div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">23-03 多位客户 · 补充的记录引起：给已有客户补充的记录里提到了另一位客户，标题换成“这条补充里好像提到了另一位客户”，其余同 04-02。</p>
+  </div>
+
+  <!-- 23-04 看得到提示但不能拆分 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><p class="more">这里面有同事录的记录，要拆分请找管理员。</p><div class="acts"><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+        <div class="group-h">客户是谁</div>
+        <div class="card">
+          <label class="field"><span>联系人</span><input value="Anna Nowak"></label>
+          <label class="field"><span>国家</span><input value="Poland"></label>
+          <label class="field"><span>业务类型</span><input value="家居网店"></label>
+        </div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">23-04 多位客户 · 能确认这份草稿、但不能拆分的人（这一批里有同事录的记录，自己又不是管理员）：只有“不是，只有 1 位客户”一个按钮，正文后面加一句“这里面有同事录的记录，要拆分请找管理员。”。只有这一批记录全是自己录的人或管理员才能拆（Product Owner 2026-12-23）。</p>
+  </div>
+
+  <!-- 23-05 没选就点确认 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1" class="focus">这段记录里好像有 2 位客户</h3><p class="err-text" role="alert">请先选一个，再确认。</p><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+        <div class="group-h">客户是谁</div>
+        <div class="card">
+          <label class="field"><span>联系人</span><input value="Anna Nowak"></label>
+          <label class="field"><span>国家</span><input value="Poland"></label>
+          <label class="field"><span>业务类型</span><input value="家居网店"></label>
+        </div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">23-05 多位客户 · 没选就点“确认客户资料”：不确认；页面滚到这一块，焦点落到它的标题（蓝色焦点环），标题下面出现一行红字“请先选一个，再确认。”（<code>role="alert"</code>）。服务器返回 <code>SPLIT_UNDECIDED</code> 时也这样显示。存草稿不受影响。</p>
+  </div>
+
+  <!-- 23-06 只读查看者 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <div class="readonly">这份草稿由 <b>李强</b> 整理，只有李强或管理员可以确认。发现错误时，点下面的“补充一条”来更正。</div>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><p class="more">要由 李强 或管理员处理。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+        <div class="group-h">客户是谁</div>
+        <div class="card">
+          <div class="field"><span>联系人</span><span class="v">Anna Nowak</span></div>
+          <div class="field"><span>国家</span><span class="v">Poland</span></div>
+          <div class="field"><span>业务类型</span><span class="v">家居网店</span></div>
+        </div>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button">补充一条</button></div>
+    </div>
+    <p class="frame-caption">23-06 多位客户 · 只读查看者（不是录入人也不是管理员）：看得到这一块，没有按钮，正文后面加一句“要由 李强 或管理员处理。”（X 是能确认这份草稿的人，同只读说明）。小字“选‘不是’会记下来……”说的是按钮，这里不显示。字段是文字，底部只有“补充一条”（同 04-03）。04-03 不改。</p>
+  </div>
+
+  <!-- 23-07 拆分确认 · 普通 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="sh-t" aria-describedby="sh-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="sh-t">拆成 2 条？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="sh-d">这条记录会从这位客户里拿走，复制成 2 条放进你的待处理，逐条删掉不属于那位客户的文字后再分别整理。</p>
+          
+          <div style="display:grid;gap:8px"><button class="btn danger-solid block" type="button">拆成 2 条</button><button class="btn ghost block" type="button">先不拆</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">23-07 拆分前的确认（UI/UX Designer 加，Product Owner 未否决前按此实现）：拆分会把记录从这位客户里拿走，不能自己撤销，所以按 §8“二次确认的共同规则”：标题问句、正文、实心危险按钮“拆成 2 条”、ghost“先不拆”、右上“关闭”；打开时焦点在“关闭”。</p>
+  </div>
+
+  <!-- 23-08 拆分确认 · 有别人录的记录 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="sh-t" aria-describedby="sh-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="sh-t">拆成 2 条？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="sh-d">这条记录会从这位客户里拿走，复制成 2 条放进你的待处理，逐条删掉不属于那位客户的文字后再分别整理。</p>
+          <p>拆开后录入人会显示成你，不再是 王小雨。</p>
+          
+          <div style="display:grid;gap:8px"><button class="btn danger-solid block" type="button">拆成 2 条</button><button class="btn ghost block" type="button">先不拆</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">23-08 这一批里有别人录的记录（管理员在拆）：正文后面加一句“拆开后录入人会显示成你，不再是 王小雨。”。拆出来的记录进拆分人自己的待处理，由它们建的客户录入人显示成拆分人（Product Owner 2026-12-23）。</p>
+  </div>
+
+  <!-- 23-09 拆分确认 · 客户没有别的记录 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="sh-t" aria-describedby="sh-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="sh-t">拆成 2 条？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="sh-d">这条记录会从这位客户里拿走，复制成 2 条放进你的待处理，逐条删掉不属于那位客户的文字后再分别整理。</p>
+          <p>这位客户没有别的记录，会一起删除。</p>
+          
+          <div style="display:grid;gap:8px"><button class="btn danger-solid block" type="button">拆成 2 条</button><button class="btn ghost block" type="button">先不拆</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">23-09 这位客户没有别的记录、也没有已确认的资料：加一句“这位客户没有别的记录，会一起删除。”。有已确认资料的客户不删除（Product Owner 2026-12-23）。</p>
+  </div>
+
+  <!-- 23-10 拆分确认 · 手动改过 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="sh-t" aria-describedby="sh-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="sh-t">拆成 2 条？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="sh-d">这条记录会从这位客户里拿走，复制成 2 条放进你的待处理，逐条删掉不属于那位客户的文字后再分别整理。</p>
+          <div class="bn warn"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>手动改过的内容会丢掉</b><p>拆分后，待确认资料里手动改的字段不会带过去。</p></div></div>
+          <div style="display:grid;gap:8px"><button class="btn danger-solid block" type="button">拆成 2 条</button><button class="btn ghost block" type="button">先不拆</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">23-10 待确认的资料手动改过（<code>revision</code> 大于 1，或表单有没保存的修改）：加黄色提醒（<code>Banner warn</code>，没有按钮），画法同 19-12。</p>
+  </div>
+
+  <!-- 23-11 拆分进行中 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="sh-t" aria-describedby="sh-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="sh-t">拆成 2 条？</h2><button class="btn ghost" type="button" disabled>关闭</button></div>
+          <p id="sh-d">这条记录会从这位客户里拿走，复制成 2 条放进你的待处理，逐条删掉不属于那位客户的文字后再分别整理。</p>
+          
+          <div style="display:grid;gap:8px"><button class="btn danger-solid block" type="button" aria-busy="true" disabled style="background:var(--alert);color:#fff"><span class="spin"></span>正在拆分…</button><button class="btn ghost block" type="button" disabled>先不拆</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">23-11 拆分进行中：主按钮转圈 +“正在拆分…”，“先不拆”和“关闭”禁用，面板不能关。没有明确结果（没有回应、超时或服务器 5xx）时先按这次拆分的编号查询，主按钮“正在确认…”（样子同这一屏，不另画）；确认已处理按成功。明确拒绝（4xx）：面板里红色横幅显示服务器给的原因，替换黄色提醒，按钮不变（不另画）。</p>
+  </div>
+
+  <!-- 23-12 没有拆分成功 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="sh-t" aria-describedby="sh-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="sh-t">拆成 2 条？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="sh-d">这条记录会从这位客户里拿走，复制成 2 条放进你的待处理，逐条删掉不属于那位客户的文字后再分别整理。</p>
+          <div class="bn alert" role="alert"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>没有拆分成功</b><p>请再试一次。</p></div></div>
+          <div style="display:grid;gap:8px"><button class="btn danger-solid block" type="button">再拆一次</button><button class="btn ghost block" type="button">先不拆</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">23-12 查询确认没有处理：红色横幅（替换黄色提醒，面板里只有一条横幅）标题“没有拆分成功”，正文“请再试一次。”，主按钮“再拆一次”，“先不拆”照常。</p>
+  </div>
+
+  <!-- 23-13 没能确认是否拆分成功 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="sh-t" aria-describedby="sh-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="sh-t">拆成 2 条？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="sh-d">这条记录会从这位客户里拿走，复制成 2 条放进你的待处理，逐条删掉不属于那位客户的文字后再分别整理。</p>
+          <div class="bn alert" role="alert"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>没能确认是否拆分成功</b><p>连接不上，请检查网络后重新确认。</p></div></div>
+          <div style="display:grid;gap:8px"><button class="btn primary block" type="button">重新确认</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">23-13 查询也失败：标题“没能确认是否拆分成功”，正文按原因句（没有回应“连接不上，请检查网络后重新确认。”，超时“连接超时，请重新确认。”，服务器 5xx“服务暂时不可用，请稍后再试。”），主按钮“重新确认”（只再查询，不再拆，所以用普通主按钮，不用危险色；同 14 的“重新确认”），不显示“先不拆”；右上“关闭”可用（同 19 删除失败的“重新确认”）。</p>
+  </div>
+
+  <!-- 23-14 拆分成功 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="section-h"><h2>核对文字</h2><span>2 · 转写好了，看一眼再整理</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户</span><span class="chip review">待核对</span>
+            <span class="excerpt">两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr……</span>
+            <span class="meta"><span class="num">09:50</span><span>录音 0:58</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip review">待核对</span>
+            <span class="excerpt">两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr……</span>
+            <span class="meta"><span class="num">09:50</span><span>录音 0:58</span></span></li>
+        </ul>
+        <div class="section-h"><h2>确认资料</h2><span>1 · AI 已整理，等你确认</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">Jonas Berg · Hemma AB</span><span class="chip review">待确认</span>
+            <span class="meta"><span class="num">09:12</span><span>打字</span></span></li>
+        </ul>
+      </div>
+      <div class="toast keep" role="status"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>已拆成 <span class="num">2</span> 条。请逐条删掉不属于这位客户的文字，再开始整理。</span><button class="btn text" type="button">知道了</button></div>
+      {{TABBAR:inbox:3}}
+    </div>
+    <p class="frame-caption">23-14 拆分成功：到待处理页，两条副本在“核对文字”里（文字和采集时间照抄原记录）；提示条“已拆成 2 条。请逐条删掉不属于这位客户的文字，再开始整理。”不自动消失，右侧“知道了”（和 20-04 同一种）。</p>
+  </div>
+
+  <!-- 23-15 DRAFT_EDITED 等 5 项 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <div class="group-h">客户是谁</div>
+        <div class="card">
+          <label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label>
+          <label class="field"><span>联系人</span><input value="Lena Vogt"></label>
+          <label class="field"><span>国家</span><input value="Germany"></label>
+          <label class="field"><span>城市</span><input value="Bremen"></label>
+          <label class="field"><span>联系方式</span><input value="lena.vogt@example.com · +49 421 000 0000"></label>
+          <label class="field"><span>业务类型</span><input value="进口批发商"></label>
+        </div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="sh-t" aria-describedby="sh-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="sh-t">这份资料刚被别人改过</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="sh-d">陈一 在 <span class="num">10:32</span> 改了“数量”“跟进日期”等 <span class="num">5</span> 项。你的修改存不进去了，要在最新的资料上重新改。</p>
+          
+          <div style="display:grid;gap:8px"><button class="btn primary block" type="button">放弃我的修改，用最新的</button><button class="btn ghost block" type="button">先回去看看我改了什么</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">23-15 版本冲突 · 被别人改过，改了三项以上（<code>DRAFT_EDITED</code>）：写前两项加“等 N 项”。按钮同 10-06。</p>
+  </div>
+
+  <!-- 23-16 LEAD_CONFIRMED -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <div class="group-h">客户是谁</div>
+        <div class="card">
+          <label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label>
+          <label class="field"><span>联系人</span><input value="Lena Vogt"></label>
+          <label class="field"><span>国家</span><input value="Germany"></label>
+          <label class="field"><span>城市</span><input value="Bremen"></label>
+          <label class="field"><span>联系方式</span><input value="lena.vogt@example.com · +49 421 000 0000"></label>
+          <label class="field"><span>业务类型</span><input value="进口批发商"></label>
+        </div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="sh-t" aria-describedby="sh-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="sh-t">这位客户已经被确认了</h2></div>
+          <p id="sh-d">陈一 在 <span class="num">10:32</span> 确认了这位客户。你的修改已经不能存进这份草稿。要改已确认的资料，回到客户详情点“修改”。</p>
+          
+          <div style="display:grid;gap:8px"><button class="btn primary block" type="button">放弃我的修改，看已确认的资料</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">23-16 版本冲突 · 已被别人确认（<code>LEAD_CONFIRMED</code>）：阻断面板，只有一个主按钮“放弃我的修改，看已确认的资料”，没有右上“关闭”。确认结果不明确、查询后发现已被别人确认时也是这一屏（§3）。时间按展会时区：当天只写“10:32”，不是当天写“03-12 10:32”。</p>
+  </div>
+
+  <!-- 23-17 DRAFT_SUPERSEDED 表单上方 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <div class="form-note"><p><b>有新的整理结果（王小雨，<span class="num">10:32</span>）。</b>你正在改的是旧的一份，保存不了。</p><button class="btn secondary" type="button">放弃我的修改，载入新结果</button></div>
+        <details class="src"><summary><span>看原文：录音 2 段 · 名片 1 张</span><span aria-hidden="true">▾</span></summary><p>德国汉堡的 Nordlicht 公司，Lena，做进口批发……</p></details>
+        <div class="group-h">客户是谁</div>
+        <div class="card">
+          <label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label>
+          <label class="field"><span>联系人</span><input value="Lena Vogt"></label>
+          <label class="field"><span>国家</span><input value="Germany"></label>
+          <label class="field"><span>城市</span><input value="Bremen"></label>
+          <label class="field"><span>联系方式</span><input value="lena.vogt@example.com · +49 421 000 0000"></label>
+          <label class="field"><span>业务类型</span><input value="进口批发商"></label>
+        </div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">23-17 有更新的草稿、表单里有没保存的修改（<code>DRAFT_SUPERSEDED</code>，§4.2 C）：第一句加“谁、何时”——“有新的整理结果（王小雨，10:32）。”，其余不变。新布局里这一行在说明句“以下由 AI 整理……”下面、原文上面。是本人自己引起的（<code>by_name</code> 是当前用户）或者没有带名字时，不加括号。时间按展会时区，当天只写时刻，不是当天写“03-12 10:32”。</p>
+  </div>
+
+  <!-- 23-18 DRAFT_SUPERSEDED 保存按钮上方 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll">
+        <div class="group-h">要什么</div>
+        <div class="card">
+          <label class="field"><span>产品</span><input value="硅胶折叠收纳盒"></label>
+          <label class="field edited"><span>需求</span><input value="3 种颜色，外箱印客户 logo"></label>
+          <label class="field"><span>数量</span><input value="每色 2000 个"></label>
+          <label class="field"><span>目标价格</span><input value="EUR 1.80 / 个"></label>
+          <label class="field"><span>交付要求</span><input value="6 月底前到汉堡港"></label>
+        </div>
+        <div class="group-h">下一步</div>
+        <div class="card">
+          <label class="field"><span>下一步</span><input value="发报价和样品照片"></label>
+          <label class="field"><span>跟进日期</span><input value="2027-03-16（周二）"><span class="raw">原话：“下周二”</span></label>
+        </div>
+        <div class="group-h">没提到的 <small>留空不会导出猜测值</small></div>
+        <div class="card"><div class="empty"><span>起订量、负责人、备注</span><button type="button">填写</button></div></div>
+      </div>
+      <div class="actionbar"><div class="save-err" role="alert"><p>这次没有保存。有新的整理结果（王小雨，<span class="num">10:32</span>），你正在改的是旧的一份。</p><button class="btn secondary" type="button">放弃我的修改，载入新结果</button></div><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">23-18 保存或确认被拒绝（409 <code>DRAFT_SUPERSEDED</code>，页面已向下滚动）：红字在保存按钮上方、表单的出错位置（14px <code>alert-ink</code>，<code>role="alert"</code>），加了“谁、何时”：“这次没有保存。有新的整理结果（王小雨，10:32），你正在改的是旧的一份。”，下面次按钮“放弃我的修改，载入新结果”。新布局的保存按钮在底部固定操作栏里，所以这一处画在操作栏里、按钮上面。表单上方同时有 23-17 那一行。</p>
+  </div>
+
+</div>

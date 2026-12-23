@@ -324,6 +324,54 @@ body {
   .empty button { border: none; background: none; color: var(--booth-deep); font: inherit; font-weight: 600; min-height: 44px; min-width: 44px; }
   .raw { font-size: 13px; color: var(--muted); }
   .readonly { background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
+
+  /* ---- EA-18 核对页（2026-12-23，states.md §3）：返回条照现在的写法，右端加“待确认”；客户名 → “核对整理结果” → 一句说明 → 提示块 → 原文 → 三组字段 → 没提到的 ---- */
+  .backbar .bb-chip { margin-left: auto; margin-right: 8px; }
+  .rv-lead { padding: 12px 4px 4px; }
+  .rv-lead h1 { font-size: 24px; margin: 0; line-height: 1.25; overflow-wrap: anywhere; }
+  .rv-lead p { margin: 2px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
+  .rv-h { font-size: 18px; margin: 14px 4px 2px; line-height: 1.4; }
+  .rv-h:focus-visible, .rv-h.focus, .multi h3.focus { outline: 3px solid var(--flow); outline-offset: 3px; border-radius: 4px; }
+  .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 8px; }
+  /* 多位客户（EA-12）：核对区顶部一块黄色提示，画法同“名片和口述不一致”（.conflict） */
+  .multi { background: var(--signal-tint); border-radius: var(--radius-m); padding: 12px 14px; margin: 4px 0 10px; }
+  .multi h3 { margin: 0 0 6px; font-size: 15px; line-height: 1.45; color: var(--signal-ink); }
+  .multi p { margin: 0; font-size: 15px; color: var(--ink-2); }
+  .multi ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+  .multi li { background: #fff; border-radius: 10px; padding: 8px 12px; display: grid; }
+  .multi li b { font-weight: 600; overflow-wrap: anywhere; }
+  .multi li span { font-size: 14px; color: var(--muted); }
+  .multi .more { margin-top: 8px; }
+  .multi .acts { display: grid; gap: 8px; margin-top: 12px; }
+  .multi .note { font-size: 14px; color: var(--ink-2); margin-top: 10px; }
+  .multi .err-text { margin: 0 0 8px; }
+  /* 字段 */
+  .field .raw { font-size: 14px; color: var(--muted); }
+  .field .fix { font-size: 14px; color: var(--signal-ink); font-weight: 600; }
+  .field.focus { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+  .field input:placeholder-shown { min-height: 26px; }
+  .rec-meta { font-size: 14px; color: var(--muted); margin: 14px 4px; }
+  /* DRAFT_SUPERSEDED：表单上方一行 + 次按钮（同 19-07）；保存按钮上方的红字（同 19-16，新布局里在底部操作栏里） */
+  .form-note { margin: 12px 4px 12px; display: grid; gap: 10px; justify-items: start; }
+  .form-note p { margin: 0; }
+  .actionbar .save-err { margin: 0; display: grid; gap: 8px; justify-items: start; }
+  .actionbar .save-err p { margin: 0; color: var(--alert-ink); font-size: 14px; }
+  /* 面板（同 16、17、19）：标题 + 右上“关闭” */
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  .sheet p + p { margin-top: -6px; }
+  /* 面板里的横幅：同样稿 19 的 Banner */
+  .bn { display: flex; align-items: flex-start; gap: 10px; border-left: 4px solid; border-radius: var(--radius-m); padding: 12px 14px; margin: 0 0 14px; font-size: 14px; line-height: 1.5; }
+  .bn.alert { border-color: var(--alert); background: var(--alert-tint); color: var(--alert-ink); }
+  .bn.warn { border-color: var(--signal); background: var(--signal-tint); color: var(--signal-ink); }
+  .bn .ic { display: flex; margin-top: 4px; flex-shrink: 0; }
+  .bn .tx { flex: 1; min-width: 0; }
+  .bn .tx b { display: block; font-size: 16px; line-height: 1.55; }
+  .sheet .bn .tx p { margin: 2px 0 0; color: inherit; }
+  .toast.keep > span { flex: 1; min-width: 0; }
+  .toast.keep .info-ic { width: 22px; height: 22px; flex-shrink: 0; color: #fff; }
+  .toast.keep .btn.text { flex-shrink: 0; padding: 0 4px 0 8px; margin: -6px -4px -6px 0; }
 </style>
 <div class="board-title">
   <h1>04 核对并确认客户资料</h1>
@@ -333,11 +381,12 @@ body {
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
-      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
       <div class="scroll">
-        <div class="lead-h"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
-        <p class="ai-note">以下由 AI 从录音整理，请逐项看一遍。</p>
-        <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span>▾</span></summary><p>德国汉堡的 Nordlicht 公司，Lena，做进口批发……</p></details>
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span aria-hidden="true">▾</span></summary><p>德国汉堡的 Nordlicht 公司，Lena，做进口批发……</p></details>
         <div class="conflict" role="group" aria-label="城市冲突">
           <h3>城市：名片和口述不一致</h3>
           <div class="opt" role="radio" aria-checked="true">Bremen<small>名片（默认）</small></div>
@@ -347,7 +396,8 @@ body {
         <div class="card">
           <label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label>
           <label class="field"><span>联系人</span><input value="Lena Vogt"></label>
-          <label class="field"><span>国家 / 城市</span><input value="Germany · Bremen"></label>
+          <label class="field"><span>国家</span><input value="Germany"></label>
+          <label class="field"><span>城市</span><input value="Bremen"></label>
           <label class="field"><span>联系方式</span><input value="lena.vogt@example.com · +49 421 000 0000"></label>
           <label class="field"><span>业务类型</span><input value="进口批发商"></label>
         </div>
@@ -362,43 +412,39 @@ body {
         <div class="group-h">下一步</div>
         <div class="card">
           <label class="field"><span>下一步</span><input value="发报价和样品照片"></label>
-          <label class="field"><span>跟进日期</span><input value="2027-03-16（周二）"><span class="raw">原话：“下周二”</span></label>
+          <label class="field"><span>跟进日期</span><input value="2027-03-16（周二）"><span class="raw">原话：“下周二”</span><span class="fix">记录时间已校正，请核对这个日期。</span></label>
         </div>
         <div class="group-h">没提到的 <small>留空不会导出猜测值</small></div>
         <div class="card"><div class="empty"><span>起订量、负责人、备注</span><button type="button">填写</button></div></div>
-        <p style="font-size:14px;color:var(--muted);margin:14px 4px">录入人 王小雨 · 记录时间 03-12 10:14 中欧时间</p>
+        <p class="rec-meta">录入人 王小雨 · 记录时间 03-12 10:14 中欧时间</p>
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
-    <p class="frame-caption">首屏就能看到客户是谁、哪里有冲突；确认按钮始终在拇指区。不再逐个标“AI 填写”，页头一句说明，字段只标“你改过”（PO 2026-12-22 同意）；冲突项保持黄底。字段整行可点，行高 ≥ 56px。</p>
+    <p class="frame-caption">04-01（EA-18 修订，2026-12-23）：返回条照现在的写法（“‹ 客户列表”），右端加“待确认”。客户名下面是这一区的标题“核对整理结果”（载入新结果后焦点落在这里），接一句“以下由 AI 整理，请逐项看一遍。”（不分录音和打字）。三组“客户是谁 / 要什么 / 下一步”；国家、城市各占一行。“跟进日期”下面一行只读小字“原话：“下周二””（14px <code>muted</code>），再下面一行黄色字“记录时间已校正，请核对这个日期。”（这份草稿的记录里有被校正的、且跟进日期有值时才有）。空字段收进“没提到的”。只标“你改过”。名片和口述不一致的那一块是 EA-09 才做的，这里留着示意位置。记录时间线和“补充一条”在字段之后（不在首屏）。</p>
   </div>
 
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
-      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
-      <div class="scroll" style="filter:saturate(.7)">
-        <div class="lead-h"><h2>Anna Nowak</h2><p>未填写公司</p></div>
-        <div class="card" style="height:420px"></div>
-      </div>
-      <div class="sheet-scrim">
-        <div class="sheet" role="dialog" aria-label="可能有多位客户">
-          <div class="grab"></div>
-          <h2>这段记录里好像有 2 位客户</h2>
-          <p>一条客户资料只能记一位客户。AI 识别到：</p>
-          <ul class="list" style="background:var(--paper);margin-bottom:14px">
-            <li class="row"><span class="title">Anna Nowak</span><span class="meta">波兰 · 家居网店</span></li>
-            <li class="row"><span class="title">Piotr</span><span class="meta">超市采购</span></li>
-          </ul>
-          <div style="display:grid;gap:8px">
-            <button class="btn primary block" type="button">拆成 2 条，我来分文字</button>
-            <button class="btn secondary block" type="button">不是，只有 1 位客户</button>
-          </div>
-          <p style="font-size:13px;margin:10px 0 0;color:var(--muted)">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p>
+      <div class="backbar"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></div>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Anna Nowak</h1></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
+        <div class="group-h">客户是谁</div>
+        <div class="card">
+          <label class="field"><span>联系人</span><input value="Anna Nowak"></label>
+          <label class="field"><span>国家</span><input value="Poland"></label>
+          <label class="field"><span>业务类型</span><input value="家居网店"></label>
         </div>
+        <div class="group-h">没提到的 <small>留空不会导出猜测值</small></div>
+        <div class="card"><div class="empty"><span>公司、城市、联系方式……共 11 项</span><button type="button">填写</button></div></div>
       </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
-    <p class="frame-caption">多位客户（EA-12）：系统只提示、不自动拆；确认前必须做出选择。拆分方式按 PO 决定：复制成 2 条，各自预填原文，由用户删掉不属于该客户的部分。</p>
+    <p class="frame-caption">04-02 多位客户（EA-12，2026-12-23 重画）：不再用盖住页面的面板，改成核对区顶部的一块黄色提示（画法同 04-01“名片和口述不一致”），下面的原文和字段照常能看、能对照。本人处理自己录的记录：两个按钮。没选之前不能确认，可以存草稿。选“不是”：这一块消失，提示条“已记下：只有 1 位客户。”（4 秒，不画）。点“拆成 2 条……”先打开确认面板（23-07）。</p>
   </div>
 
   <div class="frame-wrap">

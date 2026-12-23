@@ -427,18 +427,18 @@ body {
       <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对资料</h1><span class="chip review">待确认</span></div>
       <div class="scroll" style="filter:saturate(.7)"><div class="lead-h"><h2>Lena Vogt</h2></div><div class="card" style="height:420px"></div></div>
       <div class="sheet-scrim">
-        <div class="sheet" role="alertdialog" aria-label="资料已被修改">
+        <div class="sheet" role="alertdialog" aria-labelledby="d06-t" aria-describedby="d06-d">
           <div class="grab"></div>
-          <h2>这份资料刚被别人改过</h2>
-          <p>管理员 陈一 在 10:32 改了“数量”和“跟进日期”。你的修改还没丢。</p>
+          <div class="sh"><h2 id="d06-t">这份资料刚被别人改过</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="d06-d">陈一 在 <span class="num">10:32</span> 改了“数量”和“跟进日期”。你的修改存不进去了，要在最新的资料上重新改。</p>
           <div style="display:grid;gap:8px">
-            <button class="btn primary block" type="button">看看改了什么</button>
-            <button class="btn ghost block" type="button">放弃我的修改，用最新的</button>
+            <button class="btn primary block" type="button">放弃我的修改，用最新的</button>
+            <button class="btn ghost block" type="button">先回去看看我改了什么</button>
           </div>
         </div>
       </div>
     </div>
-    <p class="frame-caption">出错 · 版本冲突（EA-02 验收）：说清楚谁、什么时候、改了哪几项；默认去看差异（沿用现有“变更对照”），不让用户盲目覆盖。</p>
+    <p class="frame-caption">10-06 出错 · 版本冲突 · 被别人改过（<code>DRAFT_EDITED</code>，2026-12-23 修订）：阻断面板，写清谁、什么时候、改了哪几项（两项写“改了“数量”和“跟进日期””，三项以上见 23-15）。Product Owner 定了 M1 不做对照画面，也不做“保留我的修改，其余用最新的”。主按钮“放弃我的修改，用最新的”；ghost“先回去看看我改了什么”：关闭面板，表单保持原样，方便先记下自己改的，再点保存或确认还会回到这个面板；右上“关闭”效果相同。已被别人确认（<code>LEAD_CONFIRMED</code>）见 23-16。</p>
   </div>
 
   <div class="frame-wrap">
