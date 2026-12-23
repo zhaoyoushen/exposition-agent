@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from processing_support import run_all, unfinished
 from pydantic import ValidationError
 from team_support import as_admin
 from test_lead_contracts import sample_fields
@@ -39,7 +40,7 @@ def test_context_budget_does_not_crop_baseline_or_new_message():
     previous = [{"sequence": n, "content": "旧" * 3000, "recorded_at": date} for n in range(1, 11)]
     fields = {**sample_fields(), "quantity": "800 个"}
     source = ContextBuilder().build(
-        {"content": "明天联系", "recorded_at": date},
+        [{"sequence": 21, "content": "明天联系", "recorded_at": date}],
         {"confirmed_data": fields},
         None,
         {"timezone": "Europe/Paris", "name": "A 展会"},
@@ -55,7 +56,7 @@ def test_context_budget_does_not_crop_baseline_or_new_message():
     assert (
         ContextBuilder()
         .build(
-            {"content": "删除电话", "recorded_at": date},
+            [{"sequence": 3, "content": "删除电话", "recorded_at": date}],
             {"confirmed_data": fields},
             draft,
             {"timezone": "Europe/Paris", "name": "A"},
@@ -145,12 +146,12 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
                     )
                 return saved
 
-            first = await message("John 500 个", 12)
-            run = await service.process(first["id"], uuid4())
+            await message("John 500 个", 12)
+            run = await run_all(service, unit, lead_id)
             draft = (await service.details(lead_id))["draft"]
             await service.confirm(draft["id"], draft["revision"], 0, uuid4())
-            second = await message("改成 800 个", 13)
-            await service.process(second["id"], uuid4())
+            await message("改成 800 个", 13)
+            await run_all(service, unit, lead_id)
             details = await service.details(lead_id)
             assert details["confirmed_data"]["quantity"] == "约 500 个"
             updated = details["draft"]
@@ -159,8 +160,8 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
             assert updated["candidate_data"]["quantity"] == "800 个"
             assert updated["changed_fields"] == ["quantity"]
             assert seen[-1].recorded_at.day == 13 and seen[-1].history[0]["sequence"] == 1
-            third = await message("删除电话", 13)
-            await service.process(third["id"], uuid4())
+            await message("删除电话", 13)
+            await run_all(service, unit, lead_id)
             latest = (await service.details(lead_id))["draft"]
             assert latest["candidate_data"]["contact_details"] is None
             assert latest["candidate_data"]["quantity"] == "800 个"
@@ -170,8 +171,9 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
                 await service.confirm(updated["id"], updated["revision"], 1, uuid4())
             await service.confirm(latest["id"], latest["revision"], 1, uuid4())
             manual = await service.manual_draft(lead_id, 2)
-            fourth = await message("慢速更正", 14)
-            task = asyncio.create_task(service.process(fourth["id"], uuid4()))
+            await message("慢速更正", 14)
+            slow = await unfinished(unit, lead_id)
+            task = asyncio.create_task(service.execute(slow["id"]))
             try:
                 await asyncio.wait_for(entered.wait(), 3)
                 await service.edit(
@@ -186,8 +188,14 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
                     uuid4(),
                 )
                 release.set()
-                conflict = await task
+                await task
+                async with unit() as repo:
+                    conflict = await repo.run(slow["id"])
                 assert conflict["error_code"] == "CONTEXT_CHANGED"
+                # 验收第 7 项：基线变化自动重试（第 2 次尝试），新草稿建在编辑后的基线上。
+                retry = await unfinished(unit, lead_id)
+                assert retry["attempt_no"] == 2 and retry["context_snapshot"]["draft_revision"] == 2
+                await run_all(service, unit, lead_id)
                 assert (await service.details(lead_id))["draft"]["candidate_data"][
                     "notes"
                 ] == "人工新备注"
@@ -197,8 +205,8 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
             other = await service.create(exhibition["id"], uuid4())
-            other_message = await service.submit(other["conversation_id"], uuid4(), "新客户 Alice")
-            await service.process(other_message["id"], uuid4())
+            await service.submit(other["conversation_id"], uuid4(), "新客户 Alice")
+            await run_all(service, unit, other["id"])
             assert (await service.details(other["id"]))["draft"]["candidate_data"][
                 "quantity"
             ] is None

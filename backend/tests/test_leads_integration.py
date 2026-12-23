@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from processing_support import unfinished
 from submission_ids import with_ids
 from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
@@ -15,13 +16,13 @@ from test_workspace_integration import local_users  # noqa: F401
 from app.main import create_app
 from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
 from app.modules.leads.application.service import LeadService
-from app.modules.leads.domain.entities import Conflict
 from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 
 pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
 
 
-def test_processing_lease_and_parallel_confirmation(local_users):  # noqa: F811
+def test_two_executors_never_write_two_drafts_and_parallel_confirmation(local_users):  # noqa: F811
+    """EA-05 验收第 13 项：两个执行器同时执行同一个运行，只有一个写草稿；晚到的什么都不写。"""
     settings, (alice, _) = local_users
     app = create_app(settings)
     with TestClient(app) as client:
@@ -36,8 +37,6 @@ def test_processing_lease_and_parallel_confirmation(local_users):  # noqa: F811
                        RETURNING *""",
                     id=uuid4(),
                 )
-                lead = await repo.create(exhibition["id"], uuid4())
-                message = await repo.submit(lead["conversation_id"], uuid4(), "John")
             started, release = asyncio.Event(), asyncio.Event()
 
             class GateExtractor:
@@ -54,36 +53,36 @@ def test_processing_lease_and_parallel_confirmation(local_users):  # noqa: F811
                     )
 
             extractor = GateExtractor()
-            service = LeadService(unit, extractor)
-            first = asyncio.create_task(service.process(message["id"], uuid4()))
+            # 两个“进程”：各自的服务实例，没有共享内存，只共享数据库。
+            first_executor, second_executor = (LeadService(unit, extractor) for _ in range(2))
+            lead = await first_executor.create(exhibition["id"], uuid4())
+            await first_executor.submit(lead["conversation_id"], uuid4(), "John")
+            run = await unfinished(unit, lead["id"])
+            first = asyncio.create_task(first_executor.execute(run["id"]))
             try:
                 await asyncio.wait_for(started.wait(), 3)
-                duplicate = await service.process(message["id"], uuid4())
-                assert duplicate["status"] == "running" and extractor.count == 1
-                # 推进数据库租约时间，避免测试真的等待两分钟。
-                async with unit() as repo:
-                    await repo.rows(
-                        """UPDATE app.processing_runs SET started_at=now()-interval '121 seconds'
-                           WHERE team_id=:team AND id=:id RETURNING id""",
-                        id=duplicate["id"],
-                    )
-                replacement = await service.process(message["id"], uuid4())
-                assert replacement["status"] == "succeeded"
+                await second_executor.execute(run["id"])
                 release.set()
-                with pytest.raises(Conflict):
-                    await first
-                details = await service.details(lead["id"])
+                assert await first is None  # 晚到的结果安静结束，不写草稿。
+                async with unit() as repo:
+                    drafts = await repo.rows(
+                        "SELECT * FROM app.lead_drafts WHERE team_id=:team AND lead_id=:id",
+                        id=lead["id"],
+                    )
+                    finished = await repo.run(run["id"])
+                assert len(drafts) == 1 and drafts[0]["candidate_data"]["notes"] == "attempt-2"
+                assert finished["status"] == "succeeded" and finished["draft_id"] == drafts[0]["id"]
+                details = await first_executor.details(lead["id"])
                 draft = details["draft"]
-                assert draft["candidate_data"]["notes"] == "attempt-2"
+                assert details["processing"]["state"] == "idle"
                 # 同一次确认的两次并发重试（同一个 request_id）：只生效一次，两次都成功（EA-22）。
                 same = uuid4()
                 results = await asyncio.gather(
-                    service.confirm(draft["id"], 1, 0, same),
-                    service.confirm(draft["id"], 1, 0, same),
+                    first_executor.confirm(draft["id"], 1, 0, same),
+                    first_executor.confirm(draft["id"], 1, 0, same),
                 )
                 assert [row["version"] for row in results] == [1, 1]
-                assert len(details["runs"]) == 2
-                await service.delete(lead["id"])
+                await first_executor.delete(lead["id"])
             finally:
                 release.set()
                 if not first.done():
@@ -103,7 +102,7 @@ def test_text_failure_retry_confirm_export_and_isolation(local_users):  # noqa: 
         def post(path, data, user=alice):
             data = with_ids("POST", path, data)
             response = client.post("/api/v1" + path, json=data, headers=user["headers"])
-            assert response.status_code in (200, 201), response.text
+            assert response.status_code in (200, 201, 202), response.text
             return response.json()
 
         def get(path, user=alice):
@@ -126,12 +125,20 @@ def test_text_failure_retry_confirm_export_and_isolation(local_users):  # noqa: 
             ).status_code
             == 409
         )
-        process = f"/messages/{message['id']}/process"
-        attempt = {"attempt_id": str(uuid4())}
-        failed = post(process, attempt)
-        assert failed["status"] == "failed" and failed["error_code"] == "MODEL_NOT_CONFIGURED"
-        assert post(process, attempt)["id"] == failed["id"]
-        assert get(path).json()["messages"][0]["content"] == message_data["content"]
+        # 提交时登记后台整理（EA-05）；没配置模型时整理失败，原文保留，客户显示“整理失败”。
+        app.state.processing.time_scale = 0
+
+        def drain():
+            client.portal.call(app.state.processing.drain)
+
+        drain()
+        failed = get(path).json()
+        assert failed["messages"][0]["content"] == message_data["content"]
+        assert failed["messages"][0]["processing_state"] == "failed"
+        assert failed["processing"]["state"] == "failed"
+        assert failed["processing"]["error_code"] == "MODEL_NOT_CONFIGURED"
+        assert failed["processing"]["failure_kind"] == "not_configured"
+        process = f"/leads/{lead['id']}/process"
         export = f"/exhibitions/{exhibition['id']}/export.xlsx"
         assert load_workbook(BytesIO(get(export).content)).active.max_row == 1
 
@@ -158,9 +165,13 @@ def test_text_failure_retry_confirm_export_and_isolation(local_users):  # noqa: 
 
         extractor = TestExtractor()
         app.state.extractor = extractor
-        run = post(process, {"attempt_id": str(uuid4())})
-        assert run["status"] == "succeeded"
-        assert post(process, {"attempt_id": str(uuid4())})["id"] == run["id"]
+        attempt = {"attempt_id": str(uuid4())}
+        run = post(process, attempt)["run"]
+        drain()
+        assert get(f"/processing-runs/{run['id']}").json()["status"] == "succeeded"
+        assert post(process, attempt)["run"]["id"] == run["id"]
+        assert post(process, {"attempt_id": str(uuid4())})["processing"]["state"] == "idle"
+        drain()
         assert extractor.count == 1
         draft = get(path).json()["draft"]
         draft_path = f"/lead-drafts/{draft['id']}"

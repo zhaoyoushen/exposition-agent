@@ -56,6 +56,13 @@ class JsonModelAdapter:
     摘要一次 HTTP 最多 15 秒且不重试。取消会关闭客户端，不自动转发至其他供应商。
     """
 
+    #: 请求内重试瞬态错误。应用（后台整理）保持 False，自动重试由运行负责（QA EA-QA-17 D1）；
+    #: 只有离线评估脚本打开。
+    retry_transient = False
+    #: 单次 HTTP 请求的上限（秒）：提取 30、摘要 15。供应商一直不回应时，一次尝试在这里结束。
+    extract_request_timeout = 30.0
+    summary_request_timeout = 15.0
+
     def __init__(self, model_id: str, prompt_version: str = "lead-extraction-v1"):
         self.model_id, self.prompt_version = model_id, prompt_version
 
@@ -104,7 +111,9 @@ class JsonModelAdapter:
                 {"role": "system" if m.type == "system" else "user", "content": m.content}
                 for m in value.to_messages()
             ]
-            async with asyncio.timeout(15 if summary else 30):
+            async with asyncio.timeout(
+                self.summary_request_timeout if summary else self.extract_request_timeout
+            ):
                 content, model, usage, complete = await self.complete(
                     client, messages, schema_type.model_json_schema(), 2500 if summary else 3000
                 )
@@ -126,6 +135,7 @@ class JsonModelAdapter:
                     ),
                     source,
                     self.model_id,
+                    transient_retries=self.retry_transient,
                 )
         except TimeoutError:
             raise ExtractionFailed("EXTRACTION_TIMEOUT") from None

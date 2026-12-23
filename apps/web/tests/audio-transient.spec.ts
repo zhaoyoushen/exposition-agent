@@ -50,11 +50,10 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     const panel = page.getByRole("region", { name: "录音" });
     let calls = 0;
     let processCalls = 0;
-    await page.route("**/api/v1/messages/*/process", async (route) => {
+    // EA-05：保存记录后前端不再调用整理接口（服务器在后台整理）；有调用就算错。
+    await page.route("**/api/v1/**/process", async (route) => {
       processCalls++;
-      await route.fulfill({
-        json: { id: randomUUID(), status: "failed", error_code: "EXTRACTION_FAILED" },
-      });
+      await route.abort();
     });
     await page.route(
       "**/api/v1/conversations/*/transient-transcription?stream=true",
@@ -90,12 +89,8 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await panel.getByLabel("核对转写文字").fill("John 要有机棉袋。");
     await panel.getByRole("button", { name: "保存核对文字到会话" }).click();
     await expect(panel.getByText("核对文字已保存到会话，原录音没有保留。")).toBeVisible();
-    await expect(
-      panel.getByText("文字已保存，但自动整理未完成。请在下方点“整理 / 重试”。"),
-    ).toBeVisible();
-    expect(processCalls).toBe(1);
-    await page.getByRole("button", { name: "整理 / 重试" }).click();
-    expect(processCalls).toBe(2);
+    await expect(panel.getByText("文字已保存，会在后台自动整理，不用等。")).toBeVisible();
+    expect(processCalls).toBe(0);
     await page.reload();
     await expect(page.getByText("John 要有机棉袋。", { exact: true })).toBeVisible();
     expect(calls).toBe(2);

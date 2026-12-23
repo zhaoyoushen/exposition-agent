@@ -26,6 +26,10 @@ from app.modules.leads.infrastructure.structured import invoke_extraction
 
 
 class OpenRouterLeadExtractor:
+    #: 请求内重试瞬态错误。应用（后台整理）保持 False，自动重试由运行负责（D1）；
+    #: 只有离线评估脚本打开。
+    retry_transient = False
+
     def __init__(self, api_key: SecretStr, model_id: str, prompt_version: str):
         self.api_key, self.model_id, self.prompt_version = api_key, model_id, prompt_version
 
@@ -79,4 +83,6 @@ class OpenRouterLeadExtractor:
 
     async def invoke_chain(self, chain, source: ExtractionInput) -> ExtractionResult:
         """复用统一输出校验；保留原入口供已有契约测试调用。"""
-        return await invoke_extraction(chain, source, self.model_id)
+        return await invoke_extraction(
+            chain, source, self.model_id, transient_retries=self.retry_transient
+        )

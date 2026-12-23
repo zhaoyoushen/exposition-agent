@@ -18,15 +18,15 @@ export function RingIcon() {
 
 /**
  * 旋转圈：处理中。只在用户没有开启“减少动态效果”时转动。
- * size：sm 10px 用在状态标签里，md 16px 用在加载中的按钮里。
+ * size：sm 10px 用在状态标签里，xs12 12px 用在横幅里的加载动作（样稿 19-05），md 16px 用在加载中的按钮里。
  */
-export function SpinnerIcon({ size = "sm" }: { size?: "sm" | "md" }) {
+export function SpinnerIcon({ size = "sm" }: { size?: "sm" | "xs12" | "md" }) {
   return (
     <span
       aria-hidden="true"
       data-spinner=""
       className={
-        (size === "md" ? "size-4 " : "size-2.5 ") +
+        (size === "md" ? "size-4 " : size === "xs12" ? "size-3 " : "size-2.5 ") +
         "shrink-0 rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin"
       }
     />

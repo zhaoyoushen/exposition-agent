@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { timezoneLabel } from "@/lib/exhibition-context";
 import { formatShortTime } from "@/lib/lead-title";
 import { StatusChip } from "../ui/status-chip";
@@ -24,17 +25,22 @@ export function CorrectedTag({ className }: { className?: string }) {
  * 客户列表每位客户下面那一行：`王小雨 · 03-12 10:14`，被校正时跟标签。
  * 名字太长只省略名字；时间和标签完整显示。没有记录时只写录入人。
  * 读屏前缀：“录入人 王小雨，记录时间 03-12 10:14”，中间的“·”对读屏隐藏。
+ *
+ * ``status``：EA-05+06 的整理状态标签（整理中 / 整理失败），放在这一行右端。一行只放一个标签：
+ * 有状态标签时不显示“时间已校正”（详情页照常显示，states.md §4.2 E）。
  */
 export function RecorderLine({
   name,
   capturedAt,
   corrected,
   timezone,
+  status,
 }: {
   name: string;
   capturedAt: string | null | undefined;
   corrected: boolean | undefined;
   timezone: string | undefined;
+  status?: ReactNode;
 }) {
   const time = capturedAt ? formatShortTime(capturedAt, timezone) : "";
   return (
@@ -56,12 +62,13 @@ export function RecorderLine({
           </span>
         )}
       </span>
-      {time && corrected && (
+      {time && corrected && !status && (
         <>
           <span className="sr-only">，</span>
           <CorrectedTag className="shrink-0" />
         </>
       )}
+      {status ? <span className="ml-auto flex shrink-0">{status}</span> : null}
     </div>
   );
 }

@@ -1,0 +1,40 @@
+import { ApiError } from "./api-client";
+
+/**
+ * 没有明确结果的请求按原因分三种（Designer PR #41 复核）：没有回应、超时、服务器 5xx。
+ * 4xx 是明确的拒绝，不走这里；调用方先判断。
+ */
+export type FailureCause = "network" | "timeout" | "server";
+
+export function failureCause(error: unknown): FailureCause {
+  if (error instanceof ApiError) {
+    if (error.code === "TIMEOUT") return "timeout";
+    if (error.status >= 500) return "server";
+  }
+  return "network";
+}
+
+/** 明确被拒绝（4xx）：界面显示服务器给的原因，不再猜结果。 */
+export function isRejection(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
+/** “重新整理”没有明确结果时的原因句（states.md §4.2 C 的补充表）。 */
+export function retryUnclearReason(cause: FailureCause, statusRead: boolean): string {
+  const head = statusRead ? "没能开始整理。" : "没能确认有没有开始整理。";
+  const tail = {
+    network: "连接不上，请检查网络后再试一次。",
+    timeout: "连接超时，请再试一次。",
+    server: "服务暂时不可用，请稍后再试。",
+  }[cause];
+  return head + tail;
+}
+
+/** 删除结果不明确、重新读取也失败时的正文。 */
+export function deleteUnclearReason(cause: FailureCause): string {
+  return {
+    network: "连接不上，请检查网络后重新确认。",
+    timeout: "连接超时，请重新确认。",
+    server: "服务暂时不可用，请稍后再试。",
+  }[cause];
+}

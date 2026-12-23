@@ -70,7 +70,10 @@ export function useStickyScrollPadding(containerRef: RefObject<HTMLElement | nul
       if (!keyboard || !(target instanceof HTMLElement)) return;
       const header = container.firstElementChild;
       const footer = container.lastElementChild;
-      if (header?.contains(target) || footer?.contains(target)) return;
+      // 没有底部栏的页面（客户详情）最后一个子元素就是 <main>：不能把它当底部栏而跳过正文控件。
+      const bar = (element: Element | null) => element !== null && element.tagName !== "MAIN";
+      if ((bar(header) && header?.contains(target)) || (bar(footer) && footer?.contains(target)))
+        return;
       // 等浏览器自己的“滚进视口”做完再修正。
       requestAnimationFrame(() =>
         revealBetweenBars(target, stickyHeight(header), stickyHeight(footer)),
