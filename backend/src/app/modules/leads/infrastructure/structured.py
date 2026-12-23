@@ -29,7 +29,7 @@ from app.modules.leads.application.contracts import (
     ExtractionInput,
     ExtractionResult,
     LeadFieldsV1,
-    LeadPatchV1,
+    output_model,
 )
 from app.modules.leads.application.dates import resolve_follow_up_date
 from app.modules.leads.application.summaries import (
@@ -48,12 +48,19 @@ def rejection_code(status: object) -> str | None:
 
 
 async def invoke_extraction(
-    chain, source: ExtractionInput, model_id: str, *, transient_retries: bool = False
+    chain,
+    source: ExtractionInput,
+    model_id: str,
+    *,
+    transient_retries: bool = False,
+    detect: bool = False,
 ) -> ExtractionResult:
     """执行真实 Runnable；测试可注入网络传输替身来检查解析和调用次数。
 
     ``transient_retries``：默认 False，瞬态错误不在这里重试（后台整理，见模块说明）；
     只有离线评估脚本经适配器的 ``retry_transient`` 打开。
+    ``detect``：EA-12 v2 输出（多一个 ``customers``）。按 v2 schema 校验，``customers`` 剥出来
+    放进 ``ExtractionResult.customers``，字段部分仍按 ``LeadFieldsV1`` 校验，存储不受影响。
     """
     feedback, repaired, usage = "无。", False, {}
     for call in range(1, 4):
@@ -95,13 +102,17 @@ async def invoke_extraction(
         try:
             if result.get("parsing_error") or result.get("parsed") is None:
                 raise ValueError("Invalid structured output")
-            changes = None
+            changes, customers = None, None
+            parsed = output_model(detect, source.baseline is not None).model_validate(
+                result["parsed"]
+            )
+            if detect:
+                customers = tuple(mention.model_dump(mode="json") for mention in parsed.customers)
             if source.baseline is not None:
-                patch = LeadPatchV1.model_validate(result["parsed"])
-                changes = tuple(patch.changed_fields)
-                fields = LeadFieldsV1.model_validate(patch.model_dump(exclude={"changed_fields"}))
-            else:
-                fields = LeadFieldsV1.model_validate(result["parsed"])
+                changes = tuple(parsed.changed_fields)
+            fields = LeadFieldsV1.model_validate(
+                parsed.model_dump(exclude={"changed_fields", "customers"})
+            )
             return ExtractionResult(
                 resolve_follow_up_date(source, fields, changes),
                 raw.response_metadata.get("model_name")
@@ -110,6 +121,7 @@ async def invoke_extraction(
                 usage,
                 call,
                 changes,
+                customers,
             )
         except (ValidationError, ValueError):
             if repaired or call == 3:

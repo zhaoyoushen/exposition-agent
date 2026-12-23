@@ -55,6 +55,14 @@ def load_migration(name: str):
 
 IDENTITY = load_migration("tb0001_identity")
 RLS = load_migration("tb0003_rls_grants_triggers")
+# 之后新建业务表的迁移各带自己的矩阵（tb0009：EA-12 的 split_prompts），这里合并进期望值。
+LATER = (load_migration("tb0009_draft_editor_split_prompts"),)
+POLICY_MATRIX = {
+    **RLS.POLICY_MATRIX,
+    **{t: m for mod in LATER for t, m in mod.POLICY_MATRIX.items()},
+}
+GRANT_MATRIX = {**RLS.GRANT_MATRIX, **{t: g for mod in LATER for t, g in mod.GRANT_MATRIX.items()}}
+FORCED_TABLES = {*RLS.BUSINESS_TABLES, *(t for mod in LATER for t in mod.POLICY_MATRIX)}
 
 IDENTITY_POLICIES = {
     "teams": "id = (SELECT app.current_team_id())",
@@ -66,7 +74,7 @@ IDENTITY_POLICIES = {
 
 def expected_policies() -> dict[str, dict[str, tuple[str | None, str | None]]]:
     expected = {table: {"SELECT": (using, None)} for table, using in IDENTITY_POLICIES.items()}
-    expected.update(RLS.POLICY_MATRIX)
+    expected.update(POLICY_MATRIX)
     return expected
 
 
@@ -83,7 +91,7 @@ def test_rls_policies_and_grants_match_matrix(local_users):  # noqa: F811
         assert {row["relname"] for row in tables} == set(expected)
         for row in tables:
             assert row["relrowsecurity"], row["relname"]
-            assert row["relforcerowsecurity"] == (row["relname"] in RLS.BUSINESS_TABLES)
+            assert row["relforcerowsecurity"] == (row["relname"] in FORCED_TABLES)
 
         # 在会回滚的副本 schema 里按矩阵原文建策略，取 PostgreSQL 规范化后的文本作为期望值。
         conn.execute("CREATE SCHEMA _expect")
@@ -131,15 +139,13 @@ def test_rls_policies_and_grants_match_matrix(local_users):  # noqa: F811
     assert {row["grantee"] for row in table_grants + column_grants} == {"app_runtime"}
     actual_tables = {(r["relname"], r["privilege_type"]) for r in table_grants}
     want_tables = {(table, "SELECT") for table in IDENTITY_POLICIES} | {
-        (table, command)
-        for table, (commands, _) in RLS.GRANT_MATRIX.items()
-        for command in commands
+        (table, command) for table, (commands, _) in GRANT_MATRIX.items() for command in commands
     }
     assert actual_tables == want_tables
     actual_columns = {(r["relname"], r["attname"], r["privilege_type"]) for r in column_grants}
     want_columns = {
         (table, column, "UPDATE")
-        for table, (_, columns) in RLS.GRANT_MATRIX.items()
+        for table, (_, columns) in GRANT_MATRIX.items()
         for column in columns
     }
     assert actual_columns == want_columns
@@ -216,7 +222,7 @@ def test_fk_cascades_bypass_force_rls(local_users):  # noqa: F811
                 assert count == 0, table
             team = world.a1["team_id"]
             conn.execute("DELETE FROM app.teams WHERE id = %s", [team])
-            for table in RLS.BUSINESS_TABLES:
+            for table in sorted(FORCED_TABLES):
                 if table == "sync_receipts":
                     continue  # 个人回执不按团队隔离，账号删除时才级联
                 count = conn.execute(

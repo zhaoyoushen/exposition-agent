@@ -1,0 +1,147 @@
+[
+  {
+    "name": "两位买家 · 先后来访",
+    "input": "上午先来了 Lena Vogt，德国 Nordlicht 公司，做进口批发，要藤编收纳篮样品。她走了以后，Marco Bianchi 来问竹制餐具，意大利超市采购，要报价单。",
+    "multiple_customers": true
+  },
+  {
+    "name": "两位买家 · 同时在展位",
+    "input": "两个人一起在展位前看货，但不是一家的：Anna Nowak 是波兰家居网店的，要麻布袋；旁边的 Piotr 是另一家超市的采购，问的是纸袋。",
+    "multiple_customers": true
+  },
+  {
+    "name": "两位买家 · 同名不同公司",
+    "input": "来了两位都叫 John 的客户：一位是英国 Greenway 的 John Miller，要 5000 个手提袋；另一位是加拿大 Maple Home 的 John Lee，只要样品。",
+    "multiple_customers": true
+  },
+  {
+    "name": "两位买家 · 只有职务",
+    "input": "第一位是法国连锁店的采购经理，要 3000 个；第二位是西班牙一家礼品店的老板，问能不能做小批量 200 个。",
+    "multiple_customers": true
+  },
+  {
+    "name": "两位买家 · 一句话带过第二位",
+    "input": "Sofia Rossi，意大利 Casa Bella，要 organic cotton tote bag，每款 800 个。另外有个荷兰客户 Daan 留了名片，说下周再联系。",
+    "multiple_customers": true
+  },
+  {
+    "name": "两位买家 · 英文口述",
+    "input": "Talked to Emma from Brightside UK, she wants 2000 jute bags. Then Carlos from Mercado Verde in Mexico asked for a quote on paper bags.",
+    "multiple_customers": true
+  },
+  {
+    "name": "两位买家 · 中英混排",
+    "input": "日本的 Sato 先生要 300 个样品袋，后面韩国 Hanul 公司的 Kim 小姐问 MOQ 和交期。",
+    "multiple_customers": true
+  },
+  {
+    "name": "两位买家 · 有联系方式",
+    "input": "Lukas Berger，奥地利 Alpenhaus，电话 +43 660 000 0000，要报价；Mia Jensen，丹麦 Nordic Living，邮箱 mia@example.com，要样品。",
+    "multiple_customers": true
+  },
+  {
+    "name": "三位买家",
+    "input": "下午三位客户：瑞典 Hemma AB 的 Jonas 要收纳篮；波兰的 Anna 要麻布袋；美国 Oak & Pine 的 Ryan 只是来看看。",
+    "multiple_customers": true
+  },
+  {
+    "name": "三位买家 · 英文",
+    "input": "Three visitors: Olivia (Australia, gift shop), Noah (USA, wholesaler, wants 10k units), and Isabella (Brazil, online store).",
+    "multiple_customers": true
+  },
+  {
+    "name": "混合语言 · 两位",
+    "input": "Le client français Pierre Martin veut 500 sacs. Après, 一位土耳其客户 Mehmet 问能不能 OEM。",
+    "multiple_customers": true
+  },
+  {
+    "name": "名片和口述是两个人",
+    "input": "名片是 Nordlicht 的 Lena Vogt，但其实跟我聊的是她同事 Tom，他是另一家公司 Blue Harbor 的采购，顺路一起来的。",
+    "multiple_customers": true
+  },
+  {
+    "name": "补充 · 提到另一位买家",
+    "input": "另外她介绍了一个朋友 Clara，开花店的，也想要 200 个纸袋，留了电话。",
+    "multiple_customers": true,
+    "baseline": {
+      "company": "Nordlicht Haushalt GmbH",
+      "contact_name": "Lena Vogt",
+      "country": "德国"
+    }
+  },
+  {
+    "name": "补充 · 另一家公司来问",
+    "input": "刚才又来了 Green Leaf 的 Alice，问同款能不能做绿色，要 1000 个。",
+    "multiple_customers": true,
+    "baseline": {
+      "company": "Blue Leaf",
+      "contact_name": "Bob"
+    }
+  },
+  {
+    "name": "补充 · 英文另一位",
+    "input": "Also met Henrik from Scandi Goods, different company, wants samples by Friday.",
+    "multiple_customers": true,
+    "baseline": {
+      "company": "Brightside UK",
+      "contact_name": "Emma"
+    }
+  },
+  {
+    "name": "补充 · 同一客户改数量",
+    "input": "Lena 下午又来了，说数量可以到 1500，交期要 6 月前。",
+    "multiple_customers": false,
+    "baseline": {
+      "company": "Nordlicht Haushalt GmbH",
+      "contact_name": "Lena Vogt"
+    }
+  },
+  {
+    "name": "补充 · 同公司同事",
+    "input": "Jonas 的同事 Erik 也过来了，同一家 Hemma AB，确认要先打样再下单。",
+    "multiple_customers": false,
+    "baseline": {
+      "company": "Hemma AB",
+      "contact_name": "Jonas Berg"
+    }
+  },
+  {
+    "name": "补充 · 提到竞争对手",
+    "input": "Bob 说另一家供应商 Sunrise Packaging 报价更低，我们要在周三前给更好的价格。",
+    "multiple_customers": false,
+    "baseline": {
+      "company": "Blue Leaf",
+      "contact_name": "Bob"
+    }
+  },
+  {
+    "name": "我方同事插话",
+    "input": "客户 Marco，意大利超市采购，要竹制餐具。我们的销售小王补充说可以给他 MOQ 300，老板李总说价格可以再谈。",
+    "multiple_customers": false
+  },
+  {
+    "name": "提到我方老板和翻译",
+    "input": "法国客户 Julie 要 organic cotton tote bag 每款 500 个。翻译 Amy 帮忙沟通，我们张经理负责后续报价。",
+    "multiple_customers": false
+  },
+  {
+    "name": "录音人自述",
+    "input": "我是王小雨，刚和德国客户 Lena 聊完，她要样品，我下周二发 catalogue。",
+    "multiple_customers": false
+  },
+  {
+    "name": "同事交接",
+    "input": "李强说这个客户之前在广交会见过，叫 Ryan，美国 Oak & Pine，这次要 5000 个，Marie 负责跟进。",
+    "multiple_customers": false
+  },
+  {
+    "name": "只提到我方工厂",
+    "input": "客户 Sofia 要报价，我们宁波工厂的陈工说交期 45 天，深圳仓可以先发样品。",
+    "multiple_customers": false
+  },
+  {
+    "name": "同一客户多次提到",
+    "input": "Anna Nowak 要麻布袋。Anna 说她们网店主要卖家居。Nowak 女士还要求 4 月前交货。",
+    "multiple_customers": false
+  }
+]

@@ -19,11 +19,46 @@ export const leadFields = [
   ["notes", "备注"],
 ] as const;
 export type LeadFields = Record<(typeof leadFields)[number][0], string | null>;
+/**
+ * 多位客户的提示（EA-12）。权限和后果都由服务器算好，前端只照着显示：
+ * - `can_decide`：能选“不是，只有 1 位客户”（草稿的确认人或管理员）；
+ * - `can_split`：还能拆分（这一批记录全是自己录的，或是管理员）；
+ * - `deletes_customer`：拆走后这位客户没有别的记录、也没确认过，会一起删除；
+ * - `other_recorder_names`：这一批里别人的名字（拆开后录入人会显示成拆分人）。
+ */
+export type SplitPrompt = {
+  id: string;
+  /** record：这段记录本身；supplement：补充的记录里提到了另一位客户。 */
+  kind: "record" | "supplement";
+  mentions: { name: string | null; detail: string | null }[];
+  customer_count: number;
+  record_count: number;
+  copy_count: number;
+  can_decide: boolean;
+  can_split: boolean;
+  deletes_customer: boolean;
+  other_recorder_names: string[];
+  /** 能处理这条提示的人（草稿确认人）的显示名，只读查看者的说明里用。 */
+  decider_name: string | null;
+};
+
 export type Draft = {
   id: string;
   revision: number;
   base_version: number;
   candidate_data: LeadFields;
+  /** 以下字段 EA-18 起由服务器返回；旧响应里没有时按缺省处理。 */
+  status?: "pending" | "confirmed" | "superseded";
+  /** AI 给出的原值，“你改过”的基准（手工草稿为 null，不标“你改过”）。 */
+  ai_candidate_data?: LeadFields | null;
+  /** 这份草稿包含的记录（D8：其中有被校正时间的记录时提示核对跟进日期）。 */
+  included_message_ids?: string[];
+  can_edit?: boolean;
+  can_confirm?: boolean;
+  confirmer_name?: string | null;
+  updated_by_name?: string | null;
+  updated_at?: string | null;
+  split_prompt?: SplitPrompt | null;
 };
 
 /** 一条记录的整理状态（服务器读取时推导，EA-05/06）：已整理 / 整理中 / 整理失败。 */
@@ -68,6 +103,9 @@ export type Lead = {
   conversation_id: string;
   version: number;
   confirmed_data: LeadFields | null;
+  /** 确认人当前显示名和确认时间（EA-18：确认结果不明确、查到已被别人确认时写“谁、何时”）。 */
+  confirmed_by_name?: string | null;
+  confirmed_at?: string | null;
   has_draft?: boolean;
   /** 客户列表里的汇总状态，与详情的 processing.state 同一套词。 */
   processing_state?: Processing["state"];

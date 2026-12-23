@@ -43,7 +43,9 @@ class Settings(BaseSettings):
     ollama_num_ctx: int = Field(default=16384, ge=2048, le=131072)
     extraction_model: str = ""
     summary_model: str = ""
-    prompt_version: Literal["lead-extraction-v1"] = "lead-extraction-v1"
+    #: 提取提示词和输出 schema 的版本组（contracts.VERSION_FAMILIES）。v2 多检测一段记录里的
+    #: 多位客户（EA-12）。默认保持 v1：v2 要先在 M1 模型上跑完真实语料、owner 批准后才改默认。
+    prompt_version: Literal["lead-extraction-v1", "lead-extraction-v2"] = "lead-extraction-v1"
     # 后台 AI 整理（EA-05）：一个 API 进程里同时进行的模型调用上限。
     processing_concurrency: int = Field(default=4, ge=1, le=32)
 

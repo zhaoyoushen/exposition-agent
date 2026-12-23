@@ -592,6 +592,9 @@ def test_tb0007_backfills_existing_drafts_and_runs(env):
     finally:
         engine.dispose()
         stamp(settings, EXPECTED_SCHEMA_REVISION)
+    # tb0007 的两列删掉又加回来，排到了后来迁移（tb0009）的列后面：应用连接池里缓存的
+    # “SELECT *”语句结构变了。只在这个模拟降级的测试里出现，换新连接即可。
+    call(env, env["app"].state.session_factory.kw["bind"].dispose)
     with as_admin(settings) as conn:
         rows = {
             str(row["id"]): sorted(str(i) for i in row["included_message_ids"])
@@ -756,11 +759,19 @@ def test_saving_a_superseded_draft_returns_the_reason(env):
         await service.delete_lead_message(records[3]["id"])
         with pytest.raises(Conflict) as rebuilding:
             await service.edit(old["id"], old["revision"], fields, uuid4())
-        assert rebuilding.value.details == {"reason": "RECORD_DELETED"}
+        # EA-18（ADR 0014 增补 C）：details 另带“谁、何时”；RECORD_DELETED 不带。
+        assert rebuilding.value.details == {
+            "reason": "RECORD_DELETED",
+            "by_name": None,
+            "at": None,
+            "by_me": False,
+        }
         await run_all(service, unit, lead["id"])
         with pytest.raises(Conflict) as newer:
             await service.confirm(old["id"], old["revision"], 1, uuid4())
-        assert newer.value.details == {"reason": "DRAFT_SUPERSEDED"}
+        assert newer.value.details["reason"] == "DRAFT_SUPERSEDED"
+        # 新草稿由本人的记录触发：by_me 为真，界面不写括号里的名字。
+        assert newer.value.details["by_me"] is True and newer.value.details["at"]
         assert newer.value.code == "DRAFT_STATE_CHANGED"
 
     call(env, scenario)

@@ -369,13 +369,16 @@ class SqlLeadRepository:
         content: str,
         client_captured_at: datetime | None = None,
         copy_from: dict | None = None,
+        copy_author: bool = True,
     ) -> dict:
         """幂等提交一条记录。
 
-        ``copy_from`` 只用于分配随手记：复制出的记录直接带上原文的录入人、接收时间和
+        ``copy_from`` 用于分配随手记和拆分（EA-12）：复制出的记录直接带上原文的接收时间和
         采集时间三列（INSERT 时写好，客户会话里的记录不需要任何 UPDATE 权限）。
-        原文录入人不是本人时（管理员分配转交来的随手记），数据库 INSERT 策略要求
-        调用者是管理员且原作者曾被本团队移除。
+        ``copy_author``：分配时为 True，副本保留原文录入人；原文录入人不是本人时（管理员分配
+        转交来的随手记），数据库 INSERT 策略要求调用者是管理员且原作者曾被本团队移除。
+        拆分时为 False：副本由拆分人录入、放进拆分人自己的随手记，记录时间不变
+        （架构师 EA-12 Q6：策略不允许用在职成员的名字写记录）。
         """
         conversation = await self.conversation(conversation_id)
         rows = await self.rows(
@@ -390,7 +393,7 @@ class SqlLeadRepository:
         previous = await self.messages(conversation_id, limit=1)
         if copy_from is not None:
             times = {
-                "author": copy_from["created_by"],
+                "author": copy_from["created_by"] if copy_author else self.actor.user_id,
                 "received": copy_from["recorded_at"],
                 "client_captured": copy_from["client_captured_at"],
                 "captured": copy_from["captured_at"],
@@ -641,8 +644,12 @@ class SqlLeadRepository:
         fields: dict,
         trigger: dict | None = None,
         included: list[str] | None = None,
+        ai: bool = False,
     ) -> dict:
         """新建待确认草稿。
+
+        ``ai``：AI 草稿把这次的完整字段同时写进 ``ai_candidate_data``（增补 A.5，“你改过”的基准），
+        手工草稿为 NULL。这一列只随 INSERT 写入，没有 UPDATE 授权。
 
         AI 草稿：``trigger`` 是触发这次整理的记录（这批输入的最后一条），确认人等于它的录入人
         （不论谁点了整理），四列外键在数据库层强制这一点。手工草稿：没有触发记录，确认人等于发起人。
@@ -654,12 +661,13 @@ class SqlLeadRepository:
             """INSERT INTO app.lead_drafts
                (id,team_id,created_by,lead_id,conversation_id,base_version,candidate_data,
                 changed_fields,trigger_message_id,trigger_message_kind,confirmer_id,
-                included_message_ids)
+                included_message_ids,ai_candidate_data)
                VALUES(:id,:team,:me,:lead,:conversation,:version,CAST(:fields AS jsonb),
                       CAST(:changes AS jsonb),:trigger,:trigger_kind,:confirmer,
-                      CAST(:included AS uuid[]))
+                      CAST(:included AS uuid[]),CAST(:ai AS jsonb))
                RETURNING *""",
             included=sorted(set(included or [])),
+            ai=json.dumps(fields) if ai else None,
             id=uuid4(),
             lead=lead["id"],
             # 客户自己的会话：外键要求触发记录也在这个会话里（ADR 0014 第 3 节）。
@@ -685,17 +693,27 @@ class SqlLeadRepository:
             id=draft_id,
         )
 
-    async def newer_draft_exists(self, draft: dict) -> bool:
-        """这份草稿之后，客户还有没有更新的有效草稿（待确认或已确认）：决定 409 的原因。"""
-        row = await self.one(
-            """SELECT EXISTS(SELECT 1 FROM app.lead_drafts d WHERE d.team_id=:team
-                 AND d.lead_id=:lead AND d.id<>:id AND d.status IN ('pending','confirmed')
-                 AND d.created_at>=:created) AS newer""",
+    async def newer_draft(self, draft: dict) -> dict | None:
+        """这份草稿之后，客户最新的有效草稿（待确认或已确认）和它的“谁、何时”（增补 B.1）。
+
+        - AI 草稿：触发记录的录入人和接收时间（``recorded_at``，不是采集时间：离线补传时
+          采集时间可能早于用户开始编辑，先后顺序会看起来颠倒）；
+        - 手工草稿，或触发记录之后被删了：草稿的创建人和创建时间。
+        没有更新的草稿时返回 None（原因是 ``RECORD_DELETED``）。
+        """
+        rows = await self.rows(
+            """SELECT d.id, COALESCE(m.created_by, d.created_by) AS by_user,
+                      COALESCE(m.recorded_at, d.created_at) AS at
+               FROM app.lead_drafts d
+               LEFT JOIN app.messages m ON m.team_id=d.team_id AND m.id=d.trigger_message_id
+               WHERE d.team_id=:team AND d.lead_id=:lead AND d.id<>:id
+                 AND d.status IN ('pending','confirmed') AND d.created_at>=:created
+               ORDER BY d.created_at DESC LIMIT 1""",
             lead=draft["lead_id"],
             id=draft["id"],
             created=draft["created_at"],
         )
-        return row["newer"]
+        return rows[0] if rows else None
 
     async def supersede_for_message(self, message_id: UUID) -> None:
         """删除记录前先替代它触发的待确认草稿；数据库触发器在外键置空时也会兜底。"""
@@ -748,9 +766,80 @@ class SqlLeadRepository:
         return await self.lead(lead_id)
 
     async def delete(self, lead_id: UUID) -> None:
+        """删除客户（级联删除会话、记录和草稿）；同一事务里先删它未决定的多位客户提示。
+
+        ``split_prompts`` 是日志表，没有指向客户的外键（增补 C）：未决定的行带客户姓名，
+        客户删了它们就没有用了，所以在这里删掉；已决定的行不含姓名，留作误报统计。
+        """
+        await self.delete_open_split_prompts(lead_id)
         await self.one(
             "DELETE FROM app.leads WHERE team_id=:team AND id=:id RETURNING id", id=lead_id
         )
+
+    # ---- EA-12 多位客户提示（ADR 0014 增补 C）----
+
+    async def insert_split_prompt(
+        self, lead_id: UUID, run_id: UUID, message_ids: list[str], mentions: list[dict], prompt: str
+    ) -> dict:
+        """运行保存草稿的同一事务里记下提示；``created_by`` 是运行代表的成员（INSERT 策略）。"""
+        return await self.one(
+            """INSERT INTO app.split_prompts
+               (id,team_id,created_by,lead_id,run_id,message_ids,mentions,prompt_version)
+               VALUES(:id,:team,:me,:lead,:run,CAST(:ids AS uuid[]),CAST(:mentions AS jsonb),
+                      :prompt)
+               RETURNING *""",
+            id=uuid4(),
+            lead=lead_id,
+            run=run_id,
+            ids=sorted(set(message_ids)),
+            mentions=json.dumps(mentions, ensure_ascii=False),
+            prompt=prompt,
+        )
+
+    async def split_prompt(self, prompt_id: UUID) -> dict:
+        return await self.one(
+            "SELECT * FROM app.split_prompts WHERE team_id=:team AND id=:id", id=prompt_id
+        )
+
+    async def open_split_prompts(self, lead_id: UUID, included_ids: list[str]) -> list[dict]:
+        """这份草稿上未决定的提示，最新的在前：提示的记录和草稿包含的记录有交集。
+
+        挂在记录上而不是草稿上：之后的补充生成新草稿时提示不会丢（新运行只看新输入，
+        不会再检测旧记录）；记录被删掉、不在草稿里了，提示自然不再显示，也不再挡确认。
+        """
+        if not included_ids:
+            return []
+        return await self.rows(
+            """SELECT * FROM app.split_prompts WHERE team_id=:team AND lead_id=:lead
+               AND decision IS NULL AND message_ids && CAST(:ids AS uuid[])
+               ORDER BY created_at DESC, id""",
+            lead=lead_id,
+            ids=sorted({str(i) for i in included_ids}),
+        )
+
+    async def decide_split_prompt(self, prompt_id: UUID, decision: str) -> dict:
+        """写一次选择；``decided_by``/``decided_at`` 和清空 ``mentions`` 由触发器做。"""
+        return await self.one(
+            """UPDATE app.split_prompts SET decision=:decision
+               WHERE team_id=:team AND id=:id RETURNING *""",
+            id=prompt_id,
+            decision=decision,
+        )
+
+    async def delete_open_split_prompts(self, lead_id: UUID) -> None:
+        await self.rows(
+            """DELETE FROM app.split_prompts WHERE team_id=:team AND lead_id=:lead
+               AND decision IS NULL RETURNING id""",
+            lead=lead_id,
+        )
+
+    async def count_records(self, conversation_id: UUID) -> int:
+        row = await self.one(
+            """SELECT count(*) AS n FROM app.messages
+               WHERE team_id=:team AND conversation_id=:id""",
+            id=conversation_id,
+        )
+        return row["n"]
 
 
 class SqlLeadUnitOfWork:

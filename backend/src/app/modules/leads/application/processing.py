@@ -28,7 +28,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from app.modules.leads.application.context import ContextBuilder
-from app.modules.leads.application.contracts import ExtractionInput
+from app.modules.leads.application.contracts import ExtractionInput, version_family
 from app.modules.leads.application.ports import LeadRepository
 from app.modules.leads.application.summaries import SummaryPlan, prepare_summary
 from app.shared.domain.errors import Conflict
@@ -182,13 +182,15 @@ async def prepare_input(
         await repo.count_before(conversation_id, first),
     )
     source, plan = await prepare_summary(repo, conversation_id, source)
+    family = version_family(extractor.prompt_version)
     if source.baseline is None:
-        prompt = extractor.prompt_version
+        # v1 沿用 EA-05 之前的写法：新客户的版本号就是提取器配置的那个。
+        prompt = extractor.prompt_version if not family.detects_customers else family.new
     elif source.omitted_history_count:
-        prompt = "lead-update-summary-v2"
+        prompt = family.update_summary
     else:
-        prompt = "lead-update-v1"
-    schema = "lead-patch-v1" if source.baseline is not None else "lead-fields-v1"
+        prompt = family.update
+    schema = family.patch_schema if source.baseline is not None else family.new_schema
     return Prepared(source, plan, prompt, schema)
 
 

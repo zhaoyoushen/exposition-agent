@@ -23,6 +23,7 @@ from app.modules.leads.application.contracts import (  # noqa: E402
     ExtractionInput,
     LeadExtractor,
     LeadFieldsV1,
+    version_family,
 )
 from app.modules.leads.infrastructure.model_factory import (  # noqa: E402
     create_models,
@@ -31,6 +32,12 @@ from app.modules.leads.infrastructure.model_factory import (  # noqa: E402
 from app.shared.infrastructure.config import Settings  # noqa: E402
 
 DEFAULT_CASES = Path(__file__).resolve().parents[1] / "tests/fixtures/extraction_cases.json"
+#: EA-12 多位客户语料（虚构）。用 ``--cases`` 指定，配合 ``--prompt-version lead-extraction-v2``。
+MULTI_CUSTOMER_CASES = (
+    Path(__file__).resolve().parents[1] / "tests/fixtures/multi_customer_cases.json"
+)
+#: 一次真实运行最多花多少次模型调用（含格式修复和请求内重试）；到了就停，报告标未完成。
+DEFAULT_MAX_CALLS = 200
 
 
 class EvaluationCase(BaseModel):
@@ -42,6 +49,8 @@ class EvaluationCase(BaseModel):
     expected: dict = Field(default_factory=dict)
     checks: list[str] = Field(default_factory=list)
     baseline: dict | None = None
+    #: EA-12：这段输入是否应该提示“多位客户”（识别到两位及以上买方客户）。None = 不检查。
+    multiple_customers: bool | None = None
     recorded_at: datetime = datetime(2026, 9, 12, 10, tzinfo=UTC)
     timezone: str = "Europe/Paris"
 
@@ -64,7 +73,7 @@ class EvaluationCase(BaseModel):
         for value in (self.expected, self.baseline):
             if value is not None:
                 LeadFieldsV1.model_validate({**empty, **value})
-        if not self.expected and not self.checks:
+        if not self.expected and not self.checks and self.multiple_customers is None:
             raise ValueError("样例必须有自动断言或人工检查项")
         return self
 
@@ -111,17 +120,32 @@ async def evaluate(case: EvaluationCase, extractor: LeadExtractor) -> dict:
             for key in case.expected
             if expected[key] != actual[key]
         }
+        # EA-12：只有检测多位客户的版本组（v2）才有 customers；v1 不比较这一项。
+        checked = bool(case.expected)
+        if case.multiple_customers is not None and result.customers is not None:
+            checked = True
+            detected = len(result.customers) >= 2
+            if detected != case.multiple_customers:
+                mismatches["multiple_customers"] = {
+                    "expected": case.multiple_customers,
+                    "actual": detected,
+                }
         row.update(
-            status="failed" if mismatches else ("passed" if case.expected else "review_required"),
+            status="failed" if mismatches else ("passed" if checked else "review_required"),
             actual=actual,
             mismatches=mismatches,
             model_id=result.model_id,
             calls=result.calls,
             token_usage=result.token_usage,
             changed_fields=result.changed_fields,
+            customers=result.customers,
         )
     except (ExtractionFailed, TimeoutError) as exc:
-        row.update(status="error", error_code=getattr(exc, "code", "EXTRACTION_TIMEOUT"))
+        row.update(
+            status="error",
+            error_code=getattr(exc, "code", "EXTRACTION_TIMEOUT"),
+            calls=getattr(exc, "calls", 1),
+        )
     row["latency_ms"] = round((perf_counter() - started) * 1000)
     return row
 
@@ -136,11 +160,24 @@ async def main() -> int:
         choices=["openrouter", "deepseek", "ollama"],
         help="覆盖本次供应商，不修改环境配置",
     )
+    parser.add_argument(
+        "--prompt-version",
+        choices=["lead-extraction-v1", "lead-extraction-v2"],
+        help="覆盖本次提示词和输出 schema 的版本组（EA-12 检测用 v2），不修改环境配置",
+    )
+    parser.add_argument(
+        "--max-calls",
+        type=int,
+        default=DEFAULT_MAX_CALLS,
+        help=f"本次最多花多少次模型调用，到了就停（默认 {DEFAULT_MAX_CALLS}）",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output", type=Path, help="真实调用必填；新建 JSON 报告，拒绝覆盖")
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("--limit 必须为正整数")
+    if args.max_calls < 1:
+        parser.error("--max-calls 必须为正整数")
     try:
         cases = load_cases(args.cases)
     except (ValueError, OSError, KeyError):
@@ -156,6 +193,8 @@ async def main() -> int:
         overrides["ai_provider"] = args.provider
     if args.model:
         overrides["extraction_model"] = args.model
+    if args.prompt_version:
+        overrides["prompt_version"] = args.prompt_version
     settings = Settings(**overrides)
     model = settings.extraction_model
     if not model_configured(settings):
@@ -169,8 +208,12 @@ async def main() -> int:
         "requested_model": model,
         "provider": settings.ai_provider,
         "prompt_version": settings.prompt_version,
-        "update_prompt_version": "lead-update-v1",
-        "schema_versions": ["lead-fields-v1", "lead-patch-v1"],
+        "update_prompt_version": version_family(settings.prompt_version).update,
+        "schema_versions": [
+            version_family(settings.prompt_version).new_schema,
+            version_family(settings.prompt_version).patch_schema,
+        ],
+        "max_calls": args.max_calls,
         "cases": [case.model_dump(mode="json") for case in cases],
         "results": [],
         "completed": False,
@@ -186,9 +229,17 @@ async def main() -> int:
             output.flush()
 
         save()
+        spent = 0
         for case in cases:
+            if spent >= args.max_calls:
+                report["stopped_at_max_calls"] = spent
+                save()
+                print(f"已用 {spent} 次模型调用，达到上限 {args.max_calls}，停止。")
+                return 1
             row = await evaluate(case, extractor)
+            spent += row.get("calls") or 0
             report["results"].append(row)
+            report["calls_spent"] = spent
             save()
             print(f"{len(report['results'])}/{len(cases)} {row['status']}")
         report["completed"] = True

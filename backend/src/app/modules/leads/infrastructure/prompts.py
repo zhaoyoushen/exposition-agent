@@ -31,3 +31,37 @@ summary_through_sequence 只表示摘要读过的消息范围，不表示其中�
 unsummarized_history_count 大于0时还有未覆盖的早期历史，不要补猜遗漏内容。
 """
 )
+
+# ---- EA-12 版本 2：同一次调用里多输出 customers（本次输入里出现的买方客户）----
+# v1 的文字原样保留在前面，v2 只在末尾追加规则，所以 v1 和 v2 的字段规则完全相同。
+
+CUSTOMERS_RULES_NEW = """
+customers 列出本次 content 里出现的买方客户（来展位询问、采购或洽谈的人或公司），按出现顺序，
+每位给 name（原话里的称呼，没有则 null）和
+detail（一句区分说明，如国家、公司或业务类型，没有则 null）。
+我方人员不算客户：录音人、同事、老板、翻译、我方公司背景里出现的人，以及只是被提到的供应商或竞争对手。
+同一位客户被多次提到、或同一公司的几个人一起来谈同一笔生意，只算一位。
+只有一位客户时 customers 只有一项；识别不出客户时为空列表。
+customers 有两位及以上时，客户字段只填第一位客户的信息，其他客户的信息不写进任何字段（包括 notes）。
+"""
+
+CUSTOMERS_RULES_UPDATE = """
+customers 列出本条 content 里出现的买方客户，规则同上：我方人员（录音人、同事、老板、翻译）、
+供应商和竞争对手都不算；同一公司一起来谈同一笔生意的人只算一位。
+本条只是在补充 baseline 这位客户时，customers 只有这一位。
+本条提到了与 baseline 不同的另一位买方客户时，customers 先列 baseline 这位，再列另一位；
+这时只把属于 baseline 这位客户的变更列入 changed_fields，另一位的信息不写进任何字段。
+"""
+
+SYSTEM_V2 = SYSTEM_V1 + CUSTOMERS_RULES_NEW
+SYSTEM_UPDATE_V2 = SYSTEM_UPDATE_V1 + CUSTOMERS_RULES_UPDATE
+SYSTEM_UPDATE_SUMMARY_V3 = SYSTEM_UPDATE_SUMMARY_V2 + CUSTOMERS_RULES_UPDATE
+
+
+def extraction_system(*, detect: bool, update: bool, summary: bool) -> str:
+    """选系统提示词：``detect`` 是 EA-12 的 v2 组，``summary`` 是历史超出窗口的增量版本。"""
+    if not update:
+        return SYSTEM_V2 if detect else SYSTEM_V1
+    if summary:
+        return SYSTEM_UPDATE_SUMMARY_V3 if detect else SYSTEM_UPDATE_SUMMARY_V2
+    return SYSTEM_UPDATE_V2 if detect else SYSTEM_UPDATE_V1

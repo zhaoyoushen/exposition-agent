@@ -87,6 +87,25 @@ def test_mismatch_manual_only_and_failure_are_distinct():
         assert "actual" not in row
 
 
+def test_multi_customer_corpus_and_check():
+    """EA-12 语料：虚构、可离线校验；v2 结果才比较 multiple_customers，v1 不比较。"""
+    cases = evaluation.load_cases(evaluation.MULTI_CUSTOMER_CASES)
+    assert len(cases) == 24
+    assert sum(case.multiple_customers for case in cases) == 15
+    assert sum(case.baseline is not None for case in cases) == 6
+    case = cases[0]
+    two = ({"name": "Lena", "detail": None}, {"name": "Marco", "detail": None})
+    v2 = result()
+    passed = ExtractionResult(v2.fields, "offline-test", {}, 1, None, two)
+    missed = ExtractionResult(v2.fields, "offline-test", {}, 1, None, two[:1])
+    assert asyncio.run(evaluation.evaluate(case, Extractor(passed)))["status"] == "passed"
+    row = asyncio.run(evaluation.evaluate(case, Extractor(missed)))
+    assert row["status"] == "failed"
+    assert row["mismatches"]["multiple_customers"] == {"expected": True, "actual": False}
+    v1 = ExtractionResult(v2.fields, "offline-test", {}, 1, None, None)
+    assert asyncio.run(evaluation.evaluate(case, Extractor(v1)))["status"] == "review_required"
+
+
 def test_cli_report_and_no_overwrite(tmp_path, monkeypatch):
     cases = tmp_path / "cases.json"
     cases.write_text(

@@ -19,8 +19,8 @@ from app.modules.leads.application.contracts import (
     ExtractionFailed,
     ExtractionInput,
     ExtractionResult,
-    LeadFieldsV1,
-    LeadPatchV1,
+    output_model,
+    version_family,
 )
 from app.modules.leads.application.summaries import (
     HistorySummaryV1,
@@ -28,11 +28,7 @@ from app.modules.leads.application.summaries import (
     SummaryInput,
     SummaryResult,
 )
-from app.modules.leads.infrastructure.prompts import (
-    SYSTEM_UPDATE_SUMMARY_V2,
-    SYSTEM_UPDATE_V1,
-    SYSTEM_V1,
-)
+from app.modules.leads.infrastructure.prompts import extraction_system
 from app.modules.leads.infrastructure.structured import invoke_extraction, invoke_summary
 from app.modules.leads.infrastructure.summarizer import SUMMARY_SYSTEM_V1
 
@@ -69,6 +65,11 @@ class JsonModelAdapter:
     def configured(self) -> bool:
         return bool(self.model_id)
 
+    @property
+    def detects_customers(self) -> bool:
+        """配置的版本组是否检测多位客户（EA-12 v2）。"""
+        return version_family(self.prompt_version).detects_customers
+
     async def complete(
         self, client: httpx.AsyncClient, messages: list[dict], schema: dict, max_tokens: int
     ) -> tuple[str, str, dict, bool]:
@@ -84,13 +85,12 @@ class JsonModelAdapter:
         summary: bool = False,
     ):
         """只构建链；schema 放在独立模板变量里，避免 JSON 花括号被当占位符。"""
-        schema_type = HistorySummaryV1 if summary else (LeadPatchV1 if update else LeadFieldsV1)
+        detect = self.detects_customers
+        schema_type = HistorySummaryV1 if summary else output_model(detect, update)
         system = (
             SUMMARY_SYSTEM_V1
             if summary
-            else (
-                (SYSTEM_UPDATE_SUMMARY_V2 if history else SYSTEM_UPDATE_V1) if update else SYSTEM_V1
-            )
+            else extraction_system(detect=detect, update=update, summary=history)
         )
         prompt = ChatPromptTemplate.from_messages(
             [
@@ -136,6 +136,7 @@ class JsonModelAdapter:
                     source,
                     self.model_id,
                     transient_retries=self.retry_transient,
+                    detect=self.detects_customers,
                 )
         except TimeoutError:
             raise ExtractionFailed("EXTRACTION_TIMEOUT") from None

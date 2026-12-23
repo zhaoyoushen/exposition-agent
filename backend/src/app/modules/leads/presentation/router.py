@@ -112,6 +112,18 @@ class ConfirmDraft(BaseVersion):
     revision: int = Field(ge=1)
 
 
+class SplitDecision(RequestBody):
+    """EA-12：“不是，只有 1 位客户”。只有这一种选择走这个接口；拆分走 ``/split``。"""
+
+    decision: Literal["not_multiple"]
+
+
+class SplitRecords(RequestBody):
+    """``request_id``：提交回执 ID（EA-22），重试同一次拆分时复用。"""
+
+    request_id: UUID
+
+
 @router.post("/exhibitions/{exhibition_id}/leads", status_code=201)
 async def create_lead(
     exhibition_id: UUID, body: CreateLead, service: Service, membership_epoch: Epoch
@@ -256,6 +268,18 @@ async def edit_draft(draft_id: UUID, body: EditDraft, service: Service) -> dict:
 @router.post("/lead-drafts/{draft_id}/confirm")
 async def confirm_draft(draft_id: UUID, body: ConfirmDraft, service: Service) -> dict:
     return await service.confirm(draft_id, body.revision, body.base_version, body.request_id)
+
+
+@router.post("/split-prompts/{prompt_id}/decision")
+async def decide_split(prompt_id: UUID, body: SplitDecision, service: Service) -> dict:
+    """记下“不是多位客户”（EA-12 第 5 条）；返回客户当前的待确认草稿。"""
+    return await service.decide_split(prompt_id)
+
+
+@router.post("/split-prompts/{prompt_id}/split")
+async def split_records(prompt_id: UUID, body: SplitRecords, service: Service) -> dict:
+    """拆分（EA-12 第 4 条）：副本进拆分人的待处理，原记录从客户里删除。"""
+    return await service.split(prompt_id, body.request_id)
 
 
 @router.get("/exhibitions/{exhibition_id}/export.xlsx")

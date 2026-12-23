@@ -1,0 +1,441 @@
+"""EA-18 + EA-12 验收（ADR 0014 增补 B.1、C）：真实 PostgreSQL、真实 Auth，模型是替身。
+
+覆盖：草稿最后编辑人只由触发器写；AI 原值只随 INSERT 写入；四种冲突原因带“谁、何时”；
+重放核对（RECEIPT_MISMATCH）；多位客户提示、确认把关（SPLIT_UNDECIDED）、“不是多位客户”、
+拆分（副本归拆分人、记录时间不变、客户按规则删除或保留）；提示表的 RLS、列授权和触发器。
+
+模型替身用 v2 版本组（``lead-extraction-v2``）：原文含“两位客户”时返回两位，否则一位。
+这里只验证管道；识别质量要用真实模型跑语料（需要 owner 批准费用），本文件不调用真实模型。
+"""
+
+import os
+from uuid import uuid4
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from team_support import Api, World, as_admin, sqlstate
+from test_lead_contracts import sample_fields
+from test_workspace_integration import local_users  # noqa: F401
+
+from app.main import create_app
+from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
+
+pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
+
+TWO = ({"name": "Anna Nowak", "detail": "波兰 · 家居网店"}, {"name": "Piotr", "detail": "超市采购"})
+MULTI = "Anna Nowak 要样品；两位客户：旁边的 Piotr 是超市采购，也要报价。"
+
+
+class Model:
+    """v2 替身：原文含“两位客户”时识别到两位买家，否则一位；notes 带上原文便于区分草稿。"""
+
+    model_id = "review-test-only"
+
+    def __init__(self, prompt_version: str = "lead-extraction-v2") -> None:
+        self.prompt_version = prompt_version
+
+    async def extract(self, source):
+        fields = {**sample_fields(), "notes": source.content[:2000]}
+        changed = tuple(LeadFieldsV1.model_fields) if source.baseline is not None else None
+        customers = None
+        if self.prompt_version == "lead-extraction-v2":
+            customers = TWO if "两位客户" in source.content else TWO[:1]
+        return ExtractionResult(
+            LeadFieldsV1.model_validate(fields), self.model_id, {}, 1, changed, customers
+        )
+
+
+@pytest.fixture
+def env(local_users):  # noqa: F811
+    settings, _ = local_users
+    world = World(settings)
+    app = create_app(settings)
+    app.state.extractor = Model()
+    try:
+        with TestClient(app) as client:
+            yield world, Api(client), app
+    finally:
+        world.auth.cleanup()
+
+
+def processed_lead(api, user, fair_id, content="John 需要 500 个"):
+    """建客户、提交一条记录并整理完，返回 (客户, 记录, 待确认草稿)。"""
+    lead = api.lead(user, fair_id)
+    message = api.message(user, lead["conversation_id"], content)
+    api.process(user, message["id"])
+    return lead, message, api("GET", f"/leads/{lead['id']}", user)["draft"]
+
+
+def save(api, user, draft, status=200, **extra):
+    body = {"revision": draft["revision"], "fields": draft["candidate_data"], **extra}
+    return api("PATCH", f"/lead-drafts/{draft['id']}", user, body, status)
+
+
+def confirm(api, user, draft, status=200, base_version=0, **extra):
+    body = {"revision": draft["revision"], "base_version": base_version, **extra}
+    return api("POST", f"/lead-drafts/{draft['id']}/confirm", user, body, status)
+
+
+def name_of(api, user) -> str:
+    return api("GET", "/me", user)["display_name"]
+
+
+def details(error: dict) -> dict:
+    return error["error"].get("details") or {}
+
+
+def reason(error: dict) -> str | None:
+    return details(error).get("reason")
+
+
+# ---- EA-18：最后编辑人、AI 原值 ----
+
+
+def test_editor_is_written_by_the_trigger_and_ai_values_only_on_insert(env):
+    world, api, _ = env
+    a1, a2 = world.a1, world.a2
+    fair = api.exhibition(a2)
+    lead, _, draft = processed_lead(api, a2, fair["id"])
+    assert draft["updated_by"] is None and draft["updated_at"] is None
+    assert draft["updated_by_name"] is None
+    assert draft["ai_candidate_data"] == draft["candidate_data"]
+
+    edited = save(api, a1, {**draft, "candidate_data": {**draft["candidate_data"], "moq": "300"}})
+    assert edited["updated_by"] == a1["id"] and edited["updated_at"] is not None
+    assert edited["updated_by_name"] == name_of(api, a1)
+    assert edited["ai_candidate_data"]["moq"] != "300"  # AI 原值不随编辑变化
+
+    # 应用角色写不了这三列（没有列级 UPDATE 授权）。
+    for column, value in (
+        ("updated_by", a2["id"]),
+        ("updated_at", "2026-01-01T00:00:00Z"),
+        ("ai_candidate_data", "{}"),
+    ):
+        with pytest.raises(psycopg.Error) as error:
+            with world.sql(a1) as conn:
+                conn.execute(
+                    f"UPDATE app.lead_drafts SET {column} = %s WHERE id = %s",
+                    [value, draft["id"]],
+                )
+        assert sqlstate(error.value) == "42501", column
+
+    # 手工草稿（修改已确认资料）没有 AI 原值，界面不标“你改过”。
+    confirm(api, a2, edited)
+    manual = api("POST", f"/leads/{lead['id']}/drafts", a2, {"base_version": 1})
+    assert manual["ai_candidate_data"] is None
+
+
+# ---- EA-18：四种冲突原因 ----
+
+
+def test_conflicts_carry_reason_who_and_when(env):
+    world, api, _ = env
+    a1, a2 = world.a1, world.a2
+    fair = api.exhibition(a2)
+    lead, _, draft = processed_lead(api, a2, fair["id"])
+
+    # DRAFT_EDITED：管理员先改了，a2 用旧 revision 保存或确认。
+    save(api, a1, draft)
+    error = save(api, a2, draft, status=409)
+    assert error["error"]["code"] == "DRAFT_STATE_CHANGED"
+    assert details(error)["reason"] == "DRAFT_EDITED"
+    assert details(error)["by_name"] == name_of(api, a1) and details(error)["by_me"] is False
+    assert details(error)["at"]
+    assert reason(confirm(api, a2, draft, status=409)) == "DRAFT_EDITED"
+
+    # DRAFT_SUPERSEDED：a2 自己补记，新草稿替代旧草稿；by_me = True（界面不写括号）。
+    current = api("GET", f"/leads/{lead['id']}", a2)["draft"]
+    message = api.message(a2, lead["conversation_id"], "John 又说数量改成 800")
+    api.process(a2, message["id"])
+    error = save(api, a2, current, status=409)
+    assert details(error)["reason"] == "DRAFT_SUPERSEDED"
+    assert details(error)["by_me"] is True and details(error)["by_name"] == name_of(api, a2)
+
+    # LEAD_CONFIRMED：管理员确认了最新草稿，a2 拿着同一份再确认（不是重放，换了编号）。
+    latest = api("GET", f"/leads/{lead['id']}", a2)["draft"]
+    confirm(api, a1, latest)
+    error = confirm(api, a2, latest, status=409)
+    assert details(error)["reason"] == "LEAD_CONFIRMED"
+    assert details(error)["by_name"] == name_of(api, a1)
+    confirmed = api("GET", f"/leads/{lead['id']}", a2)
+    assert confirmed["confirmed_by_name"] == name_of(api, a1)
+
+    # RECORD_DELETED：唯一的记录被删，草稿作废、没有新草稿；不带谁和何时。
+    other, record, pending = processed_lead(api, a2, fair["id"])
+    api("DELETE", f"/lead-messages/{record['id']}", a2, status=204)
+    error = save(api, a2, pending, status=409)
+    assert details(error) == {
+        "reason": "RECORD_DELETED",
+        "by_name": None,
+        "at": None,
+        "by_me": False,
+    }
+
+
+# ---- EA-18 第 9 条：重放核对 ----
+
+
+def test_replays_pass_and_reused_ids_on_another_draft_are_rejected(env):
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    _, _, first = processed_lead(api, a2, fair["id"])
+    _, _, second = processed_lead(api, a2, fair["id"])
+
+    edit_id = str(uuid4())
+    saved = save(api, a2, first, request_id=edit_id)
+    assert saved["revision"] == 2
+    assert save(api, a2, first, request_id=edit_id)["revision"] == 2  # 真正的重放
+    error = save(api, a2, second, status=409, request_id=edit_id)  # 另一份草稿 revision 仍是 1
+    assert error["error"]["code"] == "RECEIPT_MISMATCH"
+
+    confirm_id = str(uuid4())
+    confirm(api, a2, saved, request_id=confirm_id)
+    assert confirm(api, a2, saved, request_id=confirm_id)["version"] == 1  # 重放
+    error = confirm(api, a2, second, status=409, request_id=confirm_id)  # 另一份仍待确认
+    assert error["error"]["code"] == "RECEIPT_MISMATCH"
+
+
+# ---- EA-12：提示、把关、“不是多位客户” ----
+
+
+def test_multi_customer_prompt_gates_confirmation_until_not_multiple(env):
+    world, api, _ = env
+    a1, a2, a3 = world.a1, world.a2, world.a3
+    fair = api.exhibition(a2)
+    lead, record, draft = processed_lead(api, a2, fair["id"], MULTI)
+    prompt = draft["split_prompt"]
+    assert prompt["kind"] == "record" and prompt["mentions"] == list(TWO)
+    assert prompt["customer_count"] == 2 and prompt["copy_count"] == 2
+    assert prompt["can_decide"] and prompt["can_split"] and prompt["deletes_customer"]
+    assert prompt["other_recorder_names"] == []
+
+    # 只读查看者（不是确认人、不是管理员）看得到提示，没有按钮。
+    seen = api("GET", f"/leads/{lead['id']}", a3)["draft"]["split_prompt"]
+    assert seen["id"] == prompt["id"] and not seen["can_decide"] and not seen["can_split"]
+    api("POST", f"/split-prompts/{prompt['id']}/decision", a3, {"decision": "not_multiple"}, 403)
+
+    # 没选就确认：409 SPLIT_UNDECIDED；存草稿不挡。
+    error = confirm(api, a2, draft, status=409)
+    assert error["error"]["code"] == "SPLIT_UNDECIDED"
+    draft = save(api, a2, draft)
+    assert draft["split_prompt"]["id"] == prompt["id"]
+
+    decided = api(
+        "POST", f"/split-prompts/{prompt['id']}/decision", a2, {"decision": "not_multiple"}
+    )
+    assert decided["draft"]["split_prompt"] is None
+    # 同一个选择的重试原样成功；之后不能再拆。
+    api("POST", f"/split-prompts/{prompt['id']}/decision", a2, {"decision": "not_multiple"})
+    error = api("POST", f"/split-prompts/{prompt['id']}/split", a2, {}, 409)
+    assert error["error"]["code"] == "SPLIT_PROMPT_DECIDED"
+    confirm(api, a2, draft)
+
+    with as_admin(world.settings) as conn:
+        row = conn.execute(
+            "SELECT * FROM app.split_prompts WHERE id = %s", [prompt["id"]]
+        ).fetchone()
+    # 已决定的行不留客户姓名，记下谁、何时（误报统计）。
+    assert row["decision"] == "not_multiple" and row["mentions"] is None
+    assert str(row["decided_by"]) == a2["id"] and row["decided_at"] is not None
+    assert row["prompt_version"] == "lead-extraction-v2"
+    assert [str(i) for i in row["message_ids"]] == [record["id"]]
+    assert a1  # 管理员在别的用例里覆盖
+
+
+def test_supplement_prompt_and_v1_never_prompts(env):
+    world, api, app = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, _, draft = processed_lead(api, a2, fair["id"])
+    assert draft["split_prompt"] is None
+    message = api.message(a2, lead["conversation_id"], "John 说他朋友，两位客户之一的 Piotr 也要货")
+    api.process(a2, message["id"])
+    draft = api("GET", f"/leads/{lead['id']}", a2)["draft"]
+    assert draft["split_prompt"]["kind"] == "supplement"
+
+    # v1（默认配置）：不检测，没有提示、没有把关。
+    app.state.extractor = Model("lead-extraction-v1")
+    other, _, plain = processed_lead(api, a2, fair["id"], MULTI)
+    assert plain["split_prompt"] is None
+    confirm(api, a2, plain)
+
+
+# ---- EA-12：拆分 ----
+
+
+def notes_of(api, user, fair_id) -> list[dict]:
+    notes = api("GET", f"/exhibitions/{fair_id}/conversation", user)
+    return notes["messages"]
+
+
+def test_split_only_record_deletes_customer_and_keeps_record_time(env):
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, record, draft = processed_lead(api, a2, fair["id"], MULTI)
+    prompt = draft["split_prompt"]
+    request_id = str(uuid4())
+    result = api("POST", f"/split-prompts/{prompt['id']}/split", a2, {"request_id": request_id})
+    assert result["lead_deleted"] is True and result["holder_name"] == name_of(api, a2)
+    assert len(result["copies"]) == 2
+    for copy in result["copies"]:
+        assert copy["content"] == MULTI and copy["created_by"] == a2["id"]
+        assert copy["conversation_kind"] == "notes" and copy["resolution"] == "needs_selection"
+        assert copy["captured_at"] == record["captured_at"]
+        assert copy["recorded_at"] == record["recorded_at"]
+    api("GET", f"/leads/{lead['id']}", a2, status=404)
+    assert len(notes_of(api, a2, fair["id"])) == 2
+
+    # 重放：原样成功；同一个编号用在别的提示上 → RECEIPT_MISMATCH。
+    replay = api("POST", f"/split-prompts/{prompt['id']}/split", a2, {"request_id": request_id})
+    assert replay["replayed"] is True
+    _, _, other = processed_lead(api, a2, fair["id"], MULTI)
+    error = api(
+        "POST",
+        f"/split-prompts/{other['split_prompt']['id']}/split",
+        a2,
+        {"request_id": request_id},
+        409,
+    )
+    assert error["error"]["code"] == "RECEIPT_MISMATCH"
+
+    # 日志行在客户删除后仍然在（没有外键），不含姓名。
+    with as_admin(world.settings) as conn:
+        row = conn.execute(
+            "SELECT * FROM app.split_prompts WHERE id = %s", [prompt["id"]]
+        ).fetchone()
+    assert row["decision"] == "split" and row["mentions"] is None
+
+
+def test_split_keeps_confirmed_customer_and_other_records(env):
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, _, draft = processed_lead(api, a2, fair["id"])
+    confirm(api, a2, draft)
+    message = api.message(a2, lead["conversation_id"], "两位客户：John 的同事 Piotr 也要报价")
+    api.process(a2, message["id"])
+    prompt = api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]
+    assert prompt["kind"] == "supplement" and not prompt["deletes_customer"]
+    result = api("POST", f"/split-prompts/{prompt['id']}/split", a2, {})
+    assert result["lead_deleted"] is False
+    api.drain()
+    after = api("GET", f"/leads/{lead['id']}", a2)
+    assert [m["id"] for m in after["messages"]] != [] and message["id"] not in {
+        m["id"] for m in after["messages"]
+    }
+    assert after["confirmed_data"] is not None
+
+
+def test_admin_split_copies_go_to_the_admin_and_colleague_batch_cannot_be_split(env):
+    world, api, _ = env
+    a1, a2, a3 = world.a1, world.a2, world.a3
+    fair = api.exhibition(a2)
+    lead, record, draft = processed_lead(api, a2, fair["id"], MULTI)
+    prompt = api("GET", f"/leads/{lead['id']}", a1)["draft"]["split_prompt"]
+    assert prompt["can_split"] and prompt["other_recorder_names"] == [name_of(api, a2)]
+    result = api("POST", f"/split-prompts/{prompt['id']}/split", a1, {})
+    assert {copy["created_by"] for copy in result["copies"]} == {a1["id"]}
+    assert {copy["notes_holder_id"] for copy in result["copies"]} == {a1["id"]}
+    assert result["copies"][0]["captured_at"] == record["captured_at"]
+    assert notes_of(api, a2, fair["id"]) == []
+
+    # 这一批里有同事录的记录：确认人能选“不是”，不能拆（不是管理员）。
+    # a3 补记后草稿的确认人是 a3（触发记录的录入人）；提示直接写进表，批里有 a2 和 a3 的记录。
+    lead, mine, _ = processed_lead(api, a2, fair["id"], "John 需要 500 个")
+    theirs = api.message(a3, lead["conversation_id"], "Piotr 也来了")
+    api.drain()
+    with world.sql(a3) as conn:
+        conn.execute(
+            """INSERT INTO app.split_prompts
+               (id, team_id, created_by, lead_id, run_id, message_ids, mentions, prompt_version)
+               VALUES (%s, %s, %s, %s, %s, %s::uuid[], %s::jsonb, 'lead-update-v2')""",
+            [
+                str(uuid4()),
+                a3["team_id"],
+                a3["id"],
+                lead["id"],
+                str(uuid4()),
+                [mine["id"], theirs["id"]],
+                '[{"name": "John", "detail": null}, {"name": "Piotr", "detail": null}]',
+            ],
+        )
+    draft = api("GET", f"/leads/{lead['id']}", a3)["draft"]
+    assert draft["confirmer_id"] == a3["id"]
+    prompt = draft["split_prompt"]
+    assert prompt["can_decide"] and not prompt["can_split"]
+    api("POST", f"/split-prompts/{prompt['id']}/split", a3, {}, 403)
+    assert api("GET", f"/leads/{lead['id']}", a1)["draft"]["split_prompt"]["can_split"]
+
+
+# ---- 增补 C：表的 RLS、授权和触发器 ----
+
+
+def test_split_prompt_table_rules(env):
+    world, api, _ = env
+    a1, a2, a3, b1 = world.a1, world.a2, world.a3, world.b1
+    fair = api.exhibition(a2)
+    lead, _, draft = processed_lead(api, a2, fair["id"], MULTI)
+    prompt_id = draft["split_prompt"]["id"]
+
+    # 跨团队：看不到、改不了（404）。
+    api("POST", f"/split-prompts/{prompt_id}/decision", b1, {"decision": "not_multiple"}, 404)
+    with world.sql(b1) as conn:
+        assert conn.execute("SELECT * FROM app.split_prompts").fetchall() == []
+
+    def fails(user, statement, params, state):
+        with pytest.raises(psycopg.Error) as error:
+            with world.sql(user) as conn:
+                conn.execute(statement, params)
+        assert sqlstate(error.value) == state, error.value
+
+    # 只能改 decision：别的列没有授权。
+    fails(a2, "UPDATE app.split_prompts SET mentions = NULL WHERE id = %s", [prompt_id], "42501")
+    fails(
+        a2,
+        "UPDATE app.split_prompts SET decided_by = %s WHERE id = %s",
+        [a2["id"], prompt_id],
+        "42501",
+    )
+    # 不能确认这份草稿的成员不能写选择（触发器）。
+    fails(
+        a3,
+        "UPDATE app.split_prompts SET decision = 'not_multiple' WHERE id = %s",
+        [prompt_id],
+        "EA402",
+    )
+    # INSERT 只能以自己的名义、未决定。
+    fails(
+        a2,
+        """INSERT INTO app.split_prompts
+           (id, team_id, created_by, lead_id, run_id, message_ids, prompt_version, decision)
+           VALUES (%s, %s, %s, %s, %s, ARRAY[%s]::uuid[], 'v', 'split')""",
+        [str(uuid4()), a2["team_id"], a2["id"], lead["id"], str(uuid4()), str(uuid4())],
+        "42501",
+    )
+    with world.sql(a2) as conn:
+        conn.execute(
+            "UPDATE app.split_prompts SET decision = 'not_multiple' WHERE id = %s", [prompt_id]
+        )
+    # 只能写一次；已决定的行删不掉（DELETE 策略只允许未决定的）。
+    fails(a1, "UPDATE app.split_prompts SET decision = 'split' WHERE id = %s", [prompt_id], "EA409")
+    with world.sql(a1) as conn:
+        gone = conn.execute(
+            "DELETE FROM app.split_prompts WHERE id = %s RETURNING id", [prompt_id]
+        ).fetchall()
+    assert gone == []
+
+    # 删除客户时，它未决定的提示一起删掉（不留姓名）；已决定的保留。
+    other, _, pending = processed_lead(api, a2, fair["id"], MULTI)
+    open_id = pending["split_prompt"]["id"]
+    api("DELETE", f"/leads/{other['id']}", a2, status=204)
+    with as_admin(world.settings) as conn:
+        ids = {
+            str(row["id"])
+            for row in conn.execute(
+                "SELECT id FROM app.split_prompts WHERE id IN (%s, %s)", [open_id, prompt_id]
+            ).fetchall()
+        }
+    assert ids == {prompt_id}
