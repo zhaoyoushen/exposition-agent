@@ -16,9 +16,12 @@ import { ApiError, apiRequest, resetMembership } from "@/lib/api-client";
 import { forgetJoins } from "@/lib/join-in-flight";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
 import { readFailureText } from "@/lib/request-failure";
-import { DeviceQueueProvider, type CaptureBase } from "../device/device-queue";
+import { DeviceQueueProvider, forgetDeviceSession, type CaptureBase } from "../device/device-queue";
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
-import { shellSnapshotKey, signOutThisDevice } from "@/lib/sign-out";
+import { takeFlashNotice } from "@/lib/flash-notice";
+import { clearSignup } from "@/lib/pending-signup";
+import { loginReachable, shellSnapshotKey, signOutThisDevice } from "@/lib/sign-out";
+import { Button } from "../ui/button";
 import { useOnForeground } from "@/lib/use-on-foreground";
 import { useAuth } from "../auth-provider";
 import { usePendingCount } from "./use-pending-count";
@@ -97,17 +100,60 @@ export function useShell(): ShellState {
  *
  * 用户隔离：按用户 id 作为 key 重建状态，换账号时上一个账号的展会不会短暂显示给新账号。
  */
+/**
+ * 这个页面里已经离线退出过（模块变量）：之后在这个页面里怎么点“返回”，外壳都只显示“已退出登录”，
+ * 不再画任何需要登录的页面。整页重新加载（转到登录页、刷新）后自然清掉。
+ */
+let signedOutHere = false;
+
+/** 只在测试里用：把“已离线退出”的标记清掉。 */
+export function resetSignedOutForTests(): void {
+  signedOutHere = false;
+}
+
+/**
+ * 退出成功后，把内存里还记着的上一个账号都清掉（离线时页面不整页跳转，这些不会自己消失）：
+ * 成员身份缓存、正在路上的加入团队结果、跨页提示、注册中的邮箱、同步引擎。外壳的展会、本人和
+ * 团队数据在 `ShellStateProvider` 里，会话一没有它就整个卸载。手机上的副本 `signOutThisDevice` 已删。
+ */
+function forgetAccountInMemory(): void {
+  resetMembership();
+  // 正在路上的加入团队结果属于这个账号，退出后不能显示给下一个登录的人（D4 条件 2）。
+  forgetJoins();
+  takeFlashNotice();
+  clearSignup();
+  forgetDeviceSession();
+}
+
 export function AppShellRoot({ children }: { children: ReactNode }) {
   const { session, loading, error } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const signingOutRef = useRef(false);
+  const [signedOut, setSignedOut] = useState(signedOutHere);
 
   useEffect(() => {
-    if (loading || session || error || signingOutRef.current) return;
+    if (loading || session || error || signingOutRef.current || signedOut) return;
     router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-  }, [loading, session, error, pathname, router]);
+  }, [loading, session, error, pathname, router, signedOut]);
 
+  /**
+   * 退出已经完成（本机内容、清单、会话和手机上的账号数据都清了）之后去哪（PO 验收 8）：
+   * 登录页打得开 → 和以前一样转到 `/login`；打不开（离线）→ 不跳转，就在这一页显示“已退出登录”，
+   * 并把这条历史记录换成 `/login`：刷新时打开的是登录页（离线时是浏览器自己的离线页，没有内容）。
+   */
+  const afterSignOut = useCallback(async () => {
+    forgetAccountInMemory();
+    if (await loginReachable()) {
+      router.replace("/login");
+      return;
+    }
+    signedOutHere = true;
+    window.history.replaceState(window.history.state, "", "/login");
+    setSignedOut(true);
+  }, [router]);
+
+  if (signedOut) return <SignedOutScreen />;
   if (loading || !session)
     return (
       <main className="grid min-h-dvh place-items-center bg-paper px-4 font-sans text-body text-ink-2">
@@ -122,9 +168,71 @@ export function AppShellRoot({ children }: { children: ReactNode }) {
       userId={session.user.id}
       email={session.user.email ?? ""}
       signingOutRef={signingOutRef}
+      afterSignOut={afterSignOut}
     >
       {children}
     </ShellStateProvider>
+  );
+}
+
+/**
+ * 离线退出后的整页（Designer 2026-12-23）：和“先建一个展会”空状态一样居中——标题、正文、一个按钮；
+ * 没有顶部条、底部导航，没有上一个账号的任何东西（这里根本不画外壳，旧的页面已经卸载）。
+ * 出现时焦点到标题，读屏先读“已退出登录”。
+ *
+ * 去登录页：自动（`online` 事件）和“去登录”按钮走同一个条件——先确认 `/login` 打得开
+ * （`loginReachable`）才整页转过去，绝不把人送到浏览器的离线页。按钮点了还是打不开：页面不动，
+ * 正文下面一行“还是连接不上，请检查网络后再试一次。”，按钮可以再点。
+ */
+function SignedOutScreen() {
+  const title = useRef<HTMLHeadingElement>(null);
+  const [retryFailed, setRetryFailed] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    title.current?.focus();
+    const tryLeave = () => {
+      void loginReachable().then((ok) => {
+        if (ok) window.location.replace("/login");
+      });
+    };
+    window.addEventListener("online", tryLeave);
+    return () => window.removeEventListener("online", tryLeave);
+  }, []);
+
+  async function goToLogin() {
+    if (checking) return;
+    setChecking(true);
+    const ok = await loginReachable();
+    if (ok) {
+      window.location.replace("/login");
+      return;
+    }
+    setChecking(false);
+    setRetryFailed(true);
+  }
+
+  return (
+    <main className="grid min-h-dvh place-items-center bg-paper px-4 font-sans text-body text-ink">
+      <div className="grid justify-items-center gap-3 px-4 py-10 text-center">
+        <h1 ref={title} tabIndex={-1} className="m-0 text-title font-bold text-ink outline-none">
+          已退出登录
+        </h1>
+        <p className="m-0 max-w-xs text-meta text-muted">
+          现在连接不上，登录页暂时打不开。连上后会自动转到登录页。
+        </p>
+        {retryFailed ? (
+          <p role="alert" className="m-0 max-w-xs text-meta text-alert-ink">
+            还是连接不上，请检查网络后再试一次。
+          </p>
+        ) : null}
+        <div className="mt-1">
+          <Button size="lg" loading={checking} onClick={() => void goToLogin()}>
+            去登录
+          </Button>
+        </div>
+      </div>
+    </main>
   );
 }
 
@@ -132,14 +240,16 @@ function ShellStateProvider({
   userId,
   email,
   signingOutRef,
+  afterSignOut,
   children,
 }: {
   userId: string;
   email: string;
   signingOutRef: React.RefObject<boolean>;
+  /** 退出成功之后：转到登录页，或离线时在原地显示“已退出登录”（`AppShellRoot`）。 */
+  afterSignOut: () => Promise<void>;
   children: ReactNode;
 }) {
-  const router = useRouter();
   const [status, setStatus] = useState<ShellState["status"]>("loading");
   const [error, setError] = useState("");
   const [me, setMe] = useState<Me | null>(null);
@@ -296,12 +406,9 @@ function ShellStateProvider({
       signingOutRef.current = false;
       return failure;
     }
-    resetMembership();
-    // 正在路上的加入团队结果属于这个账号，退出后不能显示给下一个登录的人（D4 条件 2）。
-    forgetJoins();
-    router.replace("/login");
+    await afterSignOut();
     return null;
-  }, [router, signingOutRef]);
+  }, [afterSignOut, signingOutRef]);
 
   const currentId = current?.id ?? null;
   const loadPendingCount = useCallback(async () => {

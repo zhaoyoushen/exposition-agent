@@ -137,6 +137,18 @@ function syncEngine(): SyncEngine {
 }
 
 /**
+ * 退出登录后清掉模块里还记着的这个账号（离线退出时页面不整页跳转，模块变量不会自己消失）：
+ * 停掉同步引擎（等正在进行的一轮结束）、丢掉引擎实例和它的会话 id 缓存、取消重试计时。
+ */
+export function forgetDeviceSession(): void {
+  currentSession.base = null;
+  if (retryTimer !== null) window.clearTimeout(retryTimer);
+  retryTimer = null;
+  void engineInstance?.stop();
+  engineInstance = null;
+}
+
+/**
  * 暂时失败后的退避（5 秒、30 秒、2 分钟……）结束时再跑一轮，不等前台每 60 秒的检查。
  * 页面在后台时不跑（回到前台会立即同步）。
  */

@@ -217,10 +217,11 @@ export class SyncEngine {
     try {
       me = await this.api.me(owner);
     } catch (error) {
-      // 账号换了（别的标签页换成别人登录）不是“没网”：这一轮直接结束，什么都不删、不标。
-      // 否则下面的到期处理会把 me 为 null 当成没网，把到期内容不补传就删掉（架构师复核 D1 的回归）。
+      // 账号换了（别的标签页换成别人登录，ACCOUNT_CHANGED）：这一轮结束，什么都不删、不标；
+      // 到期内容按提案 5.1 第 2 行由到期检查（`runExpiry`，在 B 的页面上）处理。
+      // 其他失败（没网、令牌过期读不到会话、5xx）照旧 me = null，走到期处理：离线满 7 天、令牌也过期
+      // 是正常情况，提案 5.2 第 2 步要在这里执行（R1，架构师 2026-12-23）。
       if ((error as Partial<SyncError> | null)?.code === "ACCOUNT_CHANGED") return;
-      if ((await this.currentAccount().catch(() => null)) !== owner) return;
       me = null;
     }
     if (me && me.userId !== owner) return; // 账号刚换过：这一轮作废。

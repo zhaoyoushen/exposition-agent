@@ -590,6 +590,8 @@ describe("两个标签页换账号（D1）", () => {
     expect(await listDeleted(ALICE, later)).toEqual([]);
     expect(api.submits).toEqual([]);
 
+    // 这一半只说明“这一轮”本身什么都没动；真实页面上 B 登录期间，A 的到期内容会被 B 页面的
+    // `runExpiry` 删除并记进 A 的清单（提案 5.1 第 2 行），不会等到 A 回来补传。
     api.account = ALICE;
     await sync.run();
     expect(await getItem(item.id)).toBeNull();
@@ -606,6 +608,21 @@ describe("两个标签页换账号（D1）", () => {
       api,
       sessionUser: () => ALICE,
       currentAccount: async () => api.account,
+      now: () => later,
+    }).run();
+    expect(await getItem(item.id)).toBeNull();
+    expect((await listDeleted(ALICE, later)).map((entry) => entry.reason)).toEqual(["expired"]);
+  });
+
+  it("R1：离线满 7 天、令牌也过期（读不到会话，/me 401）：到期内容照提案 5.2 第 2 步删除并记 expired", async () => {
+    const item = await saveText(context(), "A 的到期内容", T0);
+    const api = new FakeApi();
+    api.meInfo = { status: 401 };
+    const later = T0 + 7 * DAY_MS + 3600_000;
+    await new SyncEngine({
+      api,
+      sessionUser: () => ALICE,
+      currentAccount: async () => null,
       now: () => later,
     }).run();
     expect(await getItem(item.id)).toBeNull();

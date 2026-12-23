@@ -324,12 +324,12 @@ test("退出登录时有没上传的内容：先提示，放弃这 N 条并退�
   await page.getByRole("button", { name: "放弃这 1 条并退出" }).click();
   await expect(page.getByRole("dialog", { name: "放弃这 1 条内容并退出？" })).toBeVisible();
   await page.getByRole("button", { name: "放弃这 1 条并退出" }).click();
-  // 断网也能退出（ea08c 第 5 点）：本机登录状态已经清掉；连上网络后打开应用回到登录页。
-  // 退出后要跳到登录页；断网时这次跳转打不开页面（没有 Service Worker），连上网络再打开应用。
-  await page
-    .waitForURL((url) => !url.pathname.startsWith("/me"), { waitUntil: "commit" })
-    .catch(() => undefined);
+  // 断网也能退出（ea08c 第 5 点）：本机登录状态已经清掉；登录页打不开（没有 Service Worker），
+  // 原地显示“已退出登录”（PO 验收 8）；连上网络后自动转到登录页，再打开应用也回到登录页。
+  await expect(page.getByRole("heading", { name: "已退出登录" })).toBeVisible();
   await page.context().setOffline(false);
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
   await page.goto("/record");
   await expect(page).toHaveURL(/\/login/);
 });
@@ -853,18 +853,48 @@ function metaKeys(page: Page) {
   );
 }
 
+/** 看过的说明，加上已删除的内容清单里一条（有客户名称，已告知过，不弹删除后告知）。 */
 async function seedNoticeSeen(page: Page) {
   await page.evaluate(
-    (key) =>
+    ({ key, owner, deletedAt }) =>
       new Promise<void>((resolve) => {
         const open = indexedDB.open("ea-device");
         open.onsuccess = () => {
-          const tx = open.result.transaction("meta", "readwrite");
+          const tx = open.result.transaction(["meta", "deleted"], "readwrite");
           tx.objectStore("meta").put({ key, value: "seen" });
+          tx.objectStore("deleted").put({
+            itemId: "de1e7ed0-0000-4000-8000-000000000001",
+            ownerUserId: owner,
+            leadName: "Casa Brisa Marco",
+            capturedAt: "2026-03-04T09:00:00Z",
+            exhibitionTimeZone: "Europe/Berlin",
+            captureKind: "voice",
+            deletedAt,
+            reason: "expired",
+            notified: true,
+          });
           tx.oncomplete = () => resolve();
         };
       }),
-    `notice_seen:${USER_ID}`,
+    { key: `notice_seen:${USER_ID}`, owner: USER_ID, deletedAt: NOW.toISOString() },
+  );
+}
+
+/** 这个账号的已删除清单有几条。 */
+function deletedCount(page: Page) {
+  return page.evaluate(
+    (owner) =>
+      new Promise<number>((resolve) => {
+        const open = indexedDB.open("ea-device");
+        open.onsuccess = () => {
+          const all = open.result.transaction("deleted").objectStore("deleted").getAll();
+          all.onsuccess = () =>
+            resolve(
+              all.result.filter((row: { ownerUserId: string }) => row.ownerUserId === owner).length,
+            );
+        };
+      }),
+    USER_ID,
   );
 }
 
@@ -875,6 +905,7 @@ test("主动退出登录：删掉手机上这个账号的外壳副本、看过�
   await page.goto("/me");
   await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
   await seedNoticeSeen(page);
+  expect(await deletedCount(page)).toBe(1);
   await expect.poll(() => metaKeys(page)).toEqual(expect.arrayContaining(ACCOUNT_KEYS));
   await page.getByRole("button", { name: "退出登录" }).click();
   const confirm = page.getByRole("dialog");
@@ -884,6 +915,8 @@ test("主动退出登录：删掉手机上这个账号的外壳副本、看过�
   await expect
     .poll(async () => (await metaKeys(page)).filter((key) => ACCOUNT_KEYS.includes(key)))
     .toEqual([]);
+  // 已删除的内容清单（验收 6“保留到退出登录”，架构师 2026-12-23）：主动退出一律清掉。
+  expect(await deletedCount(page)).toBe(0);
 });
 
 test("放弃并退出：同样删掉这个账号的外壳副本、看过的说明和最后登录的账号", async ({ page }) => {
@@ -906,6 +939,8 @@ test("放弃并退出：同样删掉这个账号的外壳副本、看过的说�
   await expect
     .poll(async () => (await metaKeys(page)).filter((key) => ACCOUNT_KEYS.includes(key)))
     .toEqual([]);
+  // 已删除的内容清单（验收 6“保留到退出登录”，架构师 2026-12-23）：主动退出一律清掉。
+  expect(await deletedCount(page)).toBe(0);
 });
 
 test("登录过期（被动退出）：外壳副本、看过的说明和最后登录的账号都留着", async ({ page }) => {
@@ -918,6 +953,7 @@ test("登录过期（被动退出）：外壳副本、看过的说明和最后�
   await expect(page).toHaveURL(/\/login/);
   await page.waitForTimeout(500);
   expect(await metaKeys(page)).toEqual(expect.arrayContaining(ACCOUNT_KEYS));
+  expect(await deletedCount(page)).toBe(1);
 });
 
 test("被移除成员、还没有当前展会：空状态上面一条“有 N 条内容无法上传”，能看每一条、能放弃，胶囊不说“已全部上传”", async ({
@@ -969,4 +1005,89 @@ test("被移除成员、还没有当前展会：空状态上面一条“有 N �
   await expect(banner).toHaveCount(0);
   await expect(empty).toBeVisible();
   await expect(page.getByText("已全部上传")).toBeVisible();
+});
+
+test("离线“放弃并退出”：原地显示“已退出登录”，没有上一个账号的数据；返回不回来；连上且登录页打得开才转到 /login", async ({
+  page,
+  context,
+}) => {
+  const state = backend();
+  await stub(page, state);
+  await page.goto("/record");
+  await expect(page.getByText("法兰克福春季家居展").first()).toBeVisible();
+  state.online = false;
+  await context.setOffline(true);
+  await typeRecord(page, "Casa Brisa 的 Marco，要竹制砧板");
+  await context.setOffline(false);
+  await page.getByRole("link", { name: "我的" }).click();
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await expect(page.getByText("Nordwind 外贸").first()).toBeVisible();
+
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await page.getByRole("button", { name: "放弃这 1 条并退出" }).click();
+  await page.getByRole("button", { name: "放弃这 1 条并退出" }).click();
+
+  // 1. 原地显示已退出（不是浏览器的离线页），焦点在标题。
+  const title = page.getByRole("heading", { name: "已退出登录", level: 1 });
+  await expect(title).toBeVisible();
+  await expect(title).toBeFocused();
+  await expect(
+    page.getByText("现在连接不上，登录页暂时打不开。连上后会自动转到登录页。"),
+  ).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/login"); // 这条历史记录已换成登录页
+  // 2. 页面里没有上一个账号的任何东西。
+  const noOldData = async () => {
+    const html = await page.content();
+    for (const old of [
+      "法兰克福春季家居展",
+      "Nordwind",
+      "王小雨",
+      "lena@example.test",
+      "Casa Brisa",
+    ])
+      expect(html).not.toContain(old);
+    await expect(page.getByRole("navigation", { name: "主导航" })).toHaveCount(0);
+  };
+  await noOldData();
+  await shoot(page, "21-signed-out-offline");
+
+  // 去登录：还是连接不上 → 不动，出一行提示，按钮可以再点。
+  await page.getByRole("button", { name: "去登录" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "还是连接不上，请检查网络后再试一次。",
+  );
+  await expect(title).toBeVisible();
+  await shoot(page, "22-signed-out-retry-failed");
+
+  // 3. 返回：不会回到已登录的页面，也没有它们的内容。
+  await page.goBack().catch(() => undefined);
+  await page.waitForTimeout(500);
+  if (!page.url().startsWith("chrome-error:")) {
+    await expect(title).toBeVisible();
+    await noOldData();
+  }
+
+  // 4. 网卡连上了但登录页还打不开：不动。
+  await page.route("**/login", (route) => route.abort("connectionfailed"));
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online"))).catch(() => undefined);
+  await page.waitForTimeout(800);
+  if (!page.url().startsWith("chrome-error:")) await expect(title).toBeVisible();
+
+  // 登录页打得开：自动转到 /login（离线时被浏览器换成离线页的，刷新一次）。
+  await page.unroute("**/login");
+  if (page.url().startsWith("chrome-error:")) await page.reload();
+  else await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^登录$/ })).toBeVisible();
+});
+
+test("在线退出：和以前一样直接转到登录页，不显示“已退出登录”", async ({ page }) => {
+  await stub(page, backend());
+  await page.goto("/me");
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
 });

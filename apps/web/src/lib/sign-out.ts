@@ -11,10 +11,10 @@
  *
  * 退出成功后还删掉这个账号留在手机上的三样东西（QA EA-QA-21，架构师确认）：外壳的离线副本
  * `shell:<账号>`（完整的 `/me`：团队、公司背景、产品术语）、看过的数据去向说明 `notice_seen:<账号>`、
- * 最后登录的账号 `last_session_user`。主动退出就是“这台手机不再给这个人用”，这些不该留给下一个人；
+ * 最后登录的账号 `last_session_user`，以及已删除的内容清单和提醒标记（`clearAccountRecords`）。主动退出就是“这台手机不再给这个人用”，这些不该留给下一个人；
  * 被动的登录过期不删（还是同一个人，重新登录后要接着用）。删不掉（存储坏了）不影响退出。
  */
-import { deleteMeta, getMeta } from "./local-queue/store";
+import { clearAccountRecords, deleteMeta, getMeta } from "./local-queue/store";
 import { getSupabase } from "./supabase";
 
 /** 手机上按账号存的小数据的键（外壳、录音前说明、登录页“登录已过期”横幅用）。 */
@@ -28,6 +28,9 @@ async function forgetAccount(userId: string): Promise<void> {
   if ((await getMeta<string>(LAST_SESSION_KEY).catch(() => null)) === userId)
     keys.push(LAST_SESSION_KEY);
   await deleteMeta(keys);
+  // 已删除的内容清单（有客户名称和记录时间）和提醒标记：验收 6“保留到退出登录”——主动退出成功后
+  // 一律清，不管退出前有没有本机内容（架构师 2026-12-23 第 3 点）。
+  await clearAccountRecords(userId);
 }
 
 export async function signOutThisDevice(): Promise<string | null> {
@@ -43,4 +46,35 @@ export async function signOutThisDevice(): Promise<string | null> {
   if (data.session) return "没能退出，请再试一次。";
   if (userId) await forgetAccount(userId).catch(() => undefined);
   return null;
+}
+
+/** 检查登录页能不能打开时最多等多久。 */
+export const LOGIN_CHECK_MS = 5000;
+
+/**
+ * 登录页现在能不能打开（PO 验收 8、Designer 2026-12-23）：退出之后要整页转到 `/login`，可是没有
+ * Service Worker（A12），断网时那一跳只会落到浏览器自己的“无法访问”页。`online` 事件只说明网卡连上了，
+ * 不说明服务器到得了，所以真的去请求一次 `/login`：`response.ok` 才算能打开；`navigator.onLine` 为
+ * false、请求失败、超时（约 5 秒）、非 2xx 都算打不开。不带 cookie（`credentials: "omit"`），不走缓存。
+ */
+export async function loginReachable(
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = LOGIN_CHECK_MS,
+): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl("/login", {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      signal: controller.signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
