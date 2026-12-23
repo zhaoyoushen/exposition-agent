@@ -12,6 +12,7 @@ import type { DeletedEntry } from "@/lib/local-queue/types";
 import { EmptyState } from "../ui/empty-state";
 import { deletedLine } from "./deletion-notice";
 import { useDeviceQueue } from "./device-queue";
+import { KeepTogether } from "../ui/keep-together";
 
 type Group = { key: string; title: string; entries: DeletedEntry[] };
 
@@ -61,12 +62,12 @@ export function DeletedPage() {
         ? groupDeleted(entries).map((group) => (
             <section key={group.key} className="grid gap-1">
               <h2 className="m-0 text-body font-semibold">
-                {group.title} · {group.entries.length} 条
+                <KeepTogether text={`${group.title} · ${group.entries.length} 条`} />
               </h2>
               <ul className="m-0 list-none divide-y divide-line rounded-md border border-line bg-surface p-0">
                 {group.entries.map((entry) => (
                   <li key={entry.itemId} className="px-3 py-2 text-body">
-                    {deletedLine(entry)}
+                    <KeepTogether text={deletedLine(entry)} />
                   </li>
                 ))}
               </ul>

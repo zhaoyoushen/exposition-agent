@@ -105,7 +105,7 @@ export function useRecorder({
   }>({ item: null, seq: 0, writes: Promise.resolve(), failed: false });
   const reason = useRef<StopReason>("done");
   const context = useRef<CaptureContext | null>(null);
-  const pending = useRef<Blob | null>(null);
+  const pending = useRef<{ blob: Blob; durationMs: number } | null>(null);
   const wake = useRef<WakeLockLike | null>(null);
   const muteTimer = useRef<number | null>(null);
   const tick = useRef<number | null>(null);
@@ -149,10 +149,11 @@ export function useRecorder({
 
   /** 写入失败后“再存一次”（08-05）：录音还在内存里。 */
   const retrySave = useCallback(async () => {
-    const blob = pending.current;
-    if (!blob) return;
+    const saved = pending.current;
+    if (!saved) return;
     setPhase("saving");
-    const durationMs = Date.now() - startedAt.current;
+    // 时长按停止那一刻算，不按点“再存一次”的时候算。
+    const { blob, durationMs } = saved;
     try {
       const item = await persistWhole(blob, durationMs);
       pending.current = null;
@@ -225,7 +226,7 @@ export function useRecorder({
           type: rec.mimeType || mime || (mode === "on_stop" ? "audio/mp4" : "audio/webm"),
         });
         // 写入失败时“再存一次”用它：录音一直在内存里，直到真正存进手机。
-        pending.current = blob;
+        pending.current = { blob, durationMs };
         try {
           await draft.current.writes;
           let item: LocalItem | null = null;

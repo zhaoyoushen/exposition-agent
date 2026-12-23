@@ -28,6 +28,7 @@ import { useShell } from "../shell/shell-provider";
 import { Banner, BannerAction } from "../ui/banner";
 import { cx, focusRing } from "../ui/cx";
 import { FloatingToast } from "../ui/floating-toast";
+import { KeepTogether } from "../ui/keep-together";
 import { StatusChip, type StatusTone } from "../ui/status-chip";
 import { CaptureFlow, type CaptureDone, type CaptureMode } from "./capture-flow";
 import { chooseHomeBanner, HomeBannerView, storageLow } from "./home-banner";
@@ -148,8 +149,9 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
   const localRetry = mine.filter((item) => item.state === "transcribe_failed").length;
   const hasBanner = Boolean(banner) || Boolean(micError);
 
+  // 单列网格用 minmax(0, 1fr)：长客户名、横幅不能把整页撑宽（Designer PR #49 复核第 3 处）。
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {micError ? (
         <Banner
           tone="alert"
@@ -221,7 +223,7 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
         <span className="text-meta text-muted">不方便说话时</span>
       </button>
 
-      <section aria-labelledby="recent-title" className="grid gap-2">
+      <section aria-labelledby="recent-title" className="grid grid-cols-[minmax(0,1fr)] gap-2">
         <div className="flex items-center justify-between">
           <h2 id="recent-title" className="m-0 text-title font-bold">
             {mine.length ? `还在手机上 ${mine.length} 条` : "刚刚记的"}
@@ -236,11 +238,13 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
               const chip = listChip(item, { now, online: queue.online, inFlight: queue.inFlight });
               return (
                 <li key={item.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
-                  <div className="min-w-0">
-                    <p className="m-0 truncate text-body font-semibold">
+                  <div className="min-w-0 flex-1">
+                    <p className="m-0 line-clamp-2 text-body font-semibold [overflow-wrap:anywhere]">
                       {itemTitle(item).split(" · ")[0]}
                     </p>
-                    <p className="m-0 text-meta text-muted">{itemMeta(item, now)}</p>
+                    <p className="m-0 text-meta text-muted">
+                      <KeepTogether text={itemMeta(item, now)} />
+                    </p>
                   </div>
                   <StatusChip tone={TONE[chip.tone]}>{chip.text}</StatusChip>
                 </li>

@@ -262,6 +262,8 @@ function ReviewForm({
               setChoice("existing");
               if (!customer) setPicking(true);
             }}
+            // 已经选中但还没选人（面板关掉了）：再点这一项要能重新打开面板（Designer PR #49 复核第 4 处）。
+            onReselect={customer ? undefined : () => setPicking(true)}
             trailing={
               choice === "existing" && customer ? (
                 <button
@@ -279,7 +281,9 @@ function ReviewForm({
           >
             {choice === "existing" && customer ? (
               <span className="grid">
-                <span className="font-semibold">补充给 {customer.contactName || "这位客户"}</span>
+                <span className="line-clamp-2 font-semibold">
+                  补充给 {customer.contactName || "这位客户"}
+                </span>
                 {customer.company ? (
                   <span className="line-clamp-2 text-meta text-muted">{customer.company}</span>
                 ) : null}
@@ -304,7 +308,8 @@ function ReviewForm({
       </div>
       {/* 页面框（AppPage）的 main 有左右和底部内边距：操作栏贴边贴底。 */}
       <ActionBar label="核对操作" className="-mx-4 -mb-6">
-        <div className="grid grid-cols-[8rem_1fr] gap-2">
+        {/* 360 宽时主按钮一行放下（“文字没问题，开始整理”不折行）：“稍后”收窄。 */}
+        <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
           <Button variant="secondary" disabled={busy} onClick={() => router.push("/inbox")}>
             稍后
           </Button>
@@ -313,6 +318,7 @@ function ReviewForm({
             loading={busy}
             disabled={!check.ok}
             onClick={() => void (unknown ? recheck() : submit())}
+            className="whitespace-nowrap"
           >
             {primaryLabel}
           </Button>
@@ -343,12 +349,15 @@ function ChoiceRow({
   id,
   checked,
   onSelect,
+  onReselect,
   children,
   trailing,
 }: {
   id: string;
   checked: boolean;
   onSelect: () => void;
+  /** 这一项已经选中时再点（或按空格）：单选框不会再发 change，用 click 接住。 */
+  onReselect?: () => void;
   children: React.ReactNode;
   trailing?: React.ReactNode;
 }) {
@@ -361,7 +370,7 @@ function ChoiceRow({
     >
       <label
         htmlFor={id}
-        className="flex flex-1 cursor-pointer items-center gap-3 py-2 text-body text-ink"
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 text-body text-ink"
       >
         <input
           id={id}
@@ -369,6 +378,14 @@ function ChoiceRow({
           name="review-choice"
           checked={checked}
           onChange={onSelect}
+          onClick={checked ? onReselect : undefined}
+          onKeyDown={(event) => {
+            // 已选中的单选框按空格，浏览器不一定再发 click（Chromium 不发）。
+            if (event.key === " " && checked && onReselect) {
+              event.preventDefault();
+              onReselect();
+            }
+          }}
           className="size-5"
         />
         <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>

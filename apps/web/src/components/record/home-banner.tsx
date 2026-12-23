@@ -16,6 +16,7 @@ import {
 import type { LocalItem } from "@/lib/local-queue/types";
 import { blockedBody } from "../device/sync-panel";
 import { Banner, BannerAction } from "../ui/banner";
+import { KeepTogether } from "../ui/keep-together";
 
 export type HomeBanner =
   | { kind: "expired_uploading"; count: number }
@@ -77,21 +78,21 @@ export function HomeBannerView({
     const reason = online ? age : "现在没有网络，请尽快连上。";
     if (banner.items.length === 1)
       return (
-        <Banner tone="alert" title={`1 条内容${label}`} action={action}>
+        <Banner tone="alert" title={<KeepTogether text={`1 条内容${label}`} />} action={action}>
           {reason}
         </Banner>
       );
     const earliest = label.replace(/ 删除/, "");
     return (
       <Banner tone="alert" title={`${banner.items.length} 条内容 24 小时内删除`} action={action}>
-        最早的{earliest}。{reason}
+        <KeepTogether text={`最早的${earliest}。${reason}`} />
       </Banner>
     );
   }
   if (banner.kind === "blocked")
     return (
       <Banner tone="alert" title={`有 ${banner.items.length} 条内容无法上传`}>
-        {blockedBody(banner.items, now)}
+        <KeepTogether text={blockedBody(banner.items, now)} />
       </Banner>
     );
   if (banner.kind === "storage_low")
@@ -103,7 +104,8 @@ export function HomeBannerView({
   const label = when(banner.items, now);
   return (
     <Banner tone="warn" title={`${banner.items.length} 条内容还没上传`} action={action}>
-      最早的一条 {label}。{online ? "点“立即同步”现在上传。" : "现在没有网络，请尽快连上。"}
+      <KeepTogether text={`最早的一条 ${label}。`} />
+      {online ? "点“立即同步”现在上传。" : "现在没有网络，请尽快连上。"}
     </Banner>
   );
 }

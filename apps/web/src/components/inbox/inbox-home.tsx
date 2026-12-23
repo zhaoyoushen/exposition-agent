@@ -73,7 +73,7 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="grid gap-2">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-2">
       <h2 className="m-0 text-body font-bold text-ink">
         {title}
         {hint ? <span className="ml-1 text-meta font-normal text-muted">{hint}</span> : null}
@@ -145,7 +145,8 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
     !pending.processing.length;
 
   return (
-    <div className="grid gap-4">
+    // 单列网格用 minmax(0, 1fr)：长客户名、长录入人名不能把整页撑宽（Designer PR #49 复核第 3 处）。
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       {failure ? (
         <div role="alert">
           <EmptyState
@@ -166,9 +167,9 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
             const chip = listChip(item, { now, online: queue.online, inFlight: queue.inFlight });
             const failedText = item.transcribeFailure === "no_speech" ? "没认出文字" : "转写失败";
             return (
-              <li key={item.id} className="grid gap-2 px-3 py-2.5">
+              <li key={item.id} className="grid grid-cols-[minmax(0,1fr)] gap-2 px-3 py-2.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="m-0 font-semibold">未命名客户 · {KIND_LABEL[item.captureKind]}</p>
                     <p className="m-0 text-meta text-muted">
                       {itemMeta(item, now)} · 录音还在这台手机上，不用重录
@@ -192,10 +193,15 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
             );
           })}
           {pending?.retry.map((item) => (
-            <li key={item.lead_id} className="grid gap-2 px-3 py-2.5">
+            <li key={item.lead_id} className="grid grid-cols-[minmax(0,1fr)] gap-2 px-3 py-2.5">
               <div className="flex items-start justify-between gap-2">
-                <Link href={`/leads/${item.lead_id}`} className="min-w-0 text-ink no-underline">
-                  <p className="m-0 font-semibold">{customerTitle(item)}</p>
+                <Link
+                  href={`/leads/${item.lead_id}`}
+                  className="min-w-0 flex-1 text-ink no-underline"
+                >
+                  <p className="m-0 line-clamp-2 [overflow-wrap:anywhere] font-semibold">
+                    {customerTitle(item)}
+                  </p>
                   <p className="m-0 text-meta text-muted">
                     {FAILURE_LINE[item.failure_kind ?? "temporary"]} · {item.count} 条
                   </p>
@@ -221,9 +227,11 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
           {pending.review.map((record) => (
             <li key={record.id}>
               <Link href={`/inbox/review/${record.id}`} className={rowLink}>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="m-0 font-semibold">未命名客户</p>
-                  <p className="m-0 line-clamp-2 text-meta text-ink-2">{record.content}</p>
+                  <p className="m-0 line-clamp-2 text-meta text-ink-2 [overflow-wrap:anywhere]">
+                    {record.content}
+                  </p>
                   <p className="m-0 flex min-w-0 text-meta text-muted">
                     <span className="shrink-0">
                       {formatShortTime(record.captured_at, zone)} ·{" "}
@@ -248,8 +256,10 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
           {pending.confirm.map((draft) => (
             <li key={draft.draft_id}>
               <Link href={`/leads/${draft.lead_id}`} className={rowLink}>
-                <div className="min-w-0">
-                  <p className="m-0 font-semibold">{customerTitle(draft)}</p>
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 line-clamp-2 [overflow-wrap:anywhere] font-semibold">
+                    {customerTitle(draft)}
+                  </p>
                   <p className="m-0 text-meta text-muted">
                     {formatShortTime(draft.created_at, zone)}
                   </p>
@@ -266,7 +276,9 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
           {pending.processing.map((item) => (
             <li key={item.lead_id}>
               <Link href={`/leads/${item.lead_id}`} className={rowLink}>
-                <p className="m-0 font-semibold">{customerTitle(item)}</p>
+                <p className="m-0 min-w-0 flex-1 line-clamp-2 [overflow-wrap:anywhere] font-semibold">
+                  {customerTitle(item)}
+                </p>
                 <StatusChip tone="processing">整理中</StatusChip>
               </Link>
             </li>

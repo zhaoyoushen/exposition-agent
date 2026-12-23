@@ -14,7 +14,6 @@ import {
   byDeleteTime,
   earliestDelete,
   itemTitle,
-  keepTogether,
   rejectReasonText,
   syncRow,
 } from "@/lib/local-queue/labels";
@@ -26,6 +25,7 @@ import { FloatingToast } from "../ui/floating-toast";
 import { Sheet } from "../ui/sheet";
 import { StatusChip, type StatusTone } from "../ui/status-chip";
 import { useDeviceQueue } from "./device-queue";
+import { KeepTogether } from "../ui/keep-together";
 
 const TONE: Record<string, StatusTone> = {
   local: "local",
@@ -97,6 +97,9 @@ export function SyncPanel() {
       return;
     }
     setConfirm(null);
+    // 放弃的是最后的内容：关掉面板，不留一个写着“都已上传”的空面板，提示条也不被面板盖住
+    // （Designer PR #49 复核）。
+    if (rows.length - result.deleted <= 0) queue.closePanel();
     setToast(`已放弃 ${result.deleted} 条内容`);
   }
 
@@ -153,7 +156,7 @@ export function SyncPanel() {
       >
         {blocked.length ? (
           <Banner tone="alert" title={`有 ${blocked.length} 条内容无法上传`} className="mb-3">
-            {blockedBody(blocked, now)}
+            <KeepTogether text={blockedBody(blocked, now)} />
           </Banner>
         ) : null}
         {rows.length ? (
@@ -163,8 +166,12 @@ export function SyncPanel() {
               return (
                 <li key={item.id} className="flex items-start justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="m-0 text-body font-semibold text-ink">{itemTitle(item)}</p>
-                    <p className="m-0 mt-1 text-meta text-muted">{keepTogether(row.detail)}</p>
+                    <p className="m-0 line-clamp-2 text-body font-semibold text-ink [overflow-wrap:anywhere]">
+                      {itemTitle(item)}
+                    </p>
+                    <p className="m-0 mt-1 text-meta text-muted">
+                      <KeepTogether text={row.detail} />
+                    </p>
                     {item.state === "rejected" && !item.blocked ? (
                       <p className="m-0 mt-1 text-meta text-alert-ink">{rejectReasonText(item)}</p>
                     ) : null}

@@ -15,6 +15,7 @@ import type { DeletedEntry } from "@/lib/local-queue/types";
 import { Button } from "../ui/button";
 import { Sheet } from "../ui/sheet";
 import { useDeviceQueue } from "./device-queue";
+import { KeepTogether } from "../ui/keep-together";
 
 /** 已删除的内容一行的文字（告知面板和“已删除的内容”页共用）。 */
 export function deletedLine(entry: DeletedEntry): string {
@@ -62,7 +63,7 @@ export function DeletionNotice() {
       >
         {showing.map((entry) => (
           <li key={entry.itemId} className="py-2.5 text-body text-ink">
-            {deletedLine(entry)}
+            <KeepTogether text={deletedLine(entry)} />
           </li>
         ))}
       </ul>

@@ -416,3 +416,315 @@ test("核对文字：补充给已有客户，选择客户面板按公司名和�
     lead_id: "1ead0000-0000-4000-8000-000000000001",
   });
 });
+
+// ---- Designer PR #49 复核的修改（第 1–5 处和三处小改） ----
+
+/** 让写进 IndexedDB 的 items、chunks 抛 QuotaExceededError（模拟手机存储满），`set(false)` 恢复。 */
+async function installWriteFailure(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __ea08FailWrites?: boolean };
+    w.__ea08FailWrites = false;
+    for (const name of ["add", "put"] as const) {
+      const original = IDBObjectStore.prototype[name];
+      IDBObjectStore.prototype[name] = function (this: IDBObjectStore, ...args: unknown[]) {
+        if (w.__ea08FailWrites && (this.name === "items" || this.name === "chunks"))
+          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        return (original as (...a: unknown[]) => IDBRequest).apply(this, args);
+      } as typeof original;
+    }
+  });
+  return (fail: boolean) =>
+    page.evaluate((value) => {
+      (window as unknown as { __ea08FailWrites?: boolean }).__ea08FailWrites = value;
+    }, fail);
+}
+
+/** 本机库里的内容条数和录音块数（直接读浏览器的 IndexedDB）。 */
+function localCounts(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<{ items: number; chunks: number; states: string[] }>((resolve, reject) => {
+        const open = indexedDB.open("ea-device");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction(["items", "chunks"], "readonly");
+          const items = tx.objectStore("items").getAll();
+          const chunks = tx.objectStore("chunks").count();
+          tx.oncomplete = () => {
+            resolve({
+              items: items.result.length,
+              chunks: chunks.result,
+              states: items.result.map((item: { state: string }) => item.state),
+            });
+            db.close();
+          };
+        };
+      }),
+  );
+}
+
+/** 开始录音（第一次会弹数据去向说明），录一会儿之后让写入失败，点“说完了”，出现失败面板。 */
+async function recordUntilWriteFails(page: Page, setFail: (fail: boolean) => Promise<void>) {
+  await page.getByRole("button", { name: /说一位客户/ }).click();
+  await page.getByRole("button", { name: "知道了，开始录音" }).click();
+  await expect(page.getByRole("dialog", { name: "正在录音" })).toBeVisible();
+  // 先正常写进去两三块，再让存储“满了”：中途失败，失败前和失败后录的都要在。
+  await expect.poll(async () => (await localCounts(page)).chunks).toBeGreaterThan(1);
+  await setFail(true);
+  await page.waitForTimeout(1500);
+  await page.getByRole("button", { name: "说完了" }).click();
+  await expect(page.getByRole("alertdialog", { name: "这段录音没存进手机" })).toBeVisible();
+}
+
+test("边录边写中途写入失败：录音留在内存里，存储恢复后“再存一次”存下整段", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "android-pixel", "边录边写只在 Chromium 上");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const setFail = await installWriteFailure(page);
+  const state = backend();
+  await stub(page, state);
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  state.online = false; // 存下的内容留在手机上，不上传
+  await recordUntilWriteFails(page, setFail);
+  await shoot(page, "12-write-failed");
+  await setFail(false);
+  await page.getByRole("button", { name: "再存一次" }).click();
+  await expect(page.getByText("已存到手机，可以接待下一位了。")).toBeVisible();
+  await expect(page.getByText("还在手机上 1 条")).toBeVisible();
+  // 一条完整的录音（整段一块），半截草稿在同一事务里去掉了。
+  const counts = await localCounts(page);
+  expect(counts).toEqual({ items: 1, chunks: 1, states: ["saved"] });
+  expect(errors.filter((message) => /Quota/.test(message))).toEqual([]);
+});
+
+test("写入失败面板“改为打字记下要点”打开打字屏，打的字存下", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "android-pixel", "边录边写只在 Chromium 上");
+  const setFail = await installWriteFailure(page);
+  const state = backend();
+  await stub(page, state);
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  state.online = false; // 存下的内容留在手机上，不上传
+  await recordUntilWriteFails(page, setFail);
+  await setFail(false);
+  await page.getByRole("button", { name: "改为打字记下要点" }).click();
+  const typing = page.getByRole("dialog", { name: "打字记录" });
+  await expect(typing).toBeVisible();
+  await expect(typing.getByLabel("记录内容")).toBeFocused();
+  await shoot(page, "13-switched-to-typing");
+  await typing.getByLabel("记录内容").fill("录音没存上，打字补：Nordlicht 的 Lena 要样品");
+  await typing.getByRole("button", { name: "存下来" }).click();
+  await expect(page.getByText("已存到手机，可以接待下一位了。")).toBeVisible();
+  // 只剩打的这一条：没存成的半截录音删掉了，不会下次打开时当成“被打断的录音”。
+  const counts = await localCounts(page);
+  expect(counts.items).toBe(1);
+  expect(counts.states).toEqual(["saved"]);
+});
+
+test("打字屏写了字再点✕先确认；没写字直接关", async ({ page }) => {
+  const state = backend();
+  await stub(page, state);
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  state.online = false; // 存下的内容留在手机上，不上传
+  await page.getByRole("button", { name: /打字记录/ }).click();
+  const typing = page.getByRole("dialog", { name: "打字记录" });
+  await typing.getByRole("button", { name: "关闭" }).click();
+  await expect(typing).toHaveCount(0); // 空的：直接关
+  await expect(page.getByRole("dialog", { name: "放弃这段文字？" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: /打字记录/ }).click();
+  await typing.getByLabel("记录内容").fill("Casa Brisa 的 Marco");
+  await typing.getByRole("button", { name: "关闭" }).click();
+  const confirm = page.getByRole("dialog", { name: "放弃这段文字？" });
+  await expect(confirm).toBeVisible();
+  await expect(confirm.getByText("写好的内容不会保存。")).toBeVisible();
+  await shoot(page, "14-typing-discard-confirm");
+  await confirm.getByRole("button", { name: "继续写" }).click();
+  await expect(typing.getByLabel("记录内容")).toHaveValue("Casa Brisa 的 Marco");
+  await typing.getByRole("button", { name: "关闭" }).click();
+  await page.getByRole("button", { name: "放弃", exact: true }).click();
+  await expect(typing).toHaveCount(0);
+  expect((await localCounts(page)).items).toBe(0);
+});
+
+test("核对文字：补充给已有客户没选人就关掉面板，再点这一项（或按空格）能重新打开", async ({
+  page,
+}) => {
+  const state = backend({
+    pending: {
+      retry: [],
+      review: [
+        {
+          id: "a0000000-0000-4000-8000-000000000003",
+          content: "汉堡的 Nordlicht，联系人 Lena",
+          original_content: "汉堡的 Nordlicht，联系人 Lena",
+          capture_kind: "voice",
+          captured_at: "2026-03-12T08:14:00Z",
+          created_by: USER_ID,
+          created_by_name: "王小雨",
+          is_mine: true,
+          resolution: "needs_selection",
+        },
+      ],
+      confirm: [],
+      processing: [],
+      notes_count: 0,
+      needs_action: 1,
+      exhibition_timezone: "Europe/Berlin",
+    },
+  });
+  await stub(page, state);
+  await page.goto("/inbox/review/a0000000-0000-4000-8000-000000000003");
+  const sheet = page.getByRole("dialog", { name: "选择客户" });
+  await page.getByText("补充给已有客户…").click();
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "关闭" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator("#choice-existing")).toBeChecked();
+  await page.getByText("补充给已有客户…").click();
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "关闭" }).click();
+  await page.locator("#choice-existing").focus();
+  await page.keyboard.press("Space");
+  await expect(sheet).toBeVisible();
+});
+
+test("名字很长时记录首页、待处理、核对文字在 360 宽不横向溢出", async ({ page }) => {
+  const longCompany = "深圳市恒信厨具进出口有限公司";
+  const longGerman = "Nordwestdeutsche Haushaltswarengesellschaft mbH";
+  const state = backend({
+    pending: {
+      retry: [],
+      review: [
+        {
+          id: "a0000000-0000-4000-8000-000000000004",
+          content: "汉堡的 Nordlicht，联系人 Lena",
+          original_content: "汉堡的 Nordlicht，联系人 Lena",
+          capture_kind: "voice",
+          captured_at: "2026-03-12T08:14:00Z",
+          created_by: "9d1c0e4a-2222-4a2b-8c3d-000000000009",
+          created_by_name: "Maximilian-Alexander von Hohenzollern-Sigmaringen",
+          is_mine: false,
+          resolution: "needs_selection",
+        },
+      ],
+      confirm: [
+        {
+          draft_id: "d0000000-0000-4000-8000-000000000001",
+          lead_id: "1ead0000-0000-4000-8000-000000000002",
+          company: `${longCompany}${longCompany}`,
+          contact_name: "陈经理",
+          created_at: "2026-03-12T08:30:00Z",
+        },
+      ],
+      processing: [],
+      notes_count: 0,
+      needs_action: 2,
+      exhibition_timezone: "Europe/Berlin",
+    },
+  });
+  await stub(page, state);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  state.online = false;
+  await typeRecord(page, "长名字客户的补充");
+  await expect(page.getByText("还在手机上 1 条")).toBeVisible();
+  // 把这一条改成“补充给一位名字很长的客户”、存了 6 天半（首页出现横幅），直接改 IndexedDB。
+  await page.evaluate(
+    ({ name, savedAt }) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("ea-device");
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction("items", "readwrite");
+          const store = tx.objectStore("items");
+          const all = store.getAll();
+          all.onsuccess = () => {
+            for (const item of all.result)
+              store.put({
+                ...item,
+                firstSavedAt: savedAt,
+                capturedAt: savedAt,
+                target: {
+                  kind: "lead",
+                  leadId: "1ead0000-0000-4000-8000-000000000003",
+                  leadName: name,
+                },
+              });
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    {
+      name: `${longCompany} 陈经理 ${longGerman}`,
+      savedAt: new Date(NOW.getTime() - 6.5 * 86400_000).toISOString(),
+    },
+  );
+  state.online = true;
+  state.submitStatus = 503; // 联网读页面，但这一条一直传不上去：留在“还在手机上”
+  await page.reload();
+  await expect(page.getByRole("main").getByText(longGerman, { exact: false })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert").first()).toBeVisible();
+  // 逐个量正文、底部导航和横幅里元素的右边缘，加上整页宽度。
+  const overflow = () =>
+    page.evaluate(() => {
+      let right = 0;
+      for (const element of document.querySelectorAll("main *, nav *, [role=alert] *"))
+        right = Math.max(right, element.getBoundingClientRect().right);
+      // 手机模拟下内容比屏幕宽时，浏览器会缩小整页来放下（innerWidth 变大），所以和 360 比。
+      return Math.max(right, document.documentElement.scrollWidth, window.innerWidth) - 360;
+    });
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  // 名字最多两行。
+  const nameBox = await page
+    .getByRole("main")
+    .getByText(longGerman, { exact: false })
+    .boundingBox();
+  expect(nameBox!.height).toBeLessThanOrEqual(2 * 26);
+  await page.getByRole("region", { name: "还在手机上 1 条" }).scrollIntoViewIfNeeded();
+  await shoot(page, "15-long-names-record");
+
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page
+    .getByRole("navigation", { name: "主导航" })
+    .getByRole("link", { name: "待处理" })
+    .click();
+  await expect(page.getByText(/Hohenzollern/)).toBeVisible();
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  const confirmName = await page.getByText(/陈经理 · 深圳市/).boundingBox();
+  expect(confirmName!.height).toBeLessThanOrEqual(2 * 26);
+  await shoot(page, "16-long-names-inbox");
+
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.getByRole("link", { name: /汉堡的 Nordlicht/ }).click();
+  const primary = page.getByRole("button", { name: "文字没问题，开始整理" });
+  await expect(primary).toBeVisible();
+  const box = await primary.boundingBox();
+  expect(box!.height).toBeLessThan(60); // 一行放下
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  await shoot(page, "17-review-360");
+});
+
+test("放弃最后一条内容后同步面板关闭，“已放弃”提示看得见", async ({ page }) => {
+  const state = backend({ submitStatus: 422 });
+  await stub(page, state);
+  await page.goto("/record");
+  await typeRecord(page, "展会已经被删除的那一条");
+  await expect.poll(() => state.submits.length).toBe(1);
+  await page.getByRole("button", { name: /1 条无法上传/ }).click();
+  await page.getByRole("button", { name: /放弃这条：/ }).click();
+  await page.getByRole("button", { name: "放弃这条", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText("已放弃 1 条内容")).toBeVisible();
+  await shoot(page, "18-discarded-last");
+});

@@ -137,8 +137,3 @@ export function rejectReasonText(item: LocalItem): string {
   if (item.rejectReason === "lead_deleted") return "这位客户已经被删除。";
   return item.lastFailure?.message?.trim() || "服务器没有接受这条内容。";
 }
-
-/** 日期和时间不拆开折行（states.md 通用规则“删除时间的说法”：“3月14日 16:20”不拆行）。 */
-export function keepTogether(text: string): string {
-  return text.replace(/(日|今天|明天|\d{2}-\d{2}) (\d{2}:\d{2})/g, "$1\u00a0$2");
-}
