@@ -340,14 +340,10 @@ describe("LeadList 删除后不闪空（EA-14 第 5 条）", () => {
       ]),
       pendingCount: 5,
     });
-    markLeadDeleted("a", "已删除 Lena Vogt · Nordlicht Haushalt");
+    markLeadDeleted("a");
     serve((path) => (path.includes("/leads") ? network() : null));
     renderList(false, key);
     expect(screen.getByText("Marco Ruiz")).toBeTruthy();
-    // 删除提示用浮动提示条（不占文档流）。
-    expect(screen.getByRole("status", { name: "" }).textContent).toContain(
-      "已删除 Lena Vogt · Nordlicht Haushalt",
-    );
     expect(screen.queryByText("Lena Vogt")).toBeNull();
     expect(screen.queryByText("这个展会还没有客户")).toBeNull();
     expect(await screen.findByText("客户列表可能不是最新的")).toBeTruthy();

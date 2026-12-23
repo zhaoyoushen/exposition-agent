@@ -23,6 +23,9 @@ import {
   type DeletePhase,
 } from "./leads/delete-record-sheet";
 import { failureCause, isRejection, retryUnclearReason } from "@/lib/request-failure";
+import { setFlashNotice } from "@/lib/flash-notice";
+import { DeleteLeadSheet } from "./leads/delete-lead-sheet";
+import { LeadMoreActions } from "./leads/lead-more-actions";
 import { ProcessingBanner } from "./leads/processing-banner";
 import { Button } from "./ui/button";
 import { FloatingToast } from "./ui/floating-toast";
@@ -332,30 +335,6 @@ function Editor({ leadId }: { leadId: string }) {
     }
   }
 
-  async function remove() {
-    if (!lead) return;
-    setBusy(true);
-    setError("");
-    try {
-      await apiRequest(`/leads/${lead.id}`, { method: "DELETE" });
-      // 回到列表时先显示离开时的列表（去掉这一位）再后台重新读取，不闪空（EA-14 第 5 条）。
-      // 列表用浮动提示条说“已删除 X”（不占文档流，不推动页面）。
-      markLeadDeleted(
-        lead.id,
-        `已删除 ${leadTitle(
-          lead.draft?.candidate_data,
-          lead.confirmed_data,
-          lead.first_captured_at,
-          leadTimezone(lead, current),
-        )}`,
-      );
-      router.replace("/leads");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "删除失败。");
-      setBusy(false);
-    }
-  }
-
   const edited = !!lead?.draft && (lead.draft.revision > 1 || draftDirty);
 
   return (
@@ -541,23 +520,25 @@ function Editor({ leadId }: { leadId: string }) {
               )}
             </section>
           </div>
-          <div className="lead-actions">
-            {!deleting ? (
-              <button className="text-button" disabled={busy} onClick={() => setDeleting(true)}>
-                删除客户
-              </button>
-            ) : (
-              <>
-                <p>删除这位客户及其原文、草稿和处理记录？</p>
-                <button className="button secondary" disabled={busy} onClick={remove}>
-                  确定删除
-                </button>
-                <button className="text-button" onClick={() => setDeleting(false)}>
-                  取消
-                </button>
-              </>
-            )}
-          </div>
+          {/* EA-20 C17：删除客户在“更多操作”里，先确认（delete-lead-sheet.tsx）。 */}
+          <LeadMoreActions
+            canDelete={lead.can_delete !== false}
+            onDelete={() => setDeleting(true)}
+          />
+          <DeleteLeadSheet
+            leadId={lead.id}
+            name={leadName(lead)}
+            open={deleting}
+            onClose={() => setDeleting(false)}
+            onDeleted={() => {
+              // EA-19：回到列表时先显示离开时的列表（去掉这一位）再后台重新读取，不闪空（EA-14
+              // 第 5 条），并从顶部开始（O1）。“已删除 X”只由外壳的 FlashNotice 显示一次。
+              markLeadDeleted(lead.id);
+              const name = leadName(lead);
+              setFlashNotice(name ? `已删除 ${name}` : "已删除这位客户");
+              router.replace("/leads");
+            }}
+          />
           <DeleteRecordSheet
             sequence={deleteTarget?.sequence ?? null}
             effect={deleteTarget?.delete_effect ?? "none"}
@@ -754,4 +735,16 @@ function leadTimezone(lead: Lead, current: { id: string; timezone: string } | nu
   return (
     lead.exhibition_timezone ?? (current?.id === lead.exhibition_id ? current.timezone : undefined)
   );
+}
+
+/** 删除确认面板标题用的名字：草稿或已确认资料里的联系人，没有时用公司；都没有返回 null。 */
+function leadName(lead: { draft?: { candidate_data?: unknown } | null; confirmed_data?: unknown }) {
+  for (const source of [lead.draft?.candidate_data, lead.confirmed_data]) {
+    const data = (source ?? {}) as Record<string, unknown>;
+    for (const key of ["contact_name", "company"]) {
+      const value = data[key];
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+  }
+  return null;
 }

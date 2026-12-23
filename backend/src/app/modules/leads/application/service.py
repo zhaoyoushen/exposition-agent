@@ -676,6 +676,31 @@ class LeadService:
             LeadVersion(lead["id"], lead["version"]).require_version(base_version)
             return lead_view(repo.actor, await repo.confirm(lead["id"], draft_id))
 
+    async def delete_preview(self, lead_id: UUID) -> dict:
+        """删除客户前给确认面板的数字（EA-20 C17，架构师 2026-12-23 定的形状）。只读。
+
+        - 权限和删除相同（客户创建人或管理员），否则 403：看不能删的人不需要这些数字；
+        - ``record_count``：这位客户的记录总数；``others_record_count``：其中不是本人录的；
+        - ``other_recorders``：这些记录的录入人当前显示名（含已移除成员，``team_member_names()``），
+          按条数从多到少，最多 5 个，多出的人数由 ``others_record_count`` 和前端的“等 N 人”说明。
+
+        这些数字只是提示：删除时不传回、也不比对（DELETE 不变），
+        读完到点删除之间有人补记也照常删除。
+        """
+        async with self.unit() as repo:
+            lead = await repo.lead(lead_id)
+            require_creator_or_admin(repo.actor, lead["created_by"])
+            counts = await repo.record_counts_by_author(lead_id)
+            names = await repo.member_names()
+        others = {author: n for author, n in counts.items() if author != repo.actor.user_id}
+        ordered = sorted(others, key=lambda author: (-others[author], names.get(author, "")))
+        return {
+            "record_count": sum(counts.values()),
+            "others_record_count": sum(others.values()),
+            "other_recorder_count": len(others),
+            "other_recorders": [names.get(author, "") for author in ordered[:5]],
+        }
+
     async def delete(self, lead_id: UUID) -> None:
         """删除整个客户：客户创建人（第一个录入的人）或管理员（Q1）。"""
         async with self.unit() as repo:

@@ -16,8 +16,6 @@ import {
   rememberList,
   searchLength,
   clearDeletedLeads,
-  clearDeletedNotice,
-  deletedLeadNotice,
   deletedLeads,
   type ExportSummary,
   type LeadFilter,
@@ -104,12 +102,7 @@ export function LeadList({
   const [exportPanel, setExportPanel] = useState<ExportSummary | null>(null);
   const [exporting, setExporting] = useState(false);
   const [preparing, setPreparing] = useState(false);
-  // 从客户详情删除后回来：先显示“已删除 X”（4 秒，和成功提示条同一种）。
-  const [toast, setToast] = useState<Toast | null>(() => {
-    const notice = deletedLeadNotice();
-    return notice ? { kind: "done", text: notice } : null;
-  });
-  useEffect(() => clearDeletedNotice(), []);
+  const [toast, setToast] = useState<Toast | null>(null);
   const sequence = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
 
