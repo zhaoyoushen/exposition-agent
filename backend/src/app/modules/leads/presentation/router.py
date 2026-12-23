@@ -54,7 +54,10 @@ class CreateLead(RequestBody):
 
 
 class SubmitMessage(RequestBody):
-    """client_captured_at：手机首次暂存的时间（带时区）；超出 [-7 天, +5 分钟] 时服务端校正。"""
+    """client_captured_at：手机首次暂存的时间（带时区）；超出 [-90 天, +5 分钟] 时服务端校正。
+
+    EA-08 之前前端不发送，记录时间就是服务器接收时间。
+    """
 
     client_message_id: UUID
     content: str = Field(min_length=1, max_length=12000, pattern=r"\S")
@@ -237,9 +240,9 @@ async def confirm_draft(draft_id: UUID, body: ConfirmDraft, service: Service) ->
 
 @router.get("/exhibitions/{exhibition_id}/export.xlsx")
 async def export_leads(exhibition_id: UUID, service: Service) -> Response:
-    rows, skipped = await service.export_rows(exhibition_id)
+    rows, skipped, timezone = await service.export_rows(exhibition_id)
     # 文件生成是同步 CPU/内存工作，转入线程避免阻塞 API 的事件循环。
-    content = await run_in_threadpool(export_workbook, rows)
+    content = await run_in_threadpool(export_workbook, rows, timezone)
     return Response(
         content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

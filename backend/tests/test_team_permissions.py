@@ -521,12 +521,14 @@ def test_profile_names_and_capture_time(env):
     process_draft = api.message(a1, lead["conversation_id"])
     api.process(a1, process_draft["id"])
     assert api("GET", f"/leads/{lead['id']}", a1)["draft"]["confirmer_name"] == "Alice Zhang"
-    # 采集时间：范围内原样采用；早于 7 天或晚于 5 分钟改用接收时间并标记，原始值保留。
+    # 采集时间：范围内原样采用；早于 90 天（EA-02b 起，原为 7 天）或晚于 5 分钟改用接收时间并标记，
+    # 原始值保留。
     notes = api("GET", f"/exhibitions/{fair['id']}/conversation", a1)
     now = datetime.now(UTC)
     cases = [
         (now - timedelta(days=1), False),
-        (now - timedelta(days=8), True),
+        (now - timedelta(days=8), False),
+        (now - timedelta(days=91), True),
         (now + timedelta(minutes=10), True),
         (None, False),
     ]

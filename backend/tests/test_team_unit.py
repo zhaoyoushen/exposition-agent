@@ -97,8 +97,10 @@ RECEIVED = datetime(2026, 12, 21, 12, tzinfo=UTC)
     "client,expected,corrected",
     [
         (None, RECEIVED, False),
-        (RECEIVED - timedelta(days=7), RECEIVED - timedelta(days=7), False),
-        (RECEIVED - timedelta(days=7, microseconds=1), RECEIVED, True),
+        # EA-02b：下限从 7 天改为 90 天（PO 规则），两端都包含。
+        (RECEIVED - timedelta(days=90), RECEIVED - timedelta(days=90), False),
+        (RECEIVED - timedelta(days=90, microseconds=1), RECEIVED, True),
+        (RECEIVED - timedelta(days=8), RECEIVED - timedelta(days=8), False),
         (RECEIVED + timedelta(minutes=5), RECEIVED + timedelta(minutes=5), False),
         (RECEIVED + timedelta(minutes=5, microseconds=1), RECEIVED, True),
         (RECEIVED - timedelta(hours=3), RECEIVED - timedelta(hours=3), False),
