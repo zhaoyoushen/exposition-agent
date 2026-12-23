@@ -310,7 +310,7 @@
         </div>
       </div>
     </div>
-    <p class="frame-caption">23-09 这位客户没有别的记录、也没有已确认的资料：加一句“这位客户没有别的记录，会一起删除。”。有已确认资料的客户不删除（Product Owner 2026-12-23）。</p>
+    <p class="frame-caption">23-09 服务器返回 <code>deletes_customer</code> 为 true 时（这位客户没有别的记录、没有已确认的资料，并且拆分的人有权删除这位客户：客户的创建人或管理员）：加一句“这位客户没有别的记录，会一起删除。”；为 false 时不显示这一句，客户留着（Product Owner 2026-12-23，第三个条件是架构师 2026-12-23 补充）。</p>
   </div>
 
   <!-- 23-10 拆分确认 · 手动改过 -->
@@ -533,7 +533,7 @@
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
-    <p class="frame-caption">23-17 有更新的草稿、表单里有没保存的修改（<code>DRAFT_SUPERSEDED</code>，§4.2 C）：第一句加“谁、何时”——“有新的整理结果（王小雨，10:32）。”，其余不变。新布局里这一行在说明句“以下由 AI 整理……”下面、原文上面。是本人自己引起的（<code>by_name</code> 是当前用户）或者没有带名字时，不加括号。时间按展会时区，当天只写时刻，不是当天写“03-12 10:32”。</p>
+    <p class="frame-caption">23-17 有更新的草稿、表单里有没保存的修改（<code>DRAFT_SUPERSEDED</code>，§4.2 C）：第一句加“谁、何时”——“有新的整理结果（王小雨，10:32）。”，其余不变。新布局里这一行在说明句“以下由 AI 整理……”下面、原文上面。是本人自己引起的（服务器给的 <code>by_me</code> 为 true）或者没有带名字时，不加括号。时间按展会时区，当天只写时刻，不是当天写“03-12 10:32”。</p>
   </div>
 
   <!-- 23-18 DRAFT_SUPERSEDED 保存按钮上方 -->
