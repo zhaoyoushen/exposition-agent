@@ -10,9 +10,9 @@ import os
 from uuid import uuid4
 
 import httpx
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from local_stack import connect_local
 from psycopg import sql
 from test_workspace_integration import local_users  # noqa: F401
 
@@ -27,7 +27,7 @@ pytestmark = pytest.mark.skipif(
 def table_row_counts(admin_url: str) -> dict[str, int]:
     """用管理连接统计 app 与 storage schema 中每张表的行数（绕过 RLS，看到全部数据）。"""
     url = admin_url.replace("postgresql+psycopg://", "postgresql://", 1)
-    with psycopg.connect(url) as db:
+    with connect_local(url) as db:
         tables = db.execute(
             """SELECT table_schema, table_name FROM information_schema.tables
             WHERE table_schema IN ('app', 'storage') AND table_type = 'BASE TABLE'

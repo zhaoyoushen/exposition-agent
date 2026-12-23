@@ -22,9 +22,10 @@ import pytest
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from fastapi.testclient import TestClient
+from local_stack import connect_local
 from processing_support import run_all, unfinished
 from sqlalchemy import create_engine
-from team_support import as_admin, as_user
+from team_support import admin_url, as_admin, as_user
 from test_lead_contracts import sample_fields
 from test_team_structure import BACKEND, alembic_upgrade, stamp
 from test_workspace_integration import local_users  # noqa: F401
@@ -572,7 +573,10 @@ def test_tb0007_backfills_existing_drafts_and_runs(env):
             [lead["id"]],
         ).fetchall()
         assert superseded
-    engine = create_engine(settings.migration_database_url.get_secret_value())
+    # 迁移角色的引擎只经 connect_local 拿连接（EA-SEC-05，同 test_submission_receipts.py）。
+    engine = create_engine(
+        "postgresql+psycopg://", creator=lambda: connect_local(admin_url(settings))
+    )
     try:
         # 模拟停在 tb0006、已有数据的库：执行 tb0007 自己的降级（删两列），再升级回来。
         with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
