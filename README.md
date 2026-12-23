@@ -298,7 +298,7 @@ npx.cmd playwright test -c playwright.invites.config.ts --project=android-pixel 
 - 不加 `--project` 时三个项目都跑（Edge 单个项目本机约 8 分钟）。移动项目是引擎加设备参数的模拟，不等于真机。
 - 非默认的 Supabase 栈用 `TEST_SUPABASE_WORKDIR` 指定 `--workdir`（测试和账号清理都读它），`SUPABASE_CLI` 可指定 CLI 可执行文件；后端和前端仍读 `backend/.env`、`apps/web/.env.local`。换了 `E2E_WEB_PORT` 时，这个栈 `supabase/config.toml` 的 `additional_redirect_urls` 也要允许新端口的 `/auth/callback`，否则邮件确认用例会跳到 3000。
 - 测试账号的邮箱是 `e2e-<本次运行编号>-…@example.test`；跑完由 `tests/support/invites-teardown.ts` 按运行编号删除（先删团队再删账号，与其他 e2e 共用 `backend/tests/cleanup_test_users.py`）。
-- 账号清理和后端集成测试的辅助函数只连本机栈（EA-SEC-05，`backend/tests/local_stack.py`）：数据库和 Auth 地址必须是字面的 `127.0.0.1` 或 `[::1]`，并与 `supabase status` 的 `DB_URL`、`API_URL` 一致（`localhost`、Unix 套接字、多个 host 都会被拒绝）。`PGHOST`、`PGHOSTADDR`、`PGPORT` 不起作用（stderr 提示一行已忽略）；设置了 `PGSERVICE` 或 `PGSERVICEFILE` 时拒绝运行，先在当前终端清掉它们。HTTP 不使用代理环境变量和系统代理，Auth 返回重定向视为失败。
+- 账号清理和后端集成测试里由测试代码自己打开的数据库连接和 Auth/REST 请求，经 `backend/tests/local_stack.py` 只连本机栈（EA-SEC-05）：数据库和 Auth 地址必须是字面的 `127.0.0.1` 或 `[::1]`，并与 `supabase status` 的 `DB_URL`、`API_URL` 一致（`localhost`、Unix 套接字、多个 host 都会被拒绝）。`PGHOST`、`PGHOSTADDR`、`PGPORT` 不起作用（stderr 提示一行已忽略）；设置了 `PGSERVICE` 或 `PGSERVICEFILE` 时拒绝运行，先在当前终端清掉它们。HTTP 不使用代理环境变量和系统代理，Auth 返回重定向视为失败。**还没有覆盖**：迁移走 alembic 子进程（`test_team_structure.py` 的 `alembic_upgrade()`、`scripts/local_supabase.py` 的 `apply_migrations()`，以及 `ensure_runtime_role()`），它们仍然读 `PGHOSTADDR`；被测应用自己的连接和 HTTP 也不经这个模块。跑集成测试前不要设置 `PGHOSTADDR`。
 - CI 的 `e2e-invites` 任务在 `apps/web/**`、`backend/**`、`supabase/**`、`scripts/configure-local.py`、`scripts/local_supabase.py` 或工作流变化时，用一次性的本地 Supabase 并行跑 `webkit-iphone`、`android-pixel` 两个项目；它不是必需检查。
 
 `npm run build` 构建生产版本；随后 `npm run start` 启动。生产首页不显示联调入口，`/dev/health` 返回 404。这些是本地生产构建验证，尚未部署公网服务。
