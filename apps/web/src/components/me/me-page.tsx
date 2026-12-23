@@ -7,11 +7,12 @@ import { useShell } from "../shell/shell-provider";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { cx, focusRing } from "../ui/cx";
-import { CompanyBackgroundForm } from "./company-background-form";
 
 /**
- * “我的”首页（ia-and-flows §2）：本人和团队、展会入口、公司背景、退出登录。
- * 发件人资料（EA-10）、团队成员与邀请（EA-03）、这台手机的未上传内容（EA-08）由对应故事加入。
+ * “我的”首页（states.md §0“‘我的’页面的入口”，样稿 07-02）：账号信息，然后一组入口——
+ * 我的展会、当前展会设置（有当前展会时）、团队成员、公司背景与术语——最后是单独的“退出登录”。
+ * 公司背景与术语是入口，点进去是单独的编辑页（EA-20，/me/company）。
+ * 发件人资料（EA-10）、这台手机（EA-08）由对应故事按同一顺序加在“公司背景与术语”之后。
  */
 export function MePage() {
   const { me, email, current, signOut } = useShell();
@@ -54,17 +55,11 @@ export function MePage() {
           {current ? (
             <MenuLink href={`/me/exhibitions/${current.id}`}>当前展会设置</MenuLink>
           ) : null}
-          {/* EA-03 团队成员与邀请链接：入口在“我的”下面（EA-16 外壳）。 */}
+          {/* EA-03 团队成员与邀请链接：所有角色都能看到；普通成员进去只看列表。 */}
           <MenuLink href="/team">团队成员</MenuLink>
+          <MenuLink href="/me/company">公司背景与术语</MenuLink>
         </ul>
       </nav>
-
-      <Card as="section" aria-labelledby="me-company" className="mb-4">
-        <h2 id="me-company" className="m-0 mb-3 text-body font-semibold">
-          公司背景
-        </h2>
-        <CompanyBackgroundForm />
-      </Card>
 
       {error ? (
         <p role="alert" className="m-0 mb-2 text-meta text-alert-ink">

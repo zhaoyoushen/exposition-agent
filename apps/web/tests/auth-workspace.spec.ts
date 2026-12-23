@@ -79,9 +79,14 @@ test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏�
     await expect(page.getByLabel("默认负责人")).toHaveValue("Marie");
     await page.getByRole("link", { name: "我的展会" }).click();
     await nav.getByRole("link", { name: "我的" }).click();
+    // EA-20：公司背景与术语是“我的”里的入口，点进去是单独的编辑页（PATCH /team 带 request_id）。
+    await page.getByRole("link", { name: "公司背景与术语" }).click();
     await page.getByLabel("公司介绍").fill("出口棉布袋");
-    await page.getByRole("button", { name: "保存公司背景" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "公司背景已保存" })).toBeVisible();
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "已保存" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel("公司介绍")).toHaveValue("出口棉布袋");
+    await page.getByRole("link", { name: "返回我的" }).click();
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,

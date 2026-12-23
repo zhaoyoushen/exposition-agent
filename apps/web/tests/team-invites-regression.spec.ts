@@ -31,7 +31,7 @@ import {
  * - S1–S8：补做的验收条目（第 5、12、20、23、25、26、27、31 条，“登录没成功”横幅）；S7 是数据库锁时序，不在浏览器里，没有收进来；
  * - H1–H6：D1 修复（/join 监听 hashchange，cb789ad）的复查；
  * - D3-1–D3-3：D3 修复（重试移除得到 404 后刷新成员列表，403aded）的复查。
- * D2、D4、D5（EA-20）是 test.fixme：写的是决定好的期望行为，现在因为功能没做会失败，所以跳过；不把现在的行为断言成正确。
+ * D2、D4、D5 原来是 test.fixme，EA-20 实现后改成正常用例（按 QA EA-QA-14 r2 的 N1、N2、N4、N6 收紧）。
  * 用 playwright.invites.config.ts 运行，前提见 support/invite-stack.ts。
  */
 requireLocalStack();
@@ -118,7 +118,7 @@ test("S2 第 20 条：移除没成功后“再移除一次”，服务器返回 
   );
   await page.getByRole("button", { name: "再移除一次" }).click();
   expect((await resp).status()).toBe(404);
-  await expect(page.locator("main [role=status]")).toContainText("已移除");
+  await expect(page.locator("main [role=status]").filter({ hasText: "已移除" })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(memberRow(page, member)).toHaveCount(0);
   await page.reload();
@@ -236,6 +236,7 @@ test("S5 第 31 条：15-07 状态下点“‹ 回到首页”：不发邀请请
     await route.fulfill(lost(502));
   });
   await page.route("**/api/v1/invites/preview", (route) => route.abort("internetdisconnected"));
+  await page.route("**/api/v1/team", (route) => route.abort("internetdisconnected")); // 断网（EA-20 F1）
   await page.getByRole("button", { name: "加入", exact: true }).click();
   await expect(page.getByText("没能确认是否加入成功")).toBeVisible();
   const calls = trackApi(page);
@@ -304,26 +305,102 @@ test("S8 第 26 条：内存里的邮箱和密码在登录成功、重新注册�
     await expect(firstHeading(p)).toHaveText("先登录，再加入团队");
     await ctx.close();
   }
-  // (c) 离开加入流程（点页头链接去别处），再后退回 /join
+  // (c) 离开加入流程（点页头链接去别处），新页面一出现就后退回 /join（不停顿）。
+  // 架构师第 26 条细化（2026-12-23）：别的路由替换了等待页，就算离开；最晚在新页面第一次绘制前清空。
+  // 所以后退回来的必须是普通的 15-14（不是还拿着密码的 15-15），也不会自动登录。
   {
     const { token } = await namedTeam(request, "s8c");
     const ctx = await browser.newContext();
     const p = await ctx.newPage();
     await p.goto(linkFor(baseURL!, token));
     await registerFromInvite(p, testEmail("s8c"), testPassword());
+    // 同一个文档的标记：后退回来的是同一个文档（应用内导航），不是重新加载（QA O4、N3）。
+    await p.evaluate(() => ((window as unknown as { __s8: number }).__s8 = 1));
+    const signIns: string[] = [];
+    p.on("request", (r) => {
+      if (r.url().includes("/auth/v1/token")) signIns.push(r.url());
+    });
     await p.getByRole("link").first().click();
     await p.waitForURL((u) => u.pathname !== "/join");
-    // 等新页面真正换上（等待页已卸载），再停 1.5 秒才后退（QA 原用例也这样）。
-    // 已知产品问题（低，EA-20）：清空写在等待页卸载后的定时器里，新页面一换上就后退时 /join 已重新挂载，
-    // 清空被跳过，回到 15-15、内存里的密码还在。WebKit 上 20 次里 6 次（QA EA-QA-14 r2），停 10 毫秒以上没有出现；
-    // 本机整套运行中这里一共失败过 3 次（WebKit 2 次、android-pixel 1 次）。修好（路由变化时同步清空）后可以去掉这个等待。
     await expect(p.getByRole("heading", { name: "去邮箱确认，再回到这一页" })).toHaveCount(0);
-    await p.waitForTimeout(1500);
     await p.goBack();
     await p.waitForURL(/\/join/);
     await expect(firstHeading(p)).toHaveText("先登录，再加入团队");
+    expect(await p.evaluate(() => (window as unknown as { __s8?: number }).__s8)).toBe(1);
+    expect(signIns).toEqual([]);
     await ctx.close();
   }
+});
+
+/*
+ * S8 重复（EA-20 第 14 条，架构师对第 26 条的验收）：新页面一出现就后退，20 次里 0 次回到还拿着
+ * 邮箱和密码的等待页，WebKit 和 Chromium 各至少 20 次。放在一个用例里循环 20 次，CI 的 webkit-iphone
+ * 和 android-pixel 每跑一次就各得到 20 次。
+ * 注册请求在浏览器里用替身回答“已注册、待确认邮箱”（不建真账号）：这里只检查前端内存的清理时机，
+ * 本机 Supabase 每 5 分钟每个 IP 只允许 30 次注册和登录，20 次真注册会挤掉别的用例。真注册的路径见上面 S8 (c)。
+ */
+test("S8 重复 20 次：离开等待页后立即后退，回到的是普通邀请页，没有自动登录", async ({
+  browser,
+  request,
+  baseURL,
+}) => {
+  test.setTimeout(300_000);
+  const { token } = await namedTeam(request, "s8r");
+  const ctx = await browser.newContext();
+  const p = await ctx.newPage();
+  await p.route("**/auth/v1/signup*", async (route) => {
+    const body = route.request().postDataJSON() as { email: string };
+    const now = new Date().toISOString();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: crypto.randomUUID(),
+        aud: "authenticated",
+        role: "",
+        email: body.email,
+        email_confirmed_at: null,
+        confirmation_sent_at: now,
+        created_at: now,
+        updated_at: now,
+        app_metadata: { provider: "email", providers: ["email"] },
+        user_metadata: {},
+        identities: [],
+      }),
+    });
+  });
+  const signIns: string[] = [];
+  p.on("request", (r) => {
+    if (r.url().includes("/auth/v1/token")) signIns.push(r.url());
+  });
+  await p.goto(linkFor(baseURL!, token));
+  const failures: number[] = [];
+  for (let run = 1; run <= 20; run += 1) {
+    await expect(firstHeading(p)).toHaveText("先登录，再加入团队");
+    const password = testPassword();
+    await registerFromInvite(p, testEmail(`s8r${run}`), password);
+    if (run === 1) {
+      // 邮箱和密码只在模块内存里：不在 sessionStorage、localStorage、Cookie 和地址里。
+      const stored = await p.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }));
+      expect(stored).not.toContain(password);
+      expect((await ctx.cookies()).map((c) => c.value).join()).not.toContain(password);
+      expect(p.url()).not.toContain(password);
+    }
+    await p.getByRole("link").first().click();
+    await p.waitForURL((u) => u.pathname !== "/join");
+    await p.goBack(); // 不停顿
+    await p.waitForURL(/\/join/);
+    const heading = await firstHeading(p).textContent();
+    if (heading?.trim() !== "先登录，再加入团队") failures.push(run);
+    if ((await p.getByRole("heading", { name: "去邮箱确认，再回到这一页" }).count()) > 0) {
+      // 万一回到了等待页：记下这次失败，换个页面清掉再继续，让 20 次都跑完、报告里看到总数。
+      await p.getByRole("button", { name: "邮箱填错了，重新注册" }).click();
+      await p.goBack();
+    }
+  }
+  expect(failures, `failed runs: ${failures.join(",")}`).toEqual([]);
+  expect(signIns).toEqual([]);
+  await ctx.close();
 });
 
 // ======================= H1–H6：D1 修复（/join 监听 hashchange）复查 =======================
@@ -415,8 +492,7 @@ test("H2 停在链接 A 的确认页，同一标签页打开链接 B：显示 B�
 
 /*
  * H3：正在加入 A 时同一标签页打开 B。这里只断言已确定的规则“不经点击不接受”：
- * 打开 B 之后不会自动发出 B 的接受。PO 已决定先告诉用户 A 的结果（D4，EA-20），但界面和文案还没定，
- * 所以这里不断言页面显示什么，也不去点 B 的“加入”；见文件末尾的 test.fixme。
+ * 打开 B 之后不会自动发出 B 的接受。先告诉用户 A 的结果（D4，EA-20）见文件末尾的 D4 用例。
  */
 for (const mode of ["before-server", "after-server"] as const) {
   test(`H3 正在加入 A（接受挂起，${mode}）时同一标签页打开 B：不自动接受 B`, async ({
@@ -479,6 +555,7 @@ test("H4 15-07、已加入、拒绝页、链接无效页上换 hash：重新核�
       await route.fulfill(lost(502));
     });
     await page.route("**/api/v1/invites/preview", (route) => route.abort("internetdisconnected"));
+    await page.route("**/api/v1/team", (route) => route.abort("internetdisconnected")); // 断网（EA-20 F1）
     await page.getByRole("button", { name: "加入", exact: true }).click();
     await expect(page.getByText("没能确认是否加入成功")).toBeVisible();
     await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -634,7 +711,7 @@ test("D3-1 重试移除得到 404：提示已移除、面板关闭、那一行�
 
 /*
  * D3-2：404 之后读取成员列表也失败。“已移除”的结论、不卡住、刷新后一致是确定的，断言这些；
- * 这一行在列表里还留着（D5）按 PO 的决定要改（告诉用户列表没刷新并能再读一次，EA-20），见文件末尾的 test.fixme。
+ * 这时列表可能不是最新的（D5），EA-20 显示“成员列表可能不是最新的”，见文件末尾的 D5 用例。
  */
 for (const how of ["network", "server"] as const) {
   test(`D3-2 404 之后读取成员列表也失败（${how}）：仍提示已移除、不卡住，刷新后列表一致`, async ({
@@ -654,7 +731,7 @@ for (const how of ["network", "server"] as const) {
             }),
     );
     await page.getByRole("button", { name: "再移除一次" }).click();
-    await expect(page.locator("main [role=status]")).toContainText("已移除");
+    await expect(page.locator("main [role=status]").filter({ hasText: "已移除" })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /正在/ })).toHaveCount(0);
     await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -684,15 +761,12 @@ test("D3-3 404 之后刷新的列表与服务器一致（背后又加了一个�
   );
 });
 
-// ======================= 还没实现的决定（EA-20）：test.fixme =======================
-/*
- * 下面三个用例写的是已经决定（或部分决定）的期望行为，现在的页面还没实现，所以标成 test.fixme（跳过）。
- * 不能写成空壳：去掉 fixme 后它们必须因为功能没做而失败，等 EA-20 实现后才通过（EA-QA-14 P1）。
- */
+// ======================= D2、D4、D5（EA-20 实现，原来是 test.fixme） =======================
 
 /**
  * 结果有没有让读屏知道：焦点在这个标题上，或者标题文字出现在一个 live 区域
- * （role=status / role=alert / aria-live 不是 off）里。两种都算，具体用哪种由 Designer 定。
+ * （role=status / role=alert / aria-live 不是 off）里。两种都算（EA-20 用的是焦点移到标题）。
+ * N1：live 区域不能包住整页（例如挂在 <body> 上）——它的文字长度要和标题接近，不然会把整页再读一遍。
  */
 async function announced(page: Page, heading: string) {
   return page.evaluate((text) => {
@@ -702,17 +776,22 @@ async function announced(page: Page, heading: string) {
       ...document.querySelectorAll(
         '[role="status"],[role="alert"],[aria-live]:not([aria-live="off"])',
       ),
-    ].some((el) => (el.textContent ?? "").includes(text));
+    ].some((el) => {
+      const content = (el.textContent ?? "").trim();
+      return (
+        content.includes(text) && !el.contains(h1 ?? null) && content.length <= text.length + 40
+      );
+    });
   }, heading);
 }
 
-test.fixme("D2（EA-20）/join 的结果出现时读屏能知道：live 区域播报，或焦点移到结果标题", async ({
+test("D2（EA-20）/join 的结果出现时读屏能知道：live 区域播报，或焦点移到结果标题", async ({
   page,
   request,
   baseURL,
 }) => {
-  // 期望（PO：结果页要让读屏播报）：确认页、已经是成员、两种拒绝页、加入成功、链接无效、没有找到邀请链接
-  // 出现时，用 role=status / alert 播报，或把焦点移到结果标题。现在没有 live 区域、焦点停在 body（EA-QA-12 D2）。
+  // PO：确认页、已经是成员、两种拒绝页、加入成功、链接无效、没有找到邀请链接出现时，读屏要能知道。
+  // EA-20 的做法：焦点移到结果标题（h1，tabIndex=-1）。
   test.setTimeout(180_000);
   const check = async (heading: string) => {
     await expect(firstHeading(page)).toHaveText(heading);
@@ -755,39 +834,154 @@ test.fixme("D2（EA-20）/join 的结果出现时读屏能知道：live 区域�
   await check("没有找到邀请链接");
 });
 
-test.fixme("D4（EA-20）正在加入 A 时同一标签页打开 B：先告诉用户 A 的结果", async () => {
-  // PO 决定：先告诉用户 A 的结果（包括 A 其实没加入成功的情况），再处理 B；文案由 Designer 定。
-  // 现在：页面直接换成 B 的确认页或拒绝页，不提 A（EA-QA-12 D4，构造方法见上面的 H3）。
-  // 期望的界面（在哪里、怎么告诉）还没定，写不出断言；去掉 fixme 时必须先把断言写出来。
-  throw new Error("D4: expected UI not specified yet (EA-20)");
+/*
+ * D4（EA-20）：正在加入 A 时同一标签页打开 B。B 先等 A 有结果，用浮动提示条告诉用户 A 的结果
+ * （Designer 2026-12-23 定的文案），再显示 B 自己的页面；任何情况下都不经点击加入 B（架构师条件 4）。
+ * N2：A 成功和 A 失败两种都断言“打开 B 之后能看到 A 的结果（至少 A 的团队名）”。
+ */
+for (const outcome of ["joined", "refused"] as const) {
+  test(`D4（EA-20）正在加入 A 时同一标签页打开 B：先告诉用户 A 的结果（A ${outcome}）`, async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    const a = await namedTeam(request, `d4a${outcome.slice(0, 1)}`);
+    const b = await namedTeam(request, `d4b${outcome.slice(0, 1)}`);
+    const user = await createUser(request, `d4u${outcome.slice(0, 1)}`);
+    await signInToRecord(page, user);
+    await page.goto(linkFor(baseURL!, a.token));
+    await expect(confirmHeading(page, a.teamName)).toBeVisible();
+    // 确认页之后个人团队里有了客户 → 点“加入”时服务器拒绝 A（409 HAS_CUSTOMER_DATA）。
+    if (outcome === "refused") await addCustomer(request, user);
+    const accepted: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/api/v1/invites/accept")) accepted.push(r.postData() ?? "");
+    });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    await page.route("**/api/v1/invites/accept", async (route) => {
+      const res = await route.fetch(); // A 已在服务器上处理
+      await gate;
+      await route.fulfill({ response: res }).catch(() => {});
+    });
+    await page.getByRole("button", { name: "加入", exact: true }).click();
+    await expect(page.getByRole("button", { name: "正在加入" })).toBeVisible();
+    await sameTabOpen(page, baseURL!, b.token);
+    await expect(page.getByText("正在核对邀请链接…")).toBeVisible();
+    release();
+    const toast =
+      outcome === "joined"
+        ? page.getByText(`你已加入“${a.teamName}”。`)
+        : page.getByRole("status").filter({ hasText: `没有加入“${a.teamName}”。` });
+    await expect(toast).toBeVisible();
+    // B 的页面照常出来（确认页或拒绝页），等用户点；不自动接受 B。
+    await expect(firstHeading(page)).toContainText(b.teamName);
+    await page.waitForTimeout(500);
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]).toContain(a.token);
+    expect(accepted.join()).not.toContain(b.token);
+    if (outcome === "refused") {
+      await page.getByRole("button", { name: "知道了" }).click();
+      await expect(toast).toHaveCount(0);
+    }
+  });
+}
+
+/*
+ * QA EA-QA-19 F1（EA-20 D4，架构师 2026-12-23 的结果表）：接受在服务器上成功、回应丢失（502），
+ * 自动核对之前管理员重新生成了链接，旧令牌失效。预览说不了话，按加入前后的团队 id 判断 → 已加入，
+ * 不能说“没有加入”。另一个用例：团队也读不到 → 没能确认（15-07）。
+ */
+for (const withB of [false, true]) {
+  test(`F1（EA-20）接受已成功、回应丢失、链接已被重新生成 → 已加入 A${withB ? "（同时打开了 B）" : ""}`, async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    const a = await namedTeam(request, `f1a${withB ? "b" : ""}`);
+    const b = withB ? await namedTeam(request, "f1b") : null;
+    const user = await createUser(request, `f1u${withB ? "b" : ""}`);
+    await signInToRecord(page, user);
+    await page.goto(linkFor(baseURL!, a.token));
+    await expect(confirmHeading(page, a.teamName)).toBeVisible();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    await page.route("**/api/v1/invites/accept", async (route) => {
+      expect((await route.fetch()).status()).toBe(200); // 服务器真的加入了
+      await newInvite(request, a.admin); // 管理员重新生成了链接：旧令牌失效
+      await gate;
+      await route.fulfill(lost(502)); // 回应丢了
+    });
+    await page.getByRole("button", { name: "加入", exact: true }).click();
+    if (b) {
+      await sameTabOpen(page, baseURL!, b.token);
+      await expect(page.getByText("正在核对邀请链接…")).toBeVisible();
+    }
+    release();
+    if (b) {
+      await expect(page.getByText(`你已加入“${a.teamName}”。`)).toBeVisible();
+      await expect(firstHeading(page)).toContainText(b.teamName);
+    } else {
+      await expect(page.getByRole("heading", { name: `已加入“${a.teamName}”` })).toBeVisible();
+    }
+    await expect(page.getByText(/没有加入“/)).toHaveCount(0);
+    expect((await me(request, user)).team.name).toBe(a.teamName);
+  });
+}
+
+test("F1（EA-20）接受结果不明确、链接已失效、当前团队也读不到 → 没能确认，不说没加入", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const a = await namedTeam(request, "f1c");
+  const user = await createUser(request, "f1uc");
+  await signInToRecord(page, user);
+  await page.goto(linkFor(baseURL!, a.token));
+  await expect(confirmHeading(page, a.teamName)).toBeVisible();
+  await page.route("**/api/v1/invites/accept", async (route) => {
+    await route.fetch();
+    await newInvite(request, a.admin);
+    await page.route("**/api/v1/team", (r) => r.abort("internetdisconnected"));
+    await route.fulfill(lost(502));
+  });
+  await page.getByRole("button", { name: "加入", exact: true }).click();
+  await expect(page.getByText("没能确认是否加入成功")).toBeVisible();
+  await expect(page.getByRole("button", { name: "重新确认" })).toBeVisible();
+  await expect(page.getByText(/没有加入“|没加入成功/)).toHaveCount(0);
 });
 
-test.fixme("D5（EA-20）重试移除得到 404、读取成员列表也失败：告诉用户列表没刷新，并能再读一次", async ({
+test("D5（EA-20）重试移除得到 404、读取成员列表也失败：告诉用户列表没刷新，并能再读一次", async ({
   page,
   request,
 }) => {
-  // PO 决定：要告诉用户列表没有刷新，并且能再读一次。文案由 Designer 定，所以这里不断言原文，
-  // 只断言：有一条出错提示（role=alert 或 status，不是“已移除”那条），有一个再读一次的按钮，
-  // 点它（网络恢复后）会重新读取列表，那一行消失，不需要刷新整页。
-  // 现在：只提示“已移除 X。”，那一行留到刷新页面（EA-QA-12 D5，构造方法同上面的 D3-2）。
+  // PO 决定：要告诉用户列表没有刷新，并且能再读一次。Designer 2026-12-23 定的写法：黄色横幅
+  // “成员列表可能不是最新的”，动作“重新读取”。N6：按横幅标题找，不按“不含已移除”找；
+  // N4：按钮名字精确匹配“重新读取”，并断言点它不会再发 DELETE。
   const { member } = await failedRemovalThenRemovedElsewhere(page, request, "D5");
   await page.route("**/api/v1/team/members", (route) =>
     route.request().method() === "GET" ? route.abort("internetdisconnected") : route.fallback(),
   );
   await page.getByRole("button", { name: "再移除一次" }).click();
-  await expect(page.locator("main [role=status]")).toContainText("已移除");
+  await expect(page.locator("main [role=status]").filter({ hasText: "已移除" })).toBeVisible();
   const notice = page
     .locator("main")
-    .locator('[role="alert"],[role="status"]')
-    .filter({ hasNotText: "已移除" });
-  await expect(notice.first()).toBeVisible();
-  const reload = page.locator("main").getByRole("button", { name: /重新|再|刷新/ });
-  await expect(reload.first()).toBeVisible();
+    .getByRole("status")
+    .filter({ hasText: "成员列表可能不是最新的" });
+  await expect(notice).toBeVisible();
+  const reload = notice.getByRole("button", { name: "重新读取", exact: true });
+  await expect(reload).toBeVisible();
   await page.unrouteAll({ behavior: "ignoreErrors" });
+  const deletes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "DELETE") deletes.push(r.url());
+  });
   const read = page.waitForRequest(
     (r) => r.method() === "GET" && new URL(r.url()).pathname === "/api/v1/team/members",
   );
-  await reload.first().click();
+  await reload.click();
   await read;
   await expect(memberRow(page, member)).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  expect(deletes).toEqual([]);
 });

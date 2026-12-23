@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Banner } from "@/components/ui/banner";
+import { Banner, BannerAction } from "@/components/ui/banner";
 import { ActionBar } from "@/components/ui/action-bar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -9,9 +9,12 @@ import { cx } from "@/components/ui/cx";
 import { Sheet } from "@/components/ui/sheet";
 import { AppPage, BackBar } from "@/components/shell/app-page";
 import { ApiError } from "@/lib/api-client";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import {
+  FAILURE_TEXT,
   RECHECK_TEXT,
   failureReason,
+  type FailureReason,
   shortDate,
   type InviteStatus,
   type Member,
@@ -43,7 +46,18 @@ export type TeamActions = {
   refreshMembers: () => Promise<MemberList>;
   /** 墨色成功提示条（经过刷新确认成功时也用它）。 */
   notify: (text: string) => void;
+  /**
+   * 操作已经有了结论（例如重试移除得到 404 = 已移除），但成员列表没能重新读取：
+   * 页面显示“成员列表可能不是最新的”（D5，EA-20 第 13 条）。
+   */
+  listStale?: (reason: FailureReason) => void;
 };
+
+/**
+ * 成员列表可能不是最新的（D5，Designer 2026-12-23）：移除后、或回到前台时重新读取失败。
+ * `reloading`：点了“重新读取”，正在读取；`reason`：上一次“重新读取”也失败的原因（显示正文）。
+ */
+export type StaleList = { reloading: boolean; reason?: FailureReason };
 
 export type TeamSheet =
   | { kind: "closed" }
@@ -96,6 +110,9 @@ type Props = {
   initialUnclear?: string | null;
   /** 成功提示条（墨色，4 秒消失由调用方控制）。 */
   notice?: string;
+  /** 列表可能不是最新的：显示黄色横幅和“重新读取”（不重发任何修改请求）。 */
+  stale?: StaleList | null;
+  onReloadStale?: () => void;
 };
 
 export function TeamView({
@@ -111,7 +128,10 @@ export function TeamView({
   initialFailed = null,
   initialUnclear = null,
   notice,
+  stale = null,
+  onReloadStale,
 }: Props) {
+  useDocumentTitle("团队成员");
   const [sheet, setSheet] = useState<TeamSheet>(initialSheet);
   const [busy, setBusy] = useState<string | null>(initialBusy);
   // 结果不明确、正在刷新判断：按钮写“正在确认…”。
@@ -127,6 +147,13 @@ export function TeamView({
   const [copied, setCopied] = useState(false);
   // “先不…”回到原来内容时，焦点回到刚才点的按钮（二次确认的共同规则）。
   const returnFocus = useRef<string | null>(null);
+  // 面板关上后焦点回到哪里（EA-20 第 15 条）：成员面板回到原来那一行，行已经不在（移除成功）时
+  // 回到页面标题；邀请面板回到“邀请同事加入”。原生 dialog 只会把焦点还给打开它之前的元素——
+  // 从成员面板换到移除确认面板时，那个元素在已关闭的面板里，焦点就丢了，所以这里自己放。
+  const origin = useRef<{ kind: "member"; userId: string } | { kind: "invite" } | null>(null);
+  const focusAfterClose = useRef<"origin" | "heading" | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const inviteButtonRef = useRef<HTMLButtonElement>(null);
 
   const resetFeedback = () => {
     setBanner(null);
@@ -134,10 +161,19 @@ export function TeamView({
     setUnclear(null);
     setUnclearKey(null);
   };
-  const close = () => {
+  const close = (focus: "origin" | "heading" = "origin") => {
+    focusAfterClose.current = focus;
     setSheet({ kind: "closed" });
     resetFeedback();
     setCopied(false);
+  };
+  const openMember = (userId: string) => {
+    origin.current = { kind: "member", userId };
+    setSheet({ kind: "member", userId });
+  };
+  const openInvite = () => {
+    origin.current = { kind: "invite" };
+    setSheet({ kind: "invite" });
   };
   /** 在同一个面板里换内容（进入确认，或“先不…”回到原来的内容）。 */
   const switchTo = (next: TeamSheet, focusBack: string | null = null) => {
@@ -154,10 +190,28 @@ export function TeamView({
     const target = returnFocus.current
       ? dialog.querySelector<HTMLElement>(`[data-focus-key="${returnFocus.current}"]`)
       : sheet.kind.startsWith("confirm-") && sheet.kind !== "confirm-remove"
-        ? dialog.querySelector<HTMLElement>("fieldset button")
+        ? dialog.querySelector<HTMLElement>("button")
         : null;
     returnFocus.current = null;
     target?.focus();
+  }, [sheet.kind]);
+
+  // 面板关上之后放焦点。在父组件的 effect 里做：它在 Sheet 的 effect（dialog.close() 归还焦点）之后运行。
+  useEffect(() => {
+    if (sheet.kind !== "closed" || !focusAfterClose.current) return;
+    const where = focusAfterClose.current;
+    focusAfterClose.current = null;
+    const from = origin.current;
+    origin.current = null;
+    if (from?.kind === "invite") {
+      inviteButtonRef.current?.focus();
+      return;
+    }
+    const row =
+      where === "origin" && from?.kind === "member"
+        ? document.querySelector<HTMLElement>(`[data-member-id="${from.userId}"]`)
+        : null;
+    (row ?? headingRef.current)?.focus();
   }, [sheet.kind]);
 
   async function check(op: Operation) {
@@ -205,8 +259,10 @@ export function TeamView({
       if (business && op.key === "remove" && err.code === "NOT_FOUND") {
         // 重试移除时对方已经不在：前一次其实成功了（或者别的管理员刚移除了），按成功处理
         // （第 20 条）。和正常移除成功一样重新读取成员列表，这一行立即消失、不能再移除（QA D3）。
-        // 列表读取失败不影响“已移除”的结论：下次打开页面时列表会更新。
-        await actions.refreshMembers().catch(() => undefined);
+        // 列表读取失败不影响“已移除”的结论，但这一行可能还在：告诉用户列表可能不是最新的（D5）。
+        await actions
+          .refreshMembers()
+          .catch((error: unknown) => actions.listStale?.(failureReason(error)));
         op.onVerified();
       } else if (business) {
         // 明确的拒绝：显示原因，按钮不改字（states.md 通用规则“提交失败”、14-06“按钮照旧”）。
@@ -254,7 +310,7 @@ export function TeamView({
     key: "revoke",
     submit: actions.revokeInvite,
     verify: async () => !(await actions.refreshInvite()).active,
-    onDone: close,
+    onDone: () => close(),
     // 链接已经作废：按“没有链接”显示。
     onVerified: () => {
       actions.notify("邀请链接已作废。");
@@ -270,7 +326,7 @@ export function TeamView({
     verify: async () =>
       (await actions.refreshMembers()).items.find((m) => m.user_id === member.user_id)?.role ===
       role,
-    onDone: close, // 关闭面板，让成功提示露出来
+    onDone: () => close(), // 关闭面板，让成功提示露出来
     onVerified: () => {
       actions.notify(role === "admin" ? "已升为管理员。" : "已降为成员。");
       close();
@@ -284,10 +340,11 @@ export function TeamView({
     submit: () => actions.remove(member),
     verify: async () =>
       !(await actions.refreshMembers()).items.some((m) => m.user_id === member.user_id),
-    onDone: close,
+    // 移除成功后那一行不在了：焦点回到页面标题。
+    onDone: () => close("heading"),
     onVerified: () => {
       actions.notify(`已移除 ${member.display_name}。`);
-      close();
+      close("heading");
     },
     failText: "没移除成功，请再试一次。",
     unclearTitle: "没能确认是否移除成功",
@@ -342,7 +399,7 @@ export function TeamView({
       footer={
         members?.can_manage && !loadError ? (
           <ActionBar label="邀请">
-            <Button size="lg" block onClick={() => setSheet({ kind: "invite" })}>
+            <Button ref={inviteButtonRef} size="lg" block onClick={openInvite}>
               邀请同事加入
             </Button>
           </ActionBar>
@@ -350,12 +407,35 @@ export function TeamView({
       }
       className="grid content-start gap-4"
     >
-      <h1 className="m-0 text-title font-bold">团队成员</h1>
+      <h1 ref={headingRef} tabIndex={-1} className="m-0 text-title font-bold focus:outline-none">
+        团队成员
+      </h1>
 
       {notice ? (
         <p role="status" className="m-0 rounded-md bg-ink px-4 py-3 text-meta text-white">
           {notice}
         </p>
+      ) : null}
+
+      {/* 列表可能不是最新的（D5）：黄色横幅，同一屏只这一条（面板里的横幅在面板里）。 */}
+      {stale && members && !loadError ? (
+        <Banner
+          tone="warn"
+          title="成员列表可能不是最新的"
+          action={
+            <BannerAction
+              aria-busy={stale.reloading || undefined}
+              aria-disabled={stale.reloading || undefined}
+              onClick={() => {
+                if (!stale.reloading) onReloadStale?.();
+              }}
+            >
+              {stale.reloading ? "正在读取…" : "重新读取"}
+            </BannerAction>
+          }
+        >
+          {stale.reason && !stale.reloading ? FAILURE_TEXT[stale.reason] : undefined}
+        </Banner>
       ) : null}
 
       {loadError ? (
@@ -381,11 +461,7 @@ export function TeamView({
                 <li key={member.user_id}>
                   <MemberRow
                     member={member}
-                    onOpen={
-                      members.can_manage
-                        ? () => setSheet({ kind: "member", userId: member.user_id })
-                        : undefined
-                    }
+                    onOpen={members.can_manage ? () => openMember(member.user_id) : undefined}
                   />
                 </li>
               ))}
@@ -402,7 +478,7 @@ export function TeamView({
       {/* 邀请面板：“已有链接”和两种确认（14-11、14-12）是同一个面板换内容。 */}
       <Sheet
         open={inviteOpen}
-        onClose={close}
+        onClose={() => close()}
         busy={busy !== null}
         title={
           sheet.kind === "confirm-revoke"
@@ -498,7 +574,7 @@ export function TeamView({
 
       <Sheet
         open={sheet.kind === "created"}
-        onClose={close}
+        onClose={() => close()}
         busy={busy !== null}
         title="邀请链接已生成"
         description={
@@ -548,7 +624,7 @@ export function TeamView({
       {/* 成员详情：把自己降为成员的确认（14-13）是同一个面板换内容。 */}
       <Sheet
         open={memberOpen}
-        onClose={close}
+        onClose={() => close()}
         busy={busy !== null}
         title={
           sheet.kind === "confirm-demote-self" ? "把自己降为成员？" : (selected?.display_name ?? "")
@@ -648,7 +724,7 @@ export function TeamView({
 
       <Sheet
         open={sheet.kind === "confirm-remove" && !!selected}
-        onClose={close}
+        onClose={() => close()}
         busy={busy !== null}
         title={`移除 ${selected?.display_name ?? ""}？`}
         description={
@@ -674,7 +750,7 @@ export function TeamView({
               () => removeOp(selected),
               "danger-solid",
             )}
-            <Button variant="ghost" block onClick={close}>
+            <Button variant="ghost" block onClick={() => close()}>
               先不移除
             </Button>
           </div>
@@ -685,6 +761,7 @@ export function TeamView({
 }
 
 function MemberRow({ member, onOpen }: { member: Member; onOpen?: () => void }) {
+  // data-member-id：面板关上后按它把焦点放回这一行（EA-20 第 15 条）。
   const content = (
     <>
       {/* 名字过长时只省略名字本身；“（我）”和角色放在省略部分之外，总能看全（PO 2026-12-22）。 */}
@@ -701,6 +778,7 @@ function MemberRow({ member, onOpen }: { member: Member; onOpen?: () => void }) 
   return onOpen ? (
     <button
       type="button"
+      data-member-id={member.user_id}
       onClick={onOpen}
       // 行在 Card（overflow-hidden）里：焦点环向内画（负偏移），四边才不会被裁掉。
       className={cx(

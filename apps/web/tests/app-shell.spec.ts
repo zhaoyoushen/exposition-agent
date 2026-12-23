@@ -63,6 +63,22 @@ function backend(options: { exhibitions?: Exhibition[]; last?: string | null } =
     previews: [] as ({ status: number; body: unknown } | "abort")[],
     accepts: [] as ({ status: number; body: unknown } | "abort")[],
     requests: [] as string[],
+    /** EA-20：团队设置（GET/PATCH /team）、角色、保存请求体和按顺序返回的特殊回应。 */
+    role: "admin" as "admin" | "member",
+    team: {
+      id: "7ea70000-0000-4000-8000-000000000001",
+      name: "Lena 的团队",
+      company_name: "",
+      company_background: "出口棉布袋，主要做欧洲超市的环保购物袋。",
+      product_glossary: "棉布袋（cotton tote bag）、FOB 宁波",
+      updated_at: "2026-02-01T08:00:00Z",
+    },
+    teamPatches: [] as Record<string, unknown>[],
+    teamReplies: [] as ({ status: number; body: unknown } | "abort")[],
+    /** POST /sync/receipts 依次的回应；没有排队时回答“都已处理”。 */
+    receiptReplies: [] as ({ status: number; body: unknown } | "abort")[],
+    /** GET /team/members 依次的特殊回应（"abort" 表示没有回应）；没有排队时返回正常列表。 */
+    memberReplies: [] as ({ status: number; body: unknown } | "abort")[],
   };
   return state;
 }
@@ -122,7 +138,7 @@ async function answer(route: Route, state: ReturnType<typeof backend>) {
     return json(route, {
       user_id: USER_ID,
       display_name: "Lena",
-      role: "admin",
+      role: state.role,
       membership_epoch: "5e5e0000-0000-4000-8000-000000000001",
       team: {
         id: "7ea70000-0000-4000-8000-000000000001",
@@ -180,6 +196,30 @@ async function answer(route: Route, state: ReturnType<typeof backend>) {
   if (/^\/exhibitions\/[^/]+\/conversation$/.test(p))
     return json(route, { id: "c0000000-0000-4000-8000-000000000001", messages: [] });
   if (p === `/leads/${LEAD_ID}`) return json(route, lead());
+  if (p === "/team") {
+    if (method === "PATCH") {
+      const body = request.postDataJSON();
+      state.teamPatches.push(body);
+      const next = state.teamReplies.shift();
+      if (next === "abort") return route.abort("failed");
+      if (next) return json(route, next.body, next.status);
+      const changes = { ...body };
+      delete changes.request_id;
+      Object.assign(state.team, changes, { updated_at: "2026-03-12T09:00:00Z" });
+    }
+    return json(route, { ...state.team, can_edit: state.role === "admin" });
+  }
+  if (p === "/sync/receipts") {
+    const next = state.receiptReplies.shift();
+    if (next === "abort") return route.abort("failed");
+    if (next) return json(route, next.body, next.status);
+    return json(route, { accepted: request.postDataJSON().client_ids });
+  }
+  if (p === "/team/members" && method === "GET" && state.memberReplies.length) {
+    const next = state.memberReplies.shift()!;
+    if (next === "abort") return route.abort("failed");
+    return json(route, next.body, next.status);
+  }
   if (p === "/team/members")
     return json(route, {
       can_manage: true,
@@ -414,7 +454,14 @@ test("已登录打开首页直接到记录页；展期内自动选中当天的�
   await nav.getByRole("link", { name: "我的" }).click();
   await expect(page).toHaveURL(/\/me$/);
   await expect(page.getByText("Lena 的团队 · 管理员")).toBeVisible();
-  await expect(page.getByLabel("公司介绍")).toHaveValue("出口棉布袋");
+  // EA-20：入口顺序按 states.md §0；公司背景与术语是入口，不再是页面里的表单。
+  await expect(page.getByRole("navigation", { name: "我的设置" }).getByRole("link")).toHaveText([
+    /^我的展会/,
+    /^当前展会设置/,
+    /^团队成员/,
+    /^公司背景与术语/,
+  ]);
+  await expect(page.getByLabel("公司介绍")).toHaveCount(0);
   const meAxe = await new AxeBuilder({ page }).include("main").include("header").analyze();
   expect(meAxe.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   await shoot(page, "05-me");
@@ -1022,3 +1069,512 @@ for (const [label, timezone] of [
     });
   });
 }
+
+/*
+ * EA-20 A、B 组（PO 清单第 1–16 条中能在替身后端上验证的部分；真实链路见 team-invites*.spec.ts）。
+ * SHELL_SCREENSHOTS=1 时截图写到 docs/ux/screenshots/ea-20-ab-review/（360×640、390×844）。数据全部虚构。
+ */
+const EA20_DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/ea-20-ab-review");
+
+async function shoot20(page: Page, name: string, prepare?: () => Promise<void>) {
+  if (process.env.SHELL_SCREENSHOTS !== "1") return;
+  const original = page.viewportSize();
+  for (const viewport of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await prepare?.();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `${EA20_DIR}/${name}-${viewport.width}x${viewport.height}.png` });
+  }
+  if (original) await page.setViewportSize(original);
+}
+
+test("EA-20 第 1、2 条：“我的”的入口顺序；公司背景与术语是单独的编辑页，只提交改过的字段", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  await stub(page, state);
+  await page.goto("/me");
+  await shoot20(page, "01-me");
+  await page.getByRole("link", { name: "公司背景与术语" }).click();
+  await expect(page).toHaveURL(/\/me\/company$/);
+  await expect(page.getByRole("heading", { name: "公司背景与术语", level: 1 })).toBeVisible();
+  await expect(page).toHaveTitle("公司背景与术语 · 展会线索助手");
+  await expect(page.getByRole("navigation", { name: "主导航" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "返回我的" })).toHaveAttribute("href", "/me");
+  const name = page.getByLabel("公司英文名");
+  await expect(name).toHaveValue("");
+  await expect(page.getByText("写英文跟进邮件时用作落款里的公司名。")).toBeVisible();
+  const bar = page.getByRole("region", { name: "保存公司背景与术语" });
+  await expectBottomBar(page, bar);
+  await noHorizontalOverflow(page);
+  const axe = await new AxeBuilder({ page }).include("main").include("section").analyze();
+  expect(axe.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  await shoot20(page, "02-company-admin");
+
+  // 14-16：超出字数上限，输入时就显示；“保存”不禁用，点了不发请求，焦点落到超限的字段。
+  const background = page.getByLabel("公司介绍");
+  await background.fill("宁波家居用品出口。" + "字".repeat(5317));
+  await expect(page.getByText("最多 5000 个字，现在多了 326 个。")).toBeVisible();
+  await expect(background).toHaveAttribute("aria-invalid", "true");
+  await bar.getByRole("button", { name: "保存" }).click();
+  await expect(background).toBeFocused();
+  expect(state.teamPatches).toEqual([]);
+  await shoot20(page, "03-company-over-limit", () => background.focus());
+
+  await background.fill(state.team.company_background);
+  await expect(page.getByText(/现在多了/)).toHaveCount(0);
+  await name.fill("  Nordwind Trading Co., Ltd.  ");
+  await bar.getByRole("button", { name: "保存" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "已保存" })).toBeVisible();
+  await expect(name).toHaveValue("Nordwind Trading Co., Ltd.");
+  expect(state.teamPatches).toHaveLength(1);
+  expect(Object.keys(state.teamPatches[0]).sort()).toEqual(["company_name", "request_id"]);
+  await shoot20(page, "04-company-saved");
+});
+
+test("EA-20 第 2 条：保存没有回应 → 按编号查询；查询也失败 → “重新确认”；确认没处理 → “没保存成功”", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  state.teamReplies.push("abort");
+  state.receiptReplies.push("abort", { status: 200, body: { accepted: [] } });
+  await stub(page, state);
+  await page.goto("/me/company");
+  await page.getByLabel("公司英文名").fill("Nordwind Trading");
+  const bar = page.getByRole("region", { name: "保存公司背景与术语" });
+  await bar.getByRole("button", { name: "保存" }).click();
+  const banner = page.getByRole("alert").filter({ hasText: "没能确认是否保存成功" });
+  await expect(banner).toContainText("连接不上，请检查网络后重新确认。你的修改还在这一页。");
+  await expect(bar.getByRole("button", { name: "保存" })).toHaveCount(0);
+  await shoot20(page, "05-company-unclear");
+  await bar.getByRole("button", { name: "重新确认" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "没保存成功，请再试一次。" }),
+  ).toBeVisible();
+  expect(state.teamPatches).toHaveLength(1); // “重新确认”只查询，不重新提交
+  await shoot20(page, "06-company-not-saved");
+  await bar.getByRole("button", { name: "保存" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "已保存" })).toBeVisible();
+  expect(state.teamPatches[1].request_id).toBe(state.teamPatches[0].request_id);
+});
+
+test("EA-20 第 2 条：普通成员只读（14-07），没有“保存”，公司英文名“未填写”", async ({ page }) => {
+  const state = backend({ last: FRANKFURT });
+  state.role = "member";
+  await stub(page, state);
+  await page.goto("/me/company");
+  await expect(page.getByText("只有管理员能修改。AI 整理时会参考这里的内容。")).toBeVisible();
+  await expect(page.getByText("未填写")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "保存" })).toHaveCount(0);
+  await noHorizontalOverflow(page);
+  await shoot20(page, "07-company-member");
+});
+
+test("EA-20 第 3、4 条：我的展会先列出展会、新建是按钮；往年已结束的展会在切换面板里带年份", async ({
+  page,
+}) => {
+  const state = backend({
+    last: FRANKFURT,
+    exhibitions: [
+      exhibition(FRANKFURT, "法兰克福春季家居展", "Europe/Berlin", "2026-03-11", "2026-03-14"),
+      exhibition(PARIS, "巴黎秋季采购展", "Europe/Paris", "2025-09-12", "2025-09-15"),
+      exhibition(
+        "e1a0c0de-0000-4000-8000-00000000000c",
+        "广交会",
+        "Asia/Shanghai",
+        "2026-01-05",
+        "2026-01-08",
+      ),
+    ],
+  });
+  await stub(page, state);
+  await page.goto("/me/exhibitions");
+  const list = page.getByRole("list", { name: "展会列表" });
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  // 列表写完整的日期范围（states.md 通用规则：同一年内的范围不带年份）。
+  await expect(list).toContainText("已结束 · 9月12日–15日");
+  // 列表在前，“新建展会”按钮在列表下面。
+  const create = page.getByRole("link", { name: "新建展会" });
+  const [listBox, createBox] = [await list.boundingBox(), await create.boundingBox()];
+  expect(createBox!.y).toBeGreaterThan(listBox!.y + listBox!.height);
+  expect(createBox!.height).toBeGreaterThanOrEqual(48);
+  await expect(page).toHaveTitle("我的展会 · 展会线索助手");
+  await shoot20(page, "08-my-exhibitions");
+
+  await page.getByRole("button", { name: /当前展会：法兰克福春季家居展/ }).click();
+  const sheet = page.getByRole("dialog", { name: "切换展会" });
+  await expect(sheet.getByRole("button", { name: /巴黎秋季采购展/ })).toContainText(
+    "已结束 · 2025年9月12日",
+  );
+  await expect(sheet.getByRole("button", { name: /广交会/ })).toContainText("已结束 · 1月5日");
+  await shoot20(page, "09-switcher-past-year");
+});
+
+test("EA-20 第 5、6 条：标签标题跟着页面和当前展会；回到前台时重新读取当前展会", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  await stub(page, state);
+  await page.goto("/record");
+  await expect(page).toHaveTitle("记录 · 法兰克福春季家居展 · 展会线索助手");
+  // 另一台设备改了展会名：回到前台后顶部条和标题都更新，当前展会不变。
+  state.exhibitions[1].name = "法兰克福家居展（改名）";
+  const before = state.requests.filter((u) => u.endsWith("/exhibitions?limit=100")).length;
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(
+    page.getByRole("button", { name: /当前展会：法兰克福家居展（改名）/ }),
+  ).toBeVisible();
+  expect(state.requests.filter((u) => u.endsWith("/exhibitions?limit=100")).length).toBe(
+    before + 1,
+  );
+  await expect(page).toHaveTitle("记录 · 法兰克福家居展（改名） · 展会线索助手");
+  await page.goto("/login");
+});
+
+test("EA-20 第 7、8 条：新建展会的字段级出错（带“!”图标）和“查询也失败 → 重新确认”", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  await stub(page, state);
+  await page.route("**/api/v1/exhibitions", (route) =>
+    route.request().method() === "POST" ? route.abort("timedout") : route.fallback(),
+  );
+  state.receiptReplies.push("abort");
+  await page.goto("/me/exhibitions/new");
+  await expect(page).toHaveTitle("新建展会 · 展会线索助手");
+  const bar = page.getByRole("region", { name: "新建展会操作" });
+  await page.getByLabel("开始日期").fill("2026-09-12");
+  await page.getByLabel("结束日期").fill("2026-09-10");
+  // 第一次提交之前不报错（字数超限除外）。
+  await expect(page.getByText("结束日期不能早于开始日期")).toHaveCount(0);
+  await bar.getByRole("button", { name: "创建展会" }).click();
+  const name = page.getByLabel("展会名称");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText("请填写展会名称")).toBeVisible();
+  await expect(page.getByText("结束日期不能早于开始日期")).toBeVisible();
+  await expect(page.getByLabel("结束日期")).toHaveAttribute("aria-invalid", "true");
+  // “!”图标：18px alert 色圆，装饰（aria-hidden）。
+  const icon = page.locator("[data-field-error-icon]").first();
+  await expect(icon).toHaveAttribute("aria-hidden", "true");
+  expect(await icon.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(18);
+  await shoot20(page, "10-new-exhibition-errors", () => name.focus());
+  await name.fill("米兰设计周");
+  await expect(page.getByText("请填写展会名称")).toHaveCount(0);
+  await bar.getByRole("button", { name: "创建展会" }).click();
+  await expect(page.getByLabel("结束日期")).toBeFocused();
+  await page.getByLabel("结束日期").fill("2026-09-15");
+  await bar.getByRole("button", { name: "创建展会" }).click();
+  const banner = page.getByRole("alert").filter({ hasText: "没能确认是否建成功" });
+  await expect(banner).toContainText("连接不上，请检查网络后重新确认。填的内容还在。");
+  await expect(bar.getByRole("button", { name: "重新确认" })).toBeVisible();
+  await expect(name).toHaveValue("米兰设计周");
+  await shoot20(page, "11-new-exhibition-unclear");
+});
+
+test("EA-20 第 10 条：登录页不再重复显示“登录”链接", async ({ page }) => {
+  await stub(page, backend(), false);
+  await page.goto("/login");
+  await expect(page).toHaveTitle("登录 · 展会线索助手");
+  await expect(page.getByRole("link", { name: "登录", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "注册账号" })).toBeVisible();
+  await shoot20(page, "12-login");
+});
+
+test("EA-20 第 13、15 条：移除后列表没刷新 → “成员列表可能不是最新的”，重新读取；面板关上后焦点回到标题", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  await stub(page, state);
+  await page.route("**/api/v1/team/members/**", (route) =>
+    route.request().method() === "DELETE"
+      ? route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ removed_user_id: "x", transferred_notes: 0 }),
+        })
+      : route.fallback(),
+  );
+  await page.goto("/team");
+  await expect(page.getByRole("link", { name: "返回我的" })).toBeVisible();
+  // 键盘打开 Marco 的面板 → 移除。
+  const row = page.getByRole("button", { name: /Marco/ });
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "移除出团队" }).click();
+  state.memberReplies.push("abort", "abort");
+  await page.getByRole("button", { name: "仍然移除" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "团队成员", level: 1 })).toBeFocused();
+  const banner = page.getByRole("status").filter({ hasText: "成员列表可能不是最新的" });
+  await expect(banner).toBeVisible();
+  await expect(page.getByText(/^已移除 Marco。/)).toBeVisible();
+  await shoot20(page, "13-team-stale");
+  const deletes = state.requests.filter((u) => /\/team\/members\/.+/.test(u)).length;
+  await banner.getByRole("button", { name: "重新读取" }).click();
+  await expect(banner).toContainText("连接不上，请检查网络后再试一次。");
+  await shoot20(page, "14-team-stale-failed");
+  await banner.getByRole("button", { name: "重新读取" }).click();
+  await expect(banner).toHaveCount(0);
+  // “重新读取”只读列表，不重发删除。
+  expect(state.requests.filter((u) => /\/team\/members\/.+/.test(u)).length).toBe(deletes);
+});
+
+test("EA-20 第 15 条：面板操作失败后焦点留在主按钮；关面板后焦点回到原来那一行", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  await stub(page, state);
+  await page.route("**/api/v1/team/members/**", (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: { code: "LAST_ADMIN", message: "团队至少要有一位管理员。" },
+          }),
+        })
+      : route.fallback(),
+  );
+  await page.goto("/team");
+  const row = page.getByRole("button", { name: /Marco/ });
+  await row.focus();
+  await page.keyboard.press("Enter");
+  const promote = page.getByRole("button", { name: "升为管理员" });
+  await promote.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "团队至少要有一位管理员。" }),
+  ).toBeVisible();
+  await expect(promote).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(row).toBeFocused();
+});
+
+test("EA-20 第 11、12 条：/join 结果出现时焦点到标题；加入 A 时打开 B，先告诉用户 A 的结果", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  const A = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE";
+  const B = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI";
+  state.previews.push(
+    {
+      status: 200,
+      body: { team_name: "Nordwind 外贸", status: "can_join", deletes_current_team: false },
+    },
+    {
+      status: 200,
+      body: { team_name: "Südwind GmbH", status: "can_join", deletes_current_team: false },
+    },
+  );
+  await stub(page, state);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const accepted: string[] = [];
+  await page.route("**/api/v1/invites/accept", async (route) => {
+    accepted.push(route.request().postData() ?? "");
+    await gate;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ team_name: "Nordwind 外贸", status: "joined" }),
+    });
+  });
+  await page.goto(`/join#t=${A}`);
+  const heading = page.getByRole("heading", { name: "加入“Nordwind 外贸”？" });
+  await expect(heading).toBeFocused();
+  await expect(page).toHaveTitle("加入“Nordwind 外贸” · 展会线索助手");
+  await page.getByRole("button", { name: "加入", exact: true }).click();
+  await page.evaluate((token) => (window.location.hash = `t=${token}`), B);
+  await expect(page.getByText("正在核对邀请链接…")).toBeVisible();
+  release();
+  await expect(page.getByText("你已加入“Nordwind 外贸”。")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "加入“Südwind GmbH”？" })).toBeFocused();
+  await shoot20(page, "15-join-d4-joined");
+  // 不经点击不加入 B：接受只有点 A 时那一次。
+  expect(accepted).toHaveLength(1);
+  expect(accepted[0]).toContain(A);
+});
+
+/*
+ * EA-20 视觉验收（Designer 2026-12-23，PR #46 074c2b3）的三处必改：
+ * (1) 登录、注册表单不用浏览器原生的英文气泡；(2) 横屏内容超出时面板打开焦点在“关闭”上；
+ * (3) 切换面板里的长展会名最多两行、省略号，“当前”留在右边，副标题一行。
+ */
+test("EA-20 视觉验收 1：登录和注册表单用字段级中文出错，不用浏览器气泡", async ({ page }) => {
+  await stub(page, backend(), false);
+  for (const path of ["/login", "/register"] as const) {
+    await page.goto(path);
+    const form = page.locator("form");
+    expect(await form.evaluate((el) => (el as HTMLFormElement).noValidate)).toBe(true);
+    const submit = page.getByRole("button", {
+      name: path === "/login" ? "登录" : "注册",
+      exact: true,
+    });
+    await submit.click();
+    const email = page.getByLabel("邮箱", { exact: true });
+    await expect(email).toBeFocused();
+    await expect(email).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText("请填写邮箱")).toBeVisible();
+    await expect(page.getByText("请填写密码")).toBeVisible();
+    // 浏览器原生校验没有触发：输入框没有 validationMessage 被显示（noValidate），也没有英文文字。
+    await expect(page.getByText(/Please fill/)).toHaveCount(0);
+    expect(await page.locator("[data-field-error-icon]").count()).toBe(2);
+    await shoot20(page, `16-${path.slice(1)}-errors`);
+    // 输入时重新校验：改对后马上去掉；失去焦点不动。
+    await email.fill("lena");
+    await expect(page.getByText("请填写完整的邮箱地址，例如 name@example.com")).toBeVisible();
+    await email.blur();
+    await expect(page.getByText("请填写完整的邮箱地址，例如 name@example.com")).toBeVisible();
+    await email.fill("lena@example.test");
+    await expect(email).not.toHaveAttribute("aria-invalid", "true");
+    if (path === "/register") {
+      await page.getByLabel("密码", { exact: true }).fill("short");
+      await expect(page.getByText("密码至少 8 个字符")).toBeVisible();
+    }
+  }
+});
+
+for (const viewport of [{ width: 640, height: 360 }, { width: 740, height: 360 }, ...VIEWPORTS]) {
+  test(`EA-20 视觉验收 2：${viewport.width}×${viewport.height} 内容超出时，面板打开焦点在“关闭”上`, async ({
+    page,
+  }) => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      exhibition(
+        `e1a0c0de-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
+        `展会 ${i + 1}`,
+        "Europe/Berlin",
+        "2026-04-01",
+        "2026-04-03",
+      ),
+    );
+    const state = backend({
+      last: FRANKFURT,
+      exhibitions: [
+        exhibition(FRANKFURT, "法兰克福春季家居展", "Europe/Berlin", "2026-03-11", "2026-03-14"),
+        ...many,
+      ],
+    });
+    await stub(page, state);
+    await page.setViewportSize(viewport);
+    await page.goto("/record");
+    const top = page.getByRole("button", { name: /当前展会：法兰克福春季家居展/ });
+    await top.focus();
+    await page.keyboard.press("Enter");
+    const sheet = page.getByRole("dialog", { name: "切换展会" });
+    await expect(sheet).toBeVisible();
+    // 内容确实超出（滚动区可滚动），焦点仍在“关闭”上，不在滚动区本身。
+    const scroller = sheet.locator("[data-sheet-body]");
+    expect(await scroller.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await expect(sheet.getByRole("button", { name: "关闭" })).toBeFocused();
+    // Tab 不会停在滚动区上。
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BUTTON");
+    await page.keyboard.press("Shift+Tab");
+    await expect(sheet.getByRole("button", { name: "关闭" })).toBeFocused();
+    if (process.env.SHELL_SCREENSHOTS === "1")
+      await page.screenshot({
+        path: `${EA20_DIR}/17-sheet-landscape-focus-${viewport.width}x${viewport.height}.png`,
+      });
+  });
+}
+
+test("EA-20 视觉验收 3：切换面板里的长展会名最多两行、省略号，“当前”留在右边，不溢出", async ({
+  page,
+}) => {
+  const longChinese =
+    "2026 年法兰克福国际春季消费品博览会暨家居用品、礼品与室内装饰专业采购洽谈会（第二届）";
+  const longWord = "A".repeat(57);
+  const state = backend({
+    last: FRANKFURT,
+    exhibitions: [
+      exhibition(FRANKFURT, longChinese, "Europe/Berlin", "2026-03-11", "2026-03-14"),
+      exhibition(PARIS, longWord, "Europe/Paris", "2026-09-12", "2026-09-15"),
+    ],
+  });
+  await stub(page, state);
+  for (const viewport of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await page.goto("/record");
+    await page.getByRole("button", { name: /当前展会：/ }).click();
+    const sheet = page.getByRole("dialog", { name: "切换展会" });
+    const rows = sheet.getByRole("list").getByRole("button");
+    await expect(rows).toHaveCount(2);
+    for (const row of await rows.all()) {
+      const box = (await row.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+      // 展会名最多两行。
+      const lines = await row.locator("span.line-clamp-2").evaluate((el) => {
+        const lh = parseFloat(getComputedStyle(el).lineHeight);
+        return Math.round(el.getBoundingClientRect().height / lh);
+      });
+      expect(lines).toBeLessThanOrEqual(2);
+    }
+    const current = sheet.getByText("当前", { exact: true });
+    const currentBox = (await current.boundingBox())!;
+    expect(currentBox.x + currentBox.width).toBeLessThanOrEqual(viewport.width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    if (process.env.SHELL_SCREENSHOTS === "1")
+      await page.screenshot({
+        path: `${EA20_DIR}/18-switcher-long-names-${viewport.width}x${viewport.height}.png`,
+      });
+    await sheet.getByRole("button", { name: "关闭" }).click();
+  }
+});
+
+test("EA-20 D4 提示条（FloatingToast 不自动消失的变体）：A 被拒绝时“没有加入 A”加原因和“知道了”", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  const A = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE";
+  const B = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI";
+  state.previews.push(
+    {
+      status: 200,
+      body: { team_name: "Nordwind 外贸", status: "can_join", deletes_current_team: false },
+    },
+    {
+      status: 200,
+      body: { team_name: "Südwind GmbH", status: "can_join", deletes_current_team: false },
+    },
+  );
+  await stub(page, state);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/v1/invites/accept", async (route) => {
+    await gate;
+    await route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: "HAS_CUSTOMER_DATA", message: "x", details: { team_name: "Nordwind 外贸" } },
+      }),
+    });
+  });
+  await page.goto(`/join#t=${A}`);
+  await expect(page.getByRole("heading", { name: "加入“Nordwind 外贸”？" })).toBeVisible();
+  await page.getByRole("button", { name: "加入", exact: true }).click();
+  await page.evaluate((token) => (window.location.hash = `t=${token}`), B);
+  release();
+  const toast = page.getByRole("status").filter({ hasText: "没有加入“Nordwind 外贸”。" });
+  await expect(toast).toContainText("你现在的团队里还有客户资料或记录。");
+  await expect(page.getByRole("heading", { name: "加入“Südwind GmbH”？" })).toBeVisible();
+  // 浮在操作栏上方，不盖住“加入”。
+  const [toastBox, barBox] = [
+    await toast.boundingBox(),
+    await page.getByRole("region", { name: "加入团队" }).boundingBox(),
+  ];
+  expect(toastBox!.y + toastBox!.height).toBeLessThanOrEqual(barBox!.y);
+  await page.waitForTimeout(4500);
+  await expect(toast).toBeVisible(); // 不自动消失
+  await shoot20(page, "19-join-d4-refused-toast");
+  await toast.getByRole("button", { name: "知道了" }).click();
+  await expect(toast).toHaveCount(0);
+});
