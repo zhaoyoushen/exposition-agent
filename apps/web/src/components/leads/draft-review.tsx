@@ -32,6 +32,7 @@ import { AppPage, BackBar } from "../shell/app-page";
 import { ActionBar } from "../ui/action-bar";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
+import { FieldError } from "../ui/field";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
 import { StatusChip } from "../ui/status-chip";
@@ -636,13 +637,13 @@ function FieldRow({
       {dateHint ? (
         <span className="text-meta font-semibold text-signal-ink">{DATE_CORRECTED_HINT}</span>
       ) : null}
-      {over ? (
-        <span id={hintId} className="text-meta text-alert-ink">
-          {overLimitMessage(field, excess)}
-        </span>
-      ) : null}
     </>
   );
+  // 超限说明用公共的字段出错写法（红色“!”图标，tokens.md §6，PR #46）；放在 label 外面，
+  // 由 aria-describedby 关联，读屏把它读成描述而不是字段名的一部分（同 ui/field.tsx 的 Field）。
+  const error = over ? (
+    <FieldError id={hintId}>{overLimitMessage(field, excess)}</FieldError>
+  ) : null;
   const rowClass = cx(
     "grid min-h-15 gap-0.5 border-b border-line px-3.5 py-2 last:border-b-0",
     over && "bg-alert-tint",
@@ -654,37 +655,41 @@ function FieldRow({
         {label}
         <span className="text-body text-ink [overflow-wrap:anywhere]">{value || "—"}</span>
         {notes}
+        {error}
       </div>
     );
   return (
-    <label className={cx(rowClass, "cursor-text")}>
-      {label}
-      {field === "follow_up_date" ? (
-        <DateInput id={id} nameId={nameId} value={value} onChange={(v) => onChange(field, v)} />
-      ) : LONG_FIELDS.has(field) ? (
-        <textarea
-          id={id}
-          rows={Math.min(6, Math.max(1, Math.ceil(charCount(value) / 24)))}
-          className={cx(inputClass, "resize-none")}
-          value={value}
-          aria-labelledby={nameId}
-          aria-invalid={over || undefined}
-          aria-describedby={over ? hintId : undefined}
-          onChange={(event) => onChange(field, event.target.value)}
-        />
-      ) : (
-        <input
-          id={id}
-          className={inputClass}
-          value={value}
-          aria-labelledby={nameId}
-          aria-invalid={over || undefined}
-          aria-describedby={over ? hintId : undefined}
-          onChange={(event) => onChange(field, event.target.value)}
-        />
-      )}
-      {notes}
-    </label>
+    <div className={rowClass}>
+      <label className="grid cursor-text gap-0.5">
+        {label}
+        {field === "follow_up_date" ? (
+          <DateInput id={id} nameId={nameId} value={value} onChange={(v) => onChange(field, v)} />
+        ) : LONG_FIELDS.has(field) ? (
+          <textarea
+            id={id}
+            rows={Math.min(6, Math.max(1, Math.ceil(charCount(value) / 24)))}
+            className={cx(inputClass, "resize-none")}
+            value={value}
+            aria-labelledby={nameId}
+            aria-invalid={over || undefined}
+            aria-describedby={over ? hintId : undefined}
+            onChange={(event) => onChange(field, event.target.value)}
+          />
+        ) : (
+          <input
+            id={id}
+            className={inputClass}
+            value={value}
+            aria-labelledby={nameId}
+            aria-invalid={over || undefined}
+            aria-describedby={over ? hintId : undefined}
+            onChange={(event) => onChange(field, event.target.value)}
+          />
+        )}
+        {notes}
+      </label>
+      {error}
+    </div>
   );
 }
 
