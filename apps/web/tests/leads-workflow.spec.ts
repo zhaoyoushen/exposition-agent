@@ -59,7 +59,7 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     const firstRecord = page.getByRole("article", { name: "第 1 条记录" });
     await expect(firstRecord).toContainText("这段原文需要保存");
     await expect(firstRecord).toContainText("整理失败");
-    await failedBanner.getByRole("button", { name: "重新整理" }).click();
+    await page.getByRole("button", { name: "重新整理" }).click();
     await expect(failedBanner).toContainText("AI 服务暂时用不了", { timeout: 20_000 });
     await page.getByRole("link", { name: "客户列表" }).click();
     await expect(page.getByRole("region", { name: "客户记录" })).toBeVisible();

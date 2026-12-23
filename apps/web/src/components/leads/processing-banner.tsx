@@ -48,14 +48,14 @@ export function ProcessingBanner({
       actionPlacement="below"
       action={
         <BannerAction
-          className="min-h-11 gap-2"
+          placement="below"
           disabled={retrying || retryBlocked}
           aria-busy={retrying || undefined}
           onClick={onRetry}
         >
           {retrying ? (
             <>
-              <SpinnerIcon />
+              <SpinnerIcon size="xs12" />
               正在提交…
             </>
           ) : (

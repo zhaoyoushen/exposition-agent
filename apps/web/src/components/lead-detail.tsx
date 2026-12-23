@@ -15,9 +15,15 @@ import { leadTitle } from "@/lib/lead-title";
 import { useAuth } from "./auth-provider";
 import { useShell } from "./shell/shell-provider";
 import { AudioRecorder } from "./audio-recorder";
-import { DeleteRecordSheet } from "./leads/delete-record-sheet";
+import {
+  DeleteRecordSheet,
+  type DeleteFailure,
+  type DeletePhase,
+} from "./leads/delete-record-sheet";
+import { failureCause, isRejection, retryUnclearReason } from "@/lib/request-failure";
 import { ProcessingBanner } from "./leads/processing-banner";
-import { InfoIcon } from "./ui/icons";
+import { Button } from "./ui/button";
+import { FloatingToast } from "./ui/floating-toast";
 import { StatusChip } from "./ui/status-chip";
 
 /**
@@ -41,7 +47,6 @@ const IDLE: Processing = {
   failure_kind: null,
   has_pending_draft: false,
 };
-const RETRY_NOT_STARTED = "没能开始整理。连接不上，请检查网络后再试一次。";
 
 function Editor({ leadId }: { leadId: string }) {
   const router = useRouter();
@@ -61,8 +66,12 @@ function Editor({ leadId }: { leadId: string }) {
   const [retrying, setRetrying] = useState(false);
   const [retryReason, setRetryReason] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LeadMessage | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletePhase, setDeletePhase] = useState<DeletePhase>("idle");
+  const [deleteFailure, setDeleteFailure] = useState<DeleteFailure | null>(null);
+  // PO 决定：放弃修改载入新结果后、删除成功后，焦点分别落到这两个标题（tabindex=-1）。
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const sourceHeading = useRef<HTMLHeadingElement>(null);
+  const focusAfterRender = useRef<"review" | "source" | null>(null);
   const draftDirtyRef = useRef(false);
   const leadRef = useRef<Lead | null>(null);
   const failures = useRef(0);
@@ -81,10 +90,12 @@ function Editor({ leadId }: { leadId: string }) {
     if (data.messages.some((item) => item.client_message_id === messageId.current))
       messageId.current = null;
     const previous = leadRef.current;
+    // 表单有没保存的修改时不弹：表单上方已经写着“你正在改的是旧的一份”（Designer 复核第 8 处）。
     if (
       previous?.processing.state === "processing" &&
       data.processing.state === "idle" &&
-      data.draft
+      data.draft &&
+      !draftDirtyRef.current
     )
       setToast("整理好了，请核对。");
     const formDraft = previous?.draft;
@@ -135,6 +146,16 @@ function Editor({ leadId }: { leadId: string }) {
     return () => window.clearInterval(timer);
   }, [processingNow, leadId, accept]);
 
+  // 放弃修改载入新结果、删除成功之后，等新内容渲染完再移焦点（标题 tabindex=-1，读屏会读出）。
+  useEffect(() => {
+    const target = focusAfterRender.current;
+    if (!target) return;
+    const heading = target === "review" ? reviewHeading.current : sourceHeading.current;
+    if (!heading) return;
+    focusAfterRender.current = null;
+    heading.focus();
+  });
+
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(null), 4000);
@@ -162,6 +183,7 @@ function Editor({ leadId }: { leadId: string }) {
   /** 放弃表单里没保存的修改，载入新的整理结果（不再确认，按钮上的字已说明后果）。 */
   function loadNewer() {
     markClean();
+    focusAfterRender.current = "review";
     const next = newerLead;
     setNewerLead(null);
     if (next) {
@@ -197,7 +219,7 @@ function Editor({ leadId }: { leadId: string }) {
   async function retry() {
     if (!lead) return;
     setRetrying(true);
-    setRetryReason(null);
+    // 原因句保持上一次的，直到有新的结果（不闪回默认的原因句，Designer 复核第 5 处）。
     const key = attemptId.current ?? crypto.randomUUID();
     attemptId.current = key;
     try {
@@ -206,16 +228,19 @@ function Editor({ leadId }: { leadId: string }) {
         body: JSON.stringify({ attempt_id: key }),
       })) as { processing: Processing };
       attemptId.current = null;
+      setRetryReason(null);
       setLead((old) => (old ? { ...old, processing: result.processing } : old));
       await refresh().catch(() => undefined);
     } catch (err) {
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+      if (isRejection(err)) {
         attemptId.current = null;
         setRetryReason(err.message);
       } else {
-        // 没有明确结果：先读一次状态，已经在整理中就按整理中显示。
+        // 没有明确结果：先读一次状态，已经在整理中就按整理中显示；原因句按第一次失败的原因选。
+        const cause = failureCause(err);
         const data = await refresh().catch(() => null);
-        if (data?.processing.state !== "processing") setRetryReason(RETRY_NOT_STARTED);
+        if (data?.processing.state === "processing") setRetryReason(null);
+        else setRetryReason(retryUnclearReason(cause, data !== null));
       }
     } finally {
       setRetrying(false);
@@ -225,28 +250,43 @@ function Editor({ leadId }: { leadId: string }) {
   async function confirmDelete() {
     const target = deleteTarget;
     if (!target) return;
-    setDeleteBusy(true);
-    setDeleteError(null);
+    setDeletePhase("deleting");
     try {
       await apiRequest(`/lead-messages/${target.id}`, { method: "DELETE" });
+      setDeletePhase("idle");
       finishDelete(target);
     } catch (err) {
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
-        setDeleteError(err.message);
+      if (isRejection(err)) {
+        setDeletePhase("idle");
+        setDeleteFailure({ kind: "rejected", message: err.message });
       } else {
-        // 没有明确结果：重新读取，记录已经不在就按成功处理。
-        const data = await refresh().catch(() => null);
-        if (data && !data.messages.some((item) => item.id === target.id)) finishDelete(target);
-        else setDeleteError("没能确认是否删除成功。连接不上，请检查网络后再试一次。");
+        await recheckDelete();
       }
-    } finally {
-      setDeleteBusy(false);
+    }
+  }
+
+  /** 删除结果不明确：重新读取这位客户；记录不在了就按成功处理（Designer 复核第 3 处）。 */
+  async function recheckDelete() {
+    const target = deleteTarget;
+    if (!target) return;
+    setDeletePhase("checking");
+    try {
+      const data = await refresh();
+      setDeletePhase("idle");
+      if (data.messages.some((item) => item.id === target.id))
+        setDeleteFailure({ kind: "still_there" });
+      else finishDelete(target);
+    } catch (err) {
+      setDeletePhase("idle");
+      setDeleteFailure({ kind: "unknown", cause: failureCause(err) });
     }
   }
 
   function finishDelete(target: LeadMessage) {
     setDeleteTarget(null);
+    setDeleteFailure(null);
     setToast(`已删除第 ${target.sequence} 条记录`);
+    focusAfterRender.current = "source";
     // 草稿可能已作废或要重建：表单里没保存的修改已经在确认面板里提醒过。
     if (target.delete_effect !== "none") markClean();
     void refresh().catch(() => undefined);
@@ -329,17 +369,7 @@ function Editor({ leadId }: { leadId: string }) {
           onRetry={() => void retry()}
         />
       )}
-      {toast && (
-        <p
-          role="status"
-          className="m-0 mb-3 flex items-start gap-2 rounded-md bg-ink px-4 py-3 text-meta text-white"
-        >
-          <span className="mt-0.5 shrink-0">
-            <InfoIcon />
-          </span>
-          {toast}
-        </p>
-      )}
+      <FloatingToast text={toast} />
       {error && (
         <p role="alert" className="error-message">
           {error}
@@ -361,7 +391,9 @@ function Editor({ leadId }: { leadId: string }) {
         <>
           <div className="lead-columns">
             <section className="panel">
-              <h2>交流原文</h2>
+              <h2 ref={sourceHeading} tabIndex={-1} className="focus:outline-none">
+                交流原文
+              </h2>
               <AudioRecorder
                 conversationId={lead.conversation_id}
                 guide={lead.confirmed_data ? "customer_update" : "new_customer"}
@@ -383,7 +415,7 @@ function Editor({ leadId }: { leadId: string }) {
                       key={message.id}
                       aria-label={`第 ${message.sequence} 条记录`}
                     >
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="mt-5 flex items-start justify-between gap-2">
                         <p className="fine-print m-0 min-w-0">
                           第 {message.sequence} 条 ·{" "}
                           {new Date(message.recorded_at).toLocaleString()}
@@ -398,7 +430,7 @@ function Editor({ leadId }: { leadId: string }) {
                             className="min-h-11 min-w-11 cursor-pointer bg-transparent px-1 text-meta font-semibold text-ink-2"
                             aria-label={`删除第 ${message.sequence} 条记录`}
                             onClick={() => {
-                              setDeleteError(null);
+                              setDeleteFailure(null);
                               setDeleteTarget(message);
                             }}
                           >
@@ -433,20 +465,20 @@ function Editor({ leadId }: { leadId: string }) {
               </form>
             </section>
             <section className="panel">
-              <h2>
+              <h2 ref={reviewHeading} tabIndex={-1} className="focus:outline-none">
                 {lead.draft ? "核对整理结果" : lead.confirmed_data ? "已确认资料" : "等待整理结果"}
               </h2>
               {lead.draft ? (
                 <>
                   {newerLead && (
-                    <div className="mb-3 text-body text-ink">
+                    <div className="mt-4 mb-4 text-body text-ink">
                       <p className="m-0">
                         <span className="font-semibold">有新的整理结果。</span>
                         你正在改的是旧的一份，保存不了。
                       </p>
-                      <button type="button" className="button secondary mt-2" onClick={loadNewer}>
+                      <Button variant="secondary" className="mt-2" onClick={loadNewer}>
                         放弃我的修改，载入新结果
-                      </button>
+                      </Button>
                     </div>
                   )}
                   <DraftForm
@@ -509,10 +541,14 @@ function Editor({ leadId }: { leadId: string }) {
             sequence={deleteTarget?.sequence ?? null}
             effect={deleteTarget?.delete_effect ?? "none"}
             edited={edited}
-            busy={deleteBusy}
-            error={deleteError}
+            phase={deletePhase}
+            failure={deleteFailure}
             onConfirm={() => void confirmDelete()}
-            onClose={() => setDeleteTarget(null)}
+            onRecheck={() => void recheckDelete()}
+            onClose={() => {
+              setDeleteTarget(null);
+              setDeleteFailure(null);
+            }}
           />
         </>
       )}
@@ -598,12 +634,16 @@ function DraftForm({
   return (
     <form
       className="form-stack"
+      // 上方有“有新的整理结果”那一行时，按钮下面到第一行说明 16px（Designer 复核第 6 处）。
+      style={newerAvailable ? { marginTop: 0 } : undefined}
       onSubmit={(e) => {
         e.preventDefault();
         void save(true);
       }}
     >
-      <p className="fine-print">AI 可能理解有误，请对照原文。空白表示未知；确认后才加入导出。</p>
+      <p className="fine-print" style={newerAvailable ? { marginTop: 0 } : undefined}>
+        AI 可能理解有误，请对照原文。空白表示未知；确认后才加入导出。
+      </p>
       {confirmed && (
         <div className="change-review" aria-label="变更对照">
           <h3>相对已确认资料的变更</h3>
@@ -652,9 +692,9 @@ function DraftForm({
           ) : (
             <>
               <p className="m-0">这次没有保存。有新的整理结果，你正在改的是旧的一份。</p>
-              <button type="button" className="button secondary mt-2" onClick={onLoadNewer}>
+              <Button variant="secondary" className="mt-2" onClick={onLoadNewer}>
                 放弃我的修改，载入新结果
-              </button>
+              </Button>
             </>
           )}
         </div>

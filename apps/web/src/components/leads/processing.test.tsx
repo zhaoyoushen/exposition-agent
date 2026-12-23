@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { failureReason, type Processing } from "@/lib/lead-fields";
 import { Banner, BannerAction } from "../ui/banner";
-import { DeleteRecordSheet } from "./delete-record-sheet";
+import { DeleteRecordSheet, type DeleteFailure, type DeletePhase } from "./delete-record-sheet";
+import { retryUnclearReason } from "@/lib/request-failure";
 import { LeadProcessingTag } from "./lead-processing-tag";
 import { ProcessingBanner } from "./processing-banner";
 
@@ -77,8 +78,12 @@ describe("ProcessingBanner", () => {
     expect(alert.textContent).toContain("有 2 条记录整理失败");
     expect(alert.textContent).toContain("原文已保存，不会丢。这 2 条的内容还没有进到客户资料里。");
     const button = screen.getByRole("button", { name: "重新整理" });
-    // 按钮在正文容器里（正文下面），不是右侧的独立列。
+    // 按钮在正文容器里（正文下面），不是右侧的独立列；但不在 live region 里，
+    // 按钮文字变化不让读屏重读整条横幅。
     expect(button.closest(".min-w-0")).not.toBeNull();
+    expect(alert.contains(button)).toBe(false);
+    expect(button.className).toContain("min-h-11");
+    expect(button.className).not.toContain("min-h-12");
     await userEvent.click(button);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
@@ -86,6 +91,14 @@ describe("ProcessingBanner", () => {
   it("提交中显示“正在提交…”且不能再点；表单有没保存的修改时禁用并提示", () => {
     banner({ state: "failed", count: 1 }, { retrying: true });
     expect(screen.getByRole("button", { name: "正在提交…" }).hasAttribute("disabled")).toBe(true);
+    cleanup();
+    cleanup();
+    banner(
+      { state: "failed", count: 1 },
+      { retrying: true, retryReason: "没能开始整理。连接超时，请再试一次。" },
+    );
+    // 再点一次时原因句保持上一次的，不闪回默认的原因句。
+    expect(screen.getByRole("alert").textContent).toContain("没能开始整理。连接超时");
     cleanup();
     banner({ state: "failed", count: 1 }, { retryBlocked: true });
     expect(screen.getByRole("button", { name: "重新整理" }).hasAttribute("disabled")).toBe(true);
@@ -123,18 +136,27 @@ describe("DeleteRecordSheet", () => {
     });
   });
 
-  function sheet(effect: "none" | "rebuild" | "discard", edited: boolean) {
+  function sheet(
+    effect: "none" | "rebuild" | "discard",
+    edited: boolean,
+    failure: DeleteFailure | null = null,
+    phase: DeletePhase = "idle",
+  ) {
+    const onConfirm = vi.fn();
+    const onRecheck = vi.fn();
     render(
       <DeleteRecordSheet
         sequence={3}
         effect={effect}
         edited={edited}
-        busy={false}
-        error={null}
-        onConfirm={() => undefined}
+        phase={phase}
+        failure={failure}
+        onConfirm={onConfirm}
+        onRecheck={onRecheck}
         onClose={() => undefined}
       />,
     );
+    return { onConfirm, onRecheck };
   }
 
   it.each([
@@ -150,6 +172,78 @@ describe("DeleteRecordSheet", () => {
     expect(document.body.textContent).toContain(body);
     expect(screen.getByRole("button", { name: action })).toBeTruthy();
     expect(screen.queryByText("手动改过的内容会丢掉") !== null).toBe(warned);
+  });
+});
+
+describe("DeleteRecordSheet 失败（Designer PR #41 复核第 2、3 处）", () => {
+  beforeAll(() => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+  });
+
+  function sheet(failure: DeleteFailure | null, phase: DeletePhase = "idle") {
+    const onConfirm = vi.fn();
+    const onRecheck = vi.fn();
+    render(
+      <DeleteRecordSheet
+        sequence={2}
+        effect="rebuild"
+        edited
+        phase={phase}
+        failure={failure}
+        onConfirm={onConfirm}
+        onRecheck={onRecheck}
+        onClose={() => undefined}
+      />,
+    );
+    return { onConfirm, onRecheck };
+  }
+
+  it("明确拒绝：红色横幅替换黄色提醒，同一屏只一条", () => {
+    sheet({ kind: "rejected", message: "你没有权限删除这条记录。" });
+    expect(screen.queryByText("手动改过的内容会丢掉")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("没有删除你没有权限删除这条记录。");
+  });
+
+  it("重新读取后记录还在：再删除一次，先不删除照常", async () => {
+    const { onConfirm } = sheet({ kind: "still_there" });
+    expect(screen.getByRole("alert").textContent).toBe("没有删除成功这条记录还在，请再删除一次。");
+    await userEvent.click(screen.getByRole("button", { name: "再删除一次" }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "先不删除" })).toBeTruthy();
+  });
+
+  it.each([
+    ["network", "连接不上，请检查网络后重新确认。"],
+    ["timeout", "连接超时，请重新确认。"],
+    ["server", "服务暂时不可用，请稍后再试。"],
+  ] as const)("重新读取也失败（%s）：重新确认只重新读取，没有先不删除", async (cause, text) => {
+    const { onConfirm, onRecheck } = sheet({ kind: "unknown", cause });
+    expect(screen.getByRole("alert").textContent).toBe(`没能确认是否删除成功${text}`);
+    await userEvent.click(screen.getByRole("button", { name: "重新确认" }));
+    expect(onRecheck).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "先不删除" })).toBeNull();
+  });
+
+  it("查询期间主按钮是“正在确认…”", () => {
+    sheet({ kind: "still_there" }, "checking");
+    expect(screen.getByRole("button", { name: "正在确认…" }).getAttribute("aria-busy")).toBe(
+      "true",
+    );
+  });
+});
+
+describe("retryUnclearReason", () => {
+  it("按第一次失败的原因和能否读到状态选原因句", () => {
+    expect(retryUnclearReason("network", true)).toBe(
+      "没能开始整理。连接不上，请检查网络后再试一次。",
+    );
+    expect(retryUnclearReason("timeout", true)).toBe("没能开始整理。连接超时，请再试一次。");
+    expect(retryUnclearReason("server", false)).toBe(
+      "没能确认有没有开始整理。服务暂时不可用，请稍后再试。",
+    );
   });
 });
 

@@ -245,8 +245,8 @@ test("整理失败：横幅带原因句和“重新整理”，点了一次请�
   await expect(page.getByLabel("继续补充这位客户")).toBeEnabled();
   await noHorizontalOverflow(page);
   await shoot(page, "02-failed-temporary");
-  await banner.getByRole("button", { name: "重新整理" }).click();
-  await expect(banner.getByRole("button", { name: "正在提交…" })).toBeDisabled();
+  await page.getByRole("button", { name: "重新整理" }).click();
+  await expect(page.getByRole("button", { name: "正在提交…" })).toBeDisabled();
   await shoot(page, "05-retry-submitting");
   release();
   await expect(page.getByRole("status").filter({ hasText: "正在整理 2 条记录" })).toBeVisible();
@@ -287,7 +287,7 @@ test("三种失败类别的原因句", async ({ page }) => {
   pending = false;
   await page.reload();
   await expect(reason()).toContainText("请截图告诉团队管理员。");
-  await expect(reason().getByRole("button", { name: "重新整理" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "重新整理" })).toBeVisible();
 });
 
 test("表单有没保存的修改时来了新结果：不替换表单，提示并可放弃修改载入新结果", async ({ page }) => {
@@ -342,6 +342,10 @@ test("表单有没保存的修改时来了新结果：不替换表单，提示�
   await expect(page.getByLabel("数量", { exact: true })).toHaveValue("每色 3000 个");
   await expect(page.getByLabel("备注", { exact: true })).toHaveValue("");
   await expect(notice).toHaveCount(0);
+  // PO 决定：焦点落到“核对整理结果”标题（tabindex=-1）。
+  await expect(page.getByRole("heading", { name: "核对整理结果" })).toBeFocused();
+  // 表单有没保存的修改时来的新结果，不弹“整理好了，请核对。”（Designer 复核第 8 处）。
+  await expect(page.getByText("整理好了，请核对。")).toHaveCount(0);
 });
 
 test("保存返回 RECORD_DELETED：按钮上方红色提示，没有按钮", async ({ page }) => {
@@ -409,7 +413,16 @@ test("删除记录：按删除后果选正文，手动改过时加提醒并写�
   await shoot(page, "12-delete-rebuild-edited");
   await sheet.getByRole("button", { name: "仍然删除" }).click();
   await expect(sheet).toBeHidden();
-  await expect(page.getByText("已删除第 2 条记录")).toBeVisible();
+  const toast = page.getByRole("status").filter({ hasText: "已删除第 2 条记录" });
+  await expect(toast).toBeVisible();
+  // 提示条浮在视口底部，不占文档流（Designer 复核第 1 处）。
+  const box = await toast.boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height - 15);
+  expect(box!.y).toBeGreaterThan(viewport.height / 2);
+  // PO 决定：删除成功后焦点落到“交流原文”标题。
+  await expect(page.getByRole("heading", { name: "交流原文" })).toBeFocused();
+  await shoot(page, "17-deleted-toast");
   await expect(page.getByRole("status").filter({ hasText: "正在整理 1 条记录" })).toBeVisible();
   expect(deleted).toEqual(["/lead-messages/m0000000-0000-4000-8000-000000000002"]);
 });
@@ -442,4 +455,73 @@ test("客户列表：整理中、整理失败的标签，其他不显示", async
   await expect(list.getByText("整理失败")).toHaveCount(1);
   await noHorizontalOverflow(page);
   await shoot(page, "09-list", list);
+});
+
+test("重新整理没有明确结果：按原因选原因句；读状态也失败时说没能确认", async ({ page }) => {
+  const failed = lead({
+    messages: [message(1, "原文", "failed")],
+    processing: { ...idle(), state: "failed", count: 1, failure_kind: "temporary" },
+  });
+  let reads = 0;
+  let failReads = false;
+  await stub(page, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) {
+      reads++;
+      if (failReads) return route.abort("failed");
+      return json(route, failed);
+    }
+    if (p === `/leads/${LEAD_ID}/process` && method === "POST")
+      return json(route, { error: { code: "INTERNAL_ERROR", message: "x", retryable: true } }, 503);
+    return false;
+  });
+  await page.goto(`/leads/${LEAD_ID}`);
+  const banner = page.getByRole("alert").filter({ hasText: "有 1 条记录整理失败" });
+  await page.getByRole("button", { name: "重新整理" }).click();
+  await expect(banner).toContainText("没能开始整理。服务暂时不可用，请稍后再试。");
+  failReads = true;
+  await page.getByRole("button", { name: "重新整理" }).click();
+  await expect(banner).toContainText("没能确认有没有开始整理。服务暂时不可用，请稍后再试。");
+  expect(reads).toBeGreaterThan(1);
+});
+
+test("删除没有明确结果：重新读取后记录还在 → 再删除一次；读取也失败 → 重新确认", async ({
+  page,
+}) => {
+  const current = lead({
+    messages: [
+      message(1, "汉堡的进口商。", "processed", "none"),
+      message(2, "补充。", "processed"),
+    ],
+  });
+  let deletes = 0;
+  let failReads = false;
+  await stub(page, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) {
+      if (failReads) return route.abort("failed");
+      return json(route, current);
+    }
+    if (p.startsWith("/lead-messages/") && method === "DELETE") {
+      deletes++;
+      return json(route, { error: { code: "INTERNAL_ERROR", message: "x", retryable: true } }, 503);
+    }
+    return false;
+  });
+  await page.goto(`/leads/${LEAD_ID}`);
+  await page.getByRole("button", { name: "删除第 2 条记录" }).click();
+  const sheet = page.getByRole("dialog", { name: "删除第 2 条记录？" });
+  await sheet.getByRole("button", { name: "删除这条记录" }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("没有删除成功这条记录还在，请再删除一次。");
+  await expect(sheet.getByRole("button", { name: "先不删除" })).toBeVisible();
+  await shoot(page, "18-delete-still-there");
+  failReads = true;
+  await sheet.getByRole("button", { name: "再删除一次" }).click();
+  await expect(sheet.getByRole("alert")).toHaveText(
+    "没能确认是否删除成功连接不上，请检查网络后重新确认。",
+  );
+  await expect(sheet.getByRole("button", { name: "先不删除" })).toHaveCount(0);
+  await shoot(page, "19-delete-unknown");
+  failReads = false;
+  await sheet.getByRole("button", { name: "重新确认" }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("没有删除成功这条记录还在，请再删除一次。");
+  expect(deletes).toBe(2); // “重新确认”只重新读取，不再发删除。
 });

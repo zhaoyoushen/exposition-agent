@@ -53,9 +53,13 @@ export function Banner({
   actionPlacement = "end",
   className,
 }: BannerProps) {
+  const role = tone === "alert" ? "alert" : "status";
+  const below = action && actionPlacement === "below";
   return (
     <div
-      role={tone === "alert" ? "alert" : "status"}
+      // 动作在正文下面时，live region 只包住标题和正文：按钮文字变化（例如“正在提交…”）
+      // 不算区域内的变化，读屏不重读整条横幅（Designer PR #41 复核第 5 处）。
+      role={below ? undefined : role}
       data-tone={tone}
       className={cx(
         "flex items-start gap-2.5 rounded-md border-l-4 px-3.5 py-3 text-meta",
@@ -65,11 +69,11 @@ export function Banner({
     >
       <span className="mt-1">{tone === "info" ? <InfoIcon /> : <AlertIcon />}</span>
       <div className="min-w-0 flex-1">
-        <p className="m-0 text-body font-bold">{title}</p>
-        {children ? <div className="mt-0.5">{children}</div> : null}
-        {action && actionPlacement === "below" ? (
-          <div className="-mb-2.5 -ml-1.5 mt-0.5">{action}</div>
-        ) : null}
+        <div role={below ? role : undefined}>
+          <p className="m-0 text-body font-bold">{title}</p>
+          {children ? <div className="mt-0.5">{children}</div> : null}
+        </div>
+        {below ? <div className="-mb-2.5 -ml-1.5">{action}</div> : null}
       </div>
       {action && actionPlacement === "end" ? (
         <div className="-my-3 -mr-1.5 shrink-0">{action}</div>
@@ -88,11 +92,23 @@ export const bannerActionClassName = cx(
   focusRing,
 );
 
+/**
+ * 正文下面的动作（actionPlacement="below"）：可点区域高 44px（tokens.md §6），
+ * 加载中（aria-busy）不画下划线、旋转圈在文字左边。
+ */
+export const bannerActionBelowClassName = cx(
+  "inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-sm bg-transparent px-1.5",
+  "text-current font-bold underline underline-offset-2 aria-busy:no-underline",
+  focusRing,
+);
+
 /** 横幅里的行动按钮（例如“立即同步”）。默认 type="button"。 */
 export function BannerAction({
   className,
   type = "button",
+  placement = "end",
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button type={type} className={cx(bannerActionClassName, className)} {...rest} />;
+}: ButtonHTMLAttributes<HTMLButtonElement> & { placement?: "end" | "below" }) {
+  const base = placement === "below" ? bannerActionBelowClassName : bannerActionClassName;
+  return <button type={type} className={cx(base, className)} {...rest} />;
 }
