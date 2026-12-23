@@ -21,9 +21,13 @@ export type SheetProps = {
   /** “关闭”按钮文字，默认“关闭”。 */
   closeLabel?: string;
   /**
-   * 面板里的主操作正在进行（tokens.md 第 6 节加载规则）：面板内其他按钮全部禁用（含“关闭”），
+   * 面板里的主操作正在进行（tokens.md 第 6 节加载规则）：面板内其他按钮全部不可用（含“关闭”），
    * Esc 和点遮罩都不关闭。正在加载的那个按钮保持原色（Button 的 loading），只是点不动。
    * 这样请求完成前面板一定还开着，不会出现“关掉之后结果面板又突然弹出来”。
+   *
+   * 不用原生 disabled（EA-20 第 15 条，PO 2026-12-22）：disabled 会把焦点从正在加载的按钮上拿走，
+   * 键盘用户操作失败后焦点落在面板本身、找不到刚才的按钮。改为 aria-disabled + 在面板上拦截点击，
+   * 焦点留在原来的按钮上，失败后仍在主按钮上。
    */
   busy?: boolean;
   className?: string;
@@ -67,6 +71,21 @@ export function Sheet({
     }
   }, [open]);
 
+  // busy 时给面板里其他按钮加 aria-disabled（读屏读“不可用”，外观见 Button 的 in-data-sheet-busy），
+  // 结束后只去掉这里加上的那些，不碰页面自己设置的 aria-disabled。
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !busy) return;
+    const marked = [
+      ...body.querySelectorAll<HTMLElement>("button, input, textarea, select"),
+    ].filter((el) => !el.hasAttribute("aria-disabled") && !el.hasAttribute("aria-busy"));
+    for (const el of marked) el.setAttribute("aria-disabled", "true");
+    return () => {
+      for (const el of marked) el.removeAttribute("aria-disabled");
+    };
+  }, [busy]);
+
   // 打开期间锁住背景滚动（QA：原生 dialog 打开后，在遮罩上滚轮仍会滚动背后的页面）。
   useEffect(() => {
     if (!open) return;
@@ -93,19 +112,32 @@ export function Sheet({
         if (event.target === event.currentTarget && !busy) onClose();
       }}
       className={cx(
-        // busy 时焦点所在的按钮被禁用，浏览器把焦点落到 dialog 本身；dialog 不是可操作控件，
-        // 不画焦点框（面板里的按钮仍各自有焦点环）。
+        // dialog 本身不是可操作控件，不画焦点框（面板里的按钮仍各自有焦点环）。
         "m-0 mt-auto w-full max-w-none bg-transparent p-0 text-ink focus:outline-none",
         "backdrop:bg-ink/45 md:mx-auto md:max-w-lg",
         className,
       )}
     >
       {/* 内层容器承载内容：点在这里不会命中上面的遮罩判断。 */}
-      {/* fieldset disabled 一次禁用面板内所有按钮和输入框（含“关闭”），不必每个页面各写一遍。 */}
-      <fieldset
-        disabled={busy}
+      {/*
+       * busy 时在捕获阶段拦下面板里的所有点击（含键盘回车、空格触发的 click），一次管住全部按钮，
+       * 不必每个页面各写一遍；输入框的键入也拦下。data-sheet-busy 让按钮显示成不可用的样子。
+       * scroll-py-2：键盘聚焦到滚动区边上的按钮时，浏览器把按钮滚到离边缘 8px 处，
+       * 焦点环（3px 线 + 3px 外偏移）不会被滚动区切掉（横屏矮视口，tokens.md §6 BackBar 一行，EA-20 第 16 条）。
+       */}
+      <div
+        ref={bodyRef}
+        data-sheet-busy={busy || undefined}
         aria-busy={busy || undefined}
-        className="m-0 max-h-[85dvh] min-w-0 overflow-y-auto overscroll-contain rounded-t-lg border-0 bg-surface px-4.5 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
+        onClickCapture={(event) => {
+          if (!busy) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onBeforeInputCapture={(event) => {
+          if (busy) event.preventDefault();
+        }}
+        className="m-0 max-h-[85dvh] min-w-0 scroll-py-2 overflow-y-auto overscroll-contain rounded-t-lg border-0 bg-surface px-4.5 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
       >
         <div aria-hidden="true" className="mx-auto mb-3.5 h-1.5 w-10 rounded-full bg-line" />
         <div className="mb-2 flex items-start justify-between gap-2">
@@ -130,7 +162,7 @@ export function Sheet({
         ) : null}
         {/* 说明和内容区与标题一样任意位置折行：长且不断行的名字或邮箱不会被裁掉。 */}
         <div className="min-w-0 text-body text-ink-2 [overflow-wrap:anywhere]">{children}</div>
-      </fieldset>
+      </div>
     </dialog>
   );
 }

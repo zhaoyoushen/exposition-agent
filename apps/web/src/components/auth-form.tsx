@@ -20,10 +20,10 @@ const titles = {
  * 登录后回到哪里：只接受已知的站内已登录路径（白名单正则），避免登录链接形成开放跳转；
  * 其他情况进入记录首页（backlog EA-16：已登录用户直接到记录首页）。
  * 旧的 /exhibitions/... 仍接受：它们会设好当前展会再跳到新地址，旧书签登录后也能用。
- * /join（接受邀请，EA-03）和 /team（团队成员）也在白名单里：邀请链接登录或注册后要回到 /join 继续加入。
+ * /me/company（公司背景与术语，EA-20）、/join（接受邀请，EA-03）和 /team（团队成员）也在白名单里：邀请链接登录或注册后要回到 /join 继续加入。
  */
 const NEXT_PATH =
-  /^\/(?:record|inbox|leads(?:\/[0-9a-f-]+)?|me(?:\/exhibitions(?:\/(?:new|[0-9a-f-]+))?)?|exhibitions(?:\/[0-9a-f-]+(?:\/notes)?)?|join|team)$/;
+  /^\/(?:record|inbox|leads(?:\/[0-9a-f-]+)?|me(?:\/company|\/exhibitions(?:\/(?:new|[0-9a-f-]+))?)?|exhibitions(?:\/[0-9a-f-]+(?:\/notes)?)?|join|team)$/;
 
 export function safeNext(next: string | null): string {
   return next && NEXT_PATH.test(next) ? next : "/record";
@@ -123,9 +123,14 @@ export function AuthForm({ mode }: { mode: Mode }) {
           </p>
         )}
         {mode === "callback" ? (
-          <p>
-            {loading || session ? "正在确认并进入工作区…" : "链接无效或已过期，请重新注册或登录。"}
-          </p>
+          // 出错时只显示错误，不同时显示“正在确认…”（EA-20 第 9 条）。
+          configError || error ? null : (
+            <p>
+              {loading || session
+                ? "正在确认并进入工作区…"
+                : "链接无效或已过期，请重新注册或登录。"}
+            </p>
+          )
         ) : mode === "reset" && !loading && !session ? (
           <p>
             请从有效的密码重置邮件进入此页面。<Link href="/forgot-password">重新发送邮件</Link>
@@ -171,9 +176,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
             </button>
           </form>
         )}
+        {/* 不链接到自己所在的页面：登录页不再出现“登录”，注册页不再出现“注册账号”（EA-20 第 10 条）。 */}
         <nav className="auth-links">
-          <Link href={`/login${nextQuery}`}>登录</Link>
-          <Link href={`/register${nextQuery}`}>注册账号</Link>
+          {mode !== "login" ? <Link href={`/login${nextQuery}`}>登录</Link> : null}
+          {mode !== "register" ? <Link href={`/register${nextQuery}`}>注册账号</Link> : null}
           <Link href="/forgot-password">忘记密码</Link>
         </nav>
       </section>

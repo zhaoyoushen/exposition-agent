@@ -1,15 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PublicFrame } from "@/components/public-frame";
 import { AppPage } from "@/components/shell/app-page";
 import { ActionBar } from "@/components/ui/action-bar";
 import { Banner, bannerActionClassName } from "@/components/ui/banner";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { cx, focusRing } from "@/components/ui/cx";
+import { FieldError } from "@/components/ui/field";
+import { InfoIcon } from "@/components/ui/icons";
 import { Sheet } from "@/components/ui/sheet";
+import type { JoinResult } from "@/lib/join-in-flight";
 import { FAILURE_TEXT, RECHECK_TEXT, tokenFromText, type FailureReason } from "@/lib/team-api";
+import { useDocumentTitle } from "@/lib/use-document-title";
 
 /**
  * /join 的全部状态（docs/ux/states.md §8.1，样稿 14-03、14-04、14-05、15-01 至 15-18）。
@@ -78,6 +82,9 @@ export type JoinHandlers = {
 
 type Props = JoinHandlers & {
   state: JoinViewState;
+  /** D4：同一标签页里先前加入另一个团队（A）的结果，浮动提示条显示。 */
+  joinNotice?: JoinResult | null;
+  onDismissJoinNotice?: () => void;
   /** 当前登录账号的邮箱（取自登录状态，不调接口；第 28 条）。 */
   accountEmail?: string | null;
   /** 预览页用：直接打开“换一个账号”面板。 */
@@ -86,6 +93,8 @@ type Props = JoinHandlers & {
 
 export function JoinView(props: Props) {
   const { state } = props;
+  // 网页标签标题（EA-20 第 5 条）：确认页写要加入的团队名，其余写“加入团队”。
+  useDocumentTitle(state.kind === "confirm" ? `加入“${state.teamName}”` : "加入团队");
   switch (state.kind) {
     case "opening":
       // 判断登录状态和邀请链接期间只显示“正在打开…”，不先闪“正在加入团队…”（Designer e914）。
@@ -178,6 +187,13 @@ function SignedIn(props: Props) {
   const { state, accountEmail, onBack } = props;
   const [switchOpen, setSwitchOpen] = useState(props.initialSwitchOpen ?? false);
   const [switching, setSwitching] = useState(false);
+  // D2（EA-20 第 11 条）：结果出现时让读屏知道——焦点移到结果标题（h1，tabIndex=-1），读屏会读出标题；
+  // 不用包住整页的 live 区域（会把整页再读一遍）。只在换了一种结果（或换了团队）时移动，
+  // 同一种结果里的变化（加入中、横幅）不抢焦点，横幅自己有 role=alert。
+  const headingKey = "teamName" in state ? `${state.kind}:${state.teamName}` : state.kind;
+  useEffect(() => {
+    document.querySelector<HTMLElement>("[data-join-heading]")?.focus({ preventScroll: true });
+  }, [headingKey]);
   const inFlight = state.kind === "confirm" && state.phase !== "idle";
   // 第 28 条：确认页、已经是成员页、两个拒绝页显示当前账号；核对中、核对失败、
   // 没有找到邀请链接、链接无效、成功页不显示（states.md §8.1“当前账号”）。
@@ -199,6 +215,9 @@ function SignedIn(props: Props) {
     >
       {account}
       <SignedInBody {...props} />
+      {props.joinNotice ? (
+        <JoinNoticeToast notice={props.joinNotice} onDismiss={props.onDismissJoinNotice} />
+      ) : null}
       {showAccount ? (
         <Sheet
           open={switchOpen}
@@ -338,7 +357,11 @@ function SignedInBody({ state, onPaste, onRetryCheck }: Props) {
             </Banner>
           ) : null}
           {/* 标题任意位置折行、不省略（15-04 长团队名）。 */}
-          <h1 className="m-0 text-name font-bold text-ink [overflow-wrap:anywhere]">
+          <h1
+            data-join-heading=""
+            tabIndex={-1}
+            className="m-0 text-name font-bold text-ink [overflow-wrap:anywhere] focus:outline-none"
+          >
             加入“{state.teamName}”？
           </h1>
           <ol className="m-0 grid list-decimal gap-2 pl-5">
@@ -527,11 +550,7 @@ function PasteForm({ label, onPaste }: { label: string; onPaste?: Props["onPaste
             )}
           />
         </label>
-        {error ? (
-          <p id={errorId} className="m-0 text-meta text-alert-ink">
-            {error}
-          </p>
-        ) : null}
+        {error ? <FieldError id={errorId}>{error}</FieldError> : null}
       </div>
       {/* 写“继续”不写“加入”：粘贴的链接也是先核对再到确认页，不会直接加入（15-17）。 */}
       <Button type="submit" size="lg" block loading={busy}>
@@ -577,7 +596,13 @@ function Result({
       >
         {glyph}
       </span>
-      <h1 className="m-0 text-name font-bold text-ink [overflow-wrap:anywhere]">{title}</h1>
+      <h1
+        data-join-heading=""
+        tabIndex={-1}
+        className="m-0 text-name font-bold text-ink [overflow-wrap:anywhere] focus:outline-none"
+      >
+        {title}
+      </h1>
       {children}
     </>
   );
@@ -587,6 +612,65 @@ function Result({
       <main className="mx-auto grid w-full max-w-xl gap-4 px-6 pt-8 pb-10 text-ink-2">
         {content}
       </main>
+    </div>
+  );
+}
+
+/**
+ * D4：A 的结果（Designer 2026-12-23）。浮动提示条，不放在 B 的页面里当横幅（B 的页面可能有自己的横幅，
+ * 同一屏只能有一条）：
+ * - 已加入：“你已加入“A”。”，4 秒自动消失；
+ * - 被拒绝：“没有加入“A”。”后面接原因，不自动消失，右侧“知道了”；
+ * - 不确定：“没能确认是否已加入“A”。”，不自动消失，右侧“查看团队”（到 /team）。
+ *
+ * TODO(EA-20，PR #41 合并后)：换成 PR #41 的 FloatingToast，并给它加“不自动消失 + 一个动作按钮”的变体
+ * （EA-08 复用）。在那之前用这个外观相同的临时实现（tokens.md §6 Toast：ink 底白字、z-30）。
+ */
+function JoinNoticeToast({ notice, onDismiss }: { notice: JoinResult; onDismiss?: () => void }) {
+  useEffect(() => {
+    if (notice.kind !== "joined") return;
+    const timer = window.setTimeout(() => onDismiss?.(), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice, onDismiss]);
+  const text =
+    notice.kind === "joined"
+      ? `你已加入“${notice.teamName}”。`
+      : notice.kind === "not_joined"
+        ? `没有加入“${notice.teamName}”。${notice.reason ?? ""}`
+        : `没能确认是否已加入“${notice.teamName}”。`;
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+6rem)] z-30 px-4">
+      <div
+        role={notice.kind === "joined" ? "status" : "alert"}
+        className="pointer-events-auto mx-auto flex max-w-xl items-center gap-2 rounded-md bg-ink py-1 pr-1.5 pl-4 text-meta text-white"
+      >
+        <span className="shrink-0">
+          <InfoIcon />
+        </span>
+        <p className="m-0 min-w-0 flex-1 py-2 [overflow-wrap:anywhere]">{text}</p>
+        {notice.kind === "not_joined" ? (
+          <button
+            type="button"
+            onClick={onDismiss}
+            className={cx(
+              "inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-sm bg-transparent px-2.5 font-bold text-white underline underline-offset-2",
+              focusRing,
+            )}
+          >
+            知道了
+          </button>
+        ) : notice.kind === "unknown" ? (
+          <Link
+            href="/team"
+            className={cx(
+              "inline-flex min-h-11 shrink-0 items-center rounded-sm px-2.5 font-bold text-white underline underline-offset-2",
+              focusRing,
+            )}
+          >
+            查看团队
+          </Link>
+        ) : null}
+      </div>
     </div>
   );
 }

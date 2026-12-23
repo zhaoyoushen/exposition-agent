@@ -173,3 +173,34 @@ export function shortDate(iso: string): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
+
+/**
+ * 团队设置（GET/PATCH /team，Q5；EA-20 公司背景与术语页）。`can_edit` 由服务器按角色给出，
+ * 前端只照着决定显示编辑界面还是只读视图。三个文字字段服务器存的是去掉首尾空白后的值。
+ */
+export type TeamSettings = {
+  id: string;
+  name: string;
+  company_name: string;
+  company_background: string;
+  product_glossary: string;
+  updated_at: string;
+  can_edit: boolean;
+};
+
+export type TeamSettingsField = "company_name" | "company_background" | "product_glossary";
+
+export const getTeamSettings = () => apiRequest("/team") as Promise<TeamSettings>;
+
+/**
+ * 保存团队设置：只带改过的字段（缺省的字段服务器不改，另一位管理员刚改的内容不会被旧值覆盖）。
+ * `requestId` 是 EA-22 提交编号（回执种类 team_update）：重试复用，结果不明确时按它查询 /sync/receipts。
+ */
+export const updateTeamSettings = (
+  changes: Partial<Record<TeamSettingsField, string>>,
+  requestId: string,
+) =>
+  apiRequest("/team", {
+    method: "PATCH",
+    body: JSON.stringify({ ...changes, request_id: requestId }),
+  }) as Promise<TeamSettings>;
