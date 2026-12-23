@@ -125,6 +125,30 @@ function syncEngine(): SyncEngine {
   return engineInstance;
 }
 
+/**
+ * 暂时失败后的退避（5 秒、30 秒、2 分钟……）结束时再跑一轮，不等前台每 60 秒的检查。
+ * 页面在后台时不跑（回到前台会立即同步）。
+ */
+let retryTimer: number | null = null;
+
+function scheduleRetry(engine: SyncEngine): void {
+  if (retryTimer !== null) window.clearTimeout(retryTimer);
+  retryTimer = null;
+  const next = engine.nextRetryAt();
+  if (next === null) return;
+  retryTimer = window.setTimeout(
+    () => {
+      retryTimer = null;
+      if (document.visibilityState !== "visible") return;
+      void engine
+        .run()
+        .catch(() => undefined)
+        .then(() => scheduleRetry(engine));
+    },
+    Math.max(0, next - Date.now()) + 50,
+  );
+}
+
 export function syncStatusOf(counts: QueueCounts, online: boolean): SyncStatus {
   const unuploadable = counts.rejected + counts.blocked;
   if (unuploadable > 0) return { kind: "failed", count: unuploadable };
@@ -211,6 +235,7 @@ export function DeviceQueueProvider({
       await engine.runExpiry().catch(() => undefined);
       if (!session.base) return;
       await engine.run({ manual }).catch(() => undefined);
+      scheduleRetry(engine);
     },
     [engine, session],
   );
@@ -264,7 +289,10 @@ export function DeviceQueueProvider({
   );
 
   const kick = useCallback(() => {
-    void engine.run();
+    void engine
+      .run()
+      .catch(() => undefined)
+      .then(() => scheduleRetry(engine));
   }, [engine]);
 
   const saveTyped = useCallback(

@@ -137,6 +137,14 @@ export class SyncEngine {
     this.hiddenAt = null;
   }
 
+  /** 最早一条退避结束的时刻（没有在退避的返回 null）：页面据此安排下一轮，让 5 秒、30 秒的退避真的生效。 */
+  nextRetryAt(): number | null {
+    let earliest: number | null = null;
+    for (const at of this.nextAttemptAt.values())
+      if (at > this.now() && (earliest === null || at < earliest)) earliest = at;
+    return earliest;
+  }
+
   /** 新的一次打开（测试和页面加载时用）。 */
   newOpen(): void {
     this.triedThisOpen.clear();
