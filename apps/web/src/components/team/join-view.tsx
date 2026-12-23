@@ -1,132 +1,498 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
+import { PublicFrame } from "@/components/public-frame";
+import { AppPage } from "@/components/shell/app-page";
+import { ActionBar } from "@/components/ui/action-bar";
+import { Banner, bannerActionClassName } from "@/components/ui/banner";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { cx, focusRing } from "@/components/ui/cx";
-import type { JoinResult } from "@/lib/team-api";
+import { Sheet } from "@/components/ui/sheet";
+import { FAILURE_TEXT, RECHECK_TEXT, tokenFromText, type FailureReason } from "@/lib/team-api";
 
 /**
- * /join 的各个状态（docs/ux/states.md 第 8 节，样稿 14-03、14-04、14-05）。
+ * /join 的全部状态（docs/ux/states.md §8.1，样稿 14-03、14-04、14-05、15-01 至 15-18）。
  *
- * 纯展示组件：状态由 JoinPage 决定，/dev/team 预览页用同一组件渲染每个状态给 Designer 验收。
- * 团队名只出现在登录之后的结果页里（接口只对已登录、持有有效链接的人返回团队名，ADR 0014 增补 B.2）；
- * 未登录状态（signed-out）不显示任何团队信息。
+ * 纯展示组件：状态由 JoinPage 决定，/dev/join 预览页用同一组件渲染每个状态给 Designer 验收。
+ * 页面框按状态分三种（§8.1“/join 的页面结构和加载态”）：
+ * - 判断登录和链接期间：只有底色和“正在打开…”（通用规则“打开应用时的等待”）；
+ * - 未登录（15-14、15-15、15-16）：公开页的页眉页脚；
+ * - 已登录：和 /team 一样的返回条页面框，返回条“‹ 回到首页”，不显示公开页页眉。
+ * 团队名只出现在登录之后（接口只对已登录、持有有效链接的人返回团队名）。
  */
-export type JoinViewState =
-  { kind: "signed-out" } | { kind: "joining" } | { kind: "no-token" } | JoinResult;
+export type ConfirmBanner =
+  /** 结果不明确后重新核对为“可以加入”：没加入成功，请再试一次。 */
+  | { kind: "not-joined" }
+  /** 15-07：重新核对也失败。 */
+  | { kind: "unclear"; reason: FailureReason };
 
-type Props = {
-  state: JoinViewState;
-  /** 粘贴新链接后加入；返回前保持按钮加载态。 */
+export type ConfirmPhase =
+  | "idle"
+  /** 15-05：接受请求在路上。 */
+  | "joining"
+  /** 结果不明确后正在重新核对（主按钮“正在确认…”）。 */
+  | "rechecking";
+
+export type AwaitingBanner =
+  { kind: "unconfirmed" } | { kind: "rejected" } | { kind: "error"; reason: FailureReason };
+
+export type JoinViewState =
+  | { kind: "opening" }
+  | { kind: "signed-out" }
+  | { kind: "awaiting-email"; email: string; busy?: boolean; banner?: AwaitingBanner }
+  | { kind: "no-token" }
+  | { kind: "checking" }
+  | { kind: "check-failed"; reason: FailureReason }
+  | { kind: "invalid" }
+  | { kind: "has_customer_data"; teamName: string }
+  | { kind: "has_other_members"; teamName: string }
+  | { kind: "already_member"; teamName: string }
+  | {
+      kind: "confirm";
+      teamName: string;
+      deletesCurrentTeam: boolean;
+      phase: ConfirmPhase;
+      banner?: ConfirmBanner;
+    }
+  | { kind: "joined"; teamName: string };
+
+export type JoinHandlers = {
+  /** 粘贴新链接后先核对；返回前保持按钮加载态。 */
   onPaste?: (text: string) => Promise<void> | void;
-  onRetry?: () => void;
+  /** 15-06“再试一次”：重新核对。 */
+  onRetryCheck?: () => void;
+  onJoin?: () => void;
+  onDecline?: () => void;
+  /** 15-07“重新确认”：只再核对一次，不重新提交。 */
+  onRecheck?: () => void;
+  /** 返回条“‹ 回到首页”：同“不加入”，但不显示提示条。 */
+  onBack?: () => void;
+  /** 15-18“退出并换账号”。 */
+  onSwitchAccount?: () => Promise<void>;
+  /** 15-15“我已确认，登录”。 */
+  onConfirmedLogin?: () => void;
+  /** 15-15“邮箱填错了，重新注册”。 */
+  onReRegister?: () => void;
 };
 
-export function JoinView({ state, onPaste, onRetry }: Props) {
+type Props = JoinHandlers & {
+  state: JoinViewState;
+  /** 当前登录账号的邮箱（取自登录状态，不调接口；第 28 条）。 */
+  accountEmail?: string | null;
+  /** 预览页用：直接打开“换一个账号”面板。 */
+  initialSwitchOpen?: boolean;
+};
+
+export function JoinView(props: Props) {
+  const { state } = props;
   switch (state.kind) {
+    case "opening":
+      // 判断登录状态和邀请链接期间只显示“正在打开…”，不先闪“正在加入团队…”（Designer e914）。
+      return (
+        <div className="grid min-h-dvh place-items-center bg-paper font-sans text-body text-muted">
+          <p role="status" className="m-0">
+            正在打开…
+          </p>
+        </div>
+      );
     case "signed-out":
       return (
-        <Shell icon="info" title="你收到了一个团队邀请">
-          <p className="m-0">
-            登录或注册后就能加入。请在这个标签页里完成：邀请链接只保存在当前标签页，换了浏览器或标签页，需要重新打开邀请链接。
-          </p>
+        <PublicFrame>
+          <Result icon="info" title="先登录，再加入团队">
+            <p className="m-0">
+              登录或注册后会回到这一页继续。邀请链接只保留在这个标签页里：换了标签页或关掉了，重新点一次邀请链接就行。
+            </p>
+            <div className="grid gap-2">
+              <Link
+                href="/login?next=/join"
+                className={buttonClassName({ size: "lg", block: true })}
+              >
+                登录
+              </Link>
+              <Link
+                href="/register?next=/join"
+                className={buttonClassName({ variant: "secondary", block: true })}
+              >
+                还没有账号，先注册
+              </Link>
+            </div>
+          </Result>
+        </PublicFrame>
+      );
+    case "awaiting-email":
+      return (
+        <PublicFrame>
+          <AwaitingEmail {...props} state={state} />
+        </PublicFrame>
+      );
+    default:
+      return <SignedIn {...props} />;
+  }
+}
+
+/** 15-15、15-16 和“登录被拒绝”：注册后等待确认邮箱。 */
+function AwaitingEmail({
+  state,
+  onConfirmedLogin,
+  onReRegister,
+}: Props & { state: Extract<JoinViewState, { kind: "awaiting-email" }> }) {
+  const banner = state.banner;
+  return (
+    <Result icon="info" title="去邮箱确认，再回到这一页">
+      <p className="m-0">
+        确认邮件已经发到{" "}
+        <strong className="text-ink [overflow-wrap:anywhere]">{state.email}</strong>
+        。在邮箱里点确认链接，然后回到这个页面，点下面的按钮继续加入。请不要关掉这一页。
+      </p>
+      {/* 同一屏只一条横幅：未确认是黄色，登录被拒绝和连接出错是红色。 */}
+      {banner?.kind === "unconfirmed" ? (
+        <Banner tone="warn" title="还没有确认。请先在邮箱里点确认链接，再回来点一次。" />
+      ) : banner?.kind === "rejected" ? (
+        <Banner
+          tone="alert"
+          title="登录没成功。这个邮箱可能以前注册过，请用原来的密码登录。"
+          action={
+            <Link href="/login?next=/join" className={bannerActionClassName}>
+              去登录
+            </Link>
+          }
+        />
+      ) : banner?.kind === "error" ? (
+        <Banner tone="alert" title={FAILURE_TEXT[banner.reason]} />
+      ) : null}
+      <div className="grid gap-2">
+        <Button size="lg" block loading={state.busy} onClick={onConfirmedLogin}>
+          {state.busy ? "正在登录" : "我已确认，登录"}
+        </Button>
+        <Button variant="ghost" block disabled={state.busy} onClick={onReRegister}>
+          邮箱填错了，重新注册
+        </Button>
+      </div>
+    </Result>
+  );
+}
+
+/** 已登录后的状态：返回条页面框；确认页带底部操作栏。 */
+function SignedIn(props: Props) {
+  const { state, accountEmail, onBack } = props;
+  const [switchOpen, setSwitchOpen] = useState(props.initialSwitchOpen ?? false);
+  const [switching, setSwitching] = useState(false);
+  const inFlight = state.kind === "confirm" && state.phase !== "idle";
+  // 第 28 条：确认页、已经是成员页、两个拒绝页显示当前账号；核对中、核对失败、
+  // 没有找到邀请链接、链接无效、成功页不显示（states.md §8.1“当前账号”）。
+  const showAccount =
+    !!accountEmail &&
+    (state.kind === "confirm" ||
+      state.kind === "already_member" ||
+      state.kind === "has_customer_data" ||
+      state.kind === "has_other_members");
+  const account = showAccount ? (
+    <AccountLine email={accountEmail} disabled={inFlight} onSwitch={() => setSwitchOpen(true)} />
+  ) : null;
+
+  return (
+    <AppPage
+      header={<HomeBar onBack={onBack} disabled={inFlight} />}
+      footer={state.kind === "confirm" ? <ConfirmBar {...props} state={state} /> : undefined}
+      className="grid content-start gap-4 text-ink-2"
+    >
+      {account}
+      <SignedInBody {...props} />
+      {showAccount ? (
+        <Sheet
+          open={switchOpen}
+          onClose={() => setSwitchOpen(false)}
+          busy={switching}
+          title="换一个账号加入？"
+          description={
+            <>
+              会先退出 <strong className="text-ink [overflow-wrap:anywhere]">{accountEmail}</strong>
+              ，回到邀请页。邀请链接会保留，用别的账号登录后可以继续加入。
+            </>
+          }
+        >
           <div className="grid gap-2">
-            <Link href="/login?next=/join" className={buttonClassName({ size: "lg", block: true })}>
-              登录后加入
-            </Link>
-            <Link
-              href="/register?next=/join"
-              className={buttonClassName({ variant: "secondary", block: true })}
+            <Button
+              size="lg"
+              block
+              loading={switching}
+              onClick={async () => {
+                setSwitching(true);
+                try {
+                  await props.onSwitchAccount?.();
+                  setSwitchOpen(false);
+                } finally {
+                  setSwitching(false);
+                }
+              }}
             >
-              还没有账号，先注册
-            </Link>
+              {switching ? "正在退出" : "退出并换账号"}
+            </Button>
+            <Button variant="ghost" block onClick={() => setSwitchOpen(false)}>
+              先不换
+            </Button>
           </div>
-        </Shell>
-      );
-    case "joining":
+        </Sheet>
+      ) : null}
+    </AppPage>
+  );
+}
+
+function SignedInBody({ state, onPaste, onRetryCheck }: Props) {
+  switch (state.kind) {
+    case "checking":
       return (
-        <Shell icon="info" title="正在加入团队…">
-          <p className="m-0" role="status">
-            请稍候，不要关闭这一页。
+        <Centered>
+          <span
+            aria-hidden="true"
+            className="size-8 animate-spin rounded-full border-3 border-line border-t-booth"
+          />
+          <p role="status" className="m-0">
+            正在核对邀请链接…
           </p>
-        </Shell>
+        </Centered>
       );
-    case "joined":
+    case "check-failed":
       return (
-        <Shell icon="ok" title={`已加入“${state.teamName}”`}>
-          <p className="m-0">你现在能看到团队的全部展会和客户。</p>
-          <Link href="/record" className={buttonClassName({ size: "lg", block: true })}>
-            开始记录
-          </Link>
-        </Shell>
+        <Result
+          icon="alert"
+          title={
+            state.reason === "network" || state.reason === "timeout"
+              ? "连接不上，没能核对邀请链接"
+              : "服务器暂时出错，没能核对邀请链接"
+          }
+          bare
+        >
+          <p className="m-0" role="alert">
+            邀请链接还保存在这一页。
+          </p>
+          <Button size="lg" block onClick={onRetryCheck}>
+            再试一次
+          </Button>
+        </Result>
+      );
+    case "no-token":
+      return (
+        <Result icon="info" title="没有找到邀请链接" bare>
+          <p className="m-0">邀请链接只保留在原来的标签页里。</p>
+          <ol className="m-0 grid list-decimal gap-1.5 pl-5">
+            <li>刚在邮箱里确认了注册：回到你注册时的那个页面，点“我已确认，登录”。</li>
+            <li>找不到那个页面了：重新点一次邀请链接。</li>
+            <li>手边有链接：粘贴到下面。</li>
+          </ol>
+          <PasteForm label="邀请链接" onPaste={onPaste} />
+        </Result>
+      );
+    case "invalid":
+      return (
+        <Result icon="alert" title="这个邀请链接用不了" bare>
+          <p className="m-0">
+            它可能已经过期，或者管理员生成了新链接。请向邀请你的人要一个新链接。
+          </p>
+          <PasteForm label="拿到新链接后粘贴到这里" onPaste={onPaste} />
+        </Result>
       );
     case "has_customer_data":
       return (
-        <Shell icon="warn" title={`还不能加入“${state.teamName}”`}>
+        <Result icon="warn" title={`还不能加入“${state.teamName}”`} bare>
           <p className="m-0">你现在的团队里还有客户资料或记录。一个账号只能在一个团队里。</p>
           <div className="rounded-lg bg-surface px-4 py-3.5">
             要加入新团队：先在原团队导出 Excel 留底，再删除这些客户和记录。
             <strong className="text-ink">只导出不会让你通过。</strong>
           </div>
-          <BackToTeam />
-        </Shell>
+          <GoRecord />
+        </Result>
       );
     case "has_other_members":
       return (
-        <Shell icon="warn" title={`还不能加入“${state.teamName}”`}>
+        <Result icon="warn" title={`还不能加入“${state.teamName}”`} bare>
           <p className="m-0">你所在的团队还有其他成员，需要原团队管理员先把你移除。</p>
-          <BackToTeam />
-        </Shell>
+          <GoRecord />
+        </Result>
       );
-    case "invalid":
-    case "no-token":
+    case "already_member":
       return (
-        <Shell
-          icon="alert"
-          title={state.kind === "invalid" ? "这个邀请链接用不了" : "没有找到邀请链接"}
-        >
-          <p className="m-0">
-            {state.kind === "invalid"
-              ? "它可能已经过期，或者管理员生成了新链接。请向邀请你的人要一个新链接。"
-              : "如果你是从另一个浏览器打开确认邮件的，请把邀请链接再粘贴一次。"}
-          </p>
-          <PasteForm onPaste={onPaste} />
-        </Shell>
+        <Result icon="ok" title={`你已经在“${state.teamName}”里了`} bare>
+          <p className="m-0">不用再加入。</p>
+          <GoRecord />
+        </Result>
       );
-    case "failed":
+    case "joined":
       return (
-        <Shell icon="alert" title="没加入成功">
-          {/* 出错要被读屏软件立即读出（与 /team 的读取失败块一致）；朗读内容带上标题。 */}
-          <p className="m-0" role="alert">
-            <span className="sr-only">没加入成功。</span>
-            {state.message}
-          </p>
-          <Button size="lg" block onClick={onRetry}>
-            再加入一次
-          </Button>
-        </Shell>
+        <Result icon="ok" title={`已加入“${state.teamName}”`} bare>
+          <p className="m-0">你现在能看到团队的全部展会和客户。</p>
+          <Link href="/record" className={buttonClassName({ size: "lg", block: true })}>
+            开始记录
+          </Link>
+        </Result>
       );
+    case "confirm":
+      return (
+        <>
+          {state.banner?.kind === "not-joined" ? (
+            <Banner tone="alert" title="没加入成功，请再试一次。" />
+          ) : state.banner?.kind === "unclear" ? (
+            <Banner tone="alert" title="没能确认是否加入成功">
+              {RECHECK_TEXT[state.banner.reason]}
+            </Banner>
+          ) : null}
+          {/* 标题任意位置折行、不省略（15-04 长团队名）。 */}
+          <h1 className="m-0 text-name font-bold text-ink [overflow-wrap:anywhere]">
+            加入“{state.teamName}”？
+          </h1>
+          <ol className="m-0 grid list-decimal gap-2 pl-5">
+            <li>加入后，团队成员能看到你之后记录的全部客户。</li>
+            {state.deletesCurrentTeam ? (
+              <li>
+                你现在的个人团队会被删除，连同里面的展会和公司背景与术语。团队里没有客户资料和记录。
+              </li>
+            ) : null}
+            <li>加入后不能自己退出，需要管理员把你移出。</li>
+          </ol>
+          {/*
+           * TODO(EA-08，较晚完成者实现，第 18、19 条和 PO e661)：本机待上传数量大于 0 时
+           * 显示 15-10 黄色横幅“这台手机上还有 N 条没上传的内容”，主按钮换成“处理这 N 条内容”
+           * （打开 15-12 选择面板、15-13 二次确认）；数量从 >0 变为 0 时重新调用预览，
+           * 不直接放开“加入”。这里需要 EA-08 的本地队列和“放弃本机内容”操作，现在还没有。
+           */}
+        </>
+      );
+    default:
+      return null;
   }
 }
 
-function BackToTeam() {
+/** 确认页底部操作栏：左“不加入”（secondary，8rem），右“加入”/“重新确认”（primary lg）。 */
+function ConfirmBar({
+  state,
+  onJoin,
+  onDecline,
+  onRecheck,
+}: Props & { state: Extract<JoinViewState, { kind: "confirm" }> }) {
+  const busy = state.phase !== "idle";
+  const unclear = state.banner?.kind === "unclear";
+  const primaryLabel =
+    state.phase === "joining"
+      ? "正在加入"
+      : state.phase === "rechecking"
+        ? "正在确认…"
+        : unclear
+          ? "重新确认"
+          : "加入";
   return (
-    <Link href="/me/exhibitions" className={buttonClassName({ size: "lg", block: true })}>
-      回到我的展会
+    <ActionBar label="加入团队" className="[&>div]:grid-cols-[8rem_1fr]">
+      <Button variant="secondary" disabled={busy} onClick={onDecline}>
+        不加入
+      </Button>
+      <Button size="lg" loading={busy} onClick={unclear ? onRecheck : onJoin}>
+        {primaryLabel}
+      </Button>
+    </ActionBar>
+  );
+}
+
+/** “当前账号：邮箱”+“换一个账号”（states.md §8.1“当前账号”的位置和样子）。 */
+function AccountLine({
+  email,
+  disabled,
+  onSwitch,
+}: {
+  email: string;
+  disabled: boolean;
+  onSwitch: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-start justify-end gap-x-2 pt-3 text-meta">
+      <p className="m-0 line-clamp-2 min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">
+        当前账号：<span className="font-semibold break-all text-ink-2">{email}</span>
+      </p>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onSwitch}
+        aria-haspopup="dialog"
+        className={cx(
+          "-my-3 -mr-2 inline-flex min-h-11 cursor-pointer items-center rounded-sm bg-transparent px-2",
+          "font-semibold text-current underline underline-offset-2",
+          "disabled:cursor-not-allowed disabled:text-muted disabled:no-underline",
+          focusRing,
+        )}
+      >
+        换一个账号
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 返回条“‹ 回到首页”：和 /team 的 BackBar 外观相同，但它是按钮——点它要先清掉邀请令牌
+ * （同“不加入”，不显示提示条；第 31 条），加入进行中不可用。
+ */
+function HomeBar({ onBack, disabled }: { onBack?: () => void; disabled: boolean }) {
+  return (
+    <header className="sticky top-0 z-10 border-b border-line bg-paper pt-[env(safe-area-inset-top)]">
+      <div className="mx-auto flex min-h-14 w-full max-w-xl items-center gap-2 px-2">
+        <button
+          type="button"
+          onClick={onBack}
+          disabled={disabled}
+          className={cx(
+            "inline-flex min-h-11 min-w-11 cursor-pointer items-center gap-1 rounded-md bg-transparent px-2",
+            "text-body font-semibold text-booth-deep disabled:cursor-not-allowed disabled:text-muted",
+            focusRing,
+          )}
+        >
+          <span aria-hidden="true">‹</span>
+          回到首页
+        </button>
+      </div>
+    </header>
+  );
+}
+
+/**
+ * 已经是成员、两种拒绝页的按钮。跳转规则（states.md §8.1）：EA-16 把首页换成记录页后，
+ * “回到我的展会”改为“去记录”，目的地改为记录页（EA-16 已合并）。
+ */
+function GoRecord() {
+  return (
+    <Link href="/record" className={buttonClassName({ size: "lg", block: true })}>
+      去记录
     </Link>
   );
 }
 
-function PasteForm({ onPaste }: { onPaste?: Props["onPaste"] }) {
+/**
+ * 粘贴邀请链接（14-04、15-17）。先在页面上校验：空的、或者取不到令牌的内容不跳页、不发请求，
+ * 按表单校验的字段级出错样式提示并把焦点放回输入框（tokens.md §6“表单校验”，Designer R3）；
+ * 取得到令牌才交给 onPaste 去核对，服务器说无效时才到 14-04。
+ */
+/** 粘贴框的校验：空的、取不到令牌的给出说明，否则返回空串。 */
+function pasteProblem(text: string): string {
+  if (!text.trim()) return "请粘贴邀请链接。";
+  return tokenFromText(text) ? "" : "这不是邀请链接，请粘贴完整的链接。";
+}
+
+function PasteForm({ label, onPaste }: { label: string; onPaste?: Props["onPaste"] }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const errorId = useId();
   return (
     <form
       className="grid gap-3"
+      noValidate
       onSubmit={async (event) => {
         event.preventDefault();
         if (!onPaste || busy) return;
+        const problem = pasteProblem(value);
+        setError(problem);
+        if (problem) {
+          inputRef.current?.focus();
+          return;
+        }
         setBusy(true);
         try {
           await onPaste(value);
@@ -135,26 +501,48 @@ function PasteForm({ onPaste }: { onPaste?: Props["onPaste"] }) {
         }
       }}
     >
-      <label className="grid gap-2 text-meta font-bold text-ink">
-        拿到新链接后粘贴到这里
-        <input
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-          placeholder="https://…/join#t=…"
-          autoComplete="off"
-          spellCheck={false}
-          className={cx(
-            "min-h-12 w-full rounded-md border-[1.5px] border-line-strong bg-surface px-4",
-            "text-body font-normal text-ink placeholder:text-muted",
-            focusRing,
-          )}
-        />
-      </label>
-      <Button type="submit" size="lg" block loading={busy} disabled={!value.trim()}>
-        {busy ? "正在加入" : "加入"}
+      <div className="grid gap-2">
+        <label className="grid gap-2 text-meta font-bold text-ink">
+          {label}
+          <input
+            ref={inputRef}
+            value={value}
+            onChange={(event) => {
+              setValue(event.target.value);
+              // 出错提示出现以后，按输入重新校验：改对了立即去掉，没改对时说明跟着当前内容变。
+              // 失去焦点时不动出错提示：否则改对后第一次点“继续”时提示消失、按钮上移，
+              // 手指抬起时已经不在按钮上，这次点击就丢了（Designer N1，tokens.md 表单校验）。
+              if (error) setError(pasteProblem(event.target.value));
+            }}
+            placeholder="https://…/join#t=…"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            className={cx(
+              "min-h-12 w-full rounded-md bg-surface px-4",
+              "text-body font-normal text-ink placeholder:text-muted",
+              error ? "border-2 border-alert" : "border-[1.5px] border-line-strong",
+              focusRing,
+            )}
+          />
+        </label>
+        {error ? (
+          <p id={errorId} className="m-0 text-meta text-alert-ink">
+            {error}
+          </p>
+        ) : null}
+      </div>
+      {/* 写“继续”不写“加入”：粘贴的链接也是先核对再到确认页，不会直接加入（15-17）。 */}
+      <Button type="submit" size="lg" block loading={busy}>
+        继续
       </Button>
     </form>
   );
+}
+
+function Centered({ children }: { children: ReactNode }) {
+  return <div className="grid justify-items-center gap-3 py-16 text-center">{children}</div>;
 }
 
 const iconStyle = {
@@ -164,30 +552,40 @@ const iconStyle = {
   info: ["bg-flow-tint text-flow-ink", "i"],
 } as const;
 
-/** 结果页的共同布局：圆形图标 + 标题 + 说明 + 操作，和样稿 14-03/04/05 一致。 */
-function Shell({
+/**
+ * 结果页的共同写法：圆形图标 + 标题 + 说明 + 操作（样稿 14-03/04/05、15-14/15/17）。
+ * bare：已登录页面框（AppPage）里已经有 main 和留白，只输出内容；
+ * 否则（未登录，公开页页眉页脚之间）自带 main 和留白。
+ */
+function Result({
   icon,
   title,
   children,
+  bare = false,
 }: {
   icon: keyof typeof iconStyle;
   title: string;
   children: ReactNode;
+  bare?: boolean;
 }) {
   const [tone, glyph] = iconStyle[icon];
+  const content = (
+    <>
+      <span
+        aria-hidden="true"
+        className={cx("grid size-11 place-items-center rounded-full text-title font-bold", tone)}
+      >
+        {glyph}
+      </span>
+      <h1 className="m-0 text-name font-bold text-ink [overflow-wrap:anywhere]">{title}</h1>
+      {children}
+    </>
+  );
+  if (bare) return <div className="grid gap-4 pt-3">{content}</div>;
   return (
-    // 不再自带整屏高度和背景：/join 在未登录路由组里，页面框架（页眉、背景、页脚）由路由组负责，
-    // 和 /login、/register 一样；否则两层框架叠加，页面比屏幕高、出现两种背景色（Designer R1）。
     <div className="font-sans text-body text-ink">
       <main className="mx-auto grid w-full max-w-xl gap-4 px-6 pt-8 pb-10 text-ink-2">
-        <span
-          aria-hidden="true"
-          className={cx("grid size-11 place-items-center rounded-full text-title font-bold", tone)}
-        >
-          {glyph}
-        </span>
-        <h1 className="m-0 text-name font-bold text-ink">{title}</h1>
-        {children}
+        {content}
       </main>
     </div>
   );

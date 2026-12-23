@@ -1,5 +1,6 @@
 import { AppPage } from "@/components/shell/app-page";
 import { BottomNav } from "@/components/shell/bottom-nav";
+import { FlashNotice } from "@/components/shell/flash-notice";
 import { TopBar } from "@/components/shell/top-bar";
 
 /**
@@ -9,6 +10,7 @@ import { TopBar } from "@/components/shell/top-bar";
 export default function TabsLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <AppPage header={<TopBar />} footer={<BottomNav />}>
+      <FlashNotice />
       {children}
     </AppPage>
   );

@@ -10,6 +10,7 @@ EA-03 接口一览（ADR 0014 第 7、8 节，增补 B.2、B.5）：
 | GET /team/invite | 管理员 | team_service（只读） |
 | POST /team/invite | 管理员 | team_change_service |
 | DELETE /team/invite | 管理员 | team_change_service |
+| POST /invites/preview | 任何已登录用户 | invite_accept_service（只核对，不改数据） |
 | POST /invites/accept | 任何已登录用户 | invite_accept_service |
 
 令牌只走请求体，不进 URL（链接里的令牌在 ``#`` 片段中，前端登录后 POST 过来）。
@@ -163,6 +164,20 @@ async def create_invite(service: ChangeService) -> dict:
 @router.delete("/team/invite", status_code=204)
 async def revoke_invite(service: ChangeService) -> None:
     await service.revoke_invite()
+
+
+class InvitePreview(BaseModel):
+    """接受前的核对结果（EA-03b）：恰好三项，不含团队 ID、成员、公司资料（架构师约束 4）。"""
+
+    team_name: str
+    status: Literal["can_join", "already_member"]
+    deletes_current_team: bool
+
+
+@router.post("/invites/preview", response_model=InvitePreview)
+async def preview_invite(body: AcceptInvite, service: AcceptService) -> dict:
+    """/join 打开时只调用这里；用户点“加入”才调用 /invites/accept（前端不自动接受）。"""
+    return await service.preview_invite(body.token)
 
 
 @router.post("/invites/accept", response_model=AcceptedInvite)

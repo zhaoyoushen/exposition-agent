@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Protocol
 from uuid import UUID
 
@@ -54,6 +54,22 @@ class TeamDataPort(Protocol):
     async def customer_counts(self, team_id: UUID) -> dict[UUID, int]: ...
     async def current_team_has_business_data(self) -> bool: ...
     async def transfer_open_notes(self, admin: Actor, removed_user_id: UUID) -> int: ...
+
+
+@dataclass(frozen=True)
+class InviteCheck:
+    """预览和接受共用的锁内结论。
+
+    - ``already_member``：调用者已经是目标团队的有效成员（接受幂等返回 already_member）；
+    - ``deletes_current_team``：接受会删除调用者现在的团队（唯一成员、没有业务数据）；
+    - ``no_business_data``：传给 ``accept_invite_commit`` 的参数；没有当前团队时也是 true，
+      数据库函数只在调用者有当前团队时才看它。
+    """
+
+    team_name: str
+    already_member: bool = False
+    deletes_current_team: bool = False
+    no_business_data: bool = True
 
 
 def token_digest(token: str) -> bytes:
@@ -197,34 +213,63 @@ class TeamService:
         moved = await self._data().transfer_open_notes(actor, user_id)
         return {"removed_user_id": user_id, "transferred_notes": moved}
 
-    # ---- 接受邀请（第 8 节，增补 B.2） ----
+    # ---- 接受邀请（第 8 节，增补 B.2；EA-03b 预览） ----
+
+    async def preview_invite(self, token: str) -> dict:
+        """接受前的核对（EA-03b）：和接受走同一个 ``_check_invite``，只是不调用 commit。
+
+        返回恰好三项：``team_name``、``status``（``can_join`` | ``already_member``）、
+        ``deletes_current_team``（只有调用者是当前团队唯一成员且团队里没有业务数据时为 true）。
+        失败与 /invites/accept 完全相同：无效令牌 404 ``INVITE_INVALID``（不带团队名），
+        两种 409 带 ``details.team_name``。
+
+        副作用：只在本事务里短暂持有当前团队、目标团队和本人成员行的锁，事务结束（请求结束）
+        即释放；不写任何数据。为什么不另写一个不加锁的只读函数：加锁后读到的才是和接受时同一
+        口径的结论（等锁期间链接被作废也会得到 404），V1 接受这点短暂的锁等待（架构师约束 5）。
+        预览的结论只是提示：真正接受时 ``accept_invite`` 仍在锁内重判全部条件。
+        """
+        check = await self._check_invite(token_digest(token))
+        return {
+            "team_name": check.team_name,
+            "status": "already_member" if check.already_member else "can_join",
+            "deletes_current_team": check.deletes_current_team,
+        }
 
     async def accept_invite(self, token: str) -> dict:
-        """接受邀请：prepare（校验令牌并加锁）→ 锁内检查业务数据 → commit，全部在一个事务里。
+        """接受邀请：``_check_invite``（prepare 加锁 → 判断状态 → 锁内查业务数据）→ commit，
+        全部在一个事务里。和预览共用同一个检查方法，保证两边结论一致（架构师约束 1）。
 
         两个独立维度：调用者当前的团队（none/same/sole_member/not_switchable）和他在目标团队的
         成员行（none/removed）。返回值和两种 409 都带目标团队名 ``team_name``（只给已登录、
         持有有效链接的人）；令牌无效时统一 404 ``INVITE_INVALID``，不带团队名。
+        """
+        digest = token_digest(token)
+        check = await self._check_invite(digest)
+        if check.already_member:
+            return {"team_name": check.team_name, "status": "already_member"}
+        await self.repository.accept_invite_commit(digest, check.no_business_data)
+        return {"team_name": check.team_name, "status": "joined"}
+
+    async def _check_invite(self, digest: bytes) -> InviteCheck:
+        """预览和接受共用：prepare（校验令牌并加锁）→ 判断当前团队状态 → 锁内查业务数据。
 
         “当前团队有没有业务数据”必须在 prepare 拿到全部锁之后检查：同一用户在另一台设备上的
         上传持有成员行的共享锁，prepare 会等它提交；先查后锁会让判断过时，
-        把有数据的团队当成空团队删掉。
+        把有数据的团队当成空团队删掉。被拒绝时直接抛 409（带目标团队名）。
         """
-        digest = token_digest(token)
         state = await self.repository.accept_invite_prepare(digest)
         name = state["team_name"]
         current = state["current_state"]
         if current == "same":
-            return {"team_name": name, "status": "already_member"}
+            return InviteCheck(name, already_member=True)
         if current == "not_switchable":
             raise self._switch_blocked(state["current_reason"] or "HAS_OTHER_MEMBERS", name)
-        no_business_data = True
         if current == "sole_member":
-            no_business_data = not await self._data().current_team_has_business_data()
-            if not no_business_data:
+            if await self._data().current_team_has_business_data():
                 raise self._switch_blocked("HAS_CUSTOMER_DATA", name)
-        await self.repository.accept_invite_commit(digest, no_business_data)
-        return {"team_name": name, "status": "joined"}
+            return InviteCheck(name, deletes_current_team=True)
+        # none：没有有效团队（新用户还没读过 /me，或已被原团队移除），接受时不删除任何团队。
+        return InviteCheck(name)
 
     @staticmethod
     def _switch_blocked(reason: str, team_name: str) -> Conflict:
