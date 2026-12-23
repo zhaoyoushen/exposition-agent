@@ -783,6 +783,28 @@ for (const where of ["15-17", "14-04"] as const) {
   });
 }
 
+test("EA-03b D1：同一个标签页在“没有找到邀请链接”页上再打开邀请链接，读新令牌并核对", async ({
+  page,
+}) => {
+  const state = backend();
+  state.previews.push(canJoin);
+  await stub(page, state);
+  await page.goto("/join");
+  await expect(page.getByRole("heading", { name: "没有找到邀请链接" })).toBeVisible();
+  // 同一个标签页打开邀请链接：只改 # 后面，页面不重新加载。
+  await page.evaluate((token) => {
+    window.location.hash = `t=${token}`;
+  }, INVITE_TOKEN);
+  await expect(page.getByRole("heading", { name: "加入“Nordwind 外贸”？" })).toBeVisible();
+  expect(page.url()).not.toContain(INVITE_TOKEN);
+  expect(state.requests.filter((url) => url.includes("/invites/preview"))).toHaveLength(1);
+  expect(state.requests.filter((url) => url.includes("/invites/accept"))).toHaveLength(0);
+  expect(state.requests.some((url) => url.includes(INVITE_TOKEN))).toBe(false);
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(
+    INVITE_TOKEN,
+  );
+});
+
 test("已登录打开 /join 但没有邀请令牌：显示粘贴邀请链接入口", async ({ page }) => {
   await stub(page, backend({ last: FRANKFURT }));
   await page.goto("/join");

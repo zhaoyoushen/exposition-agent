@@ -60,6 +60,13 @@ export function JoinPage() {
   const checkedFor = useRef<string | null>(null);
   // 防连点：接受请求在路上时，第二次点击不再发请求（第 9 条）。
   const accepting = useRef(false);
+  // 令牌的“代”：地址栏里换了令牌（hashchange）或粘贴了新链接时加一。请求发出时记下当时的代，
+  // 回来时代已经变了，说明它属于旧令牌，丢掉结果，不能覆盖新令牌的页面（QA D1）。
+  const generation = useRef(0);
+  const tokenRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
 
   useEffect(() => {
     const fromHash = tokenFromText(window.location.hash);
@@ -81,6 +88,28 @@ export function JoinPage() {
         if (mountedJoinPages === 0) clearSignup();
       }, 0);
     };
+  }, []);
+
+  // 同一个标签页里再打开邀请链接（/join#t=新令牌）只改 # 后面的部分，页面不重新加载，
+  // 挂载时读令牌的 effect 不会再跑，所以监听 hashchange（QA D1）。
+  // - 读出新令牌后和首次打开一样：存进本标签页 sessionStorage、从地址栏去掉片段，清掉旧的
+  //   结果和出错，由下面“已登录就核对”的 effect 用预览重新核对。不会调用接受。
+  // - 去掉片段用 replaceState，它不触发 hashchange，所以不会循环，也不会核对第二次。
+  // - 片段为空或取不到令牌、或者还是同一个令牌：不发请求，页面保持原样（片段照样去掉）。
+  useEffect(() => {
+    const onHashChange = () => {
+      const value = tokenFromText(window.location.hash);
+      if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+      if (!value || value === tokenRef.current) return;
+      sessionStorage.setItem(PENDING_INVITE_KEY, value);
+      generation.current += 1;
+      accepting.current = false;
+      checkedFor.current = null;
+      setFlow(null);
+      setToken(value);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
   const finish = useCallback(() => sessionStorage.removeItem(PENDING_INVITE_KEY), []);
@@ -146,12 +175,16 @@ export function JoinPage() {
 
   const check = useCallback(
     async (value: string, context: CheckContext, teamName = "") => {
+      const started = generation.current;
       if (context === "open") setFlow({ kind: "checking" });
       else
         setFlow((current) =>
           current?.kind === "confirm" ? { ...current, phase: "rechecking" } : current,
         );
-      apply(await previewInvite(value), context, teamName);
+      const result = await previewInvite(value);
+      // 等待期间换了令牌：这是旧令牌的结果，丢掉。
+      if (started !== generation.current) return;
+      apply(result, context, teamName);
     },
     [apply],
   );
@@ -188,10 +221,13 @@ export function JoinPage() {
   const join = useCallback(async () => {
     if (accepting.current || !token || flow?.kind !== "confirm") return;
     accepting.current = true;
+    const started = generation.current;
     const teamName = flow.teamName;
     setFlow({ ...flow, phase: "joining", banner: undefined });
     try {
       const outcome = await acceptInvite(token);
+      // 加入请求在路上时地址栏换了令牌：旧令牌的结果不再显示，新令牌已经在重新核对。
+      if (started !== generation.current) return;
       if (outcome.kind === "unclear") {
         // 结果不明确：立即自动重新核对，不重新提交（第 15 条）。
         await check(token, "after-unclear", teamName);
@@ -206,7 +242,8 @@ export function JoinPage() {
             : { ...outcome, teamName: outcome.teamName || teamName },
       );
     } finally {
-      accepting.current = false;
+      // 旧令牌的请求结束时不动新令牌的防连点标记。
+      if (started === generation.current) accepting.current = false;
     }
   }, [token, flow, check, finish]);
 
@@ -258,6 +295,7 @@ export function JoinPage() {
           return;
         }
         sessionStorage.setItem(PENDING_INVITE_KEY, value);
+        generation.current += 1;
         checkedFor.current = userId ? `${userId}:${value}` : null;
         setToken(value);
         await check(value, "open");

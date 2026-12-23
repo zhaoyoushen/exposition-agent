@@ -487,3 +487,97 @@ describe("换一个账号（第 29 条）", () => {
     expect(count("/invites/accept")).toBe(0);
   });
 });
+
+describe("同一个标签页里换了邀请链接（hashchange，QA D1）", () => {
+  const OTHER = "T3RoZXJfaW52aXRlX3Rva2VuX2Zvcl90ZXN0X29ubHk-_cd";
+  const changeHash = (value: string) =>
+    act(() => {
+      window.history.replaceState(null, "", `/join${value}`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+  const deferred = () => {
+    let resolve!: (reply: { status: number; body?: unknown }) => void;
+    const promise = new Promise<Response>((r) => {
+      resolve = (reply) =>
+        r(
+          new Response(JSON.stringify(reply.body ?? {}), {
+            status: reply.status,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+    });
+    return { promise: promise as unknown as Promise<never>, resolve };
+  };
+
+  it("“没有找到邀请链接”页上打开新链接：读新令牌、只预览、到确认页；令牌不进地址、localStorage 和请求地址", async () => {
+    render(<JoinPage />);
+    await screen.findByRole("heading", { name: "没有找到邀请链接" });
+    reply("/invites/preview", canJoin());
+    changeHash(`#t=${OTHER}`);
+    expect(await screen.findByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
+    expect(count("/invites/preview")).toBe(1);
+    expect(count("/invites/accept")).toBe(0);
+    expect(calls[0].body).toBe(JSON.stringify({ token: OTHER }));
+    expect(calls.every((c) => !c.url.includes(OTHER))).toBe(true);
+    expect(window.location.hash).toBe("");
+    expect(window.location.href).not.toContain(OTHER);
+    expect(JSON.stringify({ ...localStorage })).not.toContain(OTHER);
+    expect(document.cookie).not.toContain(OTHER);
+    // 和首次打开一样只放在本标签页 sessionStorage（登录、刷新后继续用）。
+    expect(sessionStorage.getItem(PENDING_INVITE_KEY)).toBe(OTHER);
+  });
+
+  it("预览在路上时换了令牌：旧令牌的结果被丢掉，显示新令牌的页面", async () => {
+    const stale = deferred();
+    reply("/invites/preview", stale.promise, canJoin());
+    openWithToken();
+    await screen.findByText("正在核对邀请链接…");
+    changeHash(`#t=${OTHER}`);
+    expect(await screen.findByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
+    await act(async () => stale.resolve(rejected("INVITE_INVALID", 404) as never));
+    expect(screen.queryByRole("heading", { name: "这个邀请链接用不了" })).toBeNull();
+    expect(screen.getByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
+    expect(sessionStorage.getItem(PENDING_INVITE_KEY)).toBe(OTHER);
+    expect(count("/invites/accept")).toBe(0);
+  });
+
+  it("加入请求在路上时换了令牌：不自动接受新令牌，旧令牌的“已加入”不覆盖新页面", async () => {
+    const stale = deferred();
+    reply("/invites/preview", canJoin(), canJoin(false));
+    reply("/invites/accept", stale.promise);
+    openWithToken();
+    await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
+    await userEvent.click(joinButton());
+    changeHash(`#t=${OTHER}`);
+    await waitFor(() => expect(count("/invites/preview")).toBe(2));
+    await waitFor(() => expect(screen.queryByText(/个人团队会被删除/)).toBeNull());
+    expect(joinButton()).toBeTruthy();
+    await act(async () =>
+      stale.resolve({ status: 200, body: { team_name: TEAM, status: "joined" } }),
+    );
+    expect(screen.queryByRole("heading", { name: `已加入“${TEAM}”` })).toBeNull();
+    expect(joinButton()).toBeTruthy();
+    expect(count("/invites/accept")).toBe(1);
+    expect(sessionStorage.getItem(PENDING_INVITE_KEY)).toBe(OTHER);
+  });
+
+  it("片段为空、取不到令牌或还是同一个令牌：不发请求，页面不变", async () => {
+    reply("/invites/preview", canJoin());
+    openWithToken();
+    await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
+    changeHash("#");
+    changeHash("#t=");
+    changeHash(`#t=${TOKEN}`);
+    expect(count("/invites/preview")).toBe(1);
+    expect(window.location.hash).toBe("");
+    expect(screen.getByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
+  });
+
+  it("卸载后不再监听", async () => {
+    const view = render(<JoinPage />);
+    await screen.findByRole("heading", { name: "没有找到邀请链接" });
+    view.unmount();
+    changeHash(`#t=${OTHER}`);
+    expect(calls).toHaveLength(0);
+  });
+});
