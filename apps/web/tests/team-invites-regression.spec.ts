@@ -313,9 +313,10 @@ test("S8 第 26 条：内存里的邮箱和密码在登录成功、重新注册�
     await registerFromInvite(p, testEmail("s8c"), testPassword());
     await p.getByRole("link").first().click();
     await p.waitForURL((u) => u.pathname !== "/join");
-    // 等新页面真正换上（等待页已卸载），再像真人一样停一会儿才后退（QA 原用例也停 1.5 秒）：
-    // 清空放在等待页卸载后的 effect 清理里，在页面换上之后才执行；在负载高的整套运行中，
-    // 换上后立刻后退偶尔会赶在清理之前（WebKit 上见过两次，单独重复 18 次没有复现），那不算“离开了加入流程”。
+    // 等新页面真正换上（等待页已卸载），再停 1.5 秒才后退（QA 原用例也这样）。
+    // 已知产品问题（低，EA-20）：清空写在等待页卸载后的定时器里，新页面一换上就后退时 /join 已重新挂载，
+    // 清空被跳过，回到 15-15、内存里的密码还在。WebKit 上 20 次里 6 次（QA EA-QA-14 r2），停 10 毫秒以上没有出现；
+    // 本机整套运行中这里一共失败过 3 次（WebKit 2 次、android-pixel 1 次）。修好（路由变化时同步清空）后可以去掉这个等待。
     await expect(p.getByRole("heading", { name: "去邮箱确认，再回到这一页" })).toHaveCount(0);
     await p.waitForTimeout(1500);
     await p.goBack();
