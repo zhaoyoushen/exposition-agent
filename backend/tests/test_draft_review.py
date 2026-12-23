@@ -9,7 +9,7 @@
 """
 
 import os
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -20,6 +20,8 @@ from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
 from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
+from app.modules.leads.application.service import LeadService
+from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 
 pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
 
@@ -307,6 +309,55 @@ def test_split_only_record_deletes_customer_and_keeps_record_time(env):
             "SELECT * FROM app.split_prompts WHERE id = %s", [prompt["id"]]
         ).fetchone()
     assert row["decision"] == "split" and row["mentions"] is None
+
+
+def test_split_is_one_transaction(env, monkeypatch):
+    """架构师条件（2026-12-23）：写完选择之后删除原记录失败，整个拆分回滚。
+
+    提示仍未决定（触发器写的 decided_by/decided_at 也没留下、mentions 还在）、原记录都在、
+    拆分人的随手记里一条副本都没有，回执也没占用（同一个编号重试时照常拆分）。
+    """
+    world, api, app = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, record, draft = processed_lead(api, a2, fair["id"], MULTI)
+    prompt_id = draft["split_prompt"]["id"]
+    service = LeadService(SqlLeadUnitOfWork(app.state.session_factory, UUID(a2["id"])), Model())
+    decided_before_failure = []
+
+    async def fail_after_decision(repo, lead, message):
+        row = await repo.split_prompt(UUID(prompt_id))
+        decided_before_failure.append(row["decision"])
+        raise RuntimeError("deletion failed after the decision was written")
+
+    monkeypatch.setattr(LeadService, "_delete_record", staticmethod(fail_after_decision))
+    request_id = uuid4()
+
+    async def split():
+        return await service.split(UUID(prompt_id), request_id)
+
+    with pytest.raises(RuntimeError):
+        api.client.portal.call(split)
+    assert decided_before_failure == ["split"]  # 失败发生在选择写入之后
+    with as_admin(world.settings) as conn:
+        row = conn.execute("SELECT * FROM app.split_prompts WHERE id = %s", [prompt_id]).fetchone()
+        records = conn.execute(
+            "SELECT id FROM app.messages WHERE conversation_id = %s", [lead["conversation_id"]]
+        ).fetchall()
+        copies = conn.execute(
+            "SELECT id FROM app.messages "
+            "WHERE conversation_kind = 'notes' AND notes_holder_id = %s",
+            [a2["id"]],
+        ).fetchall()
+    assert row["decision"] is None and row["decided_by"] is None and row["decided_at"] is None
+    assert row["mentions"] == list(TWO)
+    assert [str(r["id"]) for r in records] == [record["id"]]
+    assert copies == []
+
+    # 同一个编号重试：回执没有被占用，照常拆分。
+    monkeypatch.undo()
+    result = api("POST", f"/split-prompts/{prompt_id}/split", a2, {"request_id": str(request_id)})
+    assert result["lead_deleted"] is True and len(result["copies"]) == 2
 
 
 def test_split_keeps_confirmed_customer_and_other_records(env):

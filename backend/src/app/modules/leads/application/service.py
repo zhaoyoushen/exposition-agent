@@ -728,10 +728,11 @@ class LeadService:
         1. 占用回执（重放：提示必须已经是 ``split``，否则 409 ``RECEIPT_MISMATCH``）；
         2. 锁拆分人自己在这个展会的随手记会话，再锁客户（和分配随手记同一个加锁顺序）；
         3. 检查提示未决定、仍挂在待确认草稿上、``can_split``（这一批每条记录都能删）；
-        4. 写选择 ``split``（触发器要求调用者能确认待确认草稿，所以在删除记录、草稿作废之前写；
-           都在同一事务里，结果和架构师给的顺序一样）；
-        5. 每条记录复制 N 份（N = 识别到的客户数，至少 2）进拆分人的随手记：拆分人录入，
-           记录时间不变，状态“需要选择客户”；
+        4. 每条记录复制 N 份（N = 识别到的客户数，至少 2，在写选择之前从 mentions 读出——
+           触发器写选择时会清空 mentions）进拆分人的随手记：拆分人录入，记录时间不变，
+           状态“需要选择客户”；
+        5. 写选择 ``split``：触发器要求调用者能确认这位客户的待确认草稿，所以必须在删除原记录、
+           草稿作废之前写；
         6. 按删除单条记录的规则（EA-06b）删除这一批原记录；
         7. 客户没有记录了、从没确认过、拆分人能删除它：删除客户（连同未决定的提示）；
            否则调用 ``reconcile`` 按剩下的记录重新整理。
@@ -762,7 +763,7 @@ class LeadService:
                 raise Forbidden(
                     "FORBIDDEN_NOT_CREATOR", "这一批里有同事录的记录，要拆分请找管理员。"
                 )
-            await repo.decide_split_prompt(prompt_id, "split")
+            # 从 mentions 取的东西必须在写选择之前读：守卫触发器写选择时会清空 mentions。
             customers = max(2, len(prompt["mentions"] or []))
             copies = []
             for record in plan["records"]:
@@ -776,6 +777,9 @@ class LeadService:
                             copy_author=False,
                         )
                     )
+            # 写选择必须在删除原记录之前：守卫触发器要求调用者能确认这位客户的待确认草稿，
+            # 删除原记录会让它作废（架构师 2026-12-23 接受这个顺序，ADR 0014 增补 C.5）。
+            await repo.decide_split_prompt(prompt_id, "split")
             for record in plan["records"]:
                 await self._delete_record(repo, lead, record)
             lead_deleted = plan["deletes_customer"]
