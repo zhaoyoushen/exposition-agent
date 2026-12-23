@@ -37,8 +37,10 @@ class Settings(BaseSettings):
     database_url: SecretStr = SecretStr("")
     migration_database_url: SecretStr = SecretStr("")
     openrouter_api_key: SecretStr = SecretStr("")
-    ai_provider: Literal["openrouter", "deepseek", "ollama"] = "openrouter"
+    ai_provider: Literal["openrouter", "deepseek", "ollama", "dashscope"] = "openrouter"
     deepseek_api_key: SecretStr = SecretStr("")
+    # 百炼文本复用 dashscope_api_key；默认北京地域，新加坡需换成对应地域 Key。
+    dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_num_ctx: int = Field(default=16384, ge=2048, le=131072)
     extraction_model: str = ""
@@ -60,4 +62,24 @@ class Settings(BaseSettings):
             or parsed.path not in {"", "/"}
         ):
             raise ValueError("OLLAMA_BASE_URL 必须是不含凭证或路径的 HTTP(S) 服务地址")
+        return value.rstrip("/")
+
+    @field_validator("dashscope_base_url")
+    @classmethod
+    def dashscope_origin(cls, value: str) -> str:
+        """密钥会随请求发出，因此只允许 HTTPS 且不含凭证、查询或片段。
+
+        路径保留（如 /compatible-mode/v1），适配器自行拼接 /chat/completions。
+        """
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or parsed.path.rstrip("/").endswith("/chat/completions")
+        ):
+            raise ValueError("DASHSCOPE_BASE_URL 必须是不含凭证的 HTTPS 兼容模式根地址")
         return value.rstrip("/")

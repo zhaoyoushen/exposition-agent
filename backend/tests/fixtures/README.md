@@ -6,7 +6,7 @@ expected 只列关键字段；checks 需人工核对限定词与事实。日期�
 
 在 backend 目录运行：
 
-当前 CLI 读取 `AI_PROVIDER`（默认 openrouter）；`--provider openrouter|deepseek|ollama` 可覆盖此次选择。各供应商配置说明见[笔记 09](../../../docs/学习笔记/09_模型供应商切换与本地Ollama.md)。DeepSeek 读取独立 `DEEPSEEK_API_KEY`；Ollama 读取服务地址，无云端 Key。原有命令兼容 OpenRouter，报告新增 provider 字段。
+当前 CLI 读取 `AI_PROVIDER`（默认 openrouter）；`--provider openrouter|deepseek|ollama|dashscope` 可覆盖此次选择。各供应商配置说明见[笔记 09](../../../docs/学习笔记/09_模型供应商切换与本地Ollama.md)。DeepSeek 读取独立 `DEEPSEEK_API_KEY`；百炼读取 `DASHSCOPE_API_KEY` 与 `DASHSCOPE_BASE_URL`；Ollama 读取服务地址，无云端 Key。原有命令兼容 OpenRouter，报告新增 provider 字段。
 
 ```powershell
 python examples/evaluate_extraction.py

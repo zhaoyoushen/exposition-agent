@@ -26,6 +26,7 @@ from app.modules.leads.application.contracts import (  # noqa: E402
 )
 from app.modules.leads.infrastructure.model_factory import (  # noqa: E402
     create_models,
+    extraction_model,
     model_configured,
 )
 from app.shared.infrastructure.config import Settings  # noqa: E402
@@ -133,7 +134,7 @@ async def main() -> int:
     parser.add_argument("--model", help="覆盖本次模型 ID，不修改环境配置")
     parser.add_argument(
         "--provider",
-        choices=["openrouter", "deepseek", "ollama"],
+        choices=["openrouter", "deepseek", "ollama", "dashscope"],
         help="覆盖本次供应商，不修改环境配置",
     )
     parser.add_argument("--limit", type=int, default=None)
@@ -157,7 +158,7 @@ async def main() -> int:
     if args.model:
         overrides["extraction_model"] = args.model
     settings = Settings(**overrides)
-    model = settings.extraction_model
+    model = extraction_model(settings)
     if not model_configured(settings):
         print("缺少所选供应商的密钥或 EXTRACTION_MODEL；未调用模型。")
         return 2
