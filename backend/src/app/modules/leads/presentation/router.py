@@ -159,6 +159,12 @@ async def get_lead(lead_id: UUID, service: Service) -> dict:
     return await service.details(lead_id)
 
 
+@router.get("/leads/{lead_id}/delete-summary")
+async def delete_summary(lead_id: UUID, service: Service) -> dict:
+    """删除客户的确认面板打开时读取（EA-20 C17）：记录数、别人录的条数和录入人。权限同删除。"""
+    return await service.delete_preview(lead_id)
+
+
 @router.delete("/leads/{lead_id}", status_code=204)
 async def delete_lead(lead_id: UUID, service: Service) -> Response:
     await service.delete(lead_id)

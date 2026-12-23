@@ -234,6 +234,52 @@
     padding: 6px 12px;
     white-space: nowrap;
   }
+  /*
+   * 登录、注册、找回密码、设置新密码页的尺寸（EA-20 F2，通用验收 E10 第 1 条）：文字至少 13px，
+   * 输入框 16px（小于 16px 时 iPhone Safari 聚焦会把页面放大），可点区域至少 44px。
+   * 只改尺寸，限定在 .auth-main 和公开页的页眉页脚里；页面布局的迁移在 M1 之后。
+   */
+  .auth-main .eyebrow,
+  .auth-main .fine-print,
+  .auth-main .error-message {
+    font-size: 13px;
+  }
+  /* E10 第 1 条：中文不加字距。 */
+  .auth-main .eyebrow {
+    letter-spacing: 0;
+  }
+  .auth-main .form-stack label {
+    font-size: 15px;
+  }
+  .auth-main .form-stack input {
+    font-size: 16px;
+    min-height: 48px;
+  }
+  .auth-main .button {
+    min-height: 48px;
+    font-size: 16px;
+  }
+  .auth-main .notice {
+    font-size: 14px;
+  }
+  nav.auth-links {
+    gap: 8px 20px;
+    font-size: 14px;
+  }
+  .auth-links a,
+  .auth-main p a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  /* 元素名加类名：比后面原有的 .site-footer、.edition 规则优先（同一个 layer 里后写的赢）。 */
+  footer.site-footer,
+  span.edition {
+    font-size: 13px;
+  }
+  a.brand {
+    min-height: 44px;
+  }
   .diagnostic-main {
     max-width: 1128px;
     margin: auto;
