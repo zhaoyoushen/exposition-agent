@@ -43,7 +43,9 @@ export function AppPage({ header, children, footer, className }: AppPageProps) {
 }
 
 /**
- * 没有底部导航的页面（详情、表单）顶部的返回条：左边返回链接，右边可放标题。
+ * 没有底部导航的页面（详情、表单）顶部的返回条：只有返回链接，不放页面标题——标题是正文里的 h1，
+ * 避免重复（tokens.md §6 BackBar）。读屏名称是“返回某某”（例如“返回我的”，EA-20 第 16 条），
+ * 不然只读出“我的”，听不出这是返回。
  * 返回用链接而不是 history.back()：从书签或分享链接直接打开时没有上一页，链接总能回到固定位置。
  *
  * - ``trailing``：放在右端的内容（核对页的“待确认”标签，states.md §3.1）；
@@ -53,13 +55,11 @@ export function AppPage({ header, children, footer, className }: AppPageProps) {
 export function BackBar({
   href,
   label,
-  title,
   trailing,
   onNavigate,
 }: {
   href: string;
   label: string;
-  title?: string;
   trailing?: ReactNode;
   onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
@@ -69,6 +69,7 @@ export function BackBar({
         <Link
           href={href}
           onClick={onNavigate}
+          aria-label={`返回${label}`}
           className={cx(
             "inline-flex min-h-11 min-w-11 items-center gap-1 rounded-md px-2 text-body font-semibold text-booth-deep",
             focusRing,
@@ -77,7 +78,6 @@ export function BackBar({
           <span aria-hidden="true">‹</span>
           {label}
         </Link>
-        {title ? <p className="m-0 min-w-0 truncate text-title font-bold">{title}</p> : null}
         {trailing ? (
           <div className="ml-auto flex shrink-0 items-center pr-2">{trailing}</div>
         ) : null}

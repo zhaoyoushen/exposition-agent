@@ -15,6 +15,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.identity.domain.actor import Actor, ActorStatus, TeamMemberName, actor_status_error
+from app.shared.domain.receipts import ReceiptKind
+from app.shared.infrastructure.receipts import claim_receipt
 
 TEAM_FIELDS = ("name", "company_name", "company_background", "product_glossary")
 
@@ -75,8 +77,15 @@ async def begin_actor(session: AsyncSession, user_id: UUID) -> Actor:
 class SqlIdentityRepository:
     """团队设置、个人资料和成员名单的读写；调用方负责事务边界。"""
 
-    def __init__(self, session: AsyncSession):
-        self.session = session
+    def __init__(self, session: AsyncSession, user_id: UUID | None = None):
+        # user_id 只用于提交回执（回执按个人隔离）；不需要回执的依赖可以不传。
+        self.session, self.user_id = session, user_id
+
+    async def claim(self, client_id: UUID, kind: ReceiptKind) -> bool:
+        """占用本人的提交回执（同一事务）；True = 第一次提交，False = 重放。见 shared/receipts。"""
+        if self.user_id is None:
+            raise RuntimeError("SqlIdentityRepository needs user_id to claim a receipt")
+        return await claim_receipt(self.session, self.user_id, client_id, kind)
 
     async def load_actor(self) -> tuple[ActorStatus, Actor | None]:
         return await load_actor(self.session)

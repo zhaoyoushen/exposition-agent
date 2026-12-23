@@ -1,60 +1,103 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/api-client";
 import type { Exhibition } from "@/lib/exhibition-context";
+import { FAILURE_TEXT, failureReason } from "@/lib/team-api";
+import { useDocumentTitle } from "@/lib/use-document-title";
+import { useReceiptSave } from "@/lib/use-receipt-save";
 import { AppPage, BackBar } from "../shell/app-page";
 import { useShell } from "../shell/shell-provider";
 import { ActionBar } from "../ui/action-bar";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
+import { SaveProblemBanner } from "../ui/save-problem-banner";
 import { ExhibitionForm, saveExhibition, type ExhibitionValues } from "./exhibition-form";
 
 const FORM_ID = "exhibition-form";
 
 /**
  * 新建展会。成功后把它设为当前展会并进入“记录”——新建展会通常就是要开始记录。
- * 失败语义：保存失败时留在本页、保留已填内容，顶部横幅显示原因。
+ *
+ * 保存失败（states.md §7“新建展会和展会设置的保存失败”）：新建不能简单重试，第一次请求可能已经
+ * 建好、只是回应没传回来。展会 id 就是提交编号（EA-22）：没有回应、超时或 5xx 时按它查询；
+ * 已处理 → 按创建成功处理（读取这个 id 的展会）；没有处理 → “没建成功，请再试一次。”；
+ * 查询也失败 → “没能确认是否建成功”，主按钮“重新确认”，表单只读。填的内容一直保留。
  */
 export function NewExhibition() {
   const router = useRouter();
   const { upsertExhibition, switchExhibition } = useShell();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const receipt = useReceiptSave<Exhibition>();
+  // 最近一次提交用的编号（= 新展会的 id）：查询确认“已处理”时按它读取建好的展会。
+  const lastId = useRef<string | null>(null);
+  useDocumentTitle("新建展会");
 
-  async function submit(values: ExhibitionValues) {
-    setBusy(true);
-    setError("");
-    try {
-      const row = await saveExhibition(values);
-      upsertExhibition(row);
-      await switchExhibition(row.id);
-      router.push("/record");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "保存失败。");
-      setBusy(false);
+  async function finish(row: Exhibition | undefined) {
+    const id = row?.id ?? lastId.current;
+    if (!id) return;
+    if (row) upsertExhibition(row);
+    else {
+      const fetched = (await apiRequest(`/exhibitions/${id}`).catch(
+        () => null,
+      )) as Exhibition | null;
+      if (fetched) upsertExhibition(fetched);
     }
+    await switchExhibition(id);
+    router.push("/record");
   }
 
+  async function submit(values: ExhibitionValues) {
+    if (receipt.busy) return;
+    const outcome = await receipt.save((id) => {
+      lastId.current = id;
+      return saveExhibition(values, id);
+    });
+    if (outcome.done) await finish(outcome.result);
+  }
+
+  async function recheck() {
+    const outcome = await receipt.recheck();
+    if (outcome.done) await finish(undefined);
+  }
+
+  const label =
+    receipt.phase === "saving"
+      ? "正在创建"
+      : receipt.phase === "checking"
+        ? "正在确认…"
+        : receipt.unknown
+          ? "重新确认"
+          : "创建展会";
   return (
     <AppPage
-      header={<BackBar href="/me/exhibitions" label="我的展会" title="新建展会" />}
+      header={<BackBar href="/me/exhibitions" label="我的展会" />}
       footer={
         <ActionBar label="新建展会操作">
-          <Button type="submit" form={FORM_ID} size="lg" block loading={busy}>
-            {busy ? "正在创建" : "创建展会"}
-          </Button>
+          {receipt.unknown && !receipt.busy ? (
+            <Button size="lg" block onClick={() => void recheck()}>
+              {label}
+            </Button>
+          ) : (
+            <Button type="submit" form={FORM_ID} size="lg" block loading={receipt.busy}>
+              {label}
+            </Button>
+          )}
         </ActionBar>
       }
     >
-      <h1 className="sr-only">新建展会</h1>
-      {error ? (
-        <Banner tone="alert" title="没有创建成功" className="mb-4">
-          {error}
-        </Banner>
-      ) : null}
-      <ExhibitionForm formId={FORM_ID} onSubmit={(values) => void submit(values)} />
+      <h1 className="m-0 mb-4 text-name font-bold">新建展会</h1>
+      <SaveProblemBanner
+        problem={receipt.problem}
+        verb="建"
+        keep="填的内容还在。"
+        className="mb-4"
+      />
+      <ExhibitionForm
+        formId={FORM_ID}
+        locked={receipt.busy || receipt.unknown}
+        onSubmit={(values) => void submit(values)}
+      />
     </AppPage>
   );
 }
@@ -62,14 +105,17 @@ export function NewExhibition() {
 /**
  * 修改展会设置（展会设置从旧的展会页移到“我的 › 我的展会”，visual-direction §4.3）。
  * 没有修改权限（can_edit=false）时只读显示，不放操作栏。
+ *
+ * 保存带 request_id（EA-22）：结果不明确时按编号查询；已处理 → 重新读取展会，按保存成功处理；
+ * 没有处理 → “没保存成功，请再试一次。你的修改还在这一页。”；查询也失败 → “重新确认”。
  */
 export function EditExhibition({ exhibitionId }: { exhibitionId: string }) {
   const { upsertExhibition } = useShell();
   const [exhibition, setExhibition] = useState<Exhibition | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const receipt = useReceiptSave<Exhibition>();
+  useDocumentTitle(exhibition ? `${exhibition.name} · 展会设置` : "展会设置");
 
   useEffect(() => {
     let active = true;
@@ -78,39 +124,60 @@ export function EditExhibition({ exhibitionId }: { exhibitionId: string }) {
         if (active) setExhibition(row);
       })
       .catch((err: unknown) => {
-        if (active) setLoadError(err instanceof Error ? err.message : "加载失败。");
+        if (active) setLoadError(FAILURE_TEXT[failureReason(err)]);
       });
     return () => {
       active = false;
     };
   }, [exhibitionId]);
 
-  async function submit(values: ExhibitionValues) {
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const row = await saveExhibition(values, exhibitionId);
-      setExhibition(row);
-      upsertExhibition(row);
-      setNotice("展会设置已保存。");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "保存失败。");
-    } finally {
-      setBusy(false);
+  async function done(row: Exhibition | undefined) {
+    const saved =
+      row ??
+      ((await apiRequest(`/exhibitions/${exhibitionId}`).catch(() => null)) as Exhibition | null);
+    if (saved) {
+      setExhibition(saved);
+      upsertExhibition(saved);
     }
+    setNotice("展会设置已保存。");
+  }
+
+  async function submit(values: ExhibitionValues) {
+    if (receipt.busy) return;
+    setNotice("");
+    const outcome = await receipt.save((id) => saveExhibition(values, id, exhibitionId));
+    if (outcome.done) await done(outcome.result);
+  }
+
+  async function recheck() {
+    const outcome = await receipt.recheck();
+    if (outcome.done) await done(undefined);
   }
 
   const editable = exhibition?.can_edit !== false;
+  const label =
+    receipt.phase === "saving"
+      ? "正在保存"
+      : receipt.phase === "checking"
+        ? "正在确认…"
+        : receipt.unknown
+          ? "重新确认"
+          : "保存设置";
   return (
     <AppPage
-      header={<BackBar href="/me/exhibitions" label="我的展会" title="展会设置" />}
+      header={<BackBar href="/me/exhibitions" label="我的展会" />}
       footer={
         exhibition && editable ? (
           <ActionBar label="展会设置操作">
-            <Button type="submit" form={FORM_ID} size="lg" block loading={busy}>
-              {busy ? "正在保存" : "保存设置"}
-            </Button>
+            {receipt.unknown && !receipt.busy ? (
+              <Button size="lg" block onClick={() => void recheck()}>
+                {label}
+              </Button>
+            ) : (
+              <Button type="submit" form={FORM_ID} size="lg" block loading={receipt.busy}>
+                {label}
+              </Button>
+            )}
           </ActionBar>
         ) : null
       }
@@ -118,6 +185,7 @@ export function EditExhibition({ exhibitionId }: { exhibitionId: string }) {
       <h1 className="m-0 mb-4 text-name font-bold [overflow-wrap:anywhere]">
         {exhibition?.name ?? "展会设置"}
       </h1>
+      {/* 读取失败时只显示出错，不同时显示“正在读取…”（EA-20 第 9 条）。 */}
       {loadError ? (
         <Banner tone="alert" title="没有读取到这个展会">
           {loadError}
@@ -128,12 +196,13 @@ export function EditExhibition({ exhibitionId }: { exhibitionId: string }) {
         </p>
       ) : (
         <>
-          {error ? (
-            <Banner tone="alert" title="没有保存成功" className="mb-4">
-              {error}
-            </Banner>
-          ) : null}
-          {notice ? (
+          <SaveProblemBanner
+            problem={receipt.problem}
+            verb="保存"
+            keep="你的修改还在这一页。"
+            className="mb-4"
+          />
+          {notice && !receipt.problem ? (
             <p
               role="status"
               className="m-0 mb-4 rounded-md bg-booth-tint px-3.5 py-3 text-booth-deep"
@@ -151,6 +220,7 @@ export function EditExhibition({ exhibitionId }: { exhibitionId: string }) {
             formId={FORM_ID}
             exhibition={exhibition}
             disabled={!editable}
+            locked={receipt.busy || receipt.unknown}
             onSubmit={(values) => void submit(values)}
           />
         </>

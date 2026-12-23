@@ -58,9 +58,16 @@ class MeResponse(BaseModel):
 
 
 class UpdateTeam(BaseModel):
-    """缺省字段不变；显式传空字符串表示清空（name 除外，团队名称不能为空）。"""
+    """缺省字段不变；显式传空字符串表示清空（name 除外，团队名称不能为空）。
+
+    ``request_id`` 必填（EA-20，EA-22 回执）：前端每次“保存”生成一个，结果不明确时用同一个
+    重发或按它查询 ``POST /sync/receipts``。长度上限在去掉首尾空白之后计
+    （``str_strip_whitespace``）；pydantic 的 ``max_length`` 按 Python 字符串长度，
+    即 Unicode 码位，和前端 ``[...text].length`` 一致。
+    """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    request_id: UUID
     name: str | None = Field(default=None, min_length=1, max_length=120)
     company_name: str | None = Field(default=None, max_length=200)
     company_background: str | None = Field(default=None, max_length=5000)
@@ -79,9 +86,10 @@ async def get_team(service: Service) -> dict:
 
 @router.patch("/team", response_model=TeamResponse)
 async def update_team(body: UpdateTeam, service: ChangeService) -> dict:
-    values = {key: value for key, value in body.model_dump(exclude_unset=True).items()}
+    values = body.model_dump(exclude_unset=True, exclude={"request_id"})
     # null 与“缺省”同义（不变）；数据库函数用 NULL 表示不改该项。
-    return await service.update_team({k: v for k, v in values.items() if v is not None})
+    changes = {k: v for k, v in values.items() if v is not None}
+    return await service.update_team(changes, body.request_id)
 
 
 class MemberResponse(BaseModel):

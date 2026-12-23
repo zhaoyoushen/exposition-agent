@@ -5,6 +5,7 @@
   → ``request_id``
 - ``POST /leads/{id}/process`` → ``attempt_id``（EA-05/06 起按客户重新整理）
 - ``POST /split-prompts/{id}/split`` → ``request_id``（EA-12 拆分）
+- ``PATCH /team``（EA-20 团队设置）→ ``request_id``
 
 调用方已经写了这个字段（例如测试重放时故意复用同一个 ID）就原样保留。
 只用于测试：生产前端按“每次用户操作一个 ID、重试复用”生成（apps/web/src/lib/submission.ts）。
@@ -22,6 +23,7 @@ _ID_FIELDS = (
     ("POST", re.compile(r"^/lead-drafts/[^/]+/confirm$"), "request_id"),
     ("POST", re.compile(r"^/leads/[^/]+/process$"), "attempt_id"),
     ("POST", re.compile(r"^/split-prompts/[^/]+/split$"), "request_id"),
+    ("PATCH", re.compile(r"^/team$"), "request_id"),
 )
 
 
