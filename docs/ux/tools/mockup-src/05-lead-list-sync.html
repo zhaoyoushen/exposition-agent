@@ -1,17 +1,13 @@
 <!-- title: 05 客户列表与同步状态 -->
 <style>
   .search { margin: 4px 0 8px; }
-  .lead-row .title small { font-weight: 400; color: var(--muted); font-size: 14px; }
-  .who { display: inline-flex; align-items: center; gap: 4px; }
-  .who i { width: 18px; height: 18px; border-radius: 50%; background: var(--booth-tint); color: var(--booth-deep); font-style: normal; font-size: 11px; display: grid; place-items: center; font-weight: 700; }
-  .count { display: flex; justify-content: space-between; align-items: center; margin: 12px 4px 8px; font-size: 14px; color: var(--muted); }
   .sync-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .sync-item:last-child { border-bottom: none; }
   .sync-item small { color: var(--muted); font-size: 14px; grid-column: 1 / -1; }
 </style>
 <div class="board-title">
   <h1>05 客户列表与同步状态</h1>
-  <p>手机上用卡片行替代 6 列表格（现状在 390px 宽度下隐藏了“状态”列）。每行显示状态、录入人和记录时间；顶部能看到还有没有内容留在手机上（EA-02b、EA-08、EA-03）。</p>
+  <p>手机和桌面都用卡片替代旧表格（EA-19，2026-12-23 修订 05-01）。每张卡片三行：联系人和公司、国家和产品、录入人和记录时间；状态标签在第一行右端，整理中 / 整理失败 / 时间已校正在第三行右端。顶部能看到还有没有内容留在手机上（EA-02b、EA-08、EA-03）。EA-19 的其余状态见 22。</p>
 </div>
 <div class="board">
   <div class="frame-wrap">
@@ -22,23 +18,17 @@
         <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
         <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
         <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
-        <div class="count"><span>共 23 位 · 按最近记录排序</span></div>
-        <ul class="list">
-          <li class="row lead-row"><span class="title">Lena Vogt <small>Nordlicht Haushalt</small></span><span class="chip review">待确认</span>
-            <span class="meta"><span>Germany · 硅胶收纳盒</span></span><span class="meta"><span class="who"><i>王</i>王小雨</span><span class="num">03-12 10:14</span></span></li>
-          <li class="row lead-row"><span class="title">Marco Ruiz <small>Casa Brisa</small></span><span class="chip done">✓ 已确认</span>
-            <span class="meta"><span>Spain · 竹制砧板</span></span><span class="meta"><span class="who"><i>李</i>李强</span><span class="num">03-12 09:58</span></span></li>
-          <li class="row lead-row"><span class="title">Jonas Berg <small>Hemma AB</small></span><span class="chip review">待确认</span>
-            <span class="meta"><span>Sweden · 藤编收纳篮</span></span><span class="meta"><span class="who"><i>李</i>李强</span><span class="num">03-12 09:12</span><span class="chip muted" title="手机时间不准，这条记录改用了上传时的时间。">时间已校正</span></span></li>
-          <li class="row lead-row"><span class="title">未命名客户 <small>录音 03-12 08:55</small></span><span class="chip fail">整理失败</span>
-            <span class="meta"><span>原文已保存，可以重试</span></span><span class="meta"><span class="who"><i>王</i>王小雨</span></span></li>
-          <li class="row lead-row"><span class="title">Aiko Tanaka <small>Kurashi Store</small></span><span class="chip done">✓ 已确认</span>
-            <span class="meta"><span>Japan · 不锈钢保温杯</span></span><span class="meta"><span class="who"><i>陈</i>陈一</span><span class="num">03-11 16:30</span></span></li>
+        <ul class="lead-cards" aria-label="客户">
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:20</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Lena Vogt</b> Nordlicht Haushalt</span><span class="chip review">待确认</span></span><span class="lc-sub">Germany · 硅胶收纳盒</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:14</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Aiko Tanaka</b> Kurashi Store</span><span class="chip review">待确认</span></span><span class="lc-sub">Japan · 不锈钢保温杯</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:05</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Casa Brisa</b></span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Spain · 竹制砧板</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 09:58</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 08:55</span><span class="tag"><span class="chip fail"><svg class="ic" aria-hidden="true" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></span></span></a></li>
         </ul>
       </div>
       {{TABBAR:leads:5}}
     </div>
-    <p class="frame-caption">客户列表：搜索占满一行；导出单独一行；筛选只有“待确认”带数量（PO 2026-12-22），四个筛选 360 宽可并排。未确认的客户显示草稿里的姓名和公司，没有就显示“未命名客户 + 时间 + 类型”，不显示 ID。“时间已校正”是灰色标签（StatusChip tone="note"）：黄色表示还要用户处理，这个标签只是提示（2026-12-23 由 signal-ink 色文字改过来）。</p>
+    <p class="frame-caption">05-01 客户列表（EA-19 修订，2026-12-23）：搜索占满一行；四个筛选只有“待确认”带数量；导出单独一行；不写总数和排序说明（排序不变，按最近更新）。整张卡片是一个链接，卡片上没有删除。从上到下：整理中（还没有草稿，没有状态标签，未命名）；待确认；已确认又有新补充（“待确认”，名字取草稿里的，第三行“整理中”）；只有公司名（公司名用 600）；整理失败（只有标签，不放“重新整理”）。没有国家和产品、长名字、长录入人名见 22-01。录入人前不画头像圆点（对照见 22-08）。</p>
   </div>
 
   <div class="frame-wrap">
