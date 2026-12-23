@@ -1,0 +1,186 @@
+<!-- title: 20 EA-08 无法上传 · 录音读不出 · 录音被打断 -->
+<style>
+  /* 记录首页（同 01）。所有画面的“现在”是 03-12 10:24（手机本地时间，展会第 2 天）。 */
+  .today { display: flex; gap: 18px; padding: 6px 4px 14px; font-size: 14px; color: var(--muted); }
+  .today b { font-family: var(--font-num); font-size: 26px; color: var(--ink); display: block; line-height: 1.1; }
+  .capture {
+    position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%;
+    height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; cursor: pointer;
+    box-shadow: inset 0 -6px 0 var(--booth-deep);
+  }
+  .capture::before { content: ""; position: absolute; top: 14px; width: 56px; height: 10px; border-radius: 6px; background: var(--paper); opacity: 0.9; }
+  .capture .mic { width: 76px; height: 76px; border-radius: 50%; background: #fff; color: var(--booth); display: grid; place-items: center; margin-top: 8px; }
+  .capture .mic svg { width: 36px; height: 36px; }
+  .capture strong { font-size: 24px; }
+  .capture > span:not(.mic) { font-size: 15px; color: #e3efe8; }
+  .alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 4px; }
+  .alt .btn { min-height: 64px; flex-direction: column; gap: 2px; font-size: 16px; }
+  /* EA-09 之前不显示“拍名片”：“打字记录”占满这一行，高度、字号不变，标题和副文案仍上下居中。 */
+  .alt.one { grid-template-columns: 1fr; }
+  .alt .btn small { font-weight: 400; font-size: 13px; color: var(--muted); }
+  /* 同步面板（同 05-02、17-05） */
+  .sync-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .sync-item:last-child { border-bottom: none; }
+  .sync-item small { color: var(--muted); font-size: 14px; grid-column: 1 / -1; }
+  .sync-list { min-height: 0; overflow-y: auto; }
+  .sync-list:focus-visible { outline: 3px solid var(--flow); outline-offset: 2px; }
+  /* “无法上传”的行：原因一行（14px alert-ink）+ 行尾文字按钮“放弃这条”（alert 色，可点区域 ≥44×44）。
+     原因放在第一列，按钮放在第二列、和原因同一行；原因长了在第一列里折行，按钮不动。 */
+  .sync-item .why { grid-column: 1; align-self: center; color: var(--alert-ink); font-size: 14px; overflow-wrap: anywhere; }
+  .sync-item .drop { grid-column: 2; justify-self: end; align-self: center; min-height: 44px; min-width: 44px; padding: 0 2px 0 8px; margin: -4px 0; background: none; border: none; font: inherit; font-size: 15px; font-weight: 600; color: var(--alert); cursor: pointer; }
+  /* 面板：标题 + 右上“关闭”（同 16、17），最高 85dvh */
+  .sheet.tall { max-height: 85dvh; display: flex; flex-direction: column; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; flex-shrink: 0; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  .sheet .grab, .sheet > p, .sheet > .btn { flex-shrink: 0; }
+  /* 删除后告知的清单（同 17-06） */
+  .gone { list-style: none; margin: 0 0 16px; padding: 0; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .gone li { padding: 10px 2px; border-bottom: 1px solid var(--line); font-size: 15px; color: var(--ink); overflow-wrap: anywhere; }
+  .gone li:last-child { border-bottom: none; }
+  .gone .t { color: var(--ink-2); }
+  /* 录音被打断的提示条：和 02-02“已存到手机”同一个位置和样子（.toast），右侧“知道了”。不自动消失。 */
+  .toast.keep > span { flex: 1; min-width: 0; }
+  /* 不是成功：用信息图标（白色），整句同一种颜色和字重；时长是一个不拆开的单位。 */
+  .toast.keep .info-ic { width: 22px; height: 22px; flex-shrink: 0; color: #fff; }
+  .toast.keep .dur { white-space: nowrap; }
+  .toast.keep .btn.text { flex-shrink: 0; padding: 0 4px 0 8px; margin: -6px -4px -6px 0; }
+</style>
+<div class="board-title">
+  <h1>20 EA-08 无法上传 · 录音读不出 · 录音被打断</h1>
+  <p>EA-08 实现要用的三处新界面（开发提案 Q6、Q7 和 12.1）：同步面板里提交被服务器明确拒绝的条目和“放弃这条”（20-01、20-02）；本机录音读不出的告知（20-03，“已删除的内容”页见重画的 17-08）；录音被打断后自动存下的提示（20-04、20-05）。“无法上传”的用词和可做的操作待 Product Owner 确认。所有画面的“现在”都是 03-12 10:24。规则见 states.md §1、§1.1。</p>
+</div>
+<div class="board">
+
+  <!-- 01 同步面板：一条“无法上传”（提交被明确拒绝）+ 两条普通条目 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:fail:1 条无法上传}}
+      <div class="scroll" style="filter:saturate(.7)"><div class="card" style="height:600px;margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="r1-t" aria-describedby="r1-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="r1-t">还有 <span class="num">3</span> 条在这台手机上</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="r1-d">上传成功后会自动从手机删除。没上传的最多保留 7 天，到期自动删除。</p>
+          <div class="card sync-list" tabindex="0" aria-label="这台手机上的内容，共 3 条" style="background:var(--paper);padding:0 14px;margin-bottom:14px">
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">无法上传</span><small>首次保存 今天 <span class="num">10:18</span> · <span class="num when">3月19日 10:18</span> 删除</small><span class="why">服务器没有接受这条内容。</span><button class="drop" type="button" aria-label="放弃这条：未命名客户 · 录音">放弃这条</button></div>
+            <div class="sync-item"><span>未命名客户 · 文字</span><span class="chip flow"><span class="spin"></span>上传中</span><small>首次保存 今天 <span class="num">10:19</span> · <span class="num when">3月19日 10:19</span> 删除</small></div>
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip local"><span class="dot"></span>等待网络</span><small>首次保存 今天 <span class="num">10:21</span> · <span class="num when">3月19日 10:21</span> 删除</small></div>
+          </div>
+          <button class="btn primary block" type="button">立即同步</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">同步面板里提交被服务器明确拒绝的条目（待 Product Owner 确认用词和操作）：标签红色“无法上传”；小字第一行照常写首次保存和删除时间；多一行原因（14px，`alert-ink`），按拒绝原因选：“这个展会已经被删除。”“这位客户已经被删除。”、服务器给的原因，没有原因时“服务器没有接受这条内容。”（这里画的是最长的一句）；行尾文字按钮“放弃这条”（`alert` 色，可点区域不小于 44×44）。顶部胶囊红色“N 条无法上传”。不自动重试，“立即同步”也跳过它；排序照常按删除时间。</p>
+  </div>
+
+  <!-- 02 放弃这条的确认 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:fail:1 条无法上传}}
+      <div class="scroll" style="filter:saturate(.7)"><div class="card" style="height:600px;margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="alertdialog" aria-labelledby="r2-t" aria-describedby="r2-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="r2-t">放弃这条内容？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="r2-d">这条内容无法上传，放弃后会从这台手机上立即删除，不能恢复。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">放弃这条</button>
+            <button class="btn ghost block" type="button">先不放弃</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">点“放弃这条”后的确认（同一个面板换内容，按 states.md §8“二次确认的共同规则”）：焦点在“关闭”；主操作实心危险按钮（lg），下面 ghost“先不放弃”。“先不放弃”和“关闭”回到同步面板，焦点回到刚才那条的“放弃这条”。进行中主按钮转圈 +“正在放弃”，面板不能关闭。成功：回到同步面板（这条已不在），提示条“已放弃 1 条内容”；面板里没有内容了就关闭面板。</p>
+  </div>
+
+  <!-- 03 本机录音读不出的告知 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="l1-t" aria-describedby="l1-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="l1-t"><span class="num">2</span> 条录音读不出来了</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="l1-d">这台手机没能保住这些录音，它们已经从手机上去掉，不能恢复。还记得内容的话，可以重新记一条。</p>
+          <ul class="gone" aria-label="读不出的录音">
+            <li>未命名客户 · <span class="num t">03-12 09:47</span> · 录音</li>
+            <li>Casa Brisa · <span class="num t">03-12 10:02</span></li>
+          </ul>
+          <button class="btn primary block" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">本机录音读不出（存储被浏览器回收了一部分，记录还在、录音读不出或大小为 0）：同步时发现就去掉这条，记进“已删除的内容”（17-08 的“录音读不出”分组），并出这个面板。样式、列表行、焦点、关闭方式和 17-06 相同，只出现一次；主操作“知道了”。同一时间也有到期删除的，先出这个面板，关掉后再出到期的（17-06）。</p>
+  </div>
+
+  <!-- 04 录音被打断 · 当场 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:2 条未上传}}
+      <div class="scroll">
+        <div class="today">
+          <div><b>15</b>今天已记</div>
+          <div><b>5</b>等你处理</div>
+          <div><b>9</b>已确认</div>
+        </div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong>
+          <span>点一下开始，说完再点一下</span>
+        </button>
+        <div class="alt one">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+        </div>
+        <div class="section-h"><h2>刚刚记的</h2><span>2 条</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:23</span><span>录音 <span class="num">0:42</span></span><span>联网后自动上传</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:19</span><span>文字</span></span></li>
+        </ul>
+      </div>
+      <div class="toast keep" role="status"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>录音被打断，已存下 <span class="dur"><span class="num">42</span> 秒</span>。</span><button class="btn text" type="button">知道了</button></div>
+      {{TABBAR:record:5}}
+    </div>
+    <p class="frame-caption">录音被打断（切到后台、来电、锁屏、麦克风轨道结束）：自动停止并存下，回到记录首页时出现这条提示条，位置和样子同 02-02“已存到手机”，但不自动消失，右侧“知道了”；用信息图标（不是对勾，这不是成功），整句同一种颜色和字重，只说一句。点“知道了”、开始新录音或离开记录首页时消失。存下的这条照常进队列（列表第一条），不另加标记。首页按 EA-09 之前的样子画：没有“拍名片”，“打字记录”占满一行。</p>
+  </div>
+
+  <!-- 05 录音被打断 · 下次打开才发现 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:2 条未上传}}
+      <div class="scroll">
+        <div class="today">
+          <div><b>15</b>今天已记</div>
+          <div><b>5</b>等你处理</div>
+          <div><b>9</b>已确认</div>
+        </div>
+        <button class="capture" type="button">
+          <span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+          <strong>说一位客户</strong>
+          <span>点一下开始，说完再点一下</span>
+        </button>
+        <div class="alt one">
+          <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+        </div>
+        <div class="section-h"><h2>刚刚记的</h2><span>2 条</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:16</span><span>录音 <span class="num">1:12</span></span><span>联网后自动上传</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
+            <span class="meta"><span class="num">10:09</span><span>文字</span></span></li>
+        </ul>
+      </div>
+      <div class="toast keep" role="status"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>上次的录音被打断，已存下 <span class="dur"><span class="num">1</span> 分 <span class="num">12</span> 秒</span>。</span><button class="btn text" type="button">知道了</button></div>
+      {{TABBAR:record:5}}
+    </div>
+    <p class="frame-caption">下次打开才发现：上次录音时页面被关掉或被系统杀掉，打开应用时发现一份没转正的草稿，转成正式内容后在记录首页出这条提示条。文案开头换成“上次的录音被打断”。时长不满 1 分钟写“N 秒”，否则写“1 分 12 秒”；时长是一个不拆开的单位，不折行。消失条件同 20-04。</p>
+  </div>
+</div>

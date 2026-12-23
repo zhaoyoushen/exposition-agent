@@ -1,0 +1,456 @@
+<!-- title: 21 EA-07、EA-17 看修改前的文字 · 选择客户 · 展会笔记 · 数据去向说明 -->
+<style>
+  /* ---- 旧页面样式：抄自 main 的 apps/web/src/app/globals.css（提交 afcf4a6），同样稿 18 ----
+     旧样式用迁移前的变量（--line #dfe5dd、--muted #64756e、--accent #246650），这里改名为 --old-*。 */
+  .old { --old-line: #dfe5dd; --old-muted: #64756e; --old-accent: #246650; }
+  .old .panel { background: #fff; border: 1px solid var(--old-line); border-radius: 16px; padding: 22px; min-width: 0; }
+  .old .panel h2 { font-size: 18px; font-weight: 600; margin: 0; }
+  .old .panel.cut-top { border-top: none; border-top-left-radius: 0; border-top-right-radius: 0; padding-top: 0; }
+  .old .lead-record-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 0; }
+  .old .lead-record-table th, .old .lead-record-table td { padding: 10px 4px; border-bottom: 1px solid var(--old-line); text-align: left; vertical-align: middle; }
+  .old .lead-record-table th { font-size: 12px; color: var(--old-muted); font-weight: 600; }
+  .old .lead-record-table th:nth-child(1) { width: 29%; }
+  .old .lead-record-table th:nth-child(2) { width: 22%; }
+  .old .lead-record-table th:nth-child(3) { width: 19%; }
+  .old .lead-record-table th:nth-child(4) { width: 30%; }
+  .old .lead-record-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .old .lead-record-actions { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+  .old .lead-record-actions a { color: inherit; text-decoration: none; font-size: 13px; }
+  .old .text-button { color: var(--old-accent); border: none; cursor: pointer; background: none; text-decoration: underline; padding: 6px 0; font: inherit; }
+  .old .lead-record-actions .text-button { padding: 0; font-size: 13px; }
+  .old .old-fine { font-size: 12px; line-height: 1.8; color: var(--old-muted); margin: 0; }
+  .old .eyebrow { color: var(--old-accent); letter-spacing: 0.14em; font-weight: 650; font-size: 12px; margin: 0 0 20px; }
+  .old .history-message + .history-message { border-top: 1px solid #dbe4dd; margin-top: 16px; }
+  .old .source-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.8; margin: 0; }
+  .old .form-stack { display: grid; gap: 18px; margin-top: 24px; }
+  .old .form-stack label { display: grid; gap: 8px; font-size: 14px; color: #203c35; }
+  .old .form-stack input, .old .form-stack textarea { width: 100%; min-width: 0; border: 1px solid var(--old-line); border-radius: 8px; padding: 12px; background: #fff; font: inherit; font-size: 16px; color: var(--ink); }
+  .old .form-stack textarea { min-height: 110px; resize: vertical; }
+  .old .button { display: inline-flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 13px 20px; border-radius: 9px; border: none; font: inherit; font-size: 14px; cursor: pointer; justify-self: start; }
+  .old .button.primary { color: #fff; background: var(--old-accent); }
+  .old .button.secondary { border: 1px solid var(--old-accent); color: var(--old-accent); background: transparent; }
+  .old .button:disabled { opacity: 0.65; cursor: wait; }
+  .old .lead-fields { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  .old .lead-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 4px 0 0; }
+  /* 外壳（新组件）：详情页正文区；返回条用 shared.css 的 .backbar */
+  .page-main { padding: 12px 16px 24px; }
+  .page-main h1 { margin: 4px 0 12px; font-size: 24px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+  .recorder-skip { margin: 16px 0 0; padding: 12px 16px; border: 1px dashed #dbe4dd; border-radius: 12px; color: var(--muted); font-size: 14px; }
+  .leads-main { padding: 12px 0 16px; }
+
+  /* ---- EA-02b 的写法（同样稿 18） ---- */
+  .chip-note { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1.5px solid transparent; border-radius: 999px;
+    background: #e6eae7; color: var(--ink-2); font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; vertical-align: middle; }
+  .tnum { font-variant-numeric: tabular-nums; }
+  .old .lead-record-table tr.lead-main td { border-bottom: none; padding-bottom: 2px; }
+  .old .lead-record-table tr.lead-rec td { padding-top: 0; padding-bottom: 10px; }
+  .rec { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
+  .rec .who-when { display: flex; min-width: 0; white-space: nowrap; }
+  .rec .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .rec .when, .rec .chip-note, .rec .st { flex-shrink: 0; }
+  .rec .st.push { margin-left: auto; }
+  .rec-line { margin: 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
+  .rec-line .dt { white-space: nowrap; }
+  .rec-line .tz { display: inline-block; max-width: 100%; }
+  .rec-line .tz > span { white-space: nowrap; }
+  .rec-line .who { word-break: break-all; }
+
+  /* ---- EA-05+06、EA-06b 新加的内容：只用令牌 ---- */
+  /* 每条记录的状态：同 StatusChip——processing 流程蓝 + 旋转圈，failed 警示红 + 感叹号；13px/600、高 24px、胶囊 */
+  .st { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 1.5px solid transparent; border-radius: 999px;
+    font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+  .st.processing { background: var(--flow-tint); color: #1d4874; }
+  .st.failed { background: var(--alert-tint); color: var(--alert-ink); }
+  .st .spin { display: inline-block; width: 10px; height: 10px; border-width: 2px; }
+  /* 记录标题行：左边文字可以折行，状态标签留在第一行右端（第一行 21px，标签 24px，标签上移 1.5px 居中对齐第一行） */
+  .rec-head { display: flex; align-items: flex-start; gap: 8px; margin-top: 20px; }
+  .rec-head .rec-line { flex: 1; min-width: 0; }
+  .rec-head .st { margin-top: -1.5px; }
+  /* 删除入口：原文下面右侧的文字按钮，14px/600、ink-2，可点区域 ≥44×44 */
+  .rec-foot { display: flex; justify-content: flex-end; margin: 0 -10px 0 0; }
+  .rec-foot .del { min-height: 44px; min-width: 44px; padding: 0 10px; border: none; background: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--ink-2); cursor: pointer; border-radius: var(--radius-s); }
+  /* 横幅：同 Banner（apps/web/src/components/ui/banner.tsx）——左 4px 色条、圆角 14、内边距 12px 14px、14px 正文、16px 粗体标题、
+     图形 14px；行动按钮继承文字色、加粗、下划线、高 48px，上下右用负外边距贴边 */
+  .bn { display: flex; align-items: flex-start; gap: 10px; border-left: 4px solid; border-radius: var(--radius-m); padding: 12px 14px; margin: 0 0 12px; font-size: 14px; line-height: 1.5; }
+  .bn.info { border-color: var(--flow); background: var(--flow-tint); color: #1d4874; }
+  .bn.alert { border-color: var(--alert); background: var(--alert-tint); color: var(--alert-ink); }
+  .bn.warn { border-color: var(--signal); background: var(--signal-tint); color: var(--signal-ink); }
+  .bn .ic { display: flex; margin-top: 4px; flex-shrink: 0; }
+  .bn .tx { flex: 1; min-width: 0; }
+  .bn .tx b { display: block; font-size: 16px; line-height: 1.55; }
+  .bn .tx p, .sheet .bn .tx p { margin: 2px 0 0; color: inherit; }
+  .bn .act { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; min-height: 48px; margin: -12px -6px -12px 0; padding: 0 6px; border: none; background: none;
+    font: inherit; font-weight: 700; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+  .bn .act[aria-busy="true"] { text-decoration: none; cursor: progress; }
+  .bn .act .spin { display: inline-block; width: 12px; height: 12px; border-width: 2px; }
+  /* 补充输入框下的小字：14px muted（不新增 12px 的字） */
+  .old .form-stack .hint { margin: -6px 0 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
+  .old .form-stack .old-fine + .hint { margin-top: -12px; }
+  /* 表单上方一行；下面一个次按钮（Button secondary） */
+  .form-note { margin: 16px 0 0; display: grid; gap: 10px; justify-items: start; }
+  .form-note p { margin: 0; }
+  .form-note .btn.load { min-height: 48px; font-size: 16px; }
+  /* 动作在正文下面（.bn.stack，EA-05+06 失败横幅）：正文用满文字宽度、分两段（不加段间距）；按钮和正文左对齐（负左外边距抵消按钮的 6px 内边距），
+     高 44px，上外边距 0，下外边距 -10px 吃进横幅的下内边距；按钮文字离正文最后一行约 11.5px */
+  .bn.stack .tx p + p { margin-top: 0; }
+  .bn.stack .act { display: flex; width: max-content; min-height: 44px; margin: 0 0 -10px -6px; }
+  /* 表单上方一行（19-07）：16px（text-body）、ink，第一句 600 */
+  .form-note p { font-size: 16px; line-height: 1.55; color: var(--ink); }
+  .form-note p b { font-weight: 600; }
+  /* 保存按钮上方、表单现有的出错位置（19-08、19-16）：红色、role=alert，14px alert-ink；有按钮时按钮在下面 */
+  .form-error { display: grid; gap: 10px; justify-items: start; }
+  .form-error p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--alert-ink); }
+  .form-error .btn.load { min-height: 48px; font-size: 16px; }
+  /* 删除确认面板：同 14-11（标题 + 右上“关闭”，最高 85dvh） */
+  .sheet.tall { max-height: 85dvh; overflow-y: auto; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  .sheet .bn { margin: 0 0 14px; }
+
+  /* ======== 样稿 21 新加：只用令牌 ======== */
+  .transcript { width: 100%; min-height: 260px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 14px; font: inherit; font-size: 17px; line-height: 1.7; background: #fff; resize: none; }
+  .transcript.short { min-height: 0; height: 150px; }
+  .transcript.mini { min-height: 0; height: 96px; }
+  .src-meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 12px; font-size: 14px; color: var(--muted); }
+  .target-pick { display: grid; gap: 8px; margin: 14px 0; }
+  .radio { display: flex; gap: 10px; align-items: center; min-height: 52px; padding: 8px 6px 8px 14px; background: #fff; border-radius: var(--radius-m); border: 1.5px solid var(--line); font-size: 16px; }
+  .radio .lbl { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .radio[aria-checked="true"] { border-color: var(--booth); background: var(--booth-tint); font-weight: 600; }
+  .radio i { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--muted); flex-shrink: 0; }
+  .radio[aria-checked="true"] i { border: 6px solid var(--booth); }
+  .radio .swap { flex-shrink: 0; font-weight: 600; }
+  /* 选中客户后分两层：姓名 600 可折行；公司 14px muted 最多两行 */
+  .radio .lbl:has(.pk-who) { display: grid; gap: 2px; }
+  .pk-who { font-weight: 600; overflow-wrap: anywhere; }
+  .pk-co { font-size: 14px; font-weight: 400; color: var(--muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .target-pick .err-text { margin: -2px 2px 2px; }
+  /* “看修改前的文字”：文字按钮 14px/600 ink-2，可点区域 ≥44×44；只读块 neutral-tint 底、ink-2 字、15px */
+  .before-btn { min-height: 44px; min-width: 44px; padding: 0 10px; margin-left: -10px; border: none; background: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--ink-2); cursor: pointer; border-radius: var(--radius-s); text-align: left; }
+  .before-wrap { margin: 2px 0 0; }
+  .before { background: #e6eae7; color: var(--ink-2); font-size: 15px; line-height: 1.6; border-radius: var(--radius-s); padding: 10px 12px; margin: 0 0 4px; overflow-wrap: anywhere; }
+  .before b { display: block; font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+  .before p { margin: 0; }
+  .rec-foot.two-side { justify-content: space-between; margin: 0 -10px 0 0; }
+  .rec-foot.two-side .before-btn { margin-left: -10px; }
+  .history-message .before { margin-bottom: 8px; }
+  /* 选择客户面板 */
+  .sheet.tall { max-height: 85dvh; display: flex; flex-direction: column; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; flex-shrink: 0; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  .sheet .grab { flex-shrink: 0; }
+  .pk-search { flex-shrink: 0; margin-bottom: 8px; }
+  .pk-list { list-style: none; margin: 0; padding: 0; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); }
+  .pk-list:focus-visible { outline: 3px solid var(--flow); outline-offset: 2px; }
+  .pk-row { display: grid; gap: 2px; align-content: center; width: 100%; min-height: 56px; padding: 8px 2px; border: none; border-bottom: 1px solid var(--line); background: none; font: inherit; text-align: left; color: var(--ink); cursor: pointer; }
+  .pk-name { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+  .pk-sub { font-size: 14px; color: var(--muted); }
+  .pk-empty { padding: 20px 4px; font-size: 15px; color: var(--ink-2); overflow-wrap: anywhere; }
+  .sheet .state-block { flex-shrink: 0; }
+  /* 待处理底部入口、展会笔记列表 */
+  .notes-link { display: flex; justify-content: space-between; align-items: center; min-height: 56px; margin: 20px 0 8px; padding: 0 16px; background: var(--surface); border-radius: var(--radius-m); color: var(--ink); font-weight: 600; text-decoration: none; }
+  .notes-link span { font-size: 22px; color: var(--muted); }
+  .page-h { font-size: 22px; margin: 8px 4px 12px; }
+  .note-list { list-style: none; margin: 0; padding: 0 16px; background: var(--surface); border-radius: var(--radius-l); }
+  .note-list li + li { border-top: 1px solid var(--line); }
+  .note-row { display: grid; gap: 2px; min-height: 56px; padding: 12px 0; color: var(--ink); text-decoration: none; }
+  .note-row .num { font-size: 14px; color: var(--muted); }
+  .note-text { font-size: 15px; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* 数据去向说明面板：只有正文滚动 */
+  .sheet.dd h2 { margin: 0 0 10px; padding-top: 4px; flex-shrink: 0; }
+  .sheet.dd h2:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+  .dd-body { min-height: 0; overflow-y: auto; font-size: 16px; color: var(--ink); }
+  .dd-body p { margin: 0 0 10px; }
+  .dd-body .dd-lead { font-weight: 600; }
+  .dd-body:focus-visible { outline: 3px solid var(--flow); outline-offset: 2px; }
+  .dd-acts { flex-shrink: 0; display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+</style>
+<div class="board-title">
+  <h1>21 EA-07、EA-17：看修改前的文字、选择客户、展会笔记、数据去向说明</h1>
+  <p>EA-07 验收第 6、7 条和 EA-17 验收第 8 条要用的界面（M1）。客户详情那一屏沿用样稿 19 的旧页面样式（EA-19 重做前有效）。规则见 states.md §1、§2、§4.2。</p>
+</div>
+<div class="board">
+
+  <!-- A1 核对文字 · 改过文字、展开修改前 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1><span class="chip review">1 / 3</span></div>
+      <div class="scroll">
+        <div class="src-meta"><span class="num">09:58</span><span>录音 0:31</span><span>录入人 王小雨</span></div>
+        <textarea class="transcript short" aria-label="转写文字">西班牙瓦伦西亚 Casa Brisa，联系人 Marco，做厨房用品进口。要竹制砧板，大概一个货柜，三种尺寸。先发目录和报价，下周四之前。</textarea>
+        <p style="font-size:14px;color:var(--muted);margin:6px 2px 0">识别有误直接改。改好后 AI 才开始整理。</p>
+        <div class="before-wrap">
+          <button class="before-btn" type="button" aria-expanded="true" aria-controls="bf1">收起</button>
+          <div class="before" id="bf1"><b>修改前</b><p>西班牙瓦伦西亚 卡萨布里萨，联系人马可，做厨房用品进口。要竹子砧板，大概一个柜子，三种尺寸。先发目录和报价，下周四之前。</p></div>
+        </div>
+        <div class="target-pick" role="radiogroup" aria-label="这段记录属于">
+          <strong style="font-size:15px">这段记录属于</strong>
+          <div class="radio" role="radio" aria-checked="true"><i></i><span class="lbl">新客户</span></div>
+          <div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">补充给已有客户…</span></div>
+          <div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">只是展会笔记，不是客户</span></div>
+        </div>
+      </div>
+      <div class="actionbar">
+        <div class="two"><button class="btn secondary" type="button">稍后</button><button class="btn primary" type="button">文字没问题，开始整理</button></div>
+      </div>
+    </div>
+    <p class="frame-caption">核对文字页：用户动过文字框之后，文字框下面出现文字按钮“看修改前的文字”（`ink-2`，可点区域不小于 44×44）；没动过时不显示。点开后在下面展开只读块：小标题“修改前”，`neutral-tint` 底，文字 `ink-2`、15px；按钮文字换成“收起”，`aria-expanded`。界面上不叫“原文”（“原文”已经指记录本身的文字）。截图为了看到展开块，文字框画矮了。</p>
+  </div>
+
+  <!-- A2 客户详情 · 一条改过的记录，展开后 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll old" style="padding:0">
+        <div class="backbar"><a href="#">客户列表</a></div>
+        <div class="page-main">
+          <p class="eyebrow">法兰克福春季家居展 · 当前客户</p>
+          <h1>Lena Vogt · Nordlicht GmbH</h1>
+          <section class="panel" style="margin-top:8px">
+            <h2>交流原文</h2>
+            <article class="history-message" aria-label="第 1 条记录">
+              <div class="rec-head"><p class="rec-line">第 1 条 · <span class="who">王小雨</span> · <span class="dt tnum">03-12 10:14</span> <span class="tz"><span>中欧时间</span></span></p></div>
+              <pre class="source-text">汉堡的进口商 Nordlicht，联系人 Lena Vogt，要硅胶折叠收纳盒三种颜色。</pre>
+              <div class="rec-foot two-side"><button class="before-btn" type="button" aria-expanded="true" aria-controls="bf2">收起</button><button class="del" type="button" aria-label="删除第 1 条记录">删除</button></div>
+              <div class="before" id="bf2"><b>修改前</b><p>汉堡的进口商诺德利希特，联系人莉娜，要硅胶折叠收纳盒三种颜色。</p></div>
+            </article>
+            <article class="history-message" aria-label="第 2 条记录">
+              <div class="rec-head"><p class="rec-line">第 2 条 · <span class="who">王小雨</span> · <span class="dt tnum">03-12 10:31</span> <span class="tz"><span>中欧时间</span></span></p></div>
+              <pre class="source-text">补充：每色 2000 个，目标价 1.8 欧。</pre>
+              <div class="rec-foot two-side"><span></span><button class="del" type="button" aria-label="删除第 2 条记录">删除</button></div>
+            </article>
+          </section>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">客户详情（样稿 19 的旧页面样式）：只有改过的记录才显示“看修改前的文字”。它和“删除”在这条记录文字下面的同一行：“看修改前的文字 / 收起”靠左，“删除”靠右，都是 14px/600、`ink-2`、可点区域不小于 44×44。展开块在这一行下面。没改过的记录（第 2 条）只有右边的“删除”。展会笔记里的记录同样做法。</p>
+  </div>
+
+  <!-- B1 选择客户 · 最近客户 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1><span class="chip review">1 / 3</span></div>
+      <div class="scroll" style="filter:saturate(.7)"><div class="card" style="height:600px;margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="pk-t">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="pk-t">选择客户</h2><button class="btn ghost" type="button">关闭</button></div>
+          <div class="pk-search"><input class="search-input" type="search" placeholder="搜公司、联系人" aria-label="搜公司、联系人"></div>
+          <ul class="pk-list" tabindex="0" aria-label="最近更新的客户">
+            <li><button class="pk-row" type="button"><span class="pk-name">Lena Vogt · Nordlicht GmbH</span><span class="pk-sub">Germany · 硅胶收纳盒</span></button></li>
+            <li><button class="pk-row" type="button"><span class="pk-name">Marco Ruiz · Casa Brisa</span><span class="pk-sub">Spain · 竹制砧板</span></button></li>
+            <li><button class="pk-row" type="button"><span class="pk-name">Jonas Berg · Hemma AB</span><span class="pk-sub">Sweden · 藤编收纳篮</span></button></li>
+            <li><button class="pk-row" type="button"><span class="pk-name">Aiko Tanaka · Kurashi Store</span><span class="pk-sub">Japan · 不锈钢保温杯</span></button></li>
+            <li><button class="pk-row" type="button"><span class="pk-name">Giulia Bianchi · Casa Verde</span><span class="pk-sub">Italy · 竹纤维餐盘</span></button></li>
+            <li><button class="pk-row" type="button"><span class="pk-name">Piotr Nowak · Dom i Ogród</span><span class="pk-sub">Poland · 收纳篮</span></button></li>
+            <li><button class="pk-row" type="button"><span class="pk-name">Anna Kowalska · Domek</span><span class="pk-sub">Poland · 硅胶厨具</span></button></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">选“补充给已有客户…”时打开面板“选择客户”：标题 + 右上“关闭”，打开时焦点在“关闭”，不自动聚焦搜索框（避免一打开就弹键盘）。搜索框 16px、占满一行，占位“搜公司、联系人”。没输入时列出当前展会最近更新的 20 位客户，每行“联系人 · 公司”，下面小字“国家 · 产品”，行高不小于 56px；列表在面板里滚动，面板不超过 85dvh。读取中：列表位置 3 条骨架行（规则，不画）。</p>
+  </div>
+
+  <!-- B2 选择客户 · 输入后有结果 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1><span class="chip review">1 / 3</span></div>
+      <div class="scroll" style="filter:saturate(.7)"><div class="card" style="height:600px;margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="pk-t">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="pk-t">选择客户</h2><button class="btn ghost" type="button">关闭</button></div>
+          <div class="pk-search"><input class="search-input" type="search" placeholder="搜公司、联系人" aria-label="搜公司、联系人" value="nord"></div>
+          <ul class="pk-list" aria-label="搜索结果，2 位">
+            <li><button class="pk-row" type="button"><span class="pk-name">Lena Vogt · Nordlicht GmbH</span><span class="pk-sub">Germany · 硅胶收纳盒</span></button></li>
+            <li><button class="pk-row" type="button"><span class="pk-name">Sven Lund · Nordhem Interiör</span><span class="pk-sub">Sweden · 藤编收纳篮</span></button></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">输入后：只按公司名和联系人搜索，结果替换最近客户列表，格式不变。</p>
+  </div>
+
+  <!-- B3 选择客户 · 没有结果 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1><span class="chip review">1 / 3</span></div>
+      <div class="scroll" style="filter:saturate(.7)"><div class="card" style="height:600px;margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="pk-t">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="pk-t">选择客户</h2><button class="btn ghost" type="button">关闭</button></div>
+          <div class="pk-search"><input class="search-input" type="search" placeholder="搜公司、联系人" aria-label="搜公司、联系人" value="Hemma Nordic"></div>
+          <div class="pk-empty" role="status">没有找到“Hemma Nordic”。只按公司名和联系人搜索。</div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">没有结果：“没有找到“X”。只按公司名和联系人搜索。”X 是输入的文字，原样显示，长了折行。</p>
+  </div>
+
+  <!-- B4 选择客户 · 读取失败 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1><span class="chip review">1 / 3</span></div>
+      <div class="scroll" style="filter:saturate(.7)"><div class="card" style="height:600px;margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall" role="dialog" aria-labelledby="pk-t">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="pk-t">选择客户</h2><button class="btn ghost" type="button">关闭</button></div>
+          <div class="pk-search"><input class="search-input" type="search" placeholder="搜公司、联系人" aria-label="搜公司、联系人"></div>
+          <div class="state-block" role="alert" style="margin-top:4px">
+            <div class="state-icon alert">!</div>
+            <h2>读取不到客户</h2>
+            <p>连接不上，请检查网络后再试一次。</p>
+            <button class="btn primary block" type="button">重新读取</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">读取失败：列表位置换成通用的出错块（标题“读取不到客户”，原因句按通用规则“连接出错的通用文案”选）和“重新读取”；搜索框保留。</p>
+  </div>
+
+  <!-- B5 核对文字 · 选中客户后（长名字） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1><span class="chip review">1 / 3</span></div>
+      <div class="scroll">
+        <div class="src-meta"><span class="num">09:58</span><span>录音 0:31</span><span>录入人 王小雨</span></div>
+        <textarea class="transcript mini" aria-label="转写文字">西班牙瓦伦西亚 Casa Brisa，联系人 Marco，做厨房用品进口。要竹制砧板，大概一个货柜，三种尺寸。先发目录和报价，下周四之前。</textarea>
+        <p style="font-size:14px;color:var(--muted);margin:6px 2px 0">识别有误直接改。改好后 AI 才开始整理。</p>
+        <div class="target-pick" role="radiogroup" aria-label="这段记录属于">
+          <strong style="font-size:15px">这段记录属于</strong>
+          <div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">新客户</span></div>
+          <div class="radio" role="radio" aria-checked="true"><i></i><span class="lbl"><span class="pk-who">补充给 Maximilian Schönberger-Hoffmann</span><span class="pk-co">Nordlicht Haushaltswaren und Wohnaccessoires Vertriebsgesellschaft GmbH &amp; Co. KG</span></span><button class="btn text swap" type="button" aria-label="换一位客户">换一位</button></div>
+          <div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">只是展会笔记，不是客户</span></div>
+        </div>
+      </div>
+      <div class="actionbar">
+        <div class="two"><button class="btn secondary" type="button">稍后</button><button class="btn primary" type="button">文字没问题，开始整理</button></div>
+      </div>
+    </div>
+    <p class="frame-caption">选中后回到核对文字页：那一项分两层：第一层“补充给 联系人姓名”（600 字重，可以折行）；第二层公司名单独一行（14px、`muted`，最多两行，超出省略）。右边文字按钮“换一位”（重新打开“选择客户”），垂直居中。截图里文字框画矮了，实际页面要往下滚到这里。</p>
+  </div>
+
+  <!-- B6 核对文字 · 没选客户就提交 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1><span class="chip review">1 / 3</span></div>
+      <div class="scroll">
+        <div class="src-meta"><span class="num">09:58</span><span>录音 0:31</span><span>录入人 王小雨</span></div>
+        <textarea class="transcript mini" aria-label="转写文字">西班牙瓦伦西亚 Casa Brisa，联系人 Marco，做厨房用品进口。要竹制砧板，大概一个货柜，三种尺寸。先发目录和报价，下周四之前。</textarea>
+        <p style="font-size:14px;color:var(--muted);margin:6px 2px 0">识别有误直接改。改好后 AI 才开始整理。</p>
+        <div class="target-pick" role="radiogroup" aria-label="这段记录属于">
+          <strong style="font-size:15px">这段记录属于</strong>
+          <div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">新客户</span></div>
+          <div class="radio" role="radio" aria-checked="true"><i></i><span class="lbl">补充给已有客户…</span></div>
+          <p class="err-text" id="pick-err">请先选一位客户。</p>
+          <div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">只是展会笔记，不是客户</span></div>
+        </div>
+      </div>
+      <div class="actionbar">
+        <div class="two"><button class="btn secondary" type="button">稍后</button><button class="btn primary" type="button">文字没问题，开始整理</button></div>
+      </div>
+    </div>
+    <p class="frame-caption">选了“补充给已有客户…”但还没选客户就点“文字没问题，开始整理”：不提交，这一项下面红字“请先选一位客户。”（同 tokens.md §6 表单校验的出错说明，`alert-ink` 14px，前面“!”图标），焦点移到这一项；选了客户后提示消失。</p>
+  </div>
+
+  <!-- C1 待处理 · 底部“展会笔记”入口 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="section-h"><h2>核对文字</h2><span>2 · 转写好了，看一眼再整理</span></div>
+        <ul class="list">
+          <li class="row"><span class="title">Marco Ruiz · Casa Brisa</span><span class="chip review">待核对</span>
+            <span class="excerpt">西班牙瓦伦西亚 Casa Brisa，Marco，竹制砧板，一个货柜，先发目录……</span>
+            <span class="meta"><span class="num">09:58</span><span>录音 0:31</span></span></li>
+          <li class="row"><span class="title">未命名客户</span><span class="chip review">待核对</span>
+            <span class="excerpt">两位从波兰来的，一位是 Anna，另一位做超市采购的 Piotr……</span>
+            <span class="meta"><span><span class="num">09:50</span> · <span class="by">李强</span> 录入</span><span>录音 0:58</span></span></li>
+        </ul>
+        <a class="notes-link" href="#">展会笔记（3）<span aria-hidden="true">›</span></a>
+      </div>
+      {{TABBAR:inbox:2}}
+    </div>
+    <p class="frame-caption">待处理页最下面一行“展会笔记（N）›”，整行可点，高度不小于 56px。N 是本人持有的、当前展会的笔记条数；N 为 0 时不显示这一行。不计入“待处理”角标；它在所有分组（包括“处理中”）的下面，这里为了截图里看得到，没画别的分组。第二条是转交来的（录入人李强被移除后转给了执行移除的管理员）：小字时间后面写“李强 录入”，不加标签。</p>
+  </div>
+
+  <!-- C2 展会笔记列表 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="backbar"><a href="#">待处理</a></div>
+      <div class="scroll">
+        <h1 class="page-h">展会笔记</h1>
+        <ul class="note-list">
+          <li><a class="note-row" href="#"><span class="num">10:05</span><span class="note-text">展台对面那家做竹制品的，价格比我们低一成，样品做工一般。下午再去看看他们的包装。</span></a></li>
+          <li><a class="note-row" href="#"><span class="num">09:31</span><span class="note-text">今天上午人流主要在 A 馆入口，下午可以把样品往前摆。</span></a></li>
+          <li><a class="note-row" href="#"><span class="num">03-11 16:40</span><span class="note-text">德国客户普遍问 FSC 认证，下次带证书复印件。</span></a></li>
+        </ul>
+      </div>
+      {{TABBAR:inbox:2}}
+    </div>
+    <p class="frame-caption">列表页：返回“‹ 待处理”，标题“展会笔记”。只列本人持有的、当前展会的笔记，按记录时间从新到旧；每行记录时间（当天只写时间，其他天写“03-11 16:40”）和文字前两行，整行可点，高度不小于 56px。</p>
+  </div>
+
+  <!-- C3 从列表进来的核对文字页 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1></div>
+      <div class="scroll">
+        <div class="src-meta"><span class="num">10:05</span><span>录音 0:24</span><span>录入人 王小雨</span></div>
+        <textarea class="transcript mini" aria-label="转写文字">展台对面那家做竹制品的，价格比我们低一成，样品做工一般。下午再去看看他们的包装。</textarea>
+        <p style="font-size:14px;color:var(--muted);margin:6px 2px 0">识别有误直接改。改好后 AI 才开始整理。</p>
+        <div class="target-pick" role="radiogroup" aria-label="这段记录属于">
+          <strong style="font-size:15px">这段记录属于</strong>
+          <div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">新客户</span></div>
+          <div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">补充给已有客户…</span></div>
+          <div class="radio" role="radio" aria-checked="true"><i></i><span class="lbl">只是展会笔记，不是客户</span></div>
+        </div>
+      </div>
+      <div class="actionbar">
+        <div class="two"><button class="btn secondary" type="button">稍后</button><button class="btn primary" type="button">文字没问题，开始整理</button></div>
+      </div>
+    </div>
+    <p class="frame-caption">点一行打开“核对文字”页，第三项“只是展会笔记，不是客户”已选中；改选“新客户”或“补充给已有客户…”再点“文字没问题，开始整理”，就完成分配，这条从展会笔记里去掉。截图里文字框画矮了。</p>
+  </div>
+
+  <!-- E 首次录音前的数据去向说明 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet tall dd" role="dialog" aria-labelledby="dd-t">
+          <div class="grab"></div>
+          <h2 id="dd-t" tabindex="-1">录音和文字会去哪里</h2>
+          <div class="dd-body" tabindex="0" aria-label="说明正文">
+            <p class="dd-lead">请只录你自己总结的客户要点，不要录下和客户的对话。</p>
+            <p>录音上传后会发给阿里云百炼转成文字。转好后，本应用在手机和服务器上都不保留录音；阿里云那边怎么处理，按它自己的条款。</p>
+            <p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p>
+            <p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p>
+            <p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p>
+          </div>
+          <div class="dd-acts">
+            <button class="btn primary block" type="button">知道了，开始录音</button>
+            <button class="btn ghost block" type="button">先不录</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">第一次点“说一位客户”时出现，点“知道了，开始录音”后才开始录音；之后不再出现（标记按账号存在手机上）。“先不录”关掉面板、不录音，下次还会出现。右上不放“关闭”；打开时焦点在标题上。这里画的是最长的组合：第 1 段用阿里云百炼转写，第 2 段用中国大陆以外的服务商（三句）。面板最高 85dvh，放不下时只有正文在面板里滚动（正文区可以键盘聚焦），标题和两个按钮不动。</p>
+  </div>
+</div>
