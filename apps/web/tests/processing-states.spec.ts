@@ -455,6 +455,8 @@ test("客户列表：标签放在“录入人 · 时间”那一行右端，一�
           row(2, "Hemma AB", "failed", "李强", true),
           row(3, "Kurashi KK", "idle", "zhang.wei.expo.team.longname", true),
           row(4, "Casa Brisa SL", "failed", "zhang.wei.expo.team.longname", false),
+          // 还没有记录：只写录入人（states.md §4.1）。
+          { ...row(5, "Lumen Oy", "idle", "陈一", false), first_captured_at: null },
         ],
         next_offset: null,
         exhibition_timezone: "Europe/Berlin",
@@ -464,10 +466,32 @@ test("客户列表：标签放在“录入人 · 时间”那一行右端，一�
   await page.goto("/leads");
   const list = page.getByRole("region", { name: "客户记录" });
   const lines = list.getByTestId("recorder-line");
-  await expect(lines).toHaveCount(4);
-  await expect(lines.nth(0)).toHaveText("录入人 王小雨 · ，记录时间 03-12 02:14，整理中");
-  await expect(lines.nth(1)).toHaveText("录入人 李强 · ，记录时间 03-12 03:14，整理失败");
-  await expect(lines.nth(2)).toContainText("时间已校正");
+  await expect(lines).toHaveCount(5);
+  // 读屏读到的文字：去掉 aria-hidden 的部分（可见的“·”），空白合并（states.md §4.2 E）。
+  const spoken = () =>
+    lines.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const copy = node.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll("[aria-hidden='true']").forEach((hidden) => hidden.remove());
+        return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+      }),
+    );
+  await expect
+    .poll(spoken)
+    .toEqual([
+      "录入人 王小雨，记录时间 03-12 02:14，整理中",
+      "录入人 李强，记录时间 03-12 03:14，整理失败",
+      "录入人 zhang.wei.expo.team.longname，记录时间 03-12 04:14，时间已校正",
+      "录入人 zhang.wei.expo.team.longname，记录时间 03-12 05:14，整理失败",
+      "录入人 陈一",
+    ]);
+  // 看得见的文字（去掉只给读屏的部分）仍是“王小雨 · 03-12 02:14”。
+  const visible = await lines.nth(0).evaluate((node) => {
+    const copy = node.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll(".sr-only").forEach((hidden) => hidden.remove());
+    return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+  });
+  expect(visible).toBe("王小雨 · 03-12 02:14整理中");
   await expect(list.getByText("时间已校正")).toHaveCount(1);
   await expect(list.getByText("整理中")).toHaveCount(1);
   await expect(list.getByText("整理失败")).toHaveCount(2);
