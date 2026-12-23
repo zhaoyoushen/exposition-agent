@@ -203,7 +203,10 @@ export function TeamView({
     } catch (err) {
       const business = err instanceof ApiError && err.status >= 400 && err.status < 500;
       if (business && op.key === "remove" && err.code === "NOT_FOUND") {
-        // 重试移除时对方已经不在：前一次其实成功了，按成功处理（第 20 条）。
+        // 重试移除时对方已经不在：前一次其实成功了（或者别的管理员刚移除了），按成功处理
+        // （第 20 条）。和正常移除成功一样重新读取成员列表，这一行立即消失、不能再移除（QA D3）。
+        // 列表读取失败不影响“已移除”的结论：下次打开页面时列表会更新。
+        await actions.refreshMembers().catch(() => undefined);
         op.onVerified();
       } else if (business) {
         // 明确的拒绝：显示原因，按钮不改字（states.md 通用规则“提交失败”、14-06“按钮照旧”）。

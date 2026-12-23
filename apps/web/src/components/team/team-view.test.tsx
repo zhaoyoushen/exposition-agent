@@ -1,5 +1,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import type { InviteStatus, Member, MemberList } from "@/lib/team-api";
@@ -93,6 +94,40 @@ describe("移除成员结果不明确（第 20 条）", () => {
     expect(screen.queryByText("对方手机上可能还有没同步的内容")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "再移除一次" }));
     await waitFor(() => expect(a.notify).toHaveBeenCalledWith("已移除 李强。"));
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("重试移除得到 404：成员列表立即更新，这一行消失，不用重新加载（QA D3）", async () => {
+    const remove = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError("x", 504))
+      .mockRejectedValueOnce(new ApiError("成员不存在", 404, undefined, "NOT_FOUND"));
+    // 第一次刷新：人还在（显示“再移除一次”）；之后别的管理员移除了他，第二次刷新已经没有他。
+    const refreshMembers = vi
+      .fn()
+      .mockResolvedValueOnce(list([me, li]))
+      .mockResolvedValueOnce(list([me]));
+    // 和 TeamPage 一样：刷新的结果就是页面上的成员列表。
+    function Harness() {
+      const [members, setMembers] = useState(list([me, li]));
+      const a = actions({
+        remove,
+        refreshMembers: async () => {
+          const next = await refreshMembers();
+          setMembers(next);
+          return next;
+        },
+      });
+      return <TeamView members={members} invite={active} actions={a} />;
+    }
+    render(<Harness />);
+    await userEvent.click(screen.getByRole("button", { name: /李强/ }));
+    await userEvent.click(screen.getByRole("button", { name: "移除出团队" }));
+    await userEvent.click(screen.getByRole("button", { name: "仍然移除" }));
+    await userEvent.click(await screen.findByRole("button", { name: "再移除一次" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button", { name: /李强/ })).toBeNull();
+    expect(screen.queryByText("李强")).toBeNull();
     expect(remove).toHaveBeenCalledTimes(2);
   });
 
