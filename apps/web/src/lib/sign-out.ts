@@ -34,18 +34,38 @@ async function forgetAccount(userId: string): Promise<void> {
 }
 
 export async function signOutThisDevice(): Promise<string | null> {
+  return (await signOutWithStatus()).failure;
+}
+
+/** 通知服务器的那次请求根本没有回应（不是 HTTP 错误）：auth-js 的 `AuthRetryableFetchError`（status 0）或 fetch 抛出。 */
+function isNoResponse(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { name?: string; status?: number };
+  return e.name === "AuthRetryableFetchError" || e.status === 0 || error instanceof TypeError;
+}
+
+/**
+ * 退出，并说明这时是不是离线（PO 验收 8；QA EA-QA-21 第 3 次中期）：`offline` 只用不花额外等待的信号——
+ * `navigator.onLine === false`，或通知服务器的退出请求没有任何回应。不为此再去请求登录页：在线退出要和
+ * 以前一样立刻转到登录页，登录页慢时多请求一次会让退出慢一倍。
+ */
+export async function signOutWithStatus(): Promise<{ failure: string | null; offline: boolean }> {
   const auth = getSupabase().auth;
   const before = await auth.getSession().catch(() => ({ data: { session: null } }));
   const userId = before.data.session?.user.id ?? null;
+  let noResponse = false;
   try {
-    await auth.signOut({ scope: "local" });
-  } catch {
+    const result = await auth.signOut({ scope: "local" });
+    noResponse = isNoResponse(result?.error);
+  } catch (error) {
     // 网络层的异常：下面按本机会话是否还在判断。
+    noResponse = isNoResponse(error);
   }
+  const offline = noResponse || (typeof navigator !== "undefined" && navigator.onLine === false);
   const { data } = await auth.getSession().catch(() => ({ data: { session: null } }));
-  if (data.session) return "没能退出，请再试一次。";
+  if (data.session) return { failure: "没能退出，请再试一次。", offline };
   if (userId) await forgetAccount(userId).catch(() => undefined);
-  return null;
+  return { failure: null, offline };
 }
 
 /** 检查登录页能不能打开时最多等多久。 */

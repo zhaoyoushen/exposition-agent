@@ -20,7 +20,7 @@ import { DeviceQueueProvider, forgetDeviceSession, type CaptureBase } from "../d
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
 import { takeFlashNotice } from "@/lib/flash-notice";
 import { clearSignup } from "@/lib/pending-signup";
-import { loginReachable, shellSnapshotKey, signOutThisDevice } from "@/lib/sign-out";
+import { loginReachable, shellSnapshotKey, signOutWithStatus } from "@/lib/sign-out";
 import { Button } from "../ui/button";
 import { useOnForeground } from "@/lib/use-on-foreground";
 import { useAuth } from "../auth-provider";
@@ -139,19 +139,22 @@ export function AppShellRoot({ children }: { children: ReactNode }) {
 
   /**
    * 退出已经完成（本机内容、清单、会话和手机上的账号数据都清了）之后去哪（PO 验收 8）：
-   * 登录页打得开 → 和以前一样转到 `/login`；打不开（离线）→ 不跳转，就在这一页显示“已退出登录”，
-   * 并把这条历史记录换成 `/login`：刷新时打开的是登录页（离线时是浏览器自己的离线页，没有内容）。
+   * 在线 → 和以前一样立刻转到 `/login`，前面不加任何检查；离线（`offline`：`navigator.onLine` 为 false，
+   * 或退出请求没有回应）→ 不跳转，就在这一页显示“已退出登录”。历史记录的处理见 `trapHistory`。
    */
-  const afterSignOut = useCallback(async () => {
-    forgetAccountInMemory();
-    if (await loginReachable()) {
-      router.replace("/login");
-      return;
-    }
-    signedOutHere = true;
-    window.history.replaceState(window.history.state, "", "/login");
-    setSignedOut(true);
-  }, [router]);
+  const afterSignOut = useCallback(
+    async (offline: boolean) => {
+      forgetAccountInMemory();
+      if (!offline) {
+        router.replace("/login");
+        return;
+      }
+      signedOutHere = true;
+      trapHistory();
+      setSignedOut(true);
+    },
+    [router],
+  );
 
   if (signedOut) return <SignedOutScreen />;
   if (loading || !session)
@@ -176,6 +179,52 @@ export function AppShellRoot({ children }: { children: ReactNode }) {
 }
 
 /**
+ * “已退出登录”显示期间，“返回”（按一次或几次）都留在这一页（PO 验收 8；QA EA-QA-21 第 3 次中期）。
+ *
+ * 为什么要这样：上一条历史记录可能属于**别的文档**——例如整页打开的 `/me` 上直接退出，再往前是上一次
+ * 整页加载的页面。“返回”到那里要从服务器取页面，离线时只会落到浏览器的离线页；而从记录页点进“我的”
+ * 再“放弃并退出”时，上一条是同一个文档里的应用内页面，“返回”由外壳接住，所以两条路以前不一样。
+ *
+ * 做法：把当前记录换成 `/login`（刷新时打开的是登录页），再压一条同网址的记录；“返回”只会退到刚才那条
+ * （同一个文档，不离开页面），`popstate` 时再压一条。真正去登录页时先 `releaseHistory()` 拆掉。
+ */
+let trapListener: (() => void) | null = null;
+
+function trapHistory(): void {
+  window.history.replaceState(window.history.state, "", "/login");
+  window.history.pushState(window.history.state, "", "/login");
+  if (trapListener) return;
+  trapListener = () => window.history.pushState(window.history.state, "", "/login");
+  window.addEventListener("popstate", trapListener);
+}
+
+/**
+ * 拆掉“返回”陷阱，整页换成登录页：先退掉多压的那条记录，再替换剩下的那条，历史里只留一条登录页，
+ * 之后在登录页“返回”一切照常（回到退出之前更早的页面）。
+ */
+function leaveToLogin(): void {
+  if (trapListener) window.removeEventListener("popstate", trapListener);
+  const hadTrap = trapListener !== null;
+  trapListener = null;
+  signedOutHere = false;
+  if (!hadTrap) {
+    window.location.replace("/login");
+    return;
+  }
+  let gone = false;
+  const go = () => {
+    if (gone) return;
+    gone = true;
+    window.removeEventListener("popstate", go);
+    window.location.replace("/login");
+  };
+  window.addEventListener("popstate", go);
+  window.history.back();
+  // 万一浏览器没有发 popstate：稍后照样替换。
+  window.setTimeout(go, 400);
+}
+
+/**
  * 离线退出后的整页（Designer 2026-12-23）：和“先建一个展会”空状态一样居中——标题、正文、一个按钮；
  * 没有顶部条、底部导航，没有上一个账号的任何东西（这里根本不画外壳，旧的页面已经卸载）。
  * 出现时焦点到标题，读屏先读“已退出登录”。
@@ -193,7 +242,7 @@ function SignedOutScreen() {
     title.current?.focus();
     const tryLeave = () => {
       void loginReachable().then((ok) => {
-        if (ok) window.location.replace("/login");
+        if (ok) leaveToLogin();
       });
     };
     window.addEventListener("online", tryLeave);
@@ -205,7 +254,7 @@ function SignedOutScreen() {
     setChecking(true);
     const ok = await loginReachable();
     if (ok) {
-      window.location.replace("/login");
+      leaveToLogin();
       return;
     }
     setChecking(false);
@@ -247,7 +296,7 @@ function ShellStateProvider({
   email: string;
   signingOutRef: React.RefObject<boolean>;
   /** 退出成功之后：转到登录页，或离线时在原地显示“已退出登录”（`AppShellRoot`）。 */
-  afterSignOut: () => Promise<void>;
+  afterSignOut: (offline: boolean) => Promise<void>;
   children: ReactNode;
 }) {
   const [status, setStatus] = useState<ShellState["status"]>("loading");
@@ -401,12 +450,12 @@ function ShellStateProvider({
 
   const signOut = useCallback(async () => {
     signingOutRef.current = true;
-    const failure = await signOutThisDevice();
+    const { failure, offline } = await signOutWithStatus();
     if (failure) {
       signingOutRef.current = false;
       return failure;
     }
-    await afterSignOut();
+    await afterSignOut(offline);
     return null;
   }, [afterSignOut, signingOutRef]);
 

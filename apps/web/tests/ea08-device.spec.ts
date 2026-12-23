@@ -1060,25 +1060,22 @@ test("离线“放弃并退出”：原地显示“已退出登录”，没有�
   await expect(title).toBeVisible();
   await shoot(page, "22-signed-out-retry-failed");
 
-  // 3. 返回：不会回到已登录的页面，也没有它们的内容。
-  await page.goBack().catch(() => undefined);
-  await page.waitForTimeout(500);
-  if (!page.url().startsWith("chrome-error:")) {
-    await expect(title).toBeVisible();
-    await noOldData();
-  }
+  // 3. 返回（一次、再三次）：一直留在这一页，不会回到已登录的页面，也不会落到浏览器的离线页。
+  await expectBackStays(page, 1);
+  await noOldData();
+  await expectBackStays(page, 3);
+  await noOldData();
 
   // 4. 网卡连上了但登录页还打不开：不动。
   await page.route("**/login", (route) => route.abort("connectionfailed"));
   await context.setOffline(false);
   await page.evaluate(() => window.dispatchEvent(new Event("online"))).catch(() => undefined);
   await page.waitForTimeout(800);
-  if (!page.url().startsWith("chrome-error:")) await expect(title).toBeVisible();
+  await expect(title).toBeVisible();
 
-  // 登录页打得开：自动转到 /login（离线时被浏览器换成离线页的，刷新一次）。
+  // 登录页打得开：自动转到 /login。
   await page.unroute("**/login");
-  if (page.url().startsWith("chrome-error:")) await page.reload();
-  else await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^登录$/ })).toBeVisible();
@@ -1089,5 +1086,60 @@ test("在线退出：和以前一样直接转到登录页，不显示“已退�
   await page.goto("/me");
   await page.getByRole("button", { name: "退出登录" }).click();
   await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
+});
+
+/** 按 `times` 次“返回”，每次之后都还是“已退出登录”，不是浏览器的离线页。 */
+async function expectBackStays(page: Page, times: number) {
+  for (let i = 0; i < times; i += 1) {
+    await page.goBack({ timeout: 3000 }).catch(() => undefined);
+    await page.waitForTimeout(300);
+    expect(page.url()).not.toMatch(/^chrome-error:/);
+    await expect(page.getByRole("heading", { name: "已退出登录", level: 1 })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "主导航" })).toHaveCount(0);
+  }
+}
+
+test("离线“直接退出”（整页打开的“我的”）：返回一次、三次都留在“已退出登录”，连上后到登录页", async ({
+  page,
+  context,
+}) => {
+  await stub(page, backend());
+  // 两次整页打开：“我的”之前那条历史记录属于别的文档（QA EA-QA-21 第 3 次中期的复现条件）。
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  await page.goto("/me");
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await expect(page.getByRole("heading", { name: "已退出登录", level: 1 })).toBeVisible();
+  await expectBackStays(page, 1);
+  await expectBackStays(page, 3);
+  expect(await page.content()).not.toContain("Nordwind");
+  await context.setOffline(false);
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
+});
+
+test("在线退出、登录页很慢（4 秒）：只请求一次 /login，前面没有额外的检查", async ({ page }) => {
+  await stub(page, backend());
+  await page.goto("/me");
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  let loginRequests = 0;
+  await page.route(
+    (url) => url.pathname === "/login",
+    async (route) => {
+      loginRequests += 1;
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      await route.continue();
+    },
+  );
+  const started = Date.now();
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await expect(page).toHaveURL(/\/login$/, { timeout: 15_000 });
+  await expect(page.getByRole("button", { name: /^登录$/ })).toBeVisible({ timeout: 15_000 });
+  const elapsed = Date.now() - started;
+  expect(loginRequests).toBe(1);
+  expect(elapsed).toBeLessThan(7000);
   await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
 });
