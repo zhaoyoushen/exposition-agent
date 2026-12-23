@@ -1348,6 +1348,96 @@ test("EA-19 Designer 复核：长搜索词和三位数的待确认数量不撑�
   await shootEa19(page, "10-long-search-no-result");
 });
 
+test("EA-19 O1：在长详情页底部删除客户后回到列表，从顶部开始；筛选和搜索词不变；不闪空、不出现删除的客户（360×640）", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  const target = card(2, {
+    company: "Nordlicht Haushalt",
+    contact_name: "Lena Vogt",
+    country: "Germany",
+    product: "硅胶收纳盒",
+  });
+  const others = Array.from({ length: 8 }, (_, i) =>
+    card(i + 3, {
+      company: `Casa Brisa ${i}`,
+      contact_name: `Marco Ruiz ${i}`,
+      country: "Spain",
+      product: "竹制砧板",
+    }),
+  );
+  let deleted = false;
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    return json(route, {
+      items: deleted ? others : [target, ...others],
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 5 },
+      filter: params.get("filter") ?? "all",
+      q: params.get("q"),
+    });
+  });
+  const longMessages = Array.from({ length: 12 }, (_, i) => ({
+    ...lead().messages[0],
+    id: `m0000000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`,
+    sequence: i + 1,
+    content: "客户对硅胶收纳盒很感兴趣，要三种颜色的报价和样品，下周回复。".repeat(3),
+  }));
+  await page.route(`**/api/v1/leads/${target.id}`, (route) => {
+    if (route.request().method() === "DELETE") {
+      deleted = true;
+      return route.fulfill({ status: 204 });
+    }
+    return json(route, { ...lead(), ...target, messages: longMessages });
+  });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/leads");
+  const search = page.getByRole("searchbox", { name: "搜索客户" });
+  await search.fill("a");
+  await page.getByRole("button", { name: "待确认 5" }).click();
+  const cards = page.getByRole("list", { name: "客户" }).getByRole("link");
+  await expect(cards).toHaveCount(9);
+  await cards.filter({ hasText: "Lena Vogt" }).click();
+  await expect(page).toHaveURL(new RegExp(`/leads/${target.id}$`));
+
+  // 删除在长详情页的底部。
+  const remove = page.getByRole("button", { name: "删除客户", exact: true });
+  await remove.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(640);
+  // 记下回到列表时有没有出现过空状态或骨架（EA-14 第 5 条）。
+  await page.evaluate(() => {
+    const seen = { flash: false };
+    (window as unknown as { __seen: typeof seen }).__seen = seen;
+    new MutationObserver(() => {
+      const text = document.body.innerText;
+      if (text.includes("正在读取…") || text.includes("这个展会还没有客户")) seen.flash = true;
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  await remove.click();
+  await page.getByRole("button", { name: "确定删除" }).click();
+  await expect(page).toHaveURL(/\/leads$/);
+
+  // (1) 从顶部开始：搜索框、筛选和第一张卡片都在屏幕里。
+  await expect(cards).toHaveCount(8);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(search).toBeInViewport();
+  await expect(page.getByRole("group", { name: "筛选" })).toBeInViewport();
+  await expect(cards.first()).toBeInViewport();
+  // (2) 筛选和搜索词保持原样。
+  await expect(search).toHaveValue("a");
+  await expect(page.getByRole("button", { name: "待确认 5" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // (3) 没有闪空或骨架，删除的客户不出现。
+  await expect(page.getByText("Lena Vogt")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => (window as unknown as { __seen: { flash: boolean } }).__seen.flash),
+  ).toBe(false);
+  await shootEa19(page, "11-after-delete-top");
+});
+
 function detail(timezone: string) {
   const message = (n: number, name: string, at: string, corrected: boolean, content: string) => ({
     id: `m0000000-0000-4000-8000-0000000002${n.toString().padStart(2, "0")}`,

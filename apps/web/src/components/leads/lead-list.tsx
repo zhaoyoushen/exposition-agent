@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { timezoneLabel } from "@/lib/exhibition-context";
 import { ApiError, apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
@@ -74,11 +74,17 @@ export function LeadList({
 }) {
   const [initial] = useState(() => {
     const deleted = deletedLeads();
+    const fromDelete = deleted.size > 0;
     const snapshot = recallList(listKey);
-    if (!snapshot) return { snapshot: null };
+    if (!snapshot) return { snapshot: null, fromDelete };
     const items = snapshot.page.items.filter((item) => !deleted.has(item.id));
-    return { snapshot: { ...snapshot, page: { ...snapshot.page, items } } };
+    return { snapshot: { ...snapshot, page: { ...snapshot.page, items } }, fromDelete };
   });
+  // 从客户详情删除后回来：列表从顶部开始（PO O1）。详情页可能滚得很深，回到列表时浏览器会留在
+  // 原来的位置；筛选和搜索词保持不变，只改滚动位置。在绘制前滚，不会先闪一下旧位置。
+  useLayoutEffect(() => {
+    if (initial.fromDelete) window.scrollTo(0, 0);
+  }, [initial.fromDelete]);
   const [filter, setFilter] = useState<LeadFilter>(initial.snapshot?.filter ?? "all");
   const [query, setQuery] = useState(initial.snapshot?.query ?? "");
   const [page, setPage] = useState<LeadListPage | null>(initial.snapshot?.page ?? null);
