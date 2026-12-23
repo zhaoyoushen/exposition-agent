@@ -52,6 +52,7 @@ export function useLogoutFlow(signOut: () => Promise<string | null>) {
     error: null,
   });
   async function begin() {
+    if (direct.busy) return; // 退出请求还在路上（最多约 5 秒）：再点不重复发
     const total = queue.counts.pending + queue.counts.rejected + queue.counts.blocked;
     if (total === 0) {
       setDirect({ busy: true, error: null });

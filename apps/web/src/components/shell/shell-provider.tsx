@@ -246,13 +246,24 @@ function SignedOutScreen() {
       });
     };
     window.addEventListener("online", tryLeave);
-    return () => window.removeEventListener("online", tryLeave);
+    // 每 30 秒真的试一次（不看 navigator.onLine，它可能误报离线；QA ③）。页面在后台时不试。
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void loginReachable(fetch, undefined, true).then((ok) => {
+        if (ok) leaveToLogin();
+      });
+    }, 30_000);
+    return () => {
+      window.removeEventListener("online", tryLeave);
+      window.clearInterval(timer);
+    };
   }, []);
 
   async function goToLogin() {
     if (checking) return;
     setChecking(true);
-    const ok = await loginReachable();
+    // 按钮不看 navigator.onLine，一定真的试一次（QA ③）。
+    const ok = await loginReachable(fetch, undefined, true);
     if (ok) {
       leaveToLogin();
       return;

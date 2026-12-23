@@ -70,6 +70,7 @@ export function MePage() {
         variant="ghost"
         block
         disabled={logout.direct.busy}
+        loading={logout.direct.busy}
         onClick={() => void logout.begin()}
       >
         退出登录

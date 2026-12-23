@@ -123,9 +123,13 @@ async function stub(page: Page, state: Backend) {
       sessionStorage.setItem("ea08-seeded", "1");
     }
   }, JSON.stringify(session));
-  await page.route("http://127.0.0.1:54399/auth/v1/**", (route) =>
-    route.fulfill({ status: route.request().method() === "POST" ? 204 : 200, body: "" }),
-  );
+  await page.route("http://127.0.0.1:54399/auth/v1/**", async (route) => {
+    // 替身路由在浏览器离线时也会回答；真的离线时这个请求根本发不出去。退出要靠“有没有回应”判断离线，
+    // 所以离线时让它像真的断网一样失败。
+    const online = await page.evaluate(() => navigator.onLine).catch(() => true);
+    if (!online) return route.abort("internetdisconnected");
+    return route.fulfill({ status: route.request().method() === "POST" ? 204 : 200, body: "" });
+  });
   await page.route("**/api/v1/**", async (route) => {
     if (!state.online) return route.abort("internetdisconnected");
     const request = route.request();
@@ -1141,5 +1145,96 @@ test("在线退出、登录页很慢（4 秒）：只请求一次 /login，前�
   const elapsed = Date.now() - started;
   expect(loginRequests).toBe(1);
   expect(elapsed).toBeLessThan(7000);
+  await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
+});
+
+/** 登录会话还在不在（Supabase 存在 localStorage 里的那一项；只读，不写）。 */
+function storedSession(page: Page) {
+  return page.evaluate(() => localStorage.getItem("sb-127-auth-token"));
+}
+
+test("退出请求卡住：约 5 秒后按“没有回应”在本机完成退出，显示“已退出登录”，会话和账号数据都清掉", async ({
+  page,
+}) => {
+  await stub(page, backend());
+  await page.goto("/me");
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await seedNoticeSeen(page);
+  await expect.poll(() => metaKeys(page)).toEqual(expect.arrayContaining(ACCOUNT_KEYS));
+  // 退出请求一直不回答（不 fulfill）。
+  await page.route("**/auth/v1/logout**", () => new Promise<void>(() => undefined));
+  const started = Date.now();
+  const button = page.getByRole("button", { name: "退出登录" });
+  await button.click();
+  // 等的时候按钮是“进行中”，再点也不会再发一次。
+  await expect(button).toBeDisabled();
+  await expect(page.getByRole("heading", { name: "已退出登录", level: 1 })).toBeVisible({
+    timeout: 6500,
+  });
+  expect(Date.now() - started).toBeLessThan(6500);
+  expect(await storedSession(page)).toBeNull();
+  await expect
+    .poll(async () => (await metaKeys(page)).filter((key) => ACCOUNT_KEYS.includes(key)))
+    .toEqual([]);
+  expect(await deletedCount(page)).toBe(0);
+  expect(await page.content()).not.toContain("Nordwind");
+  // 会话是 auth-js 自己删的（测试没有写 localStorage）：重新打开需要登录的页面，认证层没有会话，去登录页。
+  await page.goto("/record");
+  await expect(page).toHaveURL(/\/login/);
+});
+
+test("在线退出、退出请求回 500：照常转到登录页（只请求一次 /login），不显示“已退出登录”", async ({
+  page,
+}) => {
+  await stub(page, backend());
+  await page.goto("/me");
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await page.route("**/auth/v1/logout**", (route) =>
+    route.fulfill({ status: 500, contentType: "application/json", body: '{"message":"x"}' }),
+  );
+  let loginRequests = 0;
+  await page.route(
+    (url) => url.pathname === "/login",
+    async (route) => {
+      loginRequests += 1;
+      await route.continue();
+    },
+  );
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("button", { name: /^登录$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
+  expect(loginRequests).toBe(1);
+  expect(await storedSession(page)).toBeNull();
+});
+
+test("navigator.onLine 误报离线、服务器其实到得了：“去登录”真的试一次，转到登录页", async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "onLine", {
+      configurable: true,
+      get() {
+        return !(window as unknown as { __forceOffline?: boolean }).__forceOffline;
+      },
+    });
+  });
+  await stub(page, backend());
+  await page.goto("/me");
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await page.evaluate(() => {
+    (window as unknown as { __forceOffline?: boolean }).__forceOffline = true;
+  });
+  await context.setOffline(true);
+  // 替身路由在离线时也会回答：让退出请求像真的断网一样失败。
+  await page.route("**/auth/v1/logout**", (route) => route.abort("internetdisconnected"));
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await expect(page.getByRole("heading", { name: "已退出登录", level: 1 })).toBeVisible();
+  // 网络恢复了，但 navigator.onLine 还说离线。
+  await context.setOffline(false);
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "去登录" }).click();
+  await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
 });

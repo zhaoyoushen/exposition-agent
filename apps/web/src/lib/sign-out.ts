@@ -15,7 +15,7 @@
  * 被动的登录过期不删（还是同一个人，重新登录后要接着用）。删不掉（存储坏了）不影响退出。
  */
 import { clearAccountRecords, deleteMeta, getMeta } from "./local-queue/store";
-import { getSupabase } from "./supabase";
+import { getSupabase, takeLogoutOutcome } from "./supabase";
 
 /** 手机上按账号存的小数据的键（外壳、录音前说明、登录页“登录已过期”横幅用）。 */
 export const LAST_SESSION_KEY = "last_session_user";
@@ -37,31 +37,27 @@ export async function signOutThisDevice(): Promise<string | null> {
   return (await signOutWithStatus()).failure;
 }
 
-/** 通知服务器的那次请求根本没有回应（不是 HTTP 错误）：auth-js 的 `AuthRetryableFetchError`（status 0）或 fetch 抛出。 */
-function isNoResponse(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const e = error as { name?: string; status?: number };
-  return e.name === "AuthRetryableFetchError" || e.status === 0 || error instanceof TypeError;
-}
-
 /**
- * 退出，并说明这时是不是离线（PO 验收 8；QA EA-QA-21 第 3 次中期）：`offline` 只用不花额外等待的信号——
- * `navigator.onLine === false`，或通知服务器的退出请求没有任何回应。不为此再去请求登录页：在线退出要和
- * 以前一样立刻转到登录页，登录页慢时多请求一次会让退出慢一倍。
+ * 退出，并说明这时是不是离线（PO 验收 8；QA EA-QA-21 第 3、4 次中期）：`offline` 只用不花额外等待的信号——
+ * 通知服务器的退出请求**没有任何回应**（fetch 失败，或 5 秒时限到了，见 `authFetch`）。收到任何 HTTP
+ * 回答（401、403、500……）都算在线，照常转到登录页。没发出请求（例如本机已经没有会话）时才看
+ * `navigator.onLine`。不为此再去请求登录页：在线退出要和以前一样立刻转到登录页。
  */
 export async function signOutWithStatus(): Promise<{ failure: string | null; offline: boolean }> {
   const auth = getSupabase().auth;
   const before = await auth.getSession().catch(() => ({ data: { session: null } }));
   const userId = before.data.session?.user.id ?? null;
-  let noResponse = false;
+  takeLogoutOutcome();
   try {
-    const result = await auth.signOut({ scope: "local" });
-    noResponse = isNoResponse(result?.error);
-  } catch (error) {
+    await auth.signOut({ scope: "local" });
+  } catch {
     // 网络层的异常：下面按本机会话是否还在判断。
-    noResponse = isNoResponse(error);
   }
-  const offline = noResponse || (typeof navigator !== "undefined" && navigator.onLine === false);
+  const outcome = takeLogoutOutcome();
+  const offline =
+    outcome === null
+      ? typeof navigator !== "undefined" && navigator.onLine === false
+      : outcome !== "response";
   const { data } = await auth.getSession().catch(() => ({ data: { session: null } }));
   if (data.session) return { failure: "没能退出，请再试一次。", offline };
   if (userId) await forgetAccount(userId).catch(() => undefined);
@@ -80,8 +76,13 @@ export const LOGIN_CHECK_MS = 5000;
 export async function loginReachable(
   fetchImpl: typeof fetch = fetch,
   timeoutMs: number = LOGIN_CHECK_MS,
+  /**
+   * true：不看 `navigator.onLine`，一定真的请求一次（“去登录”按钮、定时检查；QA ③：`onLine` 可能误报
+   * 离线，服务器其实到得了）。false（默认）：`onLine` 为 false 时直接算打不开。
+   */
+  ignoreOnLine = false,
 ): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+  if (!ignoreOnLine && typeof navigator !== "undefined" && navigator.onLine === false) return false;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

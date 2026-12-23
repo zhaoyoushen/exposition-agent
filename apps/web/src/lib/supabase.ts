@@ -16,6 +16,47 @@ export function resolveSupabaseUrl(
   return configured === SAME_ORIGIN ? pageOrigin : configured;
 }
 
+/** 退出请求最多等多久（QA EA-QA-21 第 4 次中期 ②）：卡住时按“没有回应”处理，在本机完成退出。 */
+export const LOGOUT_TIMEOUT_MS = 5000;
+
+/** 最近一次退出请求的结果：`response` 收到了任何 HTTP 回答（含 401、500）；`network` fetch 失败；`timeout` 超时。 */
+export type LogoutOutcome = "response" | "network" | "timeout";
+let logoutOutcome: LogoutOutcome | null = null;
+
+/** 取出并清掉最近一次退出请求的结果（没有发过请求时 null）。 */
+export function takeLogoutOutcome(): LogoutOutcome | null {
+  const outcome = logoutOutcome;
+  logoutOutcome = null;
+  return outcome;
+}
+
+/**
+ * 给 Supabase 用的 fetch：只对退出请求（`/auth/v1/logout`）加时限、记下原始结果。auth-js 把 5xx
+ * 和网络失败都归成“可重试的 fetch 错误”，分不清“服务器回答了 500”和“根本没回应”，所以在这里看原始结果
+ * （QA ①）。时限到了就中止请求，auth-js 照常删掉本机会话（`signOut` 不管请求结果都会删）。
+ */
+export async function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (!/\/auth\/v1\/logout(\?|$)/.test(url)) return fetch(input, init);
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, LOGOUT_TIMEOUT_MS);
+  init?.signal?.addEventListener("abort", () => controller.abort());
+  try {
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    logoutOutcome = "response";
+    return response;
+  } catch (error) {
+    logoutOutcome = timedOut ? "timeout" : "network";
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 let client: SupabaseClient | undefined;
 export function getSupabase(): SupabaseClient {
   const url = resolveSupabaseUrl(
@@ -26,6 +67,7 @@ export function getSupabase(): SupabaseClient {
   if (!url || !key) throw new Error("本地认证服务尚未配置，请先完成开发环境初始化。");
   client ??= createClient(url, key, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    global: { fetch: authFetch },
   });
   return client;
 }
