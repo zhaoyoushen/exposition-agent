@@ -15,7 +15,7 @@
  * 被动的登录过期不删（还是同一个人，重新登录后要接着用）。删不掉（存储坏了）不影响退出。
  */
 import { clearAccountRecords, deleteMeta, getMeta } from "./local-queue/store";
-import { getSupabase, takeLogoutOutcome } from "./supabase";
+import { AUTH_STORAGE_KEY, getSupabase, takeLogoutOutcome } from "./supabase";
 
 /** 手机上按账号存的小数据的键（外壳、录音前说明、登录页“登录已过期”横幅用）。 */
 export const LAST_SESSION_KEY = "last_session_user";
@@ -45,23 +45,83 @@ export async function signOutThisDevice(): Promise<string | null> {
  */
 export async function signOutWithStatus(): Promise<{ failure: string | null; offline: boolean }> {
   const auth = getSupabase().auth;
-  const before = await auth.getSession().catch(() => ({ data: { session: null } }));
-  const userId = before.data.session?.user.id ?? null;
+  // 明知离线、令牌又已过期（或在 auth-js 的 90 秒余量内）：`getSession()` 和 `signOut()` 都会先去刷新令牌，
+  // 按退避重试约 25 秒才返回，而且什么都不删。这时两个都不调，直接走下面“存储里还有会话就删”的路。
+  const offlineExpired =
+    typeof navigator !== "undefined" && navigator.onLine === false && storedSessionExpiring();
+  let userId = storedUserId();
   takeLogoutOutcome();
-  try {
-    await auth.signOut({ scope: "local" });
-  } catch {
-    // 网络层的异常：下面按本机会话是否还在判断。
+  if (!offlineExpired) {
+    const before = await auth.getSession().catch(() => ({ data: { session: null } }));
+    // 令牌过期又离线时 `getSession()` 读不出会话：账号退回用存储里那份会话的。
+    userId = before.data.session?.user.id ?? userId;
+    try {
+      await auth.signOut({ scope: "local" });
+    } catch {
+      // 网络层的异常：下面按本机会话是否还在判断。
+    }
   }
   const outcome = takeLogoutOutcome();
-  const offline =
+  let offline =
     outcome === null
       ? typeof navigator !== "undefined" && navigator.onLine === false
       : outcome !== "response";
-  const { data } = await auth.getSession().catch(() => ({ data: { session: null } }));
-  if (data.session) return { failure: "没能退出，请再试一次。", offline };
+  // 退出成功的标准是**存储里没有会话**，不看 `getSession()`（架构师 2026-12-23）：离线且访问令牌已过期时，
+  // auth-js 的 `signOut()` 先去刷新令牌、没有回应就原样返回错误——不发退出请求、不删会话、不发 SIGNED_OUT；
+  // 这时 `getSession()` 也返回“没有会话”，可是会话（连同刷新令牌）还在 localStorage 里，联网后打开任何页面
+  // 都会被刷新回来。所以直接检查存储，还在就直接删（技术提案 §8.2 第 3 步）。这种情况一律按离线处理：
+  // 没有 SIGNED_OUT，认证层内存里还拿着旧会话，只能整页离开（“已退出登录”页），不能在应用内转到登录页。
+  if (storedSession()) {
+    removeStoredSession();
+    offline = true;
+  }
+  if (storedSession()) return { failure: "没能退出，请再试一次。", offline };
   if (userId) await forgetAccount(userId).catch(() => undefined);
   return { failure: null, offline };
+}
+
+/** 浏览器存储里还有没有登录会话（读不了存储时按“没有”）。 */
+function storedSession(): boolean {
+  try {
+    return localStorage.getItem(AUTH_STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** auth-js 认为需要先刷新的余量（`EXPIRY_MARGIN_MS`，2.116.0 是 3 × 30 秒）。 */
+const EXPIRY_MARGIN_MS = 90_000;
+
+/** 存储里的会话已经过期或在余量内（`signOut()` 会先去刷新它）。 */
+function storedSessionExpiring(): boolean {
+  try {
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    const at = raw ? (JSON.parse(raw) as { expires_at?: unknown }).expires_at : null;
+    return typeof at === "number" && at * 1000 - Date.now() < EXPIRY_MARGIN_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** 存储里那份会话属于谁（读不出时 null）。 */
+function storedUserId(): string | null {
+  try {
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    const id = raw ? (JSON.parse(raw) as { user?: { id?: unknown } }).user?.id : null;
+    return typeof id === "string" ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 直接删掉存储里的会话（连同 PKCE 的 code verifier）。删不掉时由调用方按“没能退出”处理。 */
+function removeStoredSession(): void {
+  try {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    localStorage.removeItem(`${AUTH_STORAGE_KEY}-code-verifier`);
+  } catch {
+    // 存储不可写：上面再检查一次，还在就返回失败。
+  }
 }
 
 /** 检查登录页能不能打开时最多等多久。 */

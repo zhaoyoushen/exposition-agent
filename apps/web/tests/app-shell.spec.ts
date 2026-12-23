@@ -109,7 +109,7 @@ async function stub(page: Page, state: ReturnType<typeof backend>, signedIn = tr
     await page.addInitScript((value) => {
       // supabase-js 的默认存储键：sb-<Supabase 地址主机名第一段>-auth-token。
       if (!sessionStorage.getItem("shell-signed-out"))
-        localStorage.setItem("sb-127-auth-token", value);
+        localStorage.setItem("ea-auth-session", value);
     }, JSON.stringify(session));
   }
   await page.route("http://127.0.0.1:54399/auth/v1/**", (route) =>

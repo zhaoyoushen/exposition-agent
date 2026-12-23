@@ -116,7 +116,7 @@ async function stub(page: Page, handler: Handler) {
     user: { id: USER_ID, aud: "authenticated", role: "authenticated", email: "lena@example.test" },
   };
   await page.addInitScript((value) => {
-    localStorage.setItem("sb-127-auth-token", value);
+    localStorage.setItem("ea-auth-session", value);
   }, JSON.stringify(session));
   await page.route("http://127.0.0.1:54399/auth/v1/**", (route) =>
     route.fulfill({ status: 200, body: "" }),

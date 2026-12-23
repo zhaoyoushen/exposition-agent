@@ -119,7 +119,7 @@ async function stub(page: Page, state: Backend) {
   // 只在第一次打开时写入登录会话：退出登录后再打开页面不会被重新登录。
   await page.addInitScript((value) => {
     if (!sessionStorage.getItem("ea08-seeded")) {
-      localStorage.setItem("sb-127-auth-token", value);
+      localStorage.setItem("ea-auth-session", value);
       sessionStorage.setItem("ea08-seeded", "1");
     }
   }, JSON.stringify(session));
@@ -812,7 +812,7 @@ test("两个标签页：A 的内容同步到一半，另一个标签页换成 B 
   await stub(tab2, state);
   await tab2.goto("/login");
   await tab2.evaluate(
-    (value) => localStorage.setItem("sb-127-auth-token", value),
+    (value) => localStorage.setItem("ea-auth-session", value),
     JSON.stringify(sessionFor(OTHER_USER, "min@example.test")),
   );
   release();
@@ -833,7 +833,7 @@ test("两个标签页：A 的内容同步到一半，另一个标签页换成 B 
 
   // A 回到这个浏览器（重新登录、打开应用）：用 A 的令牌、存下时的 epoch 正常上传。
   await tab2.evaluate(
-    (value) => localStorage.setItem("sb-127-auth-token", value),
+    (value) => localStorage.setItem("ea-auth-session", value),
     JSON.stringify(sessionFor(USER_ID, "lena@example.test")),
   );
   // 这个标签页的外壳已经跟着换成了 B；A 重新打开应用。
@@ -1150,7 +1150,7 @@ test("在线退出、登录页很慢（4 秒）：只请求一次 /login，前�
 
 /** 登录会话还在不在（Supabase 存在 localStorage 里的那一项；只读，不写）。 */
 function storedSession(page: Page) {
-  return page.evaluate(() => localStorage.getItem("sb-127-auth-token"));
+  return page.evaluate(() => localStorage.getItem("ea-auth-session"));
 }
 
 test("退出请求卡住：约 5 秒后按“没有回应”在本机完成退出，显示“已退出登录”，会话和账号数据都清掉", async ({
@@ -1237,4 +1237,77 @@ test("navigator.onLine 误报离线、服务器其实到得了：“去登录”
   await page.getByRole("button", { name: "去登录" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "已退出登录" })).toHaveCount(0);
+});
+
+/** 把存着的会话的 expires_at 改到过去（离线久了访问令牌过期，没法续）。 */
+async function expireStoredSession(page: Page) {
+  await page.evaluate(() => {
+    const raw = localStorage.getItem("ea-auth-session");
+    if (!raw) throw new Error("no stored session");
+    const session = JSON.parse(raw) as { expires_at: number };
+    session.expires_at = Math.floor(Date.now() / 1000) - 600;
+    localStorage.setItem("ea-auth-session", JSON.stringify(session));
+  });
+}
+
+/** 联网后打开 /record：去登录页并停在那里，没有请求带着旧账号的令牌或刷新令牌。 */
+async function expectAccountGone(page: Page, context: import("@playwright/test").BrowserContext) {
+  const oldToken = fakeJwt(USER_ID);
+  const leaked: string[] = [];
+  page.on("request", (request) => {
+    const auth = request.headers()["authorization"] ?? "";
+    const body = request.postData() ?? "";
+    if (auth.includes(oldToken) || body.includes("ea08-refresh")) leaked.push(request.url());
+  });
+  await context.setOffline(false);
+  // 连上后“已退出登录”页自己转到登录页（网址早已是 /login，等登录页真的出来）；再打开需要登录的页面。
+  await expect(page.getByRole("button", { name: /^登录$/ })).toBeVisible({ timeout: 15_000 });
+  await page.goto("/record");
+  await expect(page).toHaveURL(/\/login/);
+  await page.waitForTimeout(1500);
+  await expect(page).toHaveURL(/\/login/);
+  expect(await page.evaluate(() => localStorage.getItem("ea-auth-session"))).toBeNull();
+  expect(leaked).toEqual([]);
+}
+
+test("离线、访问令牌已过期时“直接退出”：会话从存储里删掉，显示“已退出登录”，联网后不会被登录回来", async ({
+  page,
+  context,
+}) => {
+  await stub(page, backend());
+  await page.goto("/me");
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await context.setOffline(true);
+  await expireStoredSession(page);
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await expect(page.getByRole("heading", { name: "已退出登录", level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("ea-auth-session"))).toBeNull();
+  await expectAccountGone(page, context);
+});
+
+test("离线、访问令牌已过期时“放弃并退出”：会话从存储里删掉，显示“已退出登录”，联网后不会被登录回来", async ({
+  page,
+  context,
+}) => {
+  const state = backend();
+  await stub(page, state);
+  // 时间要走：放弃时要等同步停下，而同步这时卡在 auth-js 刷新令牌的退避重试里（真实时间约 25 秒结束；
+  // 固定时钟下永远不结束）。
+  await page.clock.install({ time: NOW });
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  state.online = false;
+  await typeRecord(page, "没传上去的一条");
+  await page.getByRole("link", { name: "我的" }).click();
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await context.setOffline(true);
+  await expireStoredSession(page);
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await page.getByRole("button", { name: "放弃这 1 条并退出" }).click();
+  await page.getByRole("button", { name: "放弃这 1 条并退出" }).click();
+  await page.clock.runFor(30_000);
+  await expect(page.getByRole("heading", { name: "已退出登录", level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("ea-auth-session"))).toBeNull();
+  await page.clock.resume();
+  await expectAccountGone(page, context);
 });

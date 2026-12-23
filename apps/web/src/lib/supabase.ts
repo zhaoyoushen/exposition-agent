@@ -57,6 +57,12 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
   }
 }
 
+/**
+ * 登录会话在 localStorage 里的键（固定名字，不读 auth-js 的私有字段）。退出后要直接检查、必要时直接删它
+ * （见 `signOutWithStatus`）。改成固定名字之后，测试栈上已登录的人要重新登录一次。
+ */
+export const AUTH_STORAGE_KEY = "ea-auth-session";
+
 let client: SupabaseClient | undefined;
 export function getSupabase(): SupabaseClient {
   const url = resolveSupabaseUrl(
@@ -66,7 +72,12 @@ export function getSupabase(): SupabaseClient {
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) throw new Error("本地认证服务尚未配置，请先完成开发环境初始化。");
   client ??= createClient(url, key, {
-    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+      storageKey: AUTH_STORAGE_KEY,
+    },
     global: { fetch: authFetch },
   });
   return client;

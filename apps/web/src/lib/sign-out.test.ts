@@ -1,6 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loginReachable } from "./sign-out";
-import { authFetch, LOGOUT_TIMEOUT_MS, takeLogoutOutcome } from "./supabase";
+import { clearAccountRecords, deleteMeta } from "./local-queue/store";
+import { loginReachable, signOutWithStatus } from "./sign-out";
+import {
+  AUTH_STORAGE_KEY,
+  authFetch,
+  getSupabase,
+  LOGOUT_TIMEOUT_MS,
+  takeLogoutOutcome,
+} from "./supabase";
+
+vi.mock("./local-queue/store", () => ({
+  deleteMeta: vi.fn(async () => undefined),
+  getMeta: vi.fn(async () => null),
+  clearAccountRecords: vi.fn(async () => undefined),
+}));
+
+vi.mock("./supabase", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./supabase")>()),
+  getSupabase: vi.fn(),
+}));
 
 /**
  * 离线退出后“去登录”和自动转登录页的共同条件（PO 验收 8、Designer 2026-12-23）：
@@ -103,5 +121,38 @@ describe("authFetch（退出请求的原始结果和 5 秒时限）", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
     await authFetch("http://127.0.0.1:54399/auth/v1/token?grant_type=password", { method: "POST" });
     expect(takeLogoutOutcome()).toBeNull();
+  });
+});
+
+describe("signOutWithStatus：离线且访问令牌已过期（架构师 2026-12-23）", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it("signOut 返回错误、getSession 读不出会话、存储里还有会话：直接删掉，按离线处理，删账号数据", async () => {
+    const userId = "7d1c0e4a-1111-4a2b-8c3d-000000000001";
+    localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({
+        access_token: "old",
+        refresh_token: "r",
+        expires_at: 1,
+        user: { id: userId },
+      }),
+    );
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const signOut = vi.fn(async () => ({ error: { name: "AuthRetryableFetchError", status: 0 } }));
+    const getSession = vi.fn(async () => ({ data: { session: null }, error: { message: "x" } }));
+    vi.mocked(getSupabase).mockReturnValue({ auth: { signOut, getSession } } as never);
+
+    const result = await signOutWithStatus();
+
+    expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBeNull();
+    expect(result).toEqual({ failure: null, offline: true });
+    expect(deleteMeta).toHaveBeenCalledWith(
+      expect.arrayContaining([`shell:${userId}`, `notice_seen:${userId}`]),
+    );
+    expect(clearAccountRecords).toHaveBeenCalledWith(userId);
   });
 });
