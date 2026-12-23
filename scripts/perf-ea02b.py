@@ -398,6 +398,32 @@ def ensure_team(runtime: str, user_id: str) -> str:
         return str(conn.execute("SELECT app.ensure_team()").fetchone()[0])
 
 
+def require_test_stack(workdir: Path) -> None:
+    """只接受 test-integration.py 建的独立测试栈，拒绝开发栈或其他目录。
+
+    原因：main() 会用 ensure_runtime_role 重设这个栈里 app_runtime 的密码；如果指向开发栈
+    （仓库根目录），backend/.env 里的密码随即失效，开发后端连不上数据库。
+    判断两件事：目录是 ``.tools/supabase-test``，且其 config.toml 的 project_id 以
+    ``exhibition-leads-test-`` 开头（test-integration.py 生成的名字）。
+    """
+    resolved = workdir.resolve()
+    config = resolved / "supabase" / "config.toml"
+    project_id = ""
+    if config.is_file():
+        for line in config.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("project_id"):
+                project_id = line.split("=", 1)[1].strip().strip('"')
+                break
+    if resolved.parts[-2:] != (".tools", "supabase-test") or not project_id.startswith(
+        "exhibition-leads-test-"
+    ):
+        raise SystemExit(
+            f"refusing --workdir {workdir}: only the isolated test stack created by "
+            "scripts/test-integration.py (.tools/supabase-test) is allowed, because this script "
+            "resets its app_runtime password"
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--leads", type=int, default=10_000, help="每个团队的客户数（小数据量）")
@@ -410,10 +436,15 @@ def main() -> int:
         "--workdir",
         type=Path,
         default=TEST_WORKDIR,
-        help="测试栈目录（默认本仓库的 .tools/supabase-test）",
+        help=(
+            "测试栈目录（默认本仓库的 .tools/supabase-test）。只接受 scripts/test-integration.py "
+            "生成的独立测试栈（目录名 .tools/supabase-test、project_id 以 exhibition-leads-test- "
+            "开头）：本脚本会重设该栈 app_runtime 的密码，指向开发栈会让开发后端连不上数据库"
+        ),
     )
     args = parser.parse_args()
 
+    require_test_stack(args.workdir)
     status = supabase_status(args.workdir)
     admin = local_conninfo(status["DB_URL"])
     auth_url = status["API_URL"].rstrip("/") + "/auth/v1"
@@ -432,7 +463,9 @@ def main() -> int:
     users: list[str] = []
     report: dict = {"leads_per_team": args.leads, "repeat": REPEAT, "volumes": {}}
     try:
-        with httpx.Client(base_url=auth_url) as auth:
+        # 请求带 service role key：不读代理等环境变量（trust_env=False），不跟随重定向，
+        # 密钥只会发到上面核对过的本机 Auth 地址。
+        with httpx.Client(base_url=auth_url, trust_env=False, follow_redirects=False) as auth:
             users = [create_user(auth, headers, "a"), create_user(auth, headers, "b")]
         team_a, team_b = (ensure_team(runtime, user) for user in users)
         started = time.perf_counter()
