@@ -10,6 +10,7 @@ import { getSupabase } from "@/lib/supabase";
 import {
   acceptInvite,
   previewInvite,
+  readCurrentTeam,
   tokenFromText,
   type FailureReason,
   type InviteCheck,
@@ -113,6 +114,15 @@ export function JoinPage() {
 
   const finish = useCallback(() => sessionStorage.removeItem(PENDING_INVITE_KEY), []);
 
+  /**
+   * 确认页出现时“我现在在哪个团队”的 id（D4，QA EA-QA-19 F1，架构师 2026-12-23 规则 2）：加入结果不明确、
+   * 预览又说不了话（例如管理员刚生成了新链接，旧令牌失效）时，比较前后两次的团队 id 判断有没有加入。
+   * 按账号和令牌记：换了账号或令牌就作废。null 表示“没有团队”，这也是一个答案。
+   */
+  const teamBefore = useRef<{ key: string; id: string | null } | null>(null);
+  // 确认页上“会删除现在的团队”的值：预览说不了话、团队又没变时，回到确认页要用它。
+  const lastDeletes = useRef(false);
+
   /** 按上下文解释一次预览结果。 */
   const apply = useCallback(
     (result: InviteCheck, context: CheckContext, teamName: string) => {
@@ -125,6 +135,7 @@ export function JoinPage() {
             router.push("/record");
             return;
           }
+          lastDeletes.current = result.deletesCurrentTeam;
           setFlow({
             kind: "confirm",
             teamName: result.teamName,
@@ -172,6 +183,72 @@ export function JoinPage() {
     [finish, router],
   );
 
+  /** 读当前团队的 id，记作“加入之前”（确认页出现时、点“加入”还没有记下时）。失败时不记。 */
+  const rememberTeam = useCallback(async (key: string) => {
+    const team = await readCurrentTeam();
+    if (team.kind === "failed") return;
+    teamBefore.current = { key, id: team.kind === "in" ? team.id : null };
+  }, []);
+
+  /**
+   * 加入结果不明确之后的判断（架构师 2026-12-23 的结果表；条件 1：不明确绝不说成“没加入”）：
+   *
+   * | 新的预览 | 团队读取 | 结论 |
+   * |---|---|---|
+   * | 已是成员 | 不需要 | 已加入 |
+   * | 可以加入 | 不需要 | 没加入 |
+   * | 其他（链接失效、拒绝、预览失败） | 团队 id 和加入前不同 | 已加入 |
+   * | 其他 | 和加入前相同，或仍然没有团队 | 没加入 |
+   * | 其他 | 读取失败，或没有加入前的记录 | 没能确认 |
+   *
+   * 返回给页面用的预览结果（`page`，按原来的 apply 显示）和给提示条的结论（`result`）。
+   * 为什么不按团队名比较：名字不唯一，自己的团队和 A 同名时会误报“已加入”。
+   */
+  const verify = useCallback(
+    async (
+      value: string,
+      teamName: string,
+      key: string,
+    ): Promise<{ page: InviteCheck; result: JoinResult }> => {
+      const preview = await previewInvite(value);
+      if (preview.kind === "already_member")
+        return {
+          page: preview,
+          result: { kind: "joined", teamName: preview.teamName || teamName },
+        };
+      if (preview.kind === "can_join")
+        return { page: preview, result: { kind: "not_joined", teamName } };
+      const before = teamBefore.current?.key === key ? teamBefore.current : null;
+      const now = before ? await readCurrentTeam() : null;
+      if (!before || !now || now.kind === "failed") {
+        const reason: FailureReason =
+          now?.kind === "failed"
+            ? now.reason
+            : preview.kind === "unclear"
+              ? preview.reason
+              : "unreadable";
+        return { page: { kind: "unclear", reason }, result: { kind: "unknown", teamName } };
+      }
+      const nowId = now.kind === "in" ? now.id : null;
+      if (nowId !== before.id)
+        return {
+          page: { kind: "already_member", teamName },
+          result: { kind: "joined", teamName },
+        };
+      // 团队没变：确实没加入。预览失败时回到确认页（“没加入成功”横幅）；预览给了拒绝原因时照原样显示。
+      if (preview.kind === "unclear")
+        return {
+          page: { kind: "can_join", teamName, deletesCurrentTeam: lastDeletes.current },
+          result: { kind: "not_joined", teamName },
+        };
+      return {
+        page: preview,
+        result: { kind: "not_joined", teamName, reason: rejectionReason(preview) },
+      };
+    },
+    [],
+  );
+
   // D4：A 的结果（浮动提示条）。只给发起加入的那个账号看（架构师条件 2）。
   const [joinNotice, setJoinNotice] = useState<JoinResult | null>(null);
   const userIdRef = useRef<string | null>(null);
@@ -189,13 +266,20 @@ export function JoinPage() {
       const earlier = context === "open" && owner ? pendingJoin(owner) : null;
       const earlierResult = earlier ? await earlier : null;
       if (started !== generation.current) return;
-      const result = await previewInvite(value);
+      // 打开链接时只看预览；结果不明确之后（重新确认、“不加入”前的核对）按结果表判断。
+      const result =
+        context === "open"
+          ? await previewInvite(value)
+          : (await verify(value, teamName, `${owner}:${value}`)).page;
       // 等待期间换了令牌：这是旧令牌的结果，丢掉。
       if (started !== generation.current) return;
       apply(result, context, teamName);
+      // 确认页出现时记下现在的团队 id（不等它，失败也不影响页面）。
+      if (result.kind === "can_join" && userIdRef.current)
+        void rememberTeam(`${userIdRef.current}:${value}`);
       if (earlierResult && userIdRef.current === owner) setJoinNotice(earlierResult);
     },
-    [apply],
+    [apply, verify, rememberTeam],
   );
 
   // 已登录、有令牌：核对一次（换账号或换令牌后重新核对）。发现已登录就清掉内存里的邮箱和密码。
@@ -254,6 +338,9 @@ export function JoinPage() {
     let result: JoinResult = { kind: "unknown", teamName };
     setFlow({ ...flow, phase: "joining", banner: undefined });
     try {
+      // 确认页出现时还没记下“加入之前的团队”（读取失败或还没回来）：接受之前再读一次。
+      const key = `${userId}:${token}`;
+      if (teamBefore.current?.key !== key) await rememberTeam(key);
       const outcome = await acceptInvite(token);
       if (outcome.kind === "unclear") {
         // 结果不明确：立即自动重新核对，不重新提交（第 15 条）。核对也失败 → 不确定（条件 1）。
@@ -261,16 +348,9 @@ export function JoinPage() {
           setFlow((current) =>
             current?.kind === "confirm" ? { ...current, phase: "rechecking" } : current,
           );
-        const recheck = await previewInvite(token);
-        result =
-          recheck.kind === "already_member"
-            ? { kind: "joined", teamName: recheck.teamName || teamName }
-            : recheck.kind === "can_join"
-              ? { kind: "not_joined", teamName }
-              : recheck.kind === "unclear"
-                ? { kind: "unknown", teamName }
-                : { kind: "not_joined", teamName, reason: rejectionReason(recheck) };
-        if (stillHere()) apply(recheck, "after-unclear", teamName);
+        const verdict = await verify(token, teamName, key);
+        result = verdict.result;
+        if (stillHere()) apply(verdict.page, "after-unclear", teamName);
         return;
       }
       const name = outcome.kind === "joined" || outcome.kind === "invalid" ? "" : outcome.teamName;
@@ -293,7 +373,7 @@ export function JoinPage() {
       // 旧令牌的请求结束时不动新令牌的防连点标记。
       if (stillHere()) accepting.current = false;
     }
-  }, [token, flow, userId, apply, finish]);
+  }, [token, flow, userId, apply, finish, verify, rememberTeam]);
 
   const leave = useCallback(
     (notice: string | null) => {

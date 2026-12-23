@@ -204,3 +204,26 @@ export const updateTeamSettings = (
     method: "PATCH",
     body: JSON.stringify({ ...changes, request_id: requestId }),
   }) as Promise<TeamSettings>;
+
+/**
+ * “我现在在哪个团队”的 id（D4 结果不明确后的判断，QA EA-QA-19 F1，架构师 2026-12-23 的规则）：
+ * - `in`：读到当前团队的 id；
+ * - `none`：服务器明确说没有有效团队（403 TEAM_REQUIRED / TEAM_MEMBERSHIP_REVOKED），“没有团队”也是一个答案；
+ * - `failed`：没有回应、超时、5xx 或读不懂，什么也不能断定。
+ * 比较的是 id 不是名字：名字不唯一，自己的团队和 A 同名时按名字会误判“已加入”。
+ * 只读、不会建任何东西：GET /team 不经过 /me（/me 会给没有团队的人自动建个人团队）。
+ */
+export type CurrentTeam =
+  { kind: "in"; id: string } | { kind: "none" } | { kind: "failed"; reason: FailureReason };
+
+export async function readCurrentTeam(): Promise<CurrentTeam> {
+  try {
+    const body = (await apiRequest("/team")) as { id?: unknown } | null;
+    return typeof body?.id === "string"
+      ? { kind: "in", id: body.id }
+      : { kind: "failed", reason: "unreadable" };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) return { kind: "none" };
+    return { kind: "failed", reason: failureReason(error) };
+  }
+}

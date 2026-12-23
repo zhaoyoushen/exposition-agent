@@ -236,6 +236,7 @@ test("S5 第 31 条：15-07 状态下点“‹ 回到首页”：不发邀请请
     await route.fulfill(lost(502));
   });
   await page.route("**/api/v1/invites/preview", (route) => route.abort("internetdisconnected"));
+  await page.route("**/api/v1/team", (route) => route.abort("internetdisconnected")); // 断网（EA-20 F1）
   await page.getByRole("button", { name: "加入", exact: true }).click();
   await expect(page.getByText("没能确认是否加入成功")).toBeVisible();
   const calls = trackApi(page);
@@ -554,6 +555,7 @@ test("H4 15-07、已加入、拒绝页、链接无效页上换 hash：重新核�
       await route.fulfill(lost(502));
     });
     await page.route("**/api/v1/invites/preview", (route) => route.abort("internetdisconnected"));
+    await page.route("**/api/v1/team", (route) => route.abort("internetdisconnected")); // 断网（EA-20 F1）
     await page.getByRole("button", { name: "加入", exact: true }).click();
     await expect(page.getByText("没能确认是否加入成功")).toBeVisible();
     await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -884,6 +886,70 @@ for (const outcome of ["joined", "refused"] as const) {
     }
   });
 }
+
+/*
+ * QA EA-QA-19 F1（EA-20 D4，架构师 2026-12-23 的结果表）：接受在服务器上成功、回应丢失（502），
+ * 自动核对之前管理员重新生成了链接，旧令牌失效。预览说不了话，按加入前后的团队 id 判断 → 已加入，
+ * 不能说“没有加入”。另一个用例：团队也读不到 → 没能确认（15-07）。
+ */
+for (const withB of [false, true]) {
+  test(`F1（EA-20）接受已成功、回应丢失、链接已被重新生成 → 已加入 A${withB ? "（同时打开了 B）" : ""}`, async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    const a = await namedTeam(request, `f1a${withB ? "b" : ""}`);
+    const b = withB ? await namedTeam(request, "f1b") : null;
+    const user = await createUser(request, `f1u${withB ? "b" : ""}`);
+    await signInToRecord(page, user);
+    await page.goto(linkFor(baseURL!, a.token));
+    await expect(confirmHeading(page, a.teamName)).toBeVisible();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    await page.route("**/api/v1/invites/accept", async (route) => {
+      expect((await route.fetch()).status()).toBe(200); // 服务器真的加入了
+      await newInvite(request, a.admin); // 管理员重新生成了链接：旧令牌失效
+      await gate;
+      await route.fulfill(lost(502)); // 回应丢了
+    });
+    await page.getByRole("button", { name: "加入", exact: true }).click();
+    if (b) {
+      await sameTabOpen(page, baseURL!, b.token);
+      await expect(page.getByText("正在核对邀请链接…")).toBeVisible();
+    }
+    release();
+    if (b) {
+      await expect(page.getByText(`你已加入“${a.teamName}”。`)).toBeVisible();
+      await expect(firstHeading(page)).toContainText(b.teamName);
+    } else {
+      await expect(page.getByRole("heading", { name: `已加入“${a.teamName}”` })).toBeVisible();
+    }
+    await expect(page.getByText(/没有加入“/)).toHaveCount(0);
+    expect((await me(request, user)).team.name).toBe(a.teamName);
+  });
+}
+
+test("F1（EA-20）接受结果不明确、链接已失效、当前团队也读不到 → 没能确认，不说没加入", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const a = await namedTeam(request, "f1c");
+  const user = await createUser(request, "f1uc");
+  await signInToRecord(page, user);
+  await page.goto(linkFor(baseURL!, a.token));
+  await expect(confirmHeading(page, a.teamName)).toBeVisible();
+  await page.route("**/api/v1/invites/accept", async (route) => {
+    await route.fetch();
+    await newInvite(request, a.admin);
+    await page.route("**/api/v1/team", (r) => r.abort("internetdisconnected"));
+    await route.fulfill(lost(502));
+  });
+  await page.getByRole("button", { name: "加入", exact: true }).click();
+  await expect(page.getByText("没能确认是否加入成功")).toBeVisible();
+  await expect(page.getByRole("button", { name: "重新确认" })).toBeVisible();
+  await expect(page.getByText(/没有加入“|没加入成功/)).toHaveCount(0);
+});
 
 test("D5（EA-20）重试移除得到 404、读取成员列表也失败：告诉用户列表没刷新，并能再读一次", async ({
   page,
