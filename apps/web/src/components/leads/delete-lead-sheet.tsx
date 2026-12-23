@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { startDeleteTapGuard } from "@/lib/delete-tap-guard";
 import { ApiError, apiRequest } from "@/lib/api-client";
 import {
   deleteUnclearReason,
@@ -109,6 +110,8 @@ export function DeleteLeadSheet({
 
   async function confirm() {
     if (load.kind !== "ready" || phase !== "idle") return;
+    // EA-19 U2：从这一下起记下用户的点按，回到列表后多按的几下不会点开别的客户。
+    startDeleteTapGuard();
     setPhase("deleting");
     setFailure(null);
     try {

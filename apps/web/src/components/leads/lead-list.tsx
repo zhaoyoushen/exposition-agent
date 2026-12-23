@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { deleteTapGuardBlocks } from "@/lib/delete-tap-guard";
 import { timezoneLabel } from "@/lib/exhibition-context";
 import { ApiError, apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
@@ -33,8 +34,6 @@ import { useLeadProcessingPoll } from "./lead-processing-tag";
 
 const FILTERS: LeadFilter[] = ["all", "pending", "confirmed", "mine"];
 const SEARCH_DELAY_MS = 300;
-/** 从删除回到列表后，多长时间内吞掉列表里的点击（U2：删除按钮上多按的几下）。 */
-const DELETE_TAP_GUARD_MS = 500;
 
 /** 读取失败时给用户的原因句：明确拒绝（4xx）用服务器的说明，其余按通用文案。 */
 function reasonOf(error: unknown): string {
@@ -85,18 +84,18 @@ export function LeadList({
   useLayoutEffect(() => {
     if (initial.fromDelete) window.scrollTo(0, 0);
   }, [initial.fromDelete]);
-  // U2（PO）：在删除确认面板上连点主按钮，第一下删除并回到列表，后面几下会落在列表顶部的卡片上，
-  // 打开另一位客户。回到列表后的 500 毫秒里吞掉卡片列表里的点击（只拦 click，不改 pointer-events，
-  // 滚动照常；搜索、筛选、横幅按钮不拦）；之后有意的点击照常。只在从删除回来时生效。
-  const guardUntil = useRef(0);
-  useEffect(() => {
-    if (initial.fromDelete) guardUntil.current = performance.now() + DELETE_TAP_GUARD_MS;
-  }, [initial.fromDelete]);
-  const swallowEarlyTaps = useCallback((event: React.MouseEvent) => {
-    if (performance.now() >= guardUntil.current) return;
-    event.preventDefault();
-    event.stopPropagation();
-  }, []);
+  // U2（PO、QA EA-QA-20）：在删除确认面板上连点主按钮，第一下删除并回到列表，后面几下会落在
+  // 列表顶部的卡片上，打开另一位客户。从删除回来时，卡片列表和空状态按钮上由指针触发的点击，
+  // 在用户停手 400 毫秒之前都吞掉（规则见 lib/delete-tap-guard.ts）。只拦 click，不改
+  // pointer-events：滚动、搜索、筛选、横幅的“重新读取”都不拦；键盘激活不拦。
+  const swallowEarlyTaps = useCallback(
+    (event: React.MouseEvent) => {
+      if (!initial.fromDelete || !deleteTapGuardBlocks(event.nativeEvent)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [initial.fromDelete],
+  );
   const [filter, setFilter] = useState<LeadFilter>(initial.snapshot?.filter ?? "all");
   const [query, setQuery] = useState(initial.snapshot?.query ?? "");
   const [page, setPage] = useState<LeadListPage | null>(initial.snapshot?.page ?? null);
@@ -358,15 +357,18 @@ export function LeadList({
   return (
     <section aria-label="客户列表" className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0">
       {noCustomers ? (
-        <EmptyState
-          title="这个展会还没有客户"
-          description="在“记录”里说一位客户，整理确认后会出现在这里。"
-          action={
-            <Link href="/record" className={buttonClassName({ variant: "primary" })}>
-              去记录
-            </Link>
-          }
-        />
+        // 删除了最后一位客户回来时，多按的几下会落在“去记录”上（U2）。
+        <div onClickCapture={swallowEarlyTaps}>
+          <EmptyState
+            title="这个展会还没有客户"
+            description="在“记录”里说一位客户，整理确认后会出现在这里。"
+            action={
+              <Link href="/record" className={buttonClassName({ variant: "primary" })}>
+                去记录
+              </Link>
+            }
+          />
+        </div>
       ) : (
         <>
           <div className="mt-1 mb-2">

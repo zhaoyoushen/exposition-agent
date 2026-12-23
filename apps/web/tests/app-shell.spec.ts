@@ -1556,6 +1556,207 @@ test("EA-19 U2：删除按钮快速连点三次只删一位，回到列表顶部
   await expect(page).toHaveURL(new RegExp(`/leads/${others[0].id}$`));
 });
 
+/*
+ * EA-19 U2 复验（QA EA-QA-20）：按用户停手 400 毫秒算的保护（lib/delete-tap-guard.ts）。
+ * 同一个位置连点删除面板的主按钮；断言只删一位、停在列表顶部、没有打开别的客户、提示一次。
+ */
+async function u2Setup(
+  page: Page,
+  options: {
+    others?: number;
+    deleteDelayMs?: number;
+    viewport?: { width: number; height: number };
+  } = {},
+) {
+  await stub(page, backend({ last: FRANKFURT }));
+  const target = card(2, {
+    company: "Nordlicht Haushalt",
+    contact_name: "Lena Vogt",
+    country: "Germany",
+    product: "硅胶收纳盒",
+  });
+  const others = Array.from({ length: options.others ?? 8 }, (_, i) =>
+    card(i + 3, {
+      company: `Casa Brisa ${i}`,
+      contact_name: `Marco Ruiz ${i}`,
+      country: "Spain",
+      product: "竹制砧板",
+    }),
+  );
+  let deleted = false;
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, (route) =>
+    json(route, {
+      items: deleted ? others : [target, ...others],
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 5 },
+      filter: "all",
+      q: null,
+    }),
+  );
+  const deletes: string[] = [];
+  const opened: string[] = [];
+  await page.route(/\/api\/v1\/leads\/[^/]+$/, async (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").pop()!;
+    if (route.request().method() === "DELETE") {
+      deletes.push(id);
+      if (options.deleteDelayMs) await new Promise((r) => setTimeout(r, options.deleteDelayMs));
+      deleted = true;
+      return route.fulfill({ status: 204 });
+    }
+    opened.push(id);
+    const row = [target, ...others].find((item) => item.id === id)!;
+    return json(route, {
+      ...lead(),
+      ...row,
+      confirmed_data: { contact_name: row.display.contact_name, company: row.display.company },
+      messages: lead().messages,
+    });
+  });
+  await page.route(/\/api\/v1\/leads\/[^/]+\/delete-summary$/, (route) =>
+    json(route, {
+      record_count: 1,
+      others_record_count: 0,
+      other_recorder_count: 0,
+      other_recorders: [],
+    }),
+  );
+  await page.setViewportSize(options.viewport ?? { width: 360, height: 640 });
+  await page.goto("/leads");
+  const cards = page.getByRole("list", { name: "客户" }).getByRole("link");
+  await expect(cards).toHaveCount(others.length + 1);
+  await cards.first().click();
+  await expect(page).toHaveURL(new RegExp(`/leads/${target.id}$`));
+  await page
+    .getByRole("region", { name: "更多操作" })
+    .getByRole("button", { name: "删除这位客户" })
+    .click();
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "删除客户", exact: true });
+  await expect(confirm).toBeEnabled();
+  const box = (await confirm.boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  opened.length = 0;
+  const tap = async (n: number, gapMs: number) => {
+    for (let i = 0; i < n; i += 1) {
+      await page.mouse.click(at.x, at.y);
+      if (i < n - 1) await page.waitForTimeout(gapMs);
+    }
+  };
+  return { target, others, cards, deletes, opened, tap, at };
+}
+
+async function expectStayedOnList(page: Page, u2: Awaited<ReturnType<typeof u2Setup>>) {
+  expect(u2.deletes).toEqual([u2.target.id]);
+  await expect(page).toHaveURL(/\/leads$/);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(u2.opened).toEqual([]);
+  await expect(page.getByRole("status").filter({ hasText: "已删除" })).toHaveCount(1);
+}
+
+for (const [n, gap] of [
+  [3, 300],
+  [5, 200],
+] as const) {
+  test(`EA-19 U2 复验：删除按钮连点 ${n} 下、间隔 ${gap}ms，只删一位，不打开别的客户（360×640）`, async ({
+    page,
+  }) => {
+    const u2 = await u2Setup(page);
+    await u2.tap(n, gap);
+    await page.waitForTimeout(300);
+    await expectStayedOnList(page, u2);
+    await expect(u2.cards).toHaveCount(u2.others.length);
+  });
+}
+
+test("EA-19 U2 复验：DELETE 慢 1.5 秒、期间每 250ms 点一下，回到列表后也不打开别的客户", async ({
+  page,
+}) => {
+  const u2 = await u2Setup(page, { deleteDelayMs: 1500 });
+  await u2.tap(10, 250); // 约 2.25 秒，跨过 DELETE 返回和回到列表
+  await page.waitForTimeout(300);
+  await expectStayedOnList(page, u2);
+});
+
+test("EA-19 U2 复验：最后一下之后停 600ms，再点卡片能打开", async ({ page }) => {
+  const u2 = await u2Setup(page);
+  await u2.tap(5, 200);
+  await page.waitForTimeout(600);
+  await expectStayedOnList(page, u2);
+  await u2.cards.first().click();
+  await expect(page).toHaveURL(new RegExp(`/leads/${u2.others[0].id}$`));
+});
+
+test("EA-19 U2 复验：保护期间在卡片上按 Enter（键盘）照常打开", async ({ page }) => {
+  const u2 = await u2Setup(page);
+  await u2.tap(3, 150);
+  // 紧接着（离最后一下不到 400ms）用键盘打开第一张卡片。
+  await u2.cards.first().focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/leads/${u2.others[0].id}$`));
+  expect(u2.deletes).toEqual([u2.target.id]);
+});
+
+test("EA-19 U2 复验：横屏 640×360 删掉唯一一位客户后多点几下，“去记录”不跳转", async ({ page }) => {
+  const u2 = await u2Setup(page, { others: 0, viewport: { width: 640, height: 360 } });
+  await page.mouse.click(u2.at.x, u2.at.y);
+  await expect(page).toHaveURL(/\/leads$/);
+  const goRecord = page.getByRole("link", { name: "去记录" });
+  await expect(goRecord).toBeVisible();
+  // 多按的几下确实落在“去记录”上，这个用例才有意义。
+  expect(
+    await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.closest("a")?.textContent ?? null,
+      [u2.at.x, u2.at.y] as const,
+    ),
+  ).toBe("去记录");
+  await page.mouse.click(u2.at.x, u2.at.y);
+  await page.waitForTimeout(150);
+  await page.mouse.click(u2.at.x, u2.at.y);
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/leads$/);
+  expect(u2.deletes).toEqual([u2.target.id]);
+  await expect(page.getByRole("status").filter({ hasText: "已删除" })).toHaveCount(1);
+});
+
+/*
+ * QA 的 U-matrix（3、5 下 × 20–700ms）在替身后端上的版本，只在 EA19_U2_MATRIX=1 时跑，用来报数，
+ * 不进常规套件。结果写到 test-results/u2-matrix.json。
+ */
+test.describe("EA-19 U2 matrix（可选）", () => {
+  test.skip(process.env.EA19_U2_MATRIX !== "1", "只在报数时跑");
+  const results: Record<string, unknown>[] = [];
+  for (const n of [3, 5])
+    for (const gap of [20, 80, 150, 200, 300, 400, 500, 700]) {
+      test(`U-matrix ${n} taps ${gap} ms`, async ({ page }) => {
+        const u2 = await u2Setup(page);
+        await u2.tap(n, gap);
+        await page.waitForTimeout(2500);
+        const url = new URL(page.url()).pathname;
+        const notices = await page.getByRole("status").filter({ hasText: "已删除" }).count();
+        let laterOpens = false;
+        if (url === "/leads") {
+          await page.waitForTimeout(400);
+          await u2.cards.first().click();
+          laterOpens = await page
+            .waitForURL(/\/leads\/[0-9a-f-]+$/, { timeout: 5000 })
+            .then(() => true)
+            .catch(() => false);
+        }
+        const row = {
+          n,
+          gap,
+          deletes: u2.deletes.length,
+          openedOther: url !== "/leads" || u2.opened.length > 0,
+          laterOpens,
+          notices,
+        };
+        results.push(row);
+        const fs = await import("node:fs");
+        fs.writeFileSync("test-results/u2-matrix.json", JSON.stringify(results, null, 1));
+      });
+    }
+});
+
 function detail(timezone: string) {
   const message = (n: number, name: string, at: string, corrected: boolean, content: string) => ({
     id: `m0000000-0000-4000-8000-0000000002${n.toString().padStart(2, "0")}`,
