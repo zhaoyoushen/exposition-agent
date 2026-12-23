@@ -475,14 +475,6 @@
     text-align: left;
     vertical-align: middle;
   }
-  /* EA-05+06：整理状态标签在客户行下面的第二行（states.md §4.2 E），两行之间不画线。 */
-  .lead-record-table tr:has(+ .lead-record-processing) td {
-    border-bottom: 0;
-    padding-bottom: 2px;
-  }
-  .lead-record-table .lead-record-processing td {
-    padding-top: 0;
-  }
   .lead-record-table th {
     font-size: 12px;
     color: var(--muted);
@@ -527,6 +519,14 @@
   }
   .lead-record-actions .text-button {
     padding: 0;
+  }
+  /* EA-02b（样稿 18，states.md §4.1）：每位客户两行，所有宽度都显示，分隔线只在第二行下面。 */
+  .lead-record-table tr.lead-main td {
+    border-bottom: none;
+    padding-bottom: 2px;
+  }
+  .lead-record-table tr.lead-rec td {
+    padding-top: 0; /* 下内边距沿用旧样式：桌面 12px，手机 10px */
   }
   @media (max-width: 640px) {
     .lead-record-extra {

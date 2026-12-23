@@ -88,6 +88,24 @@ class LeadPatchV1(LeadFieldsV1):
 
 
 @dataclass(frozen=True)
+class ExportRow:
+    """Excel 的一行（EA-02b）：已确认资料加三列。
+
+    - ``record_time``：第一条记录的 ``captured_at``（带时区）；客户没有记录时为 None，单元格留空。
+      换算到展会时区、截断到分钟由导出适配器做，这里保持原值；
+    - ``exhibition_name``：展会当前名称；
+    - ``recorder_name``：第一条记录录入人的当前显示名，没有记录时是客户创建人（与列表同一取法）。
+
+    不含“时间已校正”标记（Q13，只在应用里显示）。
+    """
+
+    fields: dict
+    record_time: datetime | None
+    exhibition_name: str
+    recorder_name: str
+
+
+@dataclass(frozen=True)
 class ExtractionInput:
     """一次提取的快照；baseline 优先取当前草稿，否则取已确认资料。
 

@@ -427,32 +427,50 @@ test("删除记录：按删除后果选正文，手动改过时加提醒并写�
   expect(deleted).toEqual(["/lead-messages/m0000000-0000-4000-8000-000000000002"]);
 });
 
-test("客户列表：整理中、整理失败的标签，其他不显示", async ({ page }) => {
-  const row = (id: string, company: string, state: string) => ({
-    id,
+test("客户列表：标签放在“录入人 · 时间”那一行右端，一行只一个标签", async ({ page }) => {
+  const row = (
+    n: number,
+    company: string,
+    state: string,
+    recorder: string,
+    corrected: boolean,
+  ) => ({
+    id: `10000000-0000-4000-8000-00000000000${n}`,
     exhibition_id: FAIR,
-    conversation_id: `c${id.slice(1)}`,
+    conversation_id: `c0000000-0000-4000-8000-00000000000${n}`,
     version: 0,
     confirmed_data: { ...FIELDS, company },
     has_draft: false,
     processing_state: state,
+    recorder_name: recorder,
+    first_captured_at: `2026-03-12T0${n}:14:00Z`,
+    first_captured_at_corrected: corrected,
   });
   await stub(page, (route, _method, p) => {
     if (p === `/exhibitions/${FAIR}/leads`)
       return json(route, {
         items: [
-          row("10000000-0000-4000-8000-000000000001", "Nordlicht GmbH", "processing"),
-          row("10000000-0000-4000-8000-000000000002", "Hemma AB", "failed"),
-          row("10000000-0000-4000-8000-000000000003", "Kurashi KK", "idle"),
+          row(1, "Nordlicht GmbH", "processing", "王小雨", false),
+          // 记录被校正过，但有“整理失败”时这一行不显示“时间已校正”（样稿 19-09）。
+          row(2, "Hemma AB", "failed", "李强", true),
+          row(3, "Kurashi KK", "idle", "zhang.wei.expo.team.longname", true),
+          row(4, "Casa Brisa SL", "failed", "zhang.wei.expo.team.longname", false),
         ],
         next_offset: null,
+        exhibition_timezone: "Europe/Berlin",
       });
     return false;
   });
   await page.goto("/leads");
   const list = page.getByRole("region", { name: "客户记录" });
+  const lines = list.getByTestId("recorder-line");
+  await expect(lines).toHaveCount(4);
+  await expect(lines.nth(0)).toHaveText("录入人 王小雨 · ，记录时间 03-12 02:14，整理中");
+  await expect(lines.nth(1)).toHaveText("录入人 李强 · ，记录时间 03-12 03:14，整理失败");
+  await expect(lines.nth(2)).toContainText("时间已校正");
+  await expect(list.getByText("时间已校正")).toHaveCount(1);
   await expect(list.getByText("整理中")).toHaveCount(1);
-  await expect(list.getByText("整理失败")).toHaveCount(1);
+  await expect(list.getByText("整理失败")).toHaveCount(2);
   await noHorizontalOverflow(page);
   await shoot(page, "09-list", list);
 });

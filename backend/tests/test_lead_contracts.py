@@ -15,7 +15,12 @@ from openpyxl import load_workbook
 from openrouter import OpenRouter
 from pydantic import SecretStr, ValidationError
 
-from app.modules.leads.application.contracts import ExtractionFailed, ExtractionInput, LeadFieldsV1
+from app.modules.leads.application.contracts import (
+    ExportRow,
+    ExtractionFailed,
+    ExtractionInput,
+    LeadFieldsV1,
+)
 from app.modules.leads.infrastructure.export import COLUMNS, export_workbook
 from app.modules.leads.infrastructure.extractor import OpenRouterLeadExtractor
 
@@ -51,7 +56,8 @@ def test_required_nullable_schema_and_excel_text():
         with pytest.raises(ValidationError):
             LeadFieldsV1.model_validate(invalid)
     fields.update(company='=HYPERLINK("https://invalid.test","不要执行")', notes="中文\x01内容")
-    sheet = load_workbook(BytesIO(export_workbook([fields]))).active
+    row = ExportRow(fields, None, "采购展", "王小雨")
+    sheet = load_workbook(BytesIO(export_workbook([row], "Europe/Paris"))).active
     assert [c.value for c in sheet[1]] == [label for _, label in COLUMNS]
     assert sheet["A2"].data_type == "s" and sheet["A2"].value.startswith("=HYPERLINK")
     assert sheet["Q2"].value == "中文内容"

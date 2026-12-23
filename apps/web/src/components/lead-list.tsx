@@ -6,12 +6,16 @@ import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
 import { LeadProcessingTag, useLeadProcessingPoll } from "./leads/lead-processing-tag";
+import { RecorderLine } from "./leads/record-meta";
+
+type LeadPage = { items: Lead[]; next_offset: number | null; exhibition_timezone?: string };
 
 /** 只读取当前展会的客户；父组件用用户/展会 key 隔离账户切换时的界面状态。 */
 export function LeadList({ exhibitionId }: { exhibitionId: string }) {
   const router = useRouter();
   const [items, setItems] = useState<Lead[]>([]);
   const [offset, setOffset] = useState<number | null>(null);
+  const [timezone, setTimezone] = useState<string | undefined>(undefined);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [createKey, setCreateKey] = useState<string | null>(null);
@@ -21,9 +25,10 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
     apiRequest(`/exhibitions/${exhibitionId}/leads`)
       .then((value) => {
         if (!active) return;
-        const data = value as { items: Lead[]; next_offset: number | null };
+        const data = value as LeadPage;
         setItems(data.items);
         setOffset(data.next_offset);
+        setTimezone(data.exhibition_timezone);
       })
       .catch((err) => {
         if (active) setError(err.message);
@@ -65,10 +70,9 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
     if (offset === null) return;
     setBusy(true);
     try {
-      const data = (await apiRequest(`/exhibitions/${exhibitionId}/leads?offset=${offset}`)) as {
-        items: Lead[];
-        next_offset: number | null;
-      };
+      const data = (await apiRequest(
+        `/exhibitions/${exhibitionId}/leads?offset=${offset}`,
+      )) as LeadPage;
       setItems((old) => [...old, ...data.items]);
       setOffset(data.next_offset);
     } catch (err) {
@@ -157,7 +161,7 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
           <tbody className="lead-record-list">
             {items.map((lead) => (
               <Fragment key={lead.id}>
-                <tr>
+                <tr className="lead-main">
                   <td>
                     <span
                       className="lead-record-text"
@@ -215,13 +219,23 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
                     </div>
                   </td>
                 </tr>
-                {lead.processing_state && lead.processing_state !== "idle" && (
-                  <tr className="lead-record-processing">
-                    <td colSpan={6} className="text-right">
-                      <LeadProcessingTag state={lead.processing_state} />
-                    </td>
-                  </tr>
-                )}
+                {/* EA-02b：录入人 · 记录时间（所有宽度都显示；分隔线只画在这一行下面，样稿 18）。
+                    EA-05+06：这一行右端放整理状态标签；一行只放一个标签（样稿 19-09）。 */}
+                <tr className="lead-rec">
+                  <td colSpan={6}>
+                    <RecorderLine
+                      name={lead.recorder_name ?? ""}
+                      capturedAt={lead.first_captured_at}
+                      corrected={lead.first_captured_at_corrected}
+                      timezone={timezone}
+                      status={
+                        lead.processing_state && lead.processing_state !== "idle" ? (
+                          <LeadProcessingTag state={lead.processing_state} />
+                        ) : null
+                      }
+                    />
+                  </td>
+                </tr>
               </Fragment>
             ))}
           </tbody>

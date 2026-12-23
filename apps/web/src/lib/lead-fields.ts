@@ -50,6 +50,11 @@ export type LeadMessage = {
   client_message_id: string;
   content: string;
   recorded_at: string;
+  /** 记录时间：手机首次保存的时间（EA-08 之前等于服务器接收时间）。 */
+  captured_at?: string;
+  captured_at_corrected?: boolean;
+  /** 这条记录录入人的当前显示名。 */
+  created_by_name?: string;
   sequence: number;
   can_delete?: boolean;
   processing_state?: RecordState;
@@ -66,6 +71,18 @@ export type Lead = {
   has_draft?: boolean;
   /** 客户列表里的汇总状态，与详情的 processing.state 同一套词。 */
   processing_state?: Processing["state"];
+  /**
+   * 客户行的录入人：第一条记录的录入人当前显示名，没有记录时是客户创建人（EA-02b）。只用于显示；
+   * 能不能删除、能不能发起修改看服务端给的 can_delete / can_start_manual_draft，不能据此推断。
+   */
+  recorder_name?: string;
+  /** 第一条记录的记录时间（UTC ISO 8601）；没有记录时为 null。按 exhibition_timezone 显示。 */
+  first_captured_at?: string | null;
+  /** 第一条记录的时间被服务器校正过（手机时间超出可信范围）。只在应用里提示，Excel 不标。 */
+  first_captured_at_corrected?: boolean;
+  /** 展会时区（IANA 名），详情接口返回；列表接口在顶层返回。 */
+  exhibition_timezone?: string;
+  can_delete?: boolean;
   draft: Draft | null;
   messages: LeadMessage[];
   older_messages_before: number | null;

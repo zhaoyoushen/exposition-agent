@@ -41,6 +41,8 @@ export type StatusChipProps = {
   /** 用户看到的状态文字，必须有：颜色和图形只是辅助。 */
   children: ReactNode;
   className?: string;
+  /** 悬停说明（例如“时间已校正”的原因）；读屏仍读标签文字，不另加 aria-label。 */
+  title?: string;
 };
 
 /**
@@ -49,10 +51,11 @@ export type StatusChipProps = {
  * 纯展示组件，没有交互，也不带 live region：状态变化需要朗读时，由页面在外层放 role="status"。
  * 13px 是方案允许的最小字号，只用于标签。
  */
-export function StatusChip({ tone, children, className }: StatusChipProps) {
+export function StatusChip({ tone, children, className, title }: StatusChipProps) {
   return (
     <span
       data-tone={tone}
+      title={title}
       className={cx(
         "inline-flex h-6 items-center gap-1.5 rounded-full border-[1.5px] px-2.5 text-label font-semibold whitespace-nowrap",
         toneClass[tone],

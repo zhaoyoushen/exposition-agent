@@ -35,6 +35,27 @@ from app.shared.infrastructure.receipts import claim_receipt, require_unused_by_
 
 MAX_RECEIPT_IDS = 200
 
+# 客户的“第一条记录”（EA-02b，PO P2 与 2026-12-23 决定，架构师要求）：客户会话中 sequence 最小的
+# 那条。sequence 在会话内唯一（message_sequence_unique），不需要再打破平局；不按 captured_at 或
+# 接收时间排序。列表、详情和 Excel 都用这一个片段，所以“录入人”和“记录时间”总是同一条记录的。
+# 走 (team_id, lead_id) 唯一约束和 message_sequence_unique 索引，每个客户一次索引查找。
+# 使用方要求外层别名 ``l`` 指向 app.leads。
+FIRST_RECORD_JOIN = """
+    LEFT JOIN LATERAL (
+        SELECT m.captured_at, m.captured_at_corrected, m.created_by
+        FROM app.conversations fc
+        JOIN app.messages m ON m.team_id = fc.team_id AND m.conversation_id = fc.id
+        WHERE fc.team_id = l.team_id AND fc.lead_id = l.id
+        ORDER BY m.sequence
+        LIMIT 1
+    ) first_record ON true"""
+# 客户行“录入人”的取法只写在这里，改口径只改这一行：第一条记录的录入人；没有记录时退回客户创建人。
+# 它只用于显示。删除客户、手工草稿的权限仍看 leads.created_by（lead_view），不跟随这个值。
+FIRST_RECORD_COLUMNS = """
+    first_record.captured_at AS first_captured_at,
+    coalesce(first_record.captured_at_corrected, false) AS first_captured_at_corrected,
+    coalesce(first_record.created_by, l.created_by) AS recorder_id"""
+
 
 def normalized(fields: dict) -> dict:
     """草稿写入时就存规范化的 JSON，确认时客户资料与草稿逐字一致（ADR 0014 第 6 节）。
@@ -228,10 +249,16 @@ class SqlLeadRepository:
     async def list(self, exhibition_id: UUID, offset: int, limit: int) -> list[dict]:
         await self.exhibition(exhibition_id)
         return await self.rows(
-            """SELECT l.*, EXISTS(SELECT 1 FROM app.lead_drafts d
-                 WHERE d.team_id=:team AND d.lead_id=l.id AND d.status='pending') AS has_draft
-               FROM app.leads l WHERE l.team_id=:team AND l.exhibition_id=:id
-               ORDER BY l.updated_at DESC,l.id LIMIT :limit OFFSET :offset""",
+            # 先在子查询里分好页，再为这一页的客户取第一条记录：LATERAL 若写在外层，
+            # PostgreSQL 会在排序和 OFFSET 之前为全部客户各算一次（1 万条时深分页慢 4–5 倍）。
+            f"""SELECT l.*, EXISTS(SELECT 1 FROM app.lead_drafts d
+                 WHERE d.team_id=:team AND d.lead_id=l.id AND d.status='pending') AS has_draft,
+                 {FIRST_RECORD_COLUMNS}
+               FROM (SELECT * FROM app.leads
+                     WHERE team_id=:team AND exhibition_id=:id
+                     ORDER BY updated_at DESC,id LIMIT :limit OFFSET :offset) l
+               {FIRST_RECORD_JOIN}
+               ORDER BY l.updated_at DESC,l.id""",
             id=exhibition_id,
             limit=limit,
             offset=offset,
@@ -247,16 +274,27 @@ class SqlLeadRepository:
         )
         return row["count"]
 
+    async def first_record(self, lead_id: UUID) -> dict:
+        """单个客户的第一条记录时间、校正标记和录入人（与列表、导出同一个 SQL 片段）。"""
+        return await self.one(
+            f"""SELECT {FIRST_RECORD_COLUMNS} FROM app.leads l {FIRST_RECORD_JOIN}
+               WHERE l.team_id=:team AND l.id=:id""",
+            id=lead_id,
+        )
+
     async def details(self, lead_id: UUID) -> dict:
         lead = await self.lead(lead_id)
         messages = await self.messages(lead["conversation_id"])
         has_older = bool(messages) and (
             await self.count_before(lead["conversation_id"], messages[0]["sequence"]) > 0
         )
+        exhibition = await self.exhibition(lead["exhibition_id"])
         return {
             **lead,
+            **(await self.first_record(lead_id)),
             "messages": messages,
-            "exhibition_name": (await self.exhibition(lead["exhibition_id"]))["name"],
+            "exhibition_name": exhibition["name"],
+            "exhibition_timezone": exhibition["timezone"],
             "older_messages_before": messages[0]["sequence"] if has_older else None,
             "draft": await self.pending(lead_id),
         }

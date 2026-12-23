@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
+import { formatShortTime } from "@/lib/lead-title";
 import { AudioRecorder } from "./audio-recorder";
 
 type Entry = {
@@ -12,10 +13,12 @@ type Entry = {
   sequence: number;
   content: string;
   recorded_at: string;
+  /** 记录时间（EA-08 之前等于服务器接收时间），按展会时区显示（Q7）。 */
+  captured_at?: string;
   resolution: "needs_selection" | "note" | "customer";
   routed_lead_id: string | null;
 };
-type Conversation = { id: string; messages: Entry[] };
+type Conversation = { id: string; messages: Entry[]; exhibition_timezone?: string };
 type Customers = { items: Lead[]; next_offset: number | null };
 
 /** 公共录入先落库，再显式选择客户。笔记只留在展会，不混入客户模型上下文。 */
@@ -131,6 +134,7 @@ export function ExhibitionConversation({ exhibitionId }: { exhibitionId: string 
         <PublicEntry
           key={entry.id}
           entry={entry}
+          timezone={conversation.exhibition_timezone}
           customers={customers.items}
           disabled={busy}
           onResolved={refresh}
@@ -172,11 +176,13 @@ export function ExhibitionConversation({ exhibitionId }: { exhibitionId: string 
 
 function PublicEntry({
   entry,
+  timezone,
   customers,
   disabled,
   onResolved,
 }: {
   entry: Entry;
+  timezone: string | undefined;
   customers: Lead[];
   disabled: boolean;
   onResolved: () => Promise<void>;
@@ -225,7 +231,10 @@ function PublicEntry({
   return (
     <article className="history-message public-entry">
       <p className="fine-print">
-        第 {entry.sequence} 条 · {new Date(entry.recorded_at).toLocaleString()}
+        第 {entry.sequence} 条 ·{" "}
+        <span className="tabular-nums">
+          {formatShortTime(entry.captured_at ?? entry.recorded_at, timezone)}
+        </span>
       </p>
       <p className="source-text">{entry.content}</p>
       {entry.resolution === "needs_selection" ? (
