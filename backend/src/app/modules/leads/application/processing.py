@@ -67,7 +67,7 @@ FAILURE_KINDS: dict[str, str] = {
     "MODEL_NOT_CONFIGURED": "not_configured",
     "STORED_DATA_INVALID": "data_invalid",
 }
-#: 其余错误码（含未知或缺失）都是 temporary。
+#: 其余错误码（含未知或缺失，以及供应商拒绝 PROVIDER_REJECTED）都是 temporary；它们都不自动重试。
 DEFAULT_FAILURE_KIND = "temporary"
 #: 被新运行替代。它不是失败的最终状态：替代时总有新的运行或已经没有要整理的记录。
 SUPERSEDED = "SUPERSEDED"

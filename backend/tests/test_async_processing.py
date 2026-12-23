@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import os
 import time
 from uuid import UUID, uuid4
 
+import httpx
 import psycopg
 import pytest
 from alembic.operations import Operations
@@ -24,6 +26,7 @@ from alembic.runtime.migration import MigrationContext
 from fastapi.testclient import TestClient
 from local_stack import connect_local
 from processing_support import run_all, unfinished
+from pydantic import SecretStr
 from sqlalchemy import create_engine
 from team_support import admin_url, as_admin, as_user
 from test_lead_contracts import sample_fields
@@ -42,6 +45,8 @@ from app.modules.leads.application.processing import (
     take_batch,
 )
 from app.modules.leads.application.service import LeadService
+from app.modules.leads.infrastructure.deepseek import DeepSeekAdapter
+from app.modules.leads.infrastructure.json_model import ProviderHTTPError
 from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 from app.shared.infrastructure.role_check import EXPECTED_SCHEMA_REVISION
 
@@ -759,3 +764,152 @@ def test_saving_a_superseded_draft_returns_the_reason(env):
         assert newer.value.code == "DRAFT_STATE_CHANGED"
 
     call(env, scenario)
+
+
+# ------------------------------------------------------- QA EA-QA-17 D1、D2：模型调用次数
+
+
+USAGE = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+
+
+class CountingProvider(DeepSeekAdapter):
+    """真实的 JSON 适配器（链、解析、错误分类都是真的），只替换发 HTTP 的那一步。
+
+    ``mode``：ok（返回合法 JSON）、5xx/4xx 状态码（字符串，例如 "503"）、hang（一直不回应）。
+    ``calls`` 记下每次请求是摘要还是提取。请求超时缩短到 0.2 秒，测试不用真等 30 秒。
+    """
+
+    extract_request_timeout = 0.2
+    summary_request_timeout = 0.2
+
+    def __init__(self, mode: str, calls: list[str]):
+        super().__init__(SecretStr("test-only-key"), "counting-stub")
+        self.mode, self.calls = mode, calls
+
+    async def complete(self, client, messages, schema, max_tokens):
+        self.calls.append(
+            "summary"
+            if "content" in schema.get("properties", {}) and len(schema["properties"]) == 1
+            else "extract"
+        )
+        if self.mode == "hang":
+            await asyncio.Event().wait()
+        if self.mode != "ok":
+            raise ProviderHTTPError(httpx.Response(int(self.mode)))
+        if self.calls[-1] == "summary":
+            return json.dumps({"content": "早期摘要"}), self.model_id, USAGE, True
+        return json.dumps({**sample_fields(), "notes": "ok"}), self.model_id, USAGE, True
+
+
+def settle_with(env, provider: CountingProvider, lead_id) -> dict:
+    """用这个供应商把客户的运行做完（含自动重试），返回最后一次运行。"""
+    service = LeadService(env["unit"], provider, provider)
+    return call(env, lambda: run_all(service, env["unit"], lead_id))
+
+
+@pytest.mark.parametrize("mode", ["503", "hang"])
+def test_persistent_provider_failure_makes_at_most_three_calls(env, mode):
+    """D1：短历史时，一直 503 或一直不回应，一条记录最多 3 次模型调用，最后是“整理失败”。
+
+    生产环境里到“整理失败”的时间：503 约 3 + 5 + 30 = 38 秒（开始延迟加两次重试等待）；
+    一直不回应约 3 + 30 + 5 + 30 + 30 + 30 = 128 秒（每次请求 30 秒上限）。原来是 9 次调用、265 秒。
+    """
+    calls: list[str] = []
+
+    async def setup():
+        lead = await new_lead(env)
+        await submit(env, lead, "供应商出问题时的记录")
+        return lead
+
+    lead = call(env, setup)
+    last = settle_with(env, CountingProvider(mode, calls), lead["id"])
+    assert calls == ["extract"] * 3
+    assert last["attempt_no"] == 3 and last["error_code"] == "PROVIDER_UNAVAILABLE"
+    runs = call(env, lambda: runs_of(env, lead))
+    assert [(r["attempt_no"], r["calls"]) for r in runs] == [(1, 1), (2, 1), (3, 1)]
+    processing = call(env, lambda: env["service"].details(lead["id"]))["processing"]
+    assert processing["state"] == "failed" and processing["failure_kind"] == "temporary"
+    from app.modules.leads.application.processing import (
+        RETRY_DELAY_SECONDS,
+        START_DELAY_SECONDS,
+    )
+
+    waits = START_DELAY_SECONDS + sum(RETRY_DELAY_SECONDS.values())
+    per_call = 30 if mode == "hang" else 0
+    assert waits + 3 * per_call == (128 if mode == "hang" else 38)
+
+
+def test_long_history_attempts_make_at_most_two_requests_each(env):
+    """D1：长历史时最多 3 次尝试，每次最多“摘要 + 提取”两次请求。"""
+    calls: list[str] = []
+
+    async def setup():
+        lead = await new_lead(env)
+        async with env["unit"]() as repo:
+            rows = []
+            for n in range(1, 13):
+                rows.append(
+                    await repo.one(
+                        "INSERT INTO app.messages(id,team_id,created_by,conversation_id,"
+                        "conversation_kind,client_message_id,content,sequence,captured_at) "
+                        "VALUES(:id,:team,:me,:c,'lead',:key,:content,:seq,now()) RETURNING *",
+                        id=uuid4(),
+                        c=lead["conversation_id"],
+                        key=uuid4(),
+                        content=f"历史{n}",
+                        seq=n,
+                    )
+                )
+            draft = await repo.new_draft(
+                await repo.lead(lead["id"]),
+                sample_fields(),
+                included=[str(r["id"]) for r in rows[:11]],
+            )
+            await repo.confirm(lead["id"], draft["id"])
+        await env["service"].retry(lead["id"], uuid4())
+        return lead
+
+    lead = call(env, setup)
+    settle_with(env, CountingProvider("503", calls), lead["id"])
+    assert calls == ["summary", "extract"] * 3
+
+
+def test_successful_record_costs_one_call(env):
+    """成功的记录和以前一样：一次提取请求。"""
+    calls: list[str] = []
+
+    async def setup():
+        lead = await new_lead(env)
+        await submit(env, lead, "正常的记录")
+        return lead
+
+    lead = call(env, setup)
+    last = settle_with(env, CountingProvider("ok", calls), lead["id"])
+    assert last["status"] == "succeeded", (last["error_code"], calls)
+    assert calls == ["extract"]
+
+
+@pytest.mark.parametrize(
+    "status,code,kind",
+    [
+        ("401", "MODEL_NOT_CONFIGURED", "not_configured"),
+        ("403", "MODEL_NOT_CONFIGURED", "not_configured"),
+        ("400", "PROVIDER_REJECTED", "temporary"),
+    ],
+)
+def test_provider_rejection_is_not_retried(env, status, code, kind):
+    """D2（PO 2026-12-23）：401/403 → MODEL_NOT_CONFIGURED，其他 4xx → PROVIDER_REJECTED；
+    都只调用一次模型、不自动重试。"""
+    calls: list[str] = []
+
+    async def setup():
+        lead = await new_lead(env)
+        await submit(env, lead, "被拒绝的记录")
+        return lead
+
+    lead = call(env, setup)
+    last = settle_with(env, CountingProvider(status, calls), lead["id"])
+    assert calls == ["extract"]
+    assert last["attempt_no"] == 1 and last["error_code"] == code
+    processing = call(env, lambda: env["service"].details(lead["id"]))["processing"]
+    assert processing["state"] == "failed" and processing["failure_kind"] == kind

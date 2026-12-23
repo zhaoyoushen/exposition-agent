@@ -1,7 +1,18 @@
 """三家模型共用的输出校验和有界重试，不包含供应商 HTTP 协议。
 
 输入是真实 LangChain Runnable 和业务快照，输出为已校验业务结果。
-仅 ainvoke 触发模型调用；格式失败修复一次，瞬态错误最多三次尝试。
+仅 ainvoke 触发模型调用；格式失败修复一次。
+
+瞬态错误（网络、429、5xx）的处理由 ``transient_retries`` 决定
+（QA EA-QA-17 D1，架构师和 PO 2026-12-23）：
+- 关闭（应用里的后台整理走这条，见各适配器的 ``retry_transient``，默认关闭）：一次提取请求失败就结束
+  这次尝试，下一次尝试由运行自己的自动重试负责（5 秒、30 秒，``processing.py``）。这样一条记录
+  一轮自动重试最多 3 次尝试，每次尝试最多“摘要（历史长时）+ 一次提取 + 校验失败后一次修复”。
+- 打开（只给离线评估脚本用）：同一次调用里最多三次请求，按 Retry-After 或 1、2 秒等待。
+
+供应商明确拒绝（QA D2，PO 2026-12-23 决定放进 PR #41）：401/403 → ``MODEL_NOT_CONFIGURED``
+（密钥或权限问题，不自动重试，界面显示“AI 服务暂时用不了”）；429 以外的其他 4xx →
+``PROVIDER_REJECTED``（不自动重试，失败类别 temporary）。两者都不在请求内重试。
 """
 
 import asyncio
@@ -27,8 +38,20 @@ from app.modules.leads.application.summaries import (
 )
 
 
-async def invoke_extraction(chain, source: ExtractionInput, model_id: str) -> ExtractionResult:
-    """执行真实 Runnable；测试可注入网络传输替身来检查解析和调用次数。"""
+def rejection_code(status: object) -> str | None:
+    """供应商明确拒绝的错误码；不是 4xx 拒绝（或是 429）时返回 None。"""
+    if not isinstance(status, int) or not 400 <= status < 500 or status == 429:
+        return None
+    return "MODEL_NOT_CONFIGURED" if status in (401, 403) else "PROVIDER_REJECTED"
+
+
+async def invoke_extraction(
+    chain, source: ExtractionInput, model_id: str, *, transient_retries: bool = True
+) -> ExtractionResult:
+    """执行真实 Runnable；测试可注入网络传输替身来检查解析和调用次数。
+
+    ``transient_retries=False``：瞬态错误不在这里重试（后台整理用，见模块说明）。
+    """
     feedback, repaired, usage = "无。", False, {}
     for call in range(1, 4):
         try:
@@ -41,9 +64,14 @@ async def invoke_extraction(chain, source: ExtractionInput, model_id: str) -> Ex
         except Exception as exc:
             # 供应商 SDK 使用 status_code；只重试网络错误/429/5xx。
             status = getattr(exc, "status_code", None)
+            if (rejected := rejection_code(status)) is not None:
+                raise ExtractionFailed(rejected, calls=call, token_usage=usage) from None
             transient = isinstance(exc, (httpx.TransportError, TimeoutError)) or (
                 isinstance(status, int) and (status == 429 or status >= 500)
             )
+            if transient and not transient_retries:
+                code = "PROVIDER_RETRY_LATER" if status == 429 else "PROVIDER_UNAVAILABLE"
+                raise ExtractionFailed(code, calls=call, token_usage=usage) from None
             if transient and call < 3:
                 response = getattr(exc, "response", None)
                 retry_after = getattr(response, "headers", {}).get("Retry-After", "")

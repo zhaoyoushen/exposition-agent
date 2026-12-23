@@ -81,9 +81,11 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # EA-SEC-05 第二个 PR 再加 4 个 tests/test_team_structure.py 的真实栈用例：设了 PGHOSTADDR、PGHOST、PGPORT、
 # PGSERVICE 时 alembic_upgrade、apply_migrations、ensure_runtime_role 仍连本机栈，共 101 个；
 # EA-05+06 后台整理再加 21 个 tests/test_async_processing.py：架构师验收第 1–7、10–12、14、15、17–20、22 项
-# 和 409 原因，其中第 7、11、17/18 项各两种情况，另有关闭时不写库、基线在开始前变化各 1 个，共 122 个）。
+# 和 409 原因，其中第 7、11、17/18 项各两种情况，另有关闭时不写库、基线在开始前变化各 1 个，共 122 个；
+# QA EA-QA-17 D1、D2 再加 7 个模型调用次数的用例：一直 503 / 一直不回应各 1 个、长历史 1 个、成功 1 个、
+# 401/403/400 拒绝各 1 个，共 129 个）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 122
+MIN_DB_TESTS = 129
 
 
 def write_test_config(port_base: int) -> None:
