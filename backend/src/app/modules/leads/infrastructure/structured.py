@@ -5,10 +5,12 @@
 
 瞬态错误（网络、429、5xx）的处理由 ``transient_retries`` 决定
 （QA EA-QA-17 D1，架构师和 PO 2026-12-23）：
-- 关闭（应用里的后台整理走这条，见各适配器的 ``retry_transient``，默认关闭）：一次提取请求失败就结束
+- 关闭（默认；应用里的后台整理走这条，各适配器的 ``retry_transient`` 也默认关闭）：
+  一次提取请求失败就结束
   这次尝试，下一次尝试由运行自己的自动重试负责（5 秒、30 秒，``processing.py``）。这样一条记录
   一轮自动重试最多 3 次尝试，每次尝试最多“摘要（历史长时）+ 一次提取 + 校验失败后一次修复”。
-- 打开（只给离线评估脚本用）：同一次调用里最多三次请求，按 Retry-After 或 1、2 秒等待。
+- 打开（只给离线评估脚本用，它显式设置适配器的 ``retry_transient``）：同一次调用里最多三次请求，
+  按 Retry-After 或 1、2 秒等待。
 
 供应商明确拒绝（QA D2，PO 2026-12-23 决定放进 PR #41）：401/403 → ``MODEL_NOT_CONFIGURED``
 （密钥或权限问题，不自动重试，界面显示“AI 服务暂时用不了”）；429 以外的其他 4xx →
@@ -46,11 +48,12 @@ def rejection_code(status: object) -> str | None:
 
 
 async def invoke_extraction(
-    chain, source: ExtractionInput, model_id: str, *, transient_retries: bool = True
+    chain, source: ExtractionInput, model_id: str, *, transient_retries: bool = False
 ) -> ExtractionResult:
     """执行真实 Runnable；测试可注入网络传输替身来检查解析和调用次数。
 
-    ``transient_retries=False``：瞬态错误不在这里重试（后台整理用，见模块说明）。
+    ``transient_retries``：默认 False，瞬态错误不在这里重试（后台整理，见模块说明）；
+    只有离线评估脚本经适配器的 ``retry_transient`` 打开。
     """
     feedback, repaired, usage = "无。", False, {}
     for call in range(1, 4):

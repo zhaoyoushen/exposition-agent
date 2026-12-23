@@ -190,6 +190,7 @@ def test_real_chain_incremental_schema():
         (403, "MODEL_NOT_CONFIGURED", 1, "MODEL_NOT_CONFIGURED"),
         (429, "PROVIDER_UNAVAILABLE", 3, "PROVIDER_RETRY_LATER"),
         (500, "PROVIDER_UNAVAILABLE", 3, "PROVIDER_UNAVAILABLE"),
+        (503, "PROVIDER_UNAVAILABLE", 3, "PROVIDER_UNAVAILABLE"),
     ],
 )
 @pytest.mark.parametrize("inner_retry", [True, False])
@@ -197,7 +198,11 @@ def test_provider_retries_are_bounded(
     status, code, calls_with_retry, code_without_retry, inner_retry
 ):
     """OpenRouter 适配器：默认（后台整理）瞬态错误只发一次（QA EA-QA-17 D1）；
-    评估脚本打开 retry_transient 后最多三次。4xx 拒绝的映射见 D2。"""
+    评估脚本打开 retry_transient 后最多三次。4xx 拒绝的映射见 D2。
+
+    走真实的链：OpenRouter SDK（``async_client`` 用 httpx.MockTransport 替身）+ LangChain
+    ``ChatOpenRouter.with_structured_output``，经 ``chain.ainvoke``；SDK 抛出的异常带
+    ``status_code``，错误分类在 ``structured.invoke_extraction``。"""
     calls = []
 
     def respond(request):
