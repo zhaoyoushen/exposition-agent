@@ -191,13 +191,20 @@ export function LeadList({
   const updateRows = useCallback(
     (fresh: { items: Lead[]; counts?: { pending: number } | null }) => {
       const rows = new Map(fresh.items.map((item) => [item.id, item]));
-      setPage(
-        (old) =>
-          old && {
-            ...old,
-            items: old.items.map((item) => rows.get(item.id) ?? item),
-          },
-      );
+      setPage((old) => {
+        if (!old) return old;
+        // 正在整理的行这次没读到：整理完后不再符合当前筛选或搜索词（例如“已确认”里变成了待确认，
+        // 或改了名字不再匹配），从列表里去掉，也就不再为它轮询（PO 2026-12-23）。
+        // 其他没读到的行（不在轮询范围里）不动。
+        const gone = (item: Lead) => item.processing_state === "processing" && !rows.has(item.id);
+        const removed = old.items.filter(gone).length;
+        return {
+          ...old,
+          items: old.items.filter((item) => !gone(item)).map((item) => rows.get(item.id) ?? item),
+          // offset 分页：去掉已加载的行后，下一页的起点跟着前移。
+          next_offset: old.next_offset === null ? null : Math.max(0, old.next_offset - removed),
+        };
+      });
       if (fresh.counts) setPendingCount(fresh.counts.pending);
     },
     [],

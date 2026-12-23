@@ -40,13 +40,18 @@ export function useLeadProcessingPoll(
   const limit = Math.min(Math.max(items.length, 1), 100);
   useEffect(() => {
     if (!anyProcessing) return;
+    // 筛选或搜索词变了之后才回来的旧结果不交给调用方：它会按旧条件删掉新列表里的行。
+    let active = true;
     const timer = window.setInterval(() => {
       apiRequest(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}`)
         .then((value) => {
-          update(value as { items: Lead[]; counts?: { pending: number } | null });
+          if (active) update(value as { items: Lead[]; counts?: { pending: number } | null });
         })
         .catch(() => undefined);
     }, 4000);
-    return () => window.clearInterval(timer);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, [anyProcessing, path, limit, update]);
 }

@@ -408,4 +408,79 @@ describe("LeadList 整理结束后的自动刷新", () => {
     expect(screen.getByRole("button", { name: "待确认 3" })).toBeTruthy();
     expect(calls.some((path) => path.endsWith("/leads?limit=1"))).toBe(true);
   });
+
+  const casa = (extra: Partial<Lead> = {}) =>
+    lead("b", {
+      confirmation_state: "confirmed",
+      display: { company: "Casa Brisa", contact_name: "Marco Ruiz", country: null, product: null },
+      ...extra,
+    });
+
+  async function settle() {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+  }
+
+  it("“已确认”里正在整理的客户整理完变成待确认：卡片离开列表，不再轮询，待确认数量更新", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let polls = 0;
+    serve((path) => {
+      if (!path.includes("/leads")) return null;
+      if (!path.includes("filter=confirmed"))
+        return listPage([lead("x")], { counts: { pending: 2 } });
+      if (!path.includes("limit="))
+        return listPage(
+          [casa(), lead("a", { confirmation_state: "confirmed", processing_state: "processing" })],
+          { filter: "confirmed", counts: { pending: 2 } },
+        );
+      polls += 1;
+      return listPage([casa()], { filter: "confirmed", counts: { pending: 3 } });
+    });
+    renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "已确认" }));
+    expect(await screen.findByText("Lena Vogt")).toBeTruthy();
+    expect(screen.getByText("整理中")).toBeTruthy();
+    await settle();
+    await waitFor(() => expect(screen.queryByText("Lena Vogt")).toBeNull());
+    expect(screen.getByText("Marco Ruiz")).toBeTruthy();
+    expect(screen.queryByText("整理中")).toBeNull();
+    expect(screen.getByRole("button", { name: "待确认 3" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "已确认" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    const after = polls;
+    await settle();
+    await settle();
+    expect(polls).toBe(after);
+  });
+
+  it("搜索词不再匹配整理后的新名字：卡片离开列表，不再轮询，待确认数量更新", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let polls = 0;
+    serve((path) => {
+      if (!path.includes("/leads")) return null;
+      if (!path.includes("q=")) return listPage([lead("x")], { counts: { pending: 2 } });
+      const unnamed = lead("a", {
+        processing_state: "processing",
+        confirmation_state: "none",
+        display: { company: "Casa Bri", contact_name: null, country: null, product: null },
+      });
+      if (!path.includes("limit="))
+        return listPage([unnamed, casa()], { q: "Casa", counts: { pending: 2 } });
+      polls += 1;
+      return listPage([casa()], { q: "Casa", counts: { pending: 3 } });
+    });
+    renderList();
+    await userEvent.type(await screen.findByRole("searchbox", { name: "搜索客户" }), "Casa");
+    expect(await screen.findByText("Casa Bri")).toBeTruthy();
+    await settle();
+    await waitFor(() => expect(screen.queryByText("Casa Bri")).toBeNull());
+    expect(screen.getByText("Marco Ruiz")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "待确认 3" })).toBeTruthy();
+    const after = polls;
+    await settle();
+    await settle();
+    expect(polls).toBe(after);
+  });
 });
