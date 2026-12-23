@@ -315,8 +315,17 @@ body {
   .toast.keep .info-ic { width: 22px; height: 22px; flex-shrink: 0; color: #fff; }
   .toast.keep .btn.text { flex-shrink: 0; padding: 0 4px 0 8px; margin: -6px -4px -6px 0; }
   .scrolled { padding-top: 8px; }
+  /* 22-03、22-04 的横幅：同样稿 19 的 Banner（实现里的组件）：左 4px 色条、14px 图形、标题 16px 粗体、正文 14px，动作在右侧。 */
+  .bn { display: flex; align-items: flex-start; gap: 10px; border-left: 4px solid; border-radius: var(--radius-m); padding: 12px 14px; margin: 0 0 12px; font-size: 14px; line-height: 1.5; }
+  .bn.warn { border-color: var(--signal); background: var(--signal-tint); color: var(--signal-ink); }
+  .bn .ic { display: flex; margin-top: 4px; flex-shrink: 0; }
+  .bn .tx { flex: 1; min-width: 0; }
+  .bn .tx b { display: block; font-size: 16px; line-height: 1.55; }
+  .bn .tx p { margin: 2px 0 0; color: inherit; text-wrap: pretty; }
+  .bn .act { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; min-height: 48px; margin: -12px -6px -12px 0; padding: 0 6px; border: none; background: none;
+    font: inherit; font-weight: 700; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
   /* 避免最后一行只剩一两个字（“次。”“认。”） */
-  .banner p, .empty-state p { text-wrap: pretty; }
+  .empty-state p { text-wrap: pretty; }
 
   /* 22-09、22-10：桌面（1280×800、1024×768）。外壳正文 max-w-xl（576px）居中，单列，和手机同一种卡片（同 18-04 的外壳）。 */
   .desk-board { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 32px 16px 64px; } /* 上内边距让桌面外框的阴影不进手机截图 */
@@ -391,7 +400,7 @@ body {
         <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
         <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
         <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
-        <div class="banner warn" role="status"><p><b>客户列表可能不是最新的</b></p><button class="act" type="button">重新读取</button></div>
+        <div class="bn warn" role="status"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>客户列表可能不是最新的</b></div><button class="act" type="button">重新读取</button></div>
         <ul class="lead-cards" aria-label="客户">
           <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:20</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
           <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Lena Vogt</b> Nordlicht Haushalt</span><span class="chip review">待确认</span></span><span class="lc-sub">Germany · 硅胶收纳盒</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:14</span></span></a></li>
@@ -402,7 +411,7 @@ body {
       </div>
       <nav class="tabbar" aria-label="主导航"><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
     </div>
-    <p class="frame-caption">22-03 在客户详情里删除后回到列表，重新读取失败：保留旧列表（被删的那位可能还在里面），列表上方一条黄色横幅（<code>warn</code>），标题“客户列表可能不是最新的”，右侧动作“重新读取”。点了以后动作变成“正在读取…”（不画）；成功后横幅消失，换成新列表。</p>
+    <p class="frame-caption">22-03 在客户详情里删除后回到列表，重新读取失败：保留旧列表（被删的那位可能还在里面），列表上方一条黄色横幅（<code>Banner warn</code>，带感叹号图形，同样稿 19），标题“客户列表可能不是最新的”，右侧动作“重新读取”。点了以后动作变成“正在读取…”（不画）；成功后横幅消失，换成新列表。</p>
   </div>
 
   <!-- 04 再读一次也失败，带原因 -->
@@ -417,7 +426,7 @@ body {
         <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
         <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
         <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
-        <div class="banner warn" role="status"><p><b>客户列表可能不是最新的</b>连接不上，请检查网络后再试一次。</p><button class="act" type="button">重新读取</button></div>
+        <div class="bn warn" role="status"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>客户列表可能不是最新的</b><p>连接不上，请检查网络后再试一次。</p></div><button class="act" type="button">重新读取</button></div>
         <ul class="lead-cards" aria-label="客户">
           <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:20</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
           <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Lena Vogt</b> Nordlicht Haushalt</span><span class="chip review">待确认</span></span><span class="lc-sub">Germany · 硅胶收纳盒</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:14</span></span></a></li>
