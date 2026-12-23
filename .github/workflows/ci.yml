@@ -166,9 +166,18 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-${{ matrix.project }}
+      # 浏览器需要的系统库来自 ubuntu 软件源；源慢时一次 140 MB 用过 11 分钟，所以把下载过的 .deb 也缓存起来。
+      - uses: actions/cache@v4
+        with:
+          path: ~/apt-debs
+          key: apt-debs-${{ runner.os }}-${{ steps.pw.outputs.version }}-${{ matrix.project }}
       - name: Install browser and its system libraries
         working-directory: apps/web
-        run: npx playwright install --with-deps ${{ matrix.project == 'webkit-iphone' && 'webkit' || 'chromium' }}
+        run: |
+          if ls ~/apt-debs/*.deb > /dev/null 2>&1; then sudo cp ~/apt-debs/*.deb /var/cache/apt/archives/; fi
+          npx playwright install --with-deps ${{ matrix.project == 'webkit-iphone' && 'webkit' || 'chromium' }}
+          mkdir -p ~/apt-debs
+          cp /var/cache/apt/archives/*.deb ~/apt-debs/ 2> /dev/null || true
       - name: Invite flow e2e (${{ matrix.project }})
         working-directory: apps/web
         run: npx playwright test -c playwright.invites.config.ts --project=${{ matrix.project }}

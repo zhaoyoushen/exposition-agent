@@ -150,14 +150,21 @@ export async function signInToRecord(page: Page, user: User) {
   await page.waitForURL(/\/record/);
 }
 
-/** 同一个页面换账号：清掉登录状态再登录。 */
+/**
+ * 同一个页面换账号：清掉登录状态再登录。
+ * 先在当前页面清掉会话再打开 /login：带着会话打开 /login 时页面会自己跳到 /record，
+ * WebKit 会把这次跳转报成“page.goto 被另一次导航打断”（Chromium 不报）。
+ */
 export async function switchUser(page: Page, user: User) {
+  const clear = () =>
+    page.evaluate(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
   await page.context().clearCookies();
+  if (page.url().startsWith("http")) await clear();
   await page.goto("/login");
-  await page.evaluate(() => {
-    localStorage.clear();
-    sessionStorage.clear();
-  });
+  await clear();
   await signInToRecord(page, user);
 }
 

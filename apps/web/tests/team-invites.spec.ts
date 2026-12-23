@@ -220,7 +220,10 @@ test("被拒绝：失效的链接（作废 / 生成新链接后旧链接 / 乱�
   await newInvite(request, admin); // replaced 随之失效
   const texts: string[] = [];
   for (const token of [revoked, replaced, "A".repeat(43), "short"]) {
+    // 先离开 /join，让下一次打开是完整加载；/exhibitions 会在页面里跳到 /me/exhibitions，等跳完再走
+    // （WebKit 会把没跳完时的 goto 报成“被另一次导航打断”）。
     await page.goto("/exhibitions");
+    await page.waitForURL(/\/me\/exhibitions/);
     await page.goto(linkFor(baseURL!, token));
     await expect(page.getByRole("heading", { name: "这个邀请链接用不了" })).toBeVisible();
     texts.push(await page.locator("main").innerText());
