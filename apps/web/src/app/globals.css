@@ -271,6 +271,9 @@
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+    /* 短链接（“登录”两个字只有 28px 宽）也要 44px 宽；文字仍靠左（Designer PR #50 复核）。 */
+    min-width: 44px;
+    justify-content: flex-start;
   }
   /* 元素名加类名：比后面原有的 .site-footer、.edition 规则优先（同一个 layer 里后写的赢）。 */
   footer.site-footer,

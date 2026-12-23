@@ -553,8 +553,14 @@ test("03b-17 /join 15-07 三种原因的原文：没有回应、超时、服务�
   for (const reason of reasons) {
     const { teamName, token } = await namedTeam(request, `c17${reason.slice(0, 3)}`);
     await switchUser(page, await createUser(request, `c17${reason.slice(0, 3)}u`));
+    // 确认页出现时会读一次当前团队（加入之前的团队 id，EA-20 F1）。等它读完再断网：
+    // 这个用例模拟的是“页面已经好好打开，点加入时网络断了”。
+    const teamRead = page.waitForResponse(
+      (r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/v1/team",
+    );
     await page.goto(linkFor(baseURL!, token));
     await expect(confirmHeading(page, teamName)).toBeVisible();
+    await teamRead;
     await page.route("**/api/v1/invites/accept", async (route) => {
       await route.fetch();
       await route.fulfill(lost(502));
@@ -570,6 +576,40 @@ test("03b-17 /join 15-07 三种原因的原文：没有回应、超时、服务�
     await expect(page.getByRole("button", { name: "不加入", exact: true })).toBeVisible();
     await page.unrouteAll({ behavior: "ignoreErrors" });
   }
+});
+
+/*
+ * EA-20（PR #50）F1 之后的等待时间：断网时“没能确认是否加入成功”在大约一个请求超时（8 秒）内出现，
+ * 不是几个超时先后相加；点“加入”时确认页的团队读取还挂着，接受也不等它。
+ */
+test("03b-17b 断网（请求挂起到超时）：接受不等挂着的团队读取，“没能确认”约 8 秒内出现", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.setTimeout(90_000);
+  const { teamName, token } = await namedTeam(request, "c17b");
+  await switchUser(page, await createUser(request, "c17bu"));
+  // 从一开始团队读取就挂着（确认页的那次也是）：点“加入”时它还没回来。
+  await page.route("**/api/v1/team", (route) => failWith(route, "timeout"));
+  await page.goto(linkFor(baseURL!, token));
+  await expect(confirmHeading(page, teamName)).toBeVisible();
+  let acceptSentAt = 0;
+  await page.route("**/api/v1/invites/accept", async (route) => {
+    acceptSentAt = Date.now();
+    await route.fetch();
+    await route.fulfill(lost(502));
+  });
+  await page.route("**/api/v1/invites/preview", (route) => failWith(route, "timeout"));
+  const clickedAt = Date.now();
+  await page.getByRole("button", { name: "加入", exact: true }).click();
+  await expect.poll(() => acceptSentAt, { timeout: 3_000 }).toBeGreaterThan(0);
+  expect(acceptSentAt - clickedAt).toBeLessThan(3_000); // 接受没有等团队读取
+  const banner = page.getByRole("alert").filter({ hasText: "没能确认是否加入成功" });
+  await expect(banner).toBeVisible({ timeout: 12_000 }); // 一个 8 秒超时加余量
+  expect(Date.now() - acceptSentAt).toBeLessThan(12_000);
+  await expect(banner).toContainText(recheckText.timeout);
+  await expect(page.getByText(/没有加入“|没加入成功/)).toHaveCount(0);
 });
 
 test("03b-18 /team 刷新也失败：生成、作废、改角色、移除 × 三种原因的原文", async ({

@@ -1627,8 +1627,11 @@ for (const path of ["/login", "/register", "/forgot-password", "/reset-password"
         );
         const targets = [...document.querySelectorAll("main a, main button, header a")]
           .filter(visible)
-          .map((el) => ({ text: el.textContent?.trim(), h: el.getBoundingClientRect().height }))
-          .filter((t) => t.h < 44);
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return { text: el.textContent?.trim(), h: r.height, w: r.width };
+          })
+          .filter((t) => t.h < 44 || t.w < 44);
         return { small, inputs, targets };
       });
       expect(facts.small).toEqual([]);
@@ -1741,7 +1744,12 @@ test("EA-20 C17：没有别人的记录时主操作“删除客户”；读取�
   const sheet = page.getByRole("dialog", { name: "删除 Lena Vogt？" });
   await expect(sheet.getByRole("button", { name: "删除客户", exact: true })).toBeEnabled();
   await expect(sheet).not.toContainText("别人录的");
-  await shoot20c(page, "04-delete-sheet-own");
+  // 主按钮从禁用（读取中）变成可用有颜色过渡：等过渡结束再截图（Designer PR #50 复核）。
+  await shoot20c(page, "04-delete-sheet-own", () =>
+    sheet
+      .getByRole("button", { name: "删除客户", exact: true })
+      .evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => {})),
+  );
   await sheet.getByRole("button", { name: "关闭" }).click();
 
   await page.unrouteAll({ behavior: "ignoreErrors" });
