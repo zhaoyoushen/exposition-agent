@@ -158,7 +158,7 @@
 | StatusChip | `text-label` 600、`rounded-full`、颜色 + 图形 + 文字（见 ia-and-flows §4），统一高 24px | 不可点 | — | — | “处理中”类带旋转圈 | 失败类：`alert-tint` 底、`alert-ink` 字 |
 | Card / List | `surface` 底、`rounded-lg`、无阴影；行高 ≥56，行间 `line` 分隔 | 可点行：`active:bg-neutral-tint` | 整行焦点环（内偏移） | 文字 `muted`，并写明原因 | 用 Skeleton 行代替 | — |
 | ActionBar | `surface` 底、上边线 `line`、内边距 10/16、底部加 `env(safe-area-inset-bottom)`；两按钮用 `grid-cols-[8rem_1fr]`：次按钮固定 8rem（128px），主按钮占其余。/join 确认页的“不加入”和“加入”等高，都是 56px（states.md §8.1，UI/UX Designer 2026-12-22） | — | — | 整栏禁用：两按钮都禁用 | 主按钮加载时次按钮禁用（见下方“加载规则”） | 错误放内容区顶部横幅，操作栏不变 |
-| Banner | 左 4px 色条 + 浅底（`signal-tint` / `alert-tint` / `flow-tint`）+ 对应 `*-ink` 文字；标题 `text-body` 加粗 + 一句说明；右侧动作的可点区域不小于 44×44（宽和高都算；实现：EA-20，现在外壳级错误横幅的“刷新”宽只有 40px）；**同一屏最多一条**（评审 P0-2） | 动作按下：下划线加粗 | 动作焦点环 | — | — | 本身就是出错的载体（`alert` 语气） |
+| Banner | 左 4px 色条 + 浅底（`signal-tint` / `alert-tint` / `flow-tint`）+ 对应 `*-ink` 文字；标题 `text-body` 加粗 + 一句说明；右侧动作的可点区域不小于 44×44（宽和高都算；实现：EA-20，现在外壳级错误横幅的“刷新”宽只有 40px）；动作有两种摆法：右侧（只用于正文是一句短话的横幅）和正文下面、与正文左对齐（正文较长时，例如 EA-05+06 的失败横幅，states.md §4.2；现有组件只支持右侧，“正文下面”的摆法由 EA-05+06 的 PR 实现）；**同一屏最多一条**（评审 P0-2） | 动作按下：下划线加粗 | 动作焦点环 | — | — | 本身就是出错的载体（`alert` 语气） |
 | EmptyState（含出错块） | 居中或白块；图标 44px 圆（可选）+ `text-title` 700 标题 + 一句说明 + 一个按钮；不放插画 | — | — | — | — | 出错时：`alert-tint` 底 `alert-ink` 感叹号圆 + “重新读取 / 再试一次” |
 | Sheet | 原生 modal `<dialog>`（`showModal()`），`surface` 底、顶部 `rounded-lg`、抓手条（装饰，见 §2.3）、标题 `text-title` 700、右上“关闭”；遮罩 `ink/45`；按钮纵向排列，主操作在上，危险动作在中间，取消在最下 | — | 见下方“Sheet 的焦点” | — | 见下方“加载规则” | 阻断型出错（写入本地失败、版本冲突）用 `role="alertdialog"` |
 | Toast | `ink` 底、`white` 字，左侧图形，最多两行，可带一个文字动作；距底部导航 12px；`z-30` | — | 动作可聚焦 | — | — | 失败版：`alert-ink` 底、`white` 字（7.32:1），不自动消失 |
