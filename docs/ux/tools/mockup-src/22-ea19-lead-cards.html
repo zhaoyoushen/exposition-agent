@@ -1,0 +1,247 @@
+<!-- title: 22 EA-19 客户列表卡片的其余状态 -->
+<style>
+  .search { margin: 4px 0 8px; }
+  /* 导出成功但有被跳过的行：和 20-04“录音被打断”同一种提示条（.toast），右侧“知道了”，不自动消失。 */
+  .toast.keep > span { flex: 1; min-width: 0; }
+  .toast.keep .info-ic { width: 22px; height: 22px; flex-shrink: 0; color: #fff; }
+  .toast.keep .btn.text { flex-shrink: 0; padding: 0 4px 0 8px; margin: -6px -4px -6px 0; }
+  .scrolled { padding-top: 8px; }
+  /* 22-03、22-04 的横幅：同样稿 19 的 Banner（实现里的组件）：左 4px 色条、14px 图形、标题 16px 粗体、正文 14px，动作在右侧。 */
+  .bn { display: flex; align-items: flex-start; gap: 10px; border-left: 4px solid; border-radius: var(--radius-m); padding: 12px 14px; margin: 0 0 12px; font-size: 14px; line-height: 1.5; }
+  .bn.warn { border-color: var(--signal); background: var(--signal-tint); color: var(--signal-ink); }
+  .bn .ic { display: flex; margin-top: 4px; flex-shrink: 0; }
+  .bn .tx { flex: 1; min-width: 0; }
+  .bn .tx b { display: block; font-size: 16px; line-height: 1.55; }
+  .bn .tx p { margin: 2px 0 0; color: inherit; text-wrap: pretty; }
+  .bn .act { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; min-height: 48px; margin: -12px -6px -12px 0; padding: 0 6px; border: none; background: none;
+    font: inherit; font-weight: 700; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+  /* 避免最后一行只剩一两个字（“次。”“认。”） */
+  .empty-state p { text-wrap: pretty; }
+
+  /* 22-09、22-10：桌面（1280×800、1024×768）。外壳正文 max-w-xl（576px）居中，单列，和手机同一种卡片（同 18-04 的外壳）。 */
+  .desk-board { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 32px 16px 64px; } /* 上内边距让桌面外框的阴影不进手机截图 */
+  .desk-wrap { display: grid; gap: 10px; justify-items: center; }
+  .desk { width: 1280px; height: 800px; background: var(--paper); overflow: hidden; position: relative; box-shadow: 0 0 0 10px #15282a; }
+  .desk.w1024 { width: 1024px; height: 768px; }
+  .desk .shell { max-width: 576px; margin: 0 auto; padding: 0 16px; }
+  .desk .context-bar { padding: 12px 0 8px; }
+  .desk .tabbar { position: absolute; left: 0; right: 0; bottom: 0; padding-left: calc((100% - 576px) / 2); padding-right: calc((100% - 576px) / 2); }
+</style>
+<div class="board-title">
+  <h1>22 EA-19 客户列表卡片的其余状态</h1>
+  <p>05-01 放不下的卡片、切换筛选时的读取中、删除后重新读取失败、导出成功但有被跳过的行、“待确认”筛选为空（成员 / 管理员）、头像圆点的对照画法，以及桌面 1280 和 1024 宽。卡片的样子和规则见 05-01 和 states.md §4（2026-12-23）。</p>
+</div>
+<div class="board">
+
+  <!-- 01 列表向下滚动后 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:2 条未上传}}
+      <div class="scroll scrolled">
+        <ul class="lead-cards" aria-label="客户">
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Sofia Marin</b> Atelier Lumen</span><span class="chip done">✓ 已确认</span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 17:40</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span><span class="chip review">待确认</span></span><span class="lc-sub">Italy · 陶瓷餐具</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 16:10</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Maximilian Alexander von Hohenberg-Schwarzenfeld</b> Schwarzenfeld Haushaltswaren und Küchenbedarf GmbH &amp; Co. KG</span><span class="chip review">待确认</span></span><span class="lc-sub">Austria · 不锈钢厨具套装</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 15:02</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Pieter de Vries</b> Huis &amp; Haard</span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Netherlands · 藤编收纳篮</span><span class="lc-rec"><span class="who" title="zhang.wei.export2024"><span class="sr-only">录入人 </span>zhang.wei.export2024</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 14:30</span><span class="tag"><span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。"><span class="sr-only">，</span>时间已校正</span></span></span></a></li>
+        </ul>
+      </div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">22-01 客户列表（接 05-01，向下滚动后，搜索和筛选已滚出屏幕）：没有国家和产品（只有两行）；未命名客户（有草稿、联系人和公司都空，只写“未命名客户”，不带类型和时间）；长名字加长公司名（合起来两行后省略）；长录入人名加“时间已校正”（只省略名字，时间和标签完整）。</p>
+  </div>
+
+  <!-- 02 切换筛选时读取中 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:2 条未上传}}
+      <div class="scroll">
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters loading" role="group" aria-label="筛选"><button aria-pressed="false">全部</button><button aria-pressed="true">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <ul class="lead-cards" aria-busy="true" aria-label="客户">
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:20</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Lena Vogt</b> Nordlicht Haushalt</span><span class="chip review">待确认</span></span><span class="lc-sub">Germany · 硅胶收纳盒</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:14</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Aiko Tanaka</b> Kurashi Store</span><span class="chip review">待确认</span></span><span class="lc-sub">Japan · 不锈钢保温杯</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:05</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Casa Brisa</b></span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Spain · 竹制砧板</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 09:58</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 08:55</span><span class="tag"><span class="chip fail"><svg class="ic" aria-hidden="true" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></span></span></a></li>
+        </ul>
+      </div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">22-02 刚点了“待确认”，新结果还没回来：被点的按钮已经是选中的样子；旧列表（“全部”的结果）原样留着，不变淡、不换骨架；列表 <code>aria-busy="true"</code>。筛选行下面一条 2px 的细进度条（<code>flow</code> 色，浅色底 <code>flow-tint</code>，宽度同正文），画在筛选行的下内边距里，离按钮下边 3px，不占布局，结果回来后消失。搜索时同样。</p>
+  </div>
+
+  <!-- 03 删除后重新读取失败 · 刚出现 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <div class="bn warn" role="status"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>客户列表可能不是最新的</b></div><button class="act" type="button">重新读取</button></div>
+        <ul class="lead-cards" aria-label="客户">
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:20</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Lena Vogt</b> Nordlicht Haushalt</span><span class="chip review">待确认</span></span><span class="lc-sub">Germany · 硅胶收纳盒</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:14</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Aiko Tanaka</b> Kurashi Store</span><span class="chip review">待确认</span></span><span class="lc-sub">Japan · 不锈钢保温杯</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:05</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Casa Brisa</b></span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Spain · 竹制砧板</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 09:58</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 08:55</span><span class="tag"><span class="chip fail"><svg class="ic" aria-hidden="true" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></span></span></a></li>
+        </ul>
+      </div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">22-03 在客户详情里删除后回到列表，重新读取失败：保留旧列表（被删的那位可能还在里面），列表上方一条黄色横幅（<code>Banner warn</code>，带感叹号图形，同样稿 19），标题“客户列表可能不是最新的”，右侧动作“重新读取”。点了以后动作变成“正在读取…”（不画）；成功后横幅消失，换成新列表。</p>
+  </div>
+
+  <!-- 04 再读一次也失败，带原因 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:offline:离线}}
+      <div class="scroll">
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <div class="bn warn" role="status"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>客户列表可能不是最新的</b><p>连接不上，请检查网络后再试一次。</p></div><button class="act" type="button">重新读取</button></div>
+        <ul class="lead-cards" aria-label="客户">
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:20</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Lena Vogt</b> Nordlicht Haushalt</span><span class="chip review">待确认</span></span><span class="lc-sub">Germany · 硅胶收纳盒</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:14</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Aiko Tanaka</b> Kurashi Store</span><span class="chip review">待确认</span></span><span class="lc-sub">Japan · 不锈钢保温杯</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:05</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Casa Brisa</b></span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Spain · 竹制砧板</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 09:58</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 08:55</span><span class="tag"><span class="chip fail"><svg class="ic" aria-hidden="true" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></span></span></a></li>
+        </ul>
+      </div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">22-04 点“重新读取”又失败：同一条横幅，标题下面加一行原因（读取类失败的通用文案）：没有回应“连接不上，请检查网络后再试一次。”，超时“连接超时，请再试一次。”，服务器 5xx“服务暂时不可用，请稍后再试。”。动作仍是“重新读取”，位置不变。</p>
+  </div>
+
+  <!-- 05 导出成功但有被跳过的行 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <ul class="lead-cards" aria-label="客户">
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:20</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Lena Vogt</b> Nordlicht Haushalt</span><span class="chip review">待确认</span></span><span class="lc-sub">Germany · 硅胶收纳盒</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:14</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Aiko Tanaka</b> Kurashi Store</span><span class="chip review">待确认</span></span><span class="lc-sub">Japan · 不锈钢保温杯</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:05</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Casa Brisa</b></span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Spain · 竹制砧板</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 09:58</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 08:55</span><span class="tag"><span class="chip fail"><svg class="ic" aria-hidden="true" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></span></span></a></li>
+        </ul>
+      </div>
+      <div class="toast keep" role="status"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>已导出 <span class="num">16</span> 位。另有 <span class="num">2</span> 位客户的资料有问题，没有导出，请截图告诉团队管理员。</span><button class="btn text" type="button">知道了</button></div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">22-05 导出成功，但有 2 行被服务器跳过：面板关闭后出这条提示条，和 20-04“录音被打断”同一种（位置、样子、信息图标），不自动消失，右侧“知道了”。数字用实际导出的条数和跳过的条数（服务器给）。没有跳过时照旧是 4 秒消失的“已导出 M 位”。</p>
+  </div>
+
+  <!-- 06 “待确认”为空 · 成员 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="false">全部</button><button aria-pressed="true">待确认</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="empty-state">
+          <h2>没有等你确认的客户</h2>
+          <p>其余的要由录入的同事或管理员确认。</p>
+        </div>
+      </div>
+      {{TABBAR:leads:0}}
+    </div>
+    <p class="frame-caption">22-06 “待确认”筛选为空（成员，没有搜索词）：样子同 11-03。成员的“待确认”只含轮到本人确认的客户，所以第二句说明别人录的去哪里确认。没有按钮。数量为 0 时按钮只写“待确认”，不带数字（Product Owner 2026-12-23）。</p>
+  </div>
+
+  <!-- 07 “待确认”为空 · 管理员 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll">
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="false">全部</button><button aria-pressed="true">待确认</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="empty-state">
+          <h2>没有待确认的客户</h2>
+        </div>
+      </div>
+      {{TABBAR:leads:0}}
+    </div>
+    <p class="frame-caption">22-07 “待确认”筛选为空（管理员）：管理员的“待确认”是全队，全队都没有了，只写一句。</p>
+  </div>
+
+  <!-- 08 对照：保留头像圆点 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:2 条未上传}}
+      <div class="scroll scrolled">
+        <ul class="lead-cards" aria-label="客户">
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Sofia Marin</b> Atelier Lumen</span><span class="chip done">✓ 已确认</span></span><span class="lc-rec with-dot"><span class="who-dot" aria-hidden="true">李</span><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 17:40</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span><span class="chip review">待确认</span></span><span class="lc-sub">Italy · 陶瓷餐具</span><span class="lc-rec with-dot"><span class="who-dot" aria-hidden="true">王</span><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 16:10</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Maximilian Alexander von Hohenberg-Schwarzenfeld</b> Schwarzenfeld Haushaltswaren und Küchenbedarf GmbH &amp; Co. KG</span><span class="chip review">待确认</span></span><span class="lc-sub">Austria · 不锈钢厨具套装</span><span class="lc-rec with-dot"><span class="who-dot" aria-hidden="true">王</span><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 15:02</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Pieter de Vries</b> Huis &amp; Haard</span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Netherlands · 藤编收纳篮</span><span class="lc-rec with-dot"><span class="who-dot" aria-hidden="true">Z</span><span class="who" title="zhang.wei.export2024"><span class="sr-only">录入人 </span>zhang.wei.export2024</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 14:30</span><span class="tag"><span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。"><span class="sr-only">，</span>时间已校正</span></span></span></a></li>
+        </ul>
+      </div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">22-08 对照（不采用）：和 22-01 同一组卡片，录入人前保留原 05 的头像圆点（18px + 4px 间距）。最后一张的长名字因此少显示约 22px。默认按 22-01 不画圆点。</p>
+  </div>
+</div>
+
+<!-- 09、10 桌面：不是手机，不放进 .board，audit-mockups.mjs 不处理；截图由仓库外脚本截，见开发记录。 -->
+<div class="desk-board">
+  <div class="desk-wrap">
+    <div class="desk">
+      <div class="shell">
+        {{CTX:local:2 条未上传}}
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <ul class="lead-cards" aria-label="客户">
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:20</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Lena Vogt</b> Nordlicht Haushalt</span><span class="chip review">待确认</span></span><span class="lc-sub">Germany · 硅胶收纳盒</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:14</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Aiko Tanaka</b> Kurashi Store</span><span class="chip review">待确认</span></span><span class="lc-sub">Japan · 不锈钢保温杯</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:05</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Casa Brisa</b></span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Spain · 竹制砧板</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 09:58</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 08:55</span><span class="tag"><span class="chip fail"><svg class="ic" aria-hidden="true" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Sofia Marin</b> Atelier Lumen</span><span class="chip done">✓ 已确认</span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 17:40</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span><span class="chip review">待确认</span></span><span class="lc-sub">Italy · 陶瓷餐具</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 16:10</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Maximilian Alexander von Hohenberg-Schwarzenfeld</b> Schwarzenfeld Haushaltswaren und Küchenbedarf GmbH &amp; Co. KG</span><span class="chip review">待确认</span></span><span class="lc-sub">Austria · 不锈钢厨具套装</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 15:02</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Pieter de Vries</b> Huis &amp; Haard</span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Netherlands · 藤编收纳篮</span><span class="lc-rec"><span class="who" title="zhang.wei.export2024"><span class="sr-only">录入人 </span>zhang.wei.export2024</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 14:30</span><span class="tag"><span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。"><span class="sr-only">，</span>时间已校正</span></span></span></a></li>
+        </ul>
+      </div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">22-09 客户列表（桌面 1280×800）：单列，和手机同一种卡片；外壳正文最宽 576px（卡片 544px 宽），不加列、不分两栏。</p>
+  </div>
+  <div class="desk-wrap">
+    <div class="desk w1024">
+      <div class="shell">
+        {{CTX:local:2 条未上传}}
+        <div class="search"><input class="search-input" placeholder="搜公司、联系人" aria-label="搜索客户"></div>
+        <div class="chip-filters" role="group" aria-label="筛选"><button aria-pressed="true">全部</button><button aria-pressed="false">待确认 5</button><button aria-pressed="false">已确认</button><button aria-pressed="false">我录的</button></div>
+        <div class="export-row"><span>导出 Excel <small>已确认 18 位</small></span><button class="btn text" type="button">导出</button></div>
+        <ul class="lead-cards" aria-label="客户">
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:20</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Lena Vogt</b> Nordlicht Haushalt</span><span class="chip review">待确认</span></span><span class="lc-sub">Germany · 硅胶收纳盒</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:14</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Aiko Tanaka</b> Kurashi Store</span><span class="chip review">待确认</span></span><span class="lc-sub">Japan · 不锈钢保温杯</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 10:05</span><span class="tag"><span class="chip flow"><span class="spin" aria-hidden="true"></span><span class="sr-only">，</span>整理中</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Casa Brisa</b></span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Spain · 竹制砧板</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 09:58</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>陈一</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-12 08:55</span><span class="tag"><span class="chip fail"><svg class="ic" aria-hidden="true" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Sofia Marin</b> Atelier Lumen</span><span class="chip done">✓ 已确认</span></span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 17:40</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>未命名客户</b></span><span class="chip review">待确认</span></span><span class="lc-sub">Italy · 陶瓷餐具</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 16:10</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Maximilian Alexander von Hohenberg-Schwarzenfeld</b> Schwarzenfeld Haushaltswaren und Küchenbedarf GmbH &amp; Co. KG</span><span class="chip review">待确认</span></span><span class="lc-sub">Austria · 不锈钢厨具套装</span><span class="lc-rec"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 15:02</span></span></a></li>
+          <li><a class="lead-card" href="#"><span class="lc-top"><span class="lc-name"><b>Pieter de Vries</b> Huis &amp; Haard</span><span class="chip done">✓ 已确认</span></span><span class="lc-sub">Netherlands · 藤编收纳篮</span><span class="lc-rec"><span class="who" title="zhang.wei.export2024"><span class="sr-only">录入人 </span>zhang.wei.export2024</span><span class="when"><span class="sep" aria-hidden="true">·</span><span class="sr-only">，记录时间 </span>03-11 14:30</span><span class="tag"><span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。"><span class="sr-only">，</span>时间已校正</span></span></span></a></li>
+        </ul>
+      </div>
+      {{TABBAR:leads:5}}
+    </div>
+    <p class="frame-caption">22-10 客户列表（桌面 1024×768）：和 1280 宽相同，正文宽度不变。</p>
+  </div>
+</div>
