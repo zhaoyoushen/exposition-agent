@@ -33,6 +33,8 @@ import { useLeadProcessingPoll } from "./lead-processing-tag";
 
 const FILTERS: LeadFilter[] = ["all", "pending", "confirmed", "mine"];
 const SEARCH_DELAY_MS = 300;
+/** 从删除回到列表后，多长时间内吞掉列表里的点击（U2：删除按钮上多按的几下）。 */
+const DELETE_TAP_GUARD_MS = 500;
 
 /** 读取失败时给用户的原因句：明确拒绝（4xx）用服务器的说明，其余按通用文案。 */
 function reasonOf(error: unknown): string {
@@ -83,6 +85,18 @@ export function LeadList({
   useLayoutEffect(() => {
     if (initial.fromDelete) window.scrollTo(0, 0);
   }, [initial.fromDelete]);
+  // U2（PO）：在删除确认面板上连点主按钮，第一下删除并回到列表，后面几下会落在列表顶部的卡片上，
+  // 打开另一位客户。回到列表后的 500 毫秒里吞掉卡片列表里的点击（只拦 click，不改 pointer-events，
+  // 滚动照常；搜索、筛选、横幅按钮不拦）；之后有意的点击照常。只在从删除回来时生效。
+  const guardUntil = useRef(0);
+  useEffect(() => {
+    if (initial.fromDelete) guardUntil.current = performance.now() + DELETE_TAP_GUARD_MS;
+  }, [initial.fromDelete]);
+  const swallowEarlyTaps = useCallback((event: React.MouseEvent) => {
+    if (performance.now() >= guardUntil.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, []);
   const [filter, setFilter] = useState<LeadFilter>(initial.snapshot?.filter ?? "all");
   const [query, setQuery] = useState(initial.snapshot?.query ?? "");
   const [page, setPage] = useState<LeadListPage | null>(initial.snapshot?.page ?? null);
@@ -436,7 +450,11 @@ export function LeadList({
               {stale.reason}
             </Banner>
           ) : null}
-          <div ref={listRef} aria-busy={loading || refreshing || firstLoad || undefined}>
+          <div
+            ref={listRef}
+            aria-busy={loading || refreshing || firstLoad || undefined}
+            onClickCapture={swallowEarlyTaps}
+          >
             {firstLoad ? (
               <Skeleton />
             ) : readError ? (

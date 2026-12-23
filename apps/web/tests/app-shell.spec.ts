@@ -1402,7 +1402,16 @@ test("EA-19 O1：在长详情页底部删除客户后回到列表，从顶部开
       deleted = true;
       return route.fulfill({ status: 204 });
     }
-    return json(route, { ...lead(), ...target, messages: longMessages });
+    return json(route, {
+      ...lead(),
+      ...target,
+      confirmed_data: {
+        contact_name: "Lena Vogt",
+        company: "Nordlicht Haushalt",
+        country: "Germany",
+      },
+      messages: longMessages,
+    });
   });
   // EA-20 C17：确认面板打开时读删除摘要（没有别人录的，主操作“删除客户”）。
   await page.route(`**/api/v1/leads/${target.id}/delete-summary`, (route) =>
@@ -1447,6 +1456,8 @@ test("EA-19 O1：在长详情页底部删除客户后回到列表，从顶部开
   // (1) 从顶部开始：搜索框、筛选和第一张卡片都在屏幕里。
   await expect(cards).toHaveCount(8);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  // 截图趁“已删除 X”还在（4 秒）时拍。
+  await shootEa19(page, "11-after-delete-top");
   await expect(search).toBeInViewport();
   await expect(page.getByRole("group", { name: "筛选" })).toBeInViewport();
   await expect(cards.first()).toBeInViewport();
@@ -1461,7 +1472,88 @@ test("EA-19 O1：在长详情页底部删除客户后回到列表，从顶部开
   expect(
     await page.evaluate(() => (window as unknown as { __seen: { flash: boolean } }).__seen.flash),
   ).toBe(false);
-  await shootEa19(page, "11-after-delete-top");
+});
+
+test("EA-19 U2：删除按钮快速连点三次只删一位，回到列表顶部后不会点开别的客户；稍后正常点卡片能打开（360×640）", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  const target = card(2, {
+    company: "Nordlicht Haushalt",
+    contact_name: "Lena Vogt",
+    country: "Germany",
+    product: "硅胶收纳盒",
+  });
+  const others = Array.from({ length: 8 }, (_, i) =>
+    card(i + 3, {
+      company: `Casa Brisa ${i}`,
+      contact_name: `Marco Ruiz ${i}`,
+      country: "Spain",
+      product: "竹制砧板",
+    }),
+  );
+  let deleted = false;
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, (route) =>
+    json(route, {
+      items: deleted ? others : [target, ...others],
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 5 },
+      filter: "all",
+      q: null,
+    }),
+  );
+  const deletes: string[] = [];
+  const opened: string[] = [];
+  await page.route(/\/api\/v1\/leads\/[^/]+$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").pop()!;
+    if (route.request().method() === "DELETE") {
+      deletes.push(id);
+      deleted = true;
+      return route.fulfill({ status: 204 });
+    }
+    opened.push(id);
+    const row = [target, ...others].find((item) => item.id === id)!;
+    return json(route, { ...lead(), ...row, messages: lead().messages });
+  });
+  await page.route(`**/api/v1/leads/${target.id}/delete-summary`, (route) =>
+    json(route, {
+      record_count: 1,
+      others_record_count: 0,
+      other_recorder_count: 0,
+      other_recorders: [],
+    }),
+  );
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/leads");
+  const cards = page.getByRole("list", { name: "客户" }).getByRole("link");
+  await expect(cards).toHaveCount(9);
+  await cards.first().click();
+  await expect(page).toHaveURL(new RegExp(`/leads/${target.id}$`));
+  await page
+    .getByRole("region", { name: "更多操作" })
+    .getByRole("button", { name: "删除这位客户" })
+    .click();
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "删除客户", exact: true });
+  await expect(confirm).toBeVisible();
+  const box = (await confirm.boundingBox())!;
+  opened.length = 0;
+  // 同一个位置连点三次，间隔 200ms（手指在主按钮上多按了两下）。
+  for (let i = 0; i < 3; i += 1) {
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(200);
+  }
+  await page.waitForTimeout(300);
+  expect(deletes).toEqual([target.id]);
+  await expect(page).toHaveURL(/\/leads$/);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(opened).toEqual([]);
+  await expect(page.getByRole("status").filter({ hasText: "已删除" })).toHaveCount(1);
+  await expect(cards).toHaveCount(8);
+  // 过一会儿正常点一张卡片：能打开。
+  await page.waitForTimeout(800);
+  await cards.first().click();
+  await expect(page).toHaveURL(new RegExp(`/leads/${others[0].id}$`));
 });
 
 function detail(timezone: string) {
