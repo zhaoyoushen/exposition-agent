@@ -98,7 +98,6 @@ export function SyncPanel() {
     }
     setConfirm(null);
     setToast(`已放弃 ${result.deleted} 条内容`);
-    window.setTimeout(() => setToast(null), 4000);
   }
 
   if (confirm) {
@@ -210,7 +209,7 @@ export function SyncPanel() {
           ) : null}
         </div>
       </Sheet>
-      <FloatingToast text={toast} />
+      <FloatingToast text={toast} onHide={() => setToast(null)} />
     </>
   );
 }

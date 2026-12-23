@@ -162,3 +162,57 @@ export function shortDate(iso: string): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
+
+/**
+ * 团队设置（GET/PATCH /team，Q5；EA-20 公司背景与术语页）。`can_edit` 由服务器按角色给出，
+ * 前端只照着决定显示编辑界面还是只读视图。三个文字字段服务器存的是去掉首尾空白后的值。
+ */
+export type TeamSettings = {
+  id: string;
+  name: string;
+  company_name: string;
+  company_background: string;
+  product_glossary: string;
+  updated_at: string;
+  can_edit: boolean;
+};
+
+export type TeamSettingsField = "company_name" | "company_background" | "product_glossary";
+
+export const getTeamSettings = () => apiRequest("/team") as Promise<TeamSettings>;
+
+/**
+ * 保存团队设置：只带改过的字段（缺省的字段服务器不改，另一位管理员刚改的内容不会被旧值覆盖）。
+ * `requestId` 是 EA-22 提交编号（回执种类 team_update）：重试复用，结果不明确时按它查询 /sync/receipts。
+ */
+export const updateTeamSettings = (
+  changes: Partial<Record<TeamSettingsField, string>>,
+  requestId: string,
+) =>
+  apiRequest("/team", {
+    method: "PATCH",
+    body: JSON.stringify({ ...changes, request_id: requestId }),
+  }) as Promise<TeamSettings>;
+
+/**
+ * “我现在在哪个团队”的 id（D4 结果不明确后的判断，QA EA-QA-19 F1，架构师 2026-12-23 的规则）：
+ * - `in`：读到当前团队的 id；
+ * - `none`：服务器明确说没有有效团队（403 TEAM_REQUIRED / TEAM_MEMBERSHIP_REVOKED），“没有团队”也是一个答案；
+ * - `failed`：没有回应、超时、5xx 或读不懂，什么也不能断定。
+ * 比较的是 id 不是名字：名字不唯一，自己的团队和 A 同名时按名字会误判“已加入”。
+ * 只读、不会建任何东西：GET /team 不经过 /me（/me 会给没有团队的人自动建个人团队）。
+ */
+export type CurrentTeam =
+  { kind: "in"; id: string } | { kind: "none" } | { kind: "failed"; reason: FailureReason };
+
+export async function readCurrentTeam(): Promise<CurrentTeam> {
+  try {
+    const body = (await apiRequest("/team")) as { id?: unknown } | null;
+    return typeof body?.id === "string"
+      ? { kind: "in", id: body.id }
+      : { kind: "failed", reason: "unreadable" };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) return { kind: "none" };
+    return { kind: "failed", reason: failureReason(error) };
+  }
+}

@@ -75,8 +75,7 @@ describe("从邀请页注册", () => {
     expect(screen.getByRole("link", { name: "登录" }).getAttribute("href")).toBe(
       "/login?next=%2Fjoin",
     );
-    expect(screen.getByRole("link", { name: "注册账号" }).getAttribute("href")).toBe(
-      "/register?next=%2Fjoin",
-    );
+    // 注册页不再链接到自己（EA-20 第 10 条）；登录页同理不再出现“登录”链接。
+    expect(screen.queryByRole("link", { name: "注册账号" })).toBeNull();
   });
 });

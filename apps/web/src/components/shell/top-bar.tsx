@@ -101,7 +101,11 @@ function ExhibitionSwitcher() {
           切换失败，请检查网络后重试。
         </p>
       ) : null}
-      <ul className="m-0 mb-4 grid list-none gap-2 p-0">
+      {/*
+       * grid-cols-[minmax(0,1fr)]：网格列默认按内容的最小宽度撑开，单行省略的副标题（nowrap）会把整行
+       * 撑到几百像素宽，“当前”和对勾被挤出屏幕（EA-20 视觉验收）。限制为可收缩的一列。
+       */}
+      <ul className="m-0 mb-4 grid list-none grid-cols-[minmax(0,1fr)] gap-2 p-0">
         {sortForSwitcher(exhibitions, now).map((item) => {
           const selected = item.id === current?.id;
           return (
@@ -119,19 +123,22 @@ function ExhibitionSwitcher() {
                   focusRing,
                 )}
               >
+                {/* 展会名最多两行，任意位置折行，放不下时省略号；副标题一行，省略号（Designer 2026-12-23）。 */}
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-body font-bold text-ink">{item.name}</span>
+                  <span className="line-clamp-2 text-body font-bold text-ink [overflow-wrap:anywhere]">
+                    {item.name}
+                  </span>
                   <span className="block truncate text-meta text-muted">
                     {exhibitionSubtitle(item, now)}
                   </span>
                 </span>
                 {selected ? (
-                  <span className="inline-flex items-center gap-1 text-meta font-semibold text-booth-deep">
+                  <span className="inline-flex shrink-0 items-center gap-1 text-meta font-semibold text-booth-deep">
                     <CheckIcon />
                     当前
                   </span>
                 ) : busyId === item.id ? (
-                  <span className="text-meta text-muted">正在切换…</span>
+                  <span className="shrink-0 text-meta text-muted">正在切换…</span>
                 ) : null}
               </button>
             </li>

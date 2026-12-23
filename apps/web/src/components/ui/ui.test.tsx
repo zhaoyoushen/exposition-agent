@@ -236,7 +236,7 @@ describe("Sheet", () => {
     expect(dialog.hasAttribute("open")).toBe(true);
   });
 
-  it("busy 时：面板内按钮全部禁用（含关闭），Esc 和点遮罩都不关闭；加载中的按钮保持忙碌", async () => {
+  it("busy 时：面板内按钮全部不可用（含关闭），Esc 和点遮罩都不关闭；加载中的按钮保持忙碌且保留焦点", async () => {
     const onClose = vi.fn();
     const { rerender } = render(
       <Sheet open busy onClose={onClose} title="移除 李强？">
@@ -249,13 +249,16 @@ describe("Sheet", () => {
     const cancelButton = within(dialog).getByRole("button", {
       name: "先不移除",
     }) as HTMLButtonElement;
-    // 按钮本身的 disabled 属性不变，禁用来自外层 <fieldset disabled>，所以用 :disabled 判断。
-    expect(close.matches(":disabled")).toBe(true);
-    expect(cancelButton.matches(":disabled")).toBe(true);
-    expect(within(dialog).getByRole("button", { name: "正在移除" }).getAttribute("aria-busy")).toBe(
-      "true",
-    );
+    // 不用原生 disabled（会把焦点拿走，EA-20 第 15 条）：aria-disabled + 面板拦截点击。
+    expect(close.matches(":disabled")).toBe(false);
+    expect(close.getAttribute("aria-disabled")).toBe("true");
+    expect(cancelButton.getAttribute("aria-disabled")).toBe("true");
+    const loading = within(dialog).getByRole("button", { name: "正在移除" });
+    expect(loading.getAttribute("aria-busy")).toBe("true");
+    loading.focus();
+    expect(document.activeElement).toBe(loading);
     await userEvent.click(close);
+    await userEvent.click(cancelButton);
     const cancel = new Event("cancel", { cancelable: true });
     dialog.dispatchEvent(cancel);
     expect(cancel.defaultPrevented).toBe(true);
@@ -269,6 +272,8 @@ describe("Sheet", () => {
     );
     await userEvent.click(screen.getByRole("dialog"));
     expect(onClose).toHaveBeenCalledTimes(1);
+    // 结束后去掉面板加上的 aria-disabled，焦点仍在原来的按钮上。
+    expect(screen.getByRole("button", { name: "关闭" }).hasAttribute("aria-disabled")).toBe(false);
   });
 
   it("标题可以在任意位置折行，长名字不会把“关闭”挤出屏幕", () => {

@@ -104,12 +104,6 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
     clearRecovered();
   };
 
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
-
   const mine = queue.items.filter((item) => item.exhibitionId === exhibition.id);
   const banner = chooseHomeBanner(
     queue.items,
@@ -275,11 +269,11 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
       {shownInterrupted ? (
         <FloatingToast
           text={shownInterrupted}
-          aboveNav
+          stays
           action={{ label: "知道了", onClick: dismissInterrupted }}
         />
       ) : (
-        <FloatingToast text={toast} aboveNav />
+        <FloatingToast text={toast} onHide={() => setToast(null)} />
       )}
     </div>
   );

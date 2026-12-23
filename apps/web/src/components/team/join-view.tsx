@@ -1,15 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { PublicFrame } from "@/components/public-frame";
 import { AppPage } from "@/components/shell/app-page";
 import { ActionBar } from "@/components/ui/action-bar";
 import { Banner, bannerActionClassName } from "@/components/ui/banner";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { cx, focusRing } from "@/components/ui/cx";
+import { FieldError } from "@/components/ui/field";
+import { FloatingToast } from "@/components/ui/floating-toast";
 import { Sheet } from "@/components/ui/sheet";
+import type { JoinResult } from "@/lib/join-in-flight";
 import { FAILURE_TEXT, RECHECK_TEXT, tokenFromText, type FailureReason } from "@/lib/team-api";
+import { useDocumentTitle } from "@/lib/use-document-title";
 
 /**
  * /join 的全部状态（docs/ux/states.md §8.1，样稿 14-03、14-04、14-05、15-01 至 15-18）。
@@ -98,6 +103,9 @@ type Props = JoinHandlers & {
   local?: JoinLocal;
   /** 本机有没上传的内容时，“换一个账号”换成 §8.2 的面板（由调用方渲染）。 */
   onSwitchWithLocal?: () => void;
+  /** D4：同一标签页里先前加入另一个团队（A）的结果，浮动提示条显示。 */
+  joinNotice?: JoinResult | null;
+  onDismissJoinNotice?: () => void;
   /** 当前登录账号的邮箱（取自登录状态，不调接口；第 28 条）。 */
   accountEmail?: string | null;
   /** 预览页用：直接打开“换一个账号”面板。 */
@@ -106,6 +114,8 @@ type Props = JoinHandlers & {
 
 export function JoinView(props: Props) {
   const { state } = props;
+  // 网页标签标题（EA-20 第 5 条）：确认页写要加入的团队名，其余写“加入团队”。
+  useDocumentTitle(state.kind === "confirm" ? `加入“${state.teamName}”` : "加入团队");
   switch (state.kind) {
     case "opening":
       // 判断登录状态和邀请链接期间只显示“正在打开…”，不先闪“正在加入团队…”（Designer e914）。
@@ -198,6 +208,13 @@ function SignedIn(props: Props) {
   const { state, accountEmail, onBack } = props;
   const [switchOpen, setSwitchOpen] = useState(props.initialSwitchOpen ?? false);
   const [switching, setSwitching] = useState(false);
+  // D2（EA-20 第 11 条）：结果出现时让读屏知道——焦点移到结果标题（h1，tabIndex=-1），读屏会读出标题；
+  // 不用包住整页的 live 区域（会把整页再读一遍）。只在换了一种结果（或换了团队）时移动，
+  // 同一种结果里的变化（加入中、横幅）不抢焦点，横幅自己有 role=alert。
+  const headingKey = "teamName" in state ? `${state.kind}:${state.teamName}` : state.kind;
+  useEffect(() => {
+    document.querySelector<HTMLElement>("[data-join-heading]")?.focus({ preventScroll: true });
+  }, [headingKey]);
   const inFlight = state.kind === "confirm" && state.phase !== "idle";
   // 第 28 条：确认页、已经是成员页、两个拒绝页显示当前账号；核对中、核对失败、
   // 没有找到邀请链接、链接无效、成功页不显示（states.md §8.1“当前账号”）。
@@ -227,6 +244,9 @@ function SignedIn(props: Props) {
     >
       {account}
       <SignedInBody {...props} />
+      {props.joinNotice ? (
+        <JoinNoticeToast notice={props.joinNotice} onDismiss={props.onDismissJoinNotice} />
+      ) : null}
       {showAccount ? (
         <Sheet
           open={switchOpen}
@@ -367,7 +387,11 @@ function SignedInBody(props: Props) {
             </Banner>
           ) : null}
           {/* 标题任意位置折行、不省略（15-04 长团队名）。 */}
-          <h1 className="m-0 text-name font-bold text-ink [overflow-wrap:anywhere]">
+          <h1
+            data-join-heading=""
+            tabIndex={-1}
+            className="m-0 text-name font-bold text-ink [overflow-wrap:anywhere] focus:outline-none"
+          >
             加入“{state.teamName}”？
           </h1>
           <LocalBanner {...props} />
@@ -660,11 +684,7 @@ function PasteForm({ label, onPaste }: { label: string; onPaste?: Props["onPaste
             )}
           />
         </label>
-        {error ? (
-          <p id={errorId} className="m-0 text-meta text-alert-ink">
-            {error}
-          </p>
-        ) : null}
+        {error ? <FieldError id={errorId}>{error}</FieldError> : null}
       </div>
       {/* 写“继续”不写“加入”：粘贴的链接也是先核对再到确认页，不会直接加入（15-17）。 */}
       <Button type="submit" size="lg" block loading={busy}>
@@ -710,7 +730,13 @@ function Result({
       >
         {glyph}
       </span>
-      <h1 className="m-0 text-name font-bold text-ink [overflow-wrap:anywhere]">{title}</h1>
+      <h1
+        data-join-heading=""
+        tabIndex={-1}
+        className="m-0 text-name font-bold text-ink [overflow-wrap:anywhere] focus:outline-none"
+      >
+        {title}
+      </h1>
       {children}
     </>
   );
@@ -721,5 +747,34 @@ function Result({
         {content}
       </main>
     </div>
+  );
+}
+
+/**
+ * D4：A 的结果（Designer 2026-12-23），用 PR #41 的浮动提示条，不放在 B 的页面里当横幅
+ * （B 的页面可能有自己的横幅，同一屏只能有一条）：
+ * - 已加入：“你已加入“A”。”，4 秒自动消失；
+ * - 被拒绝：“没有加入“A”。”后面接原因，不自动消失，右侧“知道了”；
+ * - 不确定：“没能确认是否已加入“A”。”，不自动消失，右侧“查看团队”（到 /team）。
+ */
+function JoinNoticeToast({ notice, onDismiss }: { notice: JoinResult; onDismiss?: () => void }) {
+  const router = useRouter();
+  const dismiss = () => onDismiss?.();
+  if (notice.kind === "joined")
+    return <FloatingToast text={`你已加入“${notice.teamName}”。`} onHide={dismiss} />;
+  if (notice.kind === "not_joined")
+    return (
+      <FloatingToast
+        text={`没有加入“${notice.teamName}”。${notice.reason ?? ""}`}
+        stays
+        action={{ label: "知道了", onClick: dismiss }}
+      />
+    );
+  return (
+    <FloatingToast
+      text={`没能确认是否已加入“${notice.teamName}”。`}
+      stays
+      action={{ label: "查看团队", onClick: () => router.push("/team") }}
+    />
   );
 }

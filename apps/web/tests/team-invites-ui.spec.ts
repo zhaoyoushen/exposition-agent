@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { installFocusSampler, minRatio, tabWalk } from "./support/focus-sampler";
 import {
   api,
@@ -164,7 +165,10 @@ test("长团队名在 /join 确认页和结果页 360 宽下折行不溢出", as
   const long = "Nordwind-International-Trade-Fair-Sales-Team-" + "超长团队名称".repeat(8);
   const admin = await createUser(request, "longteam");
   await api(request, admin, "GET", "/me");
-  await api(request, admin, "PATCH", "/team", { name: long.slice(0, 120) });
+  await api(request, admin, "PATCH", "/team", {
+    name: long.slice(0, 120),
+    request_id: randomUUID(),
+  });
   const token = (await (await api(request, admin, "POST", "/team/invite")).json()).token;
   const user = await createUser(request, "longjoin");
   await page.setViewportSize({ width: 360, height: 640 });

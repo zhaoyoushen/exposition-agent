@@ -59,12 +59,6 @@ export function LeadAppend({
     previous.current = mine.length;
   }, [mine.length, onUploaded]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
-
   function done(result: CaptureDone) {
     setMode(null);
     if (result.kind === "mic_error") {
@@ -123,7 +117,7 @@ export function LeadAppend({
         online={queue.online}
         onDone={done}
       />
-      <FloatingToast text={toast} />
+      <FloatingToast text={toast} onHide={() => setToast(null)} />
     </div>
   );
 }

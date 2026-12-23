@@ -8,7 +8,7 @@
  * 区别是浏览器里“进程”就是这一次页面加载。
  *
  * 清除时机（第 26 条）：登录成功、发现已登录（含别的标签页登录）、点“重新注册”、
- * 离开加入流程、“换一个账号”。订阅接口给 useSyncExternalStore 用，持有处变化时页面跟着重画。
+ * 离开加入流程（路由离开 /join 时、新页面绘制之前，见 components/signup-route-guard.tsx）、“换一个账号”。订阅接口给 useSyncExternalStore 用，持有处变化时页面跟着重画。
  */
 export type PendingSignup = { email: string; password: string };
 

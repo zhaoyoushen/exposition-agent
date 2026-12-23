@@ -71,7 +71,9 @@ function currentMembership(token: string, userId: string): Promise<Membership> {
  * 读 /me 时服务器会给没有团队的人自动建一个空的个人团队，新同事核对邀请前就会多出一个
  * “加入时会被删除”的团队，确认页会错误地显示三句版。这两个接口也不需要 X-Membership-Epoch。
  */
-const NO_MEMBERSHIP_PATHS = new Set(["/me", "/invites/preview", "/invites/accept"]);
+// GET/PATCH /team 也不需要 epoch；接受邀请结果不明确后要读“我现在在哪个团队”（D4，QA EA-QA-19 F1），
+// 这时不能先读 /me——没有团队的人会被自动建一个个人团队（同上）。
+const NO_MEMBERSHIP_PATHS = new Set(["/me", "/invites/preview", "/invites/accept", "/team"]);
 
 export function resetMembership(): void {
   membership = null;

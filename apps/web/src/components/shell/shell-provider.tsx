@@ -13,11 +13,13 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import type { DataFlow } from "@/content/data-use-notice";
 import { ApiError, apiRequest, resetMembership } from "@/lib/api-client";
+import { forgetJoins } from "@/lib/join-in-flight";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
 import { readFailureText } from "@/lib/request-failure";
 import { DeviceQueueProvider, type CaptureBase } from "../device/device-queue";
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
 import { signOutThisDevice } from "@/lib/sign-out";
+import { useOnForeground } from "@/lib/use-on-foreground";
 import { useAuth } from "../auth-provider";
 import { usePendingCount } from "./use-pending-count";
 
@@ -146,6 +148,12 @@ function ShellStateProvider({
   const [exhibitions, setExhibitions] = useState<Exhibition[]>([]);
   const [current, setCurrent] = useState<Exhibition | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // 回到前台时的重新读取是“安静的”：读取失败不把整页换成出错（页面上已有可用的数据），下次回来再读。
+  const silent = useRef(false);
+  const currentIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    currentIdRef.current = current?.id ?? null;
+  }, [current]);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [offline, setOffline] = useState(false);
   // 递增的“票号”：只接受最后一次读取或切换的结果，旧响应晚到时丢弃。
@@ -156,6 +164,8 @@ function ShellStateProvider({
   useEffect(() => {
     const ticket = ++generation.current;
     const stale = () => ticket !== generation.current;
+    const quiet = silent.current;
+    silent.current = false;
     (async () => {
       try {
         const [meBody, profile, page] = await Promise.all([
@@ -164,7 +174,9 @@ function ShellStateProvider({
           apiRequest(`/exhibitions?limit=${SHELL_EXHIBITION_LIMIT}`) as Promise<ExhibitionPage>,
         ]);
         if (stale()) return;
-        const lastId = profile.last_exhibition_id;
+        // 回到前台的重新读取：用户在本次使用中选的展会不能被选择规则改掉（规则只在外壳加载时用一次），
+        // 所以以界面上的当前展会为准，只更新它的资料；它已被删除或没有权限时才重新按规则选。
+        const lastId = (quiet && currentIdRef.current) || profile.last_exhibition_id;
         let candidates = page.items;
         if (lastId && !candidates.some((item) => item.id === lastId)) {
           // “最近打开”的展会不在第一页：先单独读取，选择规则第 1 条要看它是否在展期内。
@@ -175,11 +187,16 @@ function ShellStateProvider({
           if (stale()) return;
           if (last) candidates = [...candidates, last];
         }
-        const choice = chooseCurrentExhibition(
-          candidates,
-          candidates.some((item) => item.id === lastId) ? lastId : null,
-          new Date(),
-        );
+        const kept = quiet
+          ? candidates.find((item) => item.id === currentIdRef.current)
+          : undefined;
+        const choice = kept
+          ? { id: kept.id, changed: false }
+          : chooseCurrentExhibition(
+              candidates,
+              candidates.some((item) => item.id === lastId) ? lastId : null,
+              new Date(),
+            );
         const chosen = candidates.find((item) => item.id === choice.id) ?? null;
         if (choice.changed && chosen) {
           // 自动选择的结果写回服务器；失败不影响使用，下次打开会重新选择。
@@ -200,7 +217,7 @@ function ShellStateProvider({
           currentId: chosen?.id ?? null,
         }).catch(() => undefined);
       } catch (err) {
-        if (stale()) return;
+        if (stale() || quiet) return;
         // 离线打开：用手机上存的外壳数据，记录照常可用；内容存在手机上，联网后上传（EA-08）。
         if (offlineFailure(err)) {
           const cached = await getMeta<ShellSnapshot>(snapshotKey(userId)).catch(() => null);
@@ -228,6 +245,18 @@ function ShellStateProvider({
     setStatus("loading");
     setAttempt((value) => value + 1);
   }, []);
+
+  // 页面回到前台时重新读取当前展会（EA-20 第 6 条）：别的设备可能切换了展会、改了日期或删除了展会。
+  // 走和首次读取同一套选择规则；首次读取还没完成或失败时不插手（失败页有自己的“重新读取”）。
+  const statusRef = useRef(status);
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+  useOnForeground(() => {
+    if (statusRef.current !== "ready") return;
+    silent.current = true;
+    setAttempt((value) => value + 1);
+  });
 
   const switchExhibition = useCallback(
     async (id: string) => {
@@ -270,6 +299,8 @@ function ShellStateProvider({
       return failure;
     }
     resetMembership();
+    // 正在路上的加入团队结果属于这个账号，退出后不能显示给下一个登录的人（D4 条件 2）。
+    forgetJoins();
     router.replace("/login");
     return null;
   }, [router, signingOutRef]);
