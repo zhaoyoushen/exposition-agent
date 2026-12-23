@@ -286,6 +286,16 @@ class SqlLeadRepository:
             id=lead_id,
         )
 
+    async def record_counts_by_author(self, lead_id: UUID) -> dict[UUID, int]:
+        """这位客户的记录按录入人计数（删除客户前的提示，EA-20 C17）。只读，在团队范围内（RLS）。"""
+        rows = await self.rows(
+            """SELECT m.created_by, count(*) AS n FROM app.messages m
+               JOIN app.conversations c ON c.id=m.conversation_id AND c.team_id=m.team_id
+               WHERE m.team_id=:team AND c.lead_id=:lead GROUP BY m.created_by""",
+            lead=lead_id,
+        )
+        return {row["created_by"]: row["n"] for row in rows}
+
     async def list(
         self,
         exhibition_id: UUID,

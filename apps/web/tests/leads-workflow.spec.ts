@@ -146,8 +146,11 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     expect(download.suggestedFilename()).toBe("confirmed-leads.xlsx");
     await download.saveAs(path.join(root, "artifacts/m2-confirmed-test.xlsx"));
     await page.goto(leadUrl);
-    await page.getByRole("button", { name: "删除客户", exact: true }).click();
-    await page.getByRole("button", { name: "确定删除" }).click();
+    // EA-20 C17：删除客户在详情页“更多操作”里，确认面板读完记录数后才能删除。
+    await page.getByRole("button", { name: "删除这位客户" }).click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet).toContainText("条记录会一起删除，不能恢复。");
+    await sheet.getByRole("button", { name: "删除客户", exact: true }).click();
     await expect(page).toHaveURL(/\/leads$/);
     await expect(page.getByRole("region", { name: "客户记录" })).not.toContainText("John");
     await page.getByRole("button", { name: "新建客户" }).click();
