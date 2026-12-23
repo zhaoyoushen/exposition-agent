@@ -50,7 +50,7 @@ type Outcome =
 
 export function ReviewPage({ messageId, fromNotes }: { messageId: string; fromNotes: boolean }) {
   const router = useRouter();
-  const { current } = useShell();
+  const { current, me } = useShell();
   const [records, setRecords] = useState<PendingRecord[] | null>(null);
   const [zone, setZone] = useState<string | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
@@ -112,6 +112,7 @@ export function ReviewPage({ messageId, fromNotes }: { messageId: string; fromNo
       position={fromNotes ? null : `${index + 1} / ${records.length}`}
       zone={zone}
       exhibitionId={current.id}
+      account={me?.user_id}
       fromNotes={fromNotes}
       onDone={() => {
         setFlashNotice("已开始整理");
@@ -127,6 +128,7 @@ function ReviewForm({
   position,
   zone,
   exhibitionId,
+  account,
   fromNotes,
   onDone,
 }: {
@@ -134,6 +136,8 @@ function ReviewForm({
   position: string | null;
   zone?: string;
   exhibitionId: string;
+  /** 打开这一页时登录的账号：提交时核对，别的标签页换了账号就不发（D1）。 */
+  account?: string;
   fromNotes: boolean;
   onDone: () => void;
 }) {
@@ -168,7 +172,7 @@ function ReviewForm({
     }
     setOutcome({ kind: "submitting" });
     const result = await submitWithReceipt(submission, (id) =>
-      submitReview(id, { id: record.id, content: text }, chosen),
+      submitReview(id, { id: record.id, content: text }, chosen, account),
     );
     if (result.status === "succeeded" || result.status === "confirmed") return onDone();
     if (result.status === "rejected")

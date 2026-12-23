@@ -40,6 +40,7 @@ import {
   subscribe,
 } from "@/lib/local-queue/store";
 import { SyncEngine, webLock } from "@/lib/local-queue/sync";
+import { getSupabase } from "@/lib/supabase";
 import { EXPIRY_CHECK_MS } from "@/lib/local-queue/time";
 import type {
   CaptureContext,
@@ -49,7 +50,8 @@ import type {
   QueueCounts,
 } from "@/lib/local-queue/types";
 
-export const LAST_SESSION_KEY = "last_session_user";
+export { LAST_SESSION_KEY } from "@/lib/sign-out";
+import { LAST_SESSION_KEY } from "@/lib/sign-out";
 
 export type DiscardResult =
   { ok: true; deleted: number } | { ok: false; deleted: number; remaining: number };
@@ -82,10 +84,16 @@ export type DeviceQueue = {
   kick: () => void;
   /** 正在上传的那一条（同步面板“上传中”）。 */
   inFlight: string | null;
-  /** 同步面板（点胶囊或横幅的“立即同步”）。`sync`：打开时立即开始上传。 */
+  /**
+   * 同步面板（点胶囊或横幅的“立即同步”）。`sync`：打开时立即开始上传。
+   * `discardBlocked`：打开就是“放弃这 N 条”的二次确认（首页横幅下的按钮，states.md 05-03）。
+   */
   panelOpen: boolean;
-  openPanel: (options?: { sync?: boolean }) => void;
+  openPanel: (options?: { sync?: boolean; discardBlocked?: boolean }) => void;
   closePanel: () => void;
+  /** 面板打开时要直接显示的二次确认；面板读一次后调用 `consumePanelIntent` 清掉。 */
+  panelIntent: "discard_blocked" | null;
+  consumePanelIntent: () => void;
 };
 
 const DeviceQueueContext = createContext<DeviceQueue | null>(null);
@@ -120,6 +128,9 @@ function syncEngine(): SyncEngine {
   engineInstance ??= new SyncEngine({
     api: queueApi,
     sessionUser: () => currentSession.base?.userId ?? null,
+    // 共用的登录会话此刻属于谁：别的标签页换了账号时它先变（D1 的兜底）。
+    currentAccount: async () =>
+      (await getSupabase().auth.getSession()).data.session?.user.id ?? null,
     lock: webLock(),
   });
   return engineInstance;
@@ -178,6 +189,7 @@ export function DeviceQueueProvider({
   const [recovered, setRecovered] = useState<number | null>(null);
   const [inFlight, setInFlight] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [panelIntent, setPanelIntent] = useState<"discard_blocked" | null>(null);
   const session = currentSession;
   const engine = syncEngine();
   useEffect(() => {
@@ -355,10 +367,16 @@ export function DeviceQueueProvider({
       inFlight,
       panelOpen,
       openPanel: (options) => {
+        setPanelIntent(options?.discardBlocked ? "discard_blocked" : null);
         setPanelOpen(true);
         if (options?.sync) void runAll(true);
       },
-      closePanel: () => setPanelOpen(false),
+      closePanel: () => {
+        setPanelOpen(false);
+        setPanelIntent(null);
+      },
+      panelIntent,
+      consumePanelIntent: () => setPanelIntent(null),
     };
   }, [
     userId,
@@ -376,6 +394,7 @@ export function DeviceQueueProvider({
     kick,
     inFlight,
     panelOpen,
+    panelIntent,
   ]);
 
   return (

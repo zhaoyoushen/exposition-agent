@@ -526,6 +526,13 @@ export async function getMeta<T>(key: string): Promise<T | null> {
   return row ? row.value : null;
 }
 
+/** 一个事务删掉几个手机上的小数据（不存在的键直接跳过）。 */
+export async function deleteMeta(keys: string[]): Promise<void> {
+  await transaction(["meta"], "readwrite", (tx) => {
+    for (const key of keys) tx.objectStore("meta").delete(key);
+  });
+}
+
 export async function setMeta<T>(key: string, value: T): Promise<void> {
   await transaction(["meta"], "readwrite", (tx) => {
     tx.objectStore("meta").put({ key, value });

@@ -26,7 +26,12 @@ type Backend = {
   epoch: string;
   teamId: string;
   online: boolean;
-  submits: { body: Record<string, unknown>; epoch: string | null }[];
+  submits: { body: Record<string, unknown>; epoch: string | null; user: string | null }[];
+  /** 设了就等它完成再回答 /me（两个标签页的测试：回答到达前另一个标签页换了账号）。 */
+  holdMe: Promise<void> | null;
+  meRequests: number;
+  /** 展会列表（被移除后得到的个人团队里一个展会都没有：空列表）。 */
+  noExhibitions: boolean;
   reviews: Record<string, unknown>[];
   pending: Record<string, unknown>;
   leads: Record<string, unknown>[];
@@ -51,15 +56,44 @@ function backend(values: Partial<Backend> = {}): Backend {
     },
     leads: [],
     submitStatus: 201,
+    holdMe: null,
+    meRequests: 0,
+    noExhibitions: false,
     ...values,
   };
 }
 
-function fakeJwt(): string {
+function fakeJwt(sub: string = USER_ID): string {
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const exp = Math.floor(NOW.getTime() / 1000) + 10 * 365 * 86400;
-  return `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: USER_ID, exp, role: "authenticated" })}.sig`;
+  return `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub, exp, role: "authenticated" })}.sig`;
 }
+
+/** 浏览器里 Supabase 存的登录会话（虚构账号）。 */
+function sessionFor(sub: string, email: string) {
+  return {
+    access_token: fakeJwt(sub),
+    refresh_token: `ea08-refresh-${sub.slice(-4)}`,
+    token_type: "bearer",
+    expires_in: 3600,
+    expires_at: Math.floor(NOW.getTime() / 1000) + 10 * 365 * 86400,
+    user: { id: sub, aud: "authenticated", role: "authenticated", email },
+  };
+}
+
+/** 请求用的是谁的令牌（替身按它回答，像服务器一样）。 */
+function tokenUser(authorization: string | undefined): string | null {
+  const token = authorization?.split(" ")[1];
+  if (!token) return null;
+  try {
+    return (JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()) as { sub: string })
+      .sub;
+  } catch {
+    return null;
+  }
+}
+
+const OTHER_USER = "7d1c0e4a-1111-4a2b-8c3d-0000000000b2";
 
 function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
@@ -81,14 +115,7 @@ const fair = {
 
 async function stub(page: Page, state: Backend) {
   await page.clock.setFixedTime(NOW);
-  const session = {
-    access_token: fakeJwt(),
-    refresh_token: "ea08-refresh",
-    token_type: "bearer",
-    expires_in: 3600,
-    expires_at: Math.floor(NOW.getTime() / 1000) + 10 * 365 * 86400,
-    user: { id: USER_ID, aud: "authenticated", role: "authenticated", email: "lena@example.test" },
-  };
+  const session = sessionFor(USER_ID, "lena@example.test");
   // 只在第一次打开时写入登录会话：退出登录后再打开页面不会被重新登录。
   await page.addInitScript((value) => {
     if (!sessionStorage.getItem("ea08-seeded")) {
@@ -105,6 +132,27 @@ async function stub(page: Page, state: Backend) {
     const url = new URL(request.url());
     const p = url.pathname.replace("/api/v1", "");
     const method = request.method();
+    const user = tokenUser(request.headers()["authorization"]);
+    if (p === "/me") {
+      state.meRequests += 1;
+      if (state.holdMe) await state.holdMe;
+    }
+    if (p === "/me" && user === OTHER_USER)
+      return json(route, {
+        user_id: OTHER_USER,
+        display_name: "赵敏",
+        role: "admin",
+        membership_epoch: "e0000000-0000-4000-8000-0000000000b2",
+        team: {
+          id: "7ea70000-0000-4000-8000-0000000000b2",
+          name: "赵敏的团队",
+          company_name: "",
+          company_background: "",
+          product_glossary: "",
+          updated_at: "2026-02-01T08:00:00Z",
+          can_edit: true,
+        },
+      });
     if (p === "/me")
       return json(route, {
         user_id: USER_ID,
@@ -129,8 +177,10 @@ async function stub(page: Page, state: Backend) {
           },
         },
       });
-    if (p === "/profile") return json(route, { last_exhibition_id: FAIR });
-    if (p === "/exhibitions") return json(route, { items: [fair], next_offset: null });
+    if (p === "/profile")
+      return json(route, { last_exhibition_id: state.noExhibitions ? null : FAIR });
+    if (p === "/exhibitions")
+      return json(route, { items: state.noExhibitions ? [] : [fair], next_offset: null });
     if (p === `/exhibitions/${FAIR}`) return json(route, fair);
     if (p === `/exhibitions/${FAIR}/summary`)
       return json(route, {
@@ -147,7 +197,11 @@ async function stub(page: Page, state: Backend) {
       return json(route, { items: state.leads, next_offset: null });
     if (p === `/conversations/${NOTES}/messages` && method === "POST") {
       const body = request.postDataJSON() as Record<string, unknown>;
-      state.submits.push({ body, epoch: request.headers()["x-membership-epoch"] ?? null });
+      const epoch = request.headers()["x-membership-epoch"] ?? null;
+      state.submits.push({ body, epoch, user });
+      // 和服务器一样：别的账号的令牌带着这个团队的 epoch → 409。
+      if (user !== USER_ID)
+        return json(route, { error: { code: "MEMBERSHIP_EPOCH_MISMATCH", message: "x" } }, 409);
       if (state.submitStatus !== 201)
         return json(
           route,
@@ -727,4 +781,192 @@ test("放弃最后一条内容后同步面板关闭，“已放弃”提示看�
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("已放弃 1 条内容")).toBeVisible();
   await shoot(page, "18-discarded-last");
+});
+
+test("两个标签页：A 的内容同步到一半，另一个标签页换成 B 登录——不用 B 的令牌发 A 的内容，A 的内容不被标“无法上传”", async ({
+  page,
+  context,
+}) => {
+  const state = backend();
+  await stub(page, state);
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  state.online = false;
+  await typeRecord(page, "A 的客户：Casa Brisa 的 Marco");
+  await expect(page.getByText("还在手机上 1 条")).toBeVisible();
+
+  // 联网，同步开始；/me 的回答先压住（这时它是用 A 的令牌发的）。
+  let release: () => void = () => undefined;
+  state.holdMe = new Promise<void>((resolve) => (release = resolve));
+  const before = state.meRequests;
+  state.online = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => state.meRequests).toBeGreaterThan(before);
+
+  // 第二个标签页：同一个浏览器换成 B 登录（共用的登录会话变成 B 的）。
+  const tab2 = await context.newPage();
+  await stub(tab2, state);
+  await tab2.goto("/login");
+  await tab2.evaluate(
+    (value) => localStorage.setItem("sb-127-auth-token", value),
+    JSON.stringify(sessionFor(OTHER_USER, "min@example.test")),
+  );
+  release();
+  state.holdMe = null;
+  await page.waitForTimeout(2000);
+  expect(state.submits.filter((sent) => sent.user !== USER_ID)).toEqual([]);
+  const item = await page.evaluate(
+    () =>
+      new Promise<{ blocked: unknown; state: string } | null>((resolve) => {
+        const open = indexedDB.open("ea-device");
+        open.onsuccess = () => {
+          const all = open.result.transaction("items").objectStore("items").getAll();
+          all.onsuccess = () => resolve(all.result[0] ?? null);
+        };
+      }),
+  );
+  expect(item).toMatchObject({ blocked: null, state: "saved" });
+
+  // A 回到这个浏览器（重新登录、打开应用）：用 A 的令牌、存下时的 epoch 正常上传。
+  await tab2.evaluate(
+    (value) => localStorage.setItem("sb-127-auth-token", value),
+    JSON.stringify(sessionFor(USER_ID, "lena@example.test")),
+  );
+  // 这个标签页的外壳已经跟着换成了 B；A 重新打开应用。
+  await page.reload();
+  await expect.poll(() => state.submits.filter((sent) => sent.user === USER_ID).length).toBe(1);
+  expect(state.submits.at(-1)?.epoch).toBe(EPOCH);
+  await expect(page.getByText("还在手机上 1 条")).toHaveCount(0);
+});
+
+/** 手机上 meta 表里有哪些键（外壳副本、看过的说明、最后登录的账号）。 */
+function metaKeys(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const open = indexedDB.open("ea-device");
+        open.onsuccess = () => {
+          const keys = open.result.transaction("meta").objectStore("meta").getAllKeys();
+          keys.onsuccess = () => resolve((keys.result as string[]).sort());
+        };
+      }),
+  );
+}
+
+async function seedNoticeSeen(page: Page) {
+  await page.evaluate(
+    (key) =>
+      new Promise<void>((resolve) => {
+        const open = indexedDB.open("ea-device");
+        open.onsuccess = () => {
+          const tx = open.result.transaction("meta", "readwrite");
+          tx.objectStore("meta").put({ key, value: "seen" });
+          tx.oncomplete = () => resolve();
+        };
+      }),
+    `notice_seen:${USER_ID}`,
+  );
+}
+
+const ACCOUNT_KEYS = [`notice_seen:${USER_ID}`, "last_session_user", `shell:${USER_ID}`];
+
+test("主动退出登录：删掉手机上这个账号的外壳副本、看过的说明和最后登录的账号", async ({ page }) => {
+  await stub(page, backend());
+  await page.goto("/me");
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await seedNoticeSeen(page);
+  await expect.poll(() => metaKeys(page)).toEqual(expect.arrayContaining(ACCOUNT_KEYS));
+  await page.getByRole("button", { name: "退出登录" }).click();
+  const confirm = page.getByRole("dialog");
+  if (await confirm.isVisible().catch(() => false))
+    await confirm.getByRole("button", { name: /退出/ }).last().click();
+  await expect(page).toHaveURL(/\/login/);
+  await expect
+    .poll(async () => (await metaKeys(page)).filter((key) => ACCOUNT_KEYS.includes(key)))
+    .toEqual([]);
+});
+
+test("放弃并退出：同样删掉这个账号的外壳副本、看过的说明和最后登录的账号", async ({ page }) => {
+  const state = backend();
+  await stub(page, state);
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  state.online = false;
+  await typeRecord(page, "没传上去的一条");
+  state.online = true;
+  state.submitStatus = 503;
+  await page.getByRole("link", { name: "我的" }).click();
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
+  await seedNoticeSeen(page);
+  await expect.poll(() => metaKeys(page)).toEqual(expect.arrayContaining(ACCOUNT_KEYS));
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await page.getByRole("button", { name: "放弃这 1 条并退出" }).click();
+  await page.getByRole("button", { name: "放弃这 1 条并退出" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await expect
+    .poll(async () => (await metaKeys(page)).filter((key) => ACCOUNT_KEYS.includes(key)))
+    .toEqual([]);
+});
+
+test("登录过期（被动退出）：外壳副本、看过的说明和最后登录的账号都留着", async ({ page }) => {
+  await stub(page, backend());
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  await seedNoticeSeen(page);
+  await expect.poll(() => metaKeys(page)).toEqual(expect.arrayContaining(ACCOUNT_KEYS));
+  await page.evaluate(() => window.dispatchEvent(new Event("auth-expired")));
+  await expect(page).toHaveURL(/\/login/);
+  await page.waitForTimeout(500);
+  expect(await metaKeys(page)).toEqual(expect.arrayContaining(ACCOUNT_KEYS));
+});
+
+test("被移除成员、还没有当前展会：空状态上面一条“有 N 条内容无法上传”，能看每一条、能放弃，胶囊不说“已全部上传”", async ({
+  page,
+}) => {
+  const state = backend();
+  await stub(page, state);
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  state.online = false;
+  await typeRecord(page, "离开团队前记下的");
+  await expect(page.getByText("还在手机上 1 条")).toBeVisible();
+  // 被移除了：联网后读 /me 得到新的个人团队（新的 epoch），里面一个展会都没有。
+  state.epoch = "e0000000-0000-4000-8000-0000000000ff";
+  state.teamId = "7ea70000-0000-4000-8000-0000000000ff";
+  state.noExhibitions = true;
+  state.online = true;
+  await page.reload();
+  const main = page.getByRole("main");
+  const banner = main.getByText("有 1 条内容无法上传");
+  const empty = main.getByRole("heading", { name: "先建一个展会" });
+  await expect(banner).toBeVisible();
+  await expect(empty).toBeVisible();
+  // (1) 横幅在空状态上面；空状态不变（说明和“新建展会”都在）。
+  expect((await banner.boundingBox())!.y).toBeLessThan((await empty.boundingBox())!.y);
+  await expect(main.getByText(/记录和客户都按展会归档/)).toBeVisible();
+  await expect(main.getByRole("link", { name: "新建展会" })).toBeVisible();
+  await expect(main.getByText(/你已不在“Nordwind 外贸”团队里/)).toBeVisible();
+  // (3) 右上角的胶囊和正常首页一样是“1 条无法上传”，不说“已全部上传”。
+  await expect(page.getByRole("button", { name: /1 条无法上传/ })).toBeVisible();
+  await expect(page.getByText("已全部上传")).toHaveCount(0);
+  expect(state.submits).toHaveLength(0);
+  await shoot(page, "19-removed-no-exhibition");
+
+  // (2) 胶囊打开的同步面板列出这一条，可以单条放弃（没有当前展会也一样）。
+  await page.getByRole("button", { name: /1 条无法上传/ }).click();
+  const panel = page.getByRole("dialog", { name: "还有 1 条在这台手机上" });
+  await expect(panel.getByText("未命名客户 · 文字")).toBeVisible();
+  await expect(panel.getByRole("button", { name: /放弃这条：未命名客户 · 文字/ })).toBeVisible();
+  await panel.getByRole("button", { name: "关闭" }).click();
+
+  // 横幅下的“放弃这 1 条”：直接是二次确认；放弃后横幅消失，空状态还在。
+  await main.getByRole("button", { name: "放弃这 1 条" }).click();
+  const confirm = page.getByRole("dialog", { name: "放弃这 1 条内容？" });
+  await expect(confirm).toBeVisible();
+  await shoot(page, "20-removed-no-exhibition-discard");
+  await confirm.getByRole("button", { name: "放弃这 1 条" }).click();
+  await expect(page.getByText("已放弃 1 条内容")).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  await expect(empty).toBeVisible();
+  await expect(page.getByText("已全部上传")).toBeVisible();
 });

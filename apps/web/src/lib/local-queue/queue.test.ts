@@ -433,3 +433,153 @@ describe("放弃本机内容（ea08b 第 2 点）", () => {
     expect(sync.inFlight).toBeNull();
   });
 });
+
+/**
+ * 同一个浏览器两个标签页（QA EA-QA-21 D1）：标签页 2 换成 B 登录，共用的会话变成 B 的，
+ * 标签页 1 还在为 A 同步。替身按 `apiRequest` 的规则核对 `owner`：会话不是 owner 就什么都不发。
+ */
+class TwoTabApi extends FakeApi {
+  /** 共用的登录会话此刻属于谁。 */
+  account: string = ALICE;
+  conversations: string[] = [];
+  /** 在某个请求“发出之后、回答到达之前”执行（模拟这时另一个标签页换了账号）。 */
+  during: Partial<Record<"me" | "transcribe" | "submit" | "notes", () => void>> = {};
+  private guard(owner: string) {
+    if (this.account !== owner) throw { status: 401, code: "ACCOUNT_CHANGED" } satisfies SyncError;
+  }
+  async me(owner?: string) {
+    this.guard(owner ?? ALICE);
+    const info = await super.me();
+    this.during.me?.();
+    return { ...info, userId: owner ?? ALICE };
+  }
+  async notesConversation(_exhibition?: string, owner?: string) {
+    this.guard(owner ?? ALICE);
+    this.during.notes?.();
+    return `notes-${owner}`;
+  }
+  async transcribe(_c?: string, _a?: Blob, owner?: string) {
+    this.guard(owner ?? ALICE);
+    this.during.transcribe?.();
+    return super.transcribe();
+  }
+  async submit(
+    conversation: string,
+    body: Parameters<SyncApi["submit"]>[1],
+    epoch: string,
+    owner?: string,
+  ): Promise<unknown> {
+    this.guard(owner ?? ALICE);
+    this.conversations.push(conversation);
+    const during = this.during.submit;
+    if (!during) return super.submit(conversation, body, epoch);
+    try {
+      return await super.submit(conversation, body, epoch);
+    } finally {
+      during();
+    }
+  }
+  async receipts(ids: string[], owner?: string) {
+    this.guard(owner ?? ALICE);
+    return super.receipts(ids);
+  }
+}
+
+function twoTabEngine(api: TwoTabApi, user: () => string | null = () => ALICE) {
+  return new SyncEngine({
+    api,
+    sessionUser: user,
+    currentAccount: async () => api.account,
+    now: () => T0,
+  });
+}
+
+describe("两个标签页换账号（D1）", () => {
+  it("读令牌时会话已是 B：A 的内容不发出去，原样留着（不标无法上传、不记失败）", async () => {
+    const item = await saveText(context(), "A 的客户", T0);
+    const api = new TwoTabApi();
+    api.during.me = () => (api.account = BOB);
+    await twoTabEngine(api).run();
+    expect(api.submits).toEqual([]);
+    const after = await getItem(item.id);
+    expect(after).toMatchObject({ state: "saved", blocked: null, maybeSent: false, attempts: 0 });
+  });
+
+  it("提交的回答 409 到达时账号已经换了：不标无法上传，保留“可能已发出”；A 回来后按编号定结果", async () => {
+    const item = await saveText(context(), "A 的客户", T0);
+    const api = new TwoTabApi();
+    api.submitError = { status: 409, code: "MEMBERSHIP_EPOCH_MISMATCH" };
+    api.during.submit = () => (api.account = BOB);
+    await twoTabEngine(api).run();
+    expect(await getItem(item.id)).toMatchObject({
+      blocked: null,
+      maybeSent: true,
+      state: "saved",
+    });
+
+    // A 在这个浏览器里又登录：先查回执（没入库）、再正常上传。
+    api.account = ALICE;
+    api.submitError = null;
+    api.during = {};
+    await twoTabEngine(api).run();
+    expect(await getItem(item.id)).toBeNull();
+    expect(api.stored.get(item.id)).toBe("A 的客户");
+  });
+
+  it("转写的回答到达时账号已经换了：录音原样保留，不标“没认出文字”或“转写失败”", async () => {
+    const item = await saveRecording(
+      context(),
+      new Blob(["abc"], { type: "audio/webm" }),
+      3000,
+      T0,
+    );
+    const api = new TwoTabApi();
+    api.transcript = { status: 422, code: "TRANSCRIPTION_INVALID_TEXT" };
+    api.during.transcribe = () => (api.account = BOB);
+    await twoTabEngine(api).run();
+    const after = await getItem(item.id);
+    expect(after).toMatchObject({ state: "saved", blocked: null, text: null });
+    expect(after?.transcribeFailure ?? null).toBeNull();
+    expect(await readAudio(after!)).not.toBeNull();
+    expect(api.submits).toEqual([]);
+  });
+
+  it("随手记会话 id 按账号缓存：B 登录期间读到的 id 不会拿来传 A 的内容（进待处理和进客户都对）", async () => {
+    const api = new TwoTabApi();
+    // 同一个页面、同一个引擎：B 先在这个浏览器里同步了一条（同一个展会），缓存里有 B 的会话 id。
+    let user = BOB;
+    const sync = twoTabEngine(api, () => user);
+    api.account = BOB;
+    await saveText(context(BOB), "B 的笔记", T0);
+    api.meInfo = { userId: BOB, epoch: "e1", teamId: "team-a" };
+    await sync.run();
+    expect(api.conversations).toEqual([`notes-${BOB}`]);
+
+    // 换回 A：进待处理的一条用 A 自己的会话；补充给客户的一条用客户的会话。
+    api.account = ALICE;
+    user = ALICE;
+    api.meInfo = { userId: ALICE, epoch: "e1", teamId: "team-a" };
+    const inbox = await saveText(context(), "A 的待处理", T0);
+    const toLead = await saveText(
+      {
+        ...context(),
+        target: { kind: "lead", leadId: "lead-1", leadName: "Lena", conversationId: "lead-conv-1" },
+      },
+      "A 补充给 Lena",
+      T0 + 1,
+    );
+    await sync.run();
+    expect(api.conversations.slice(1)).toEqual([`notes-${ALICE}`, "lead-conv-1"]);
+    expect(await getItem(inbox.id)).toBeNull();
+    expect(await getItem(toLead.id)).toBeNull();
+  });
+
+  it("随手记会话 id 的回答到达时账号已经换了：不缓存、不上传，内容原样", async () => {
+    const item = await saveText(context(), "A 的客户", T0);
+    const api = new TwoTabApi();
+    api.during.notes = () => (api.account = BOB);
+    await twoTabEngine(api).run();
+    expect(api.submits).toEqual([]);
+    expect(await getItem(item.id)).toMatchObject({ state: "saved", blocked: null, attempts: 0 });
+  });
+});

@@ -66,11 +66,15 @@ export function loadNotes(
 export type ReviewTarget =
   { target: "new"; lead_id: string } | { target: "existing"; lead_id: string } | { target: "note" };
 
-/** 提交核对后的文字。`requestId` 由调用方的 `createSubmission()` 给出，重试复用。 */
+/**
+ * 提交核对后的文字。`requestId` 由调用方的 `createSubmission()` 给出，重试复用。
+ * `account`：打开这一页时登录的账号；别的标签页换了账号时什么都不发（D1，见 `apiRequest`）。
+ */
 export function submitReview(
   requestId: string,
   record: { id: string; content: string },
   choice: ReviewTarget,
+  account?: string,
 ): Promise<unknown> {
   return apiRequest(
     "/me/pending/review",
@@ -82,7 +86,7 @@ export function submitReview(
         ...choice,
       }),
     },
-    { timeoutMs: 15_000 },
+    { timeoutMs: 15_000, expectedUser: account },
   );
 }
 

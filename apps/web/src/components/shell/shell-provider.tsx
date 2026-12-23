@@ -18,7 +18,7 @@ import { getMeta, setMeta } from "@/lib/local-queue/store";
 import { readFailureText } from "@/lib/request-failure";
 import { DeviceQueueProvider, type CaptureBase } from "../device/device-queue";
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
-import { signOutThisDevice } from "@/lib/sign-out";
+import { shellSnapshotKey, signOutThisDevice } from "@/lib/sign-out";
 import { useOnForeground } from "@/lib/use-on-foreground";
 import { useAuth } from "../auth-provider";
 import { usePendingCount } from "./use-pending-count";
@@ -38,9 +38,7 @@ export type Me = {
 /** 外壳最后一次读到的数据，按账号存在手机上：离线打开时用它，录音和打字照常可用（EA-08）。 */
 type ShellSnapshot = { me: Me; exhibitions: Exhibition[]; currentId: string | null };
 
-function snapshotKey(userId: string): string {
-  return `shell:${userId}`;
-}
+const snapshotKey = shellSnapshotKey;
 
 /** 没有回应或超时（不是服务器明确的回答）：可以退回手机上存的外壳数据。 */
 function offlineFailure(error: unknown): boolean {

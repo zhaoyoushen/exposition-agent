@@ -27,6 +27,7 @@ import { WithCurrentExhibition } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
 import { Banner, BannerAction } from "../ui/banner";
 import { cx, focusRing } from "../ui/cx";
+import { Button } from "../ui/button";
 import { FloatingToast } from "../ui/floating-toast";
 import { KeepTogether } from "../ui/keep-together";
 import { StatusChip, type StatusTone } from "../ui/status-chip";
@@ -59,10 +60,36 @@ export function RecordHome() {
   return (
     <>
       <h1 className="sr-only">记录</h1>
-      <WithCurrentExhibition>
+      <WithCurrentExhibition notice={<NoExhibitionNotice />}>
         {(exhibition) => <Home exhibition={exhibition} />}
       </WithCurrentExhibition>
     </>
+  );
+}
+
+/**
+ * 没有当前展会的首页（PO、Designer 2026-12-23）：被移除的人打开应用时得到一个空的个人团队，
+ * 首页是“还没有当前展会”的空状态——手机上无法上传的内容也要在这里看得见。和正常首页同一条横幅、
+ * 同样的位置（顶部条下面、正文第一条），下面是 states.md 05-03 的“放弃这 N 条”（打开同步面板的
+ * 二次确认）；同步面板（点胶囊）列出每一条、每条都能放弃，不依赖当前展会。没有无法上传的内容时什么都不显示。
+ */
+function NoExhibitionNotice() {
+  const queue = useDeviceQueue();
+  const now = useMinuteClock();
+  const blocked = queue.items.filter((item) => item.blocked);
+  if (!blocked.length) return null;
+  return (
+    <div className="mb-3 grid grid-cols-[minmax(0,1fr)] gap-2">
+      <HomeBannerView
+        banner={{ kind: "blocked", items: blocked }}
+        now={now}
+        online={queue.online}
+        onSync={() => queue.openPanel()}
+      />
+      <Button variant="danger" block onClick={() => queue.openPanel({ discardBlocked: true })}>
+        放弃这 {blocked.length} 条
+      </Button>
+    </div>
   );
 }
 

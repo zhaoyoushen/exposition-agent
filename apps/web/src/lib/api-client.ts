@@ -75,6 +75,10 @@ function currentMembership(token: string, userId: string): Promise<Membership> {
 // 这时不能先读 /me——没有团队的人会被自动建一个个人团队（同上）。
 const NO_MEMBERSHIP_PATHS = new Set(["/me", "/invites/preview", "/invites/accept", "/team"]);
 
+/** 登录会话已经不是这次请求要代表的账号（`expectedUser`）：请求没有发出。 */
+export const ACCOUNT_CHANGED = "ACCOUNT_CHANGED";
+const ACCOUNT_CHANGED_TEXT = "这个浏览器里登录的账号已经换了，内容没有提交。请刷新页面。";
+
 export function resetMembership(): void {
   membership = null;
   membershipUser = null;
@@ -91,6 +95,13 @@ export async function apiRequest(
      * 被移除之前存下的内容不能借新的标识传上去，服务器会返回 409 MEMBERSHIP_EPOCH_MISMATCH。
      */
     membershipEpoch?: string;
+    /**
+     * 这次请求应该代表哪个账号（EA-08 D1，QA EA-QA-21、架构师）：本机队列传内容的所有人
+     * （`owner_user_id`），核对文字页传打开页面时的账号。同一个浏览器的另一个标签页换了账号时，
+     * 共用的登录会话已经是别人的——读到令牌的这一刻比较，不一样就**什么都不发**，
+     * 抛 `ACCOUNT_CHANGED`（401）。只在请求开始前检查不够：检查和读令牌之间账号可能刚好换掉。
+     */
+    expectedUser?: string;
   } = {},
 ): Promise<unknown> {
   const controller = new AbortController();
@@ -101,6 +112,8 @@ export async function apiRequest(
     if (path !== "/health") {
       const { data, error } = await getSupabase().auth.getSession();
       if (error || !data.session) throw new ApiError("请先登录。", 401);
+      if (options.expectedUser && data.session.user.id !== options.expectedUser)
+        throw new ApiError(ACCOUNT_CHANGED_TEXT, 401, undefined, ACCOUNT_CHANGED);
       headers.set("Authorization", `Bearer ${data.session.access_token}`);
       if (!NO_MEMBERSHIP_PATHS.has(path)) {
         const member = await currentMembership(data.session.access_token, data.session.user.id);

@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dataUseNotice, type DataFlow } from "@/content/data-use-notice";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
+import { noticeSeenKey } from "@/lib/sign-out";
 import type { ItemTarget, LocalItem } from "@/lib/local-queue/types";
 import { checkRecordText, overLimitMessage, textLength } from "@/lib/text-limit";
 import { useDeviceQueue } from "../device/device-queue";
@@ -30,9 +31,7 @@ export type CaptureDone =
 /** 录音屏内部的结果：写入失败面板上点了“改为打字记下要点”，由 CaptureFlow 换成打字屏，不交给调用方。 */
 type RecordingDone = CaptureDone | { kind: "switch_to_text" };
 
-function noticeKey(userId: string): string {
-  return `notice_seen:${userId}`;
-}
+const noticeKey = noticeSeenKey;
 
 /** 说明还要不要弹：手机上存的说明键和当前的不同就弹（架构师 E2）。 */
 async function noticeNeeded(userId: string, flow: DataFlow | null): Promise<boolean> {

@@ -43,12 +43,16 @@ export type SyncError = { status: number; code?: string; message?: string };
 export type MeInfo = { userId: string; epoch: string; teamId: string };
 
 /** 同步需要的网络操作（真实实现见 `queue-api.ts`）。失败时抛 `SyncError` 形状的错误。 */
+/**
+ * 每个方法最后一个参数 `owner` 是这次请求要代表的账号（内容的所有人）：实现必须在读登录令牌的
+ * 那一刻核对，会话已经是别的账号时什么都不发，抛 `{ status: 401, code: "ACCOUNT_CHANGED" }`（D1）。
+ */
 export type SyncApi = {
-  me(): Promise<MeInfo>;
+  me(owner: string): Promise<MeInfo>;
   /** 本人在这个展会的随手记会话 id（`GET /exhibitions/{id}/conversation`）。 */
-  notesConversation(exhibitionId: string): Promise<string>;
+  notesConversation(exhibitionId: string, owner: string): Promise<string>;
   /** 一次性转写，返回文字（可能为空）。 */
-  transcribe(conversationId: string, audio: Blob): Promise<string>;
+  transcribe(conversationId: string, audio: Blob, owner: string): Promise<string>;
   /** 提交一条记录；`epoch` 放进 `X-Membership-Epoch`。 */
   submit(
     conversationId: string,
@@ -60,15 +64,21 @@ export type SyncApi = {
       capture_group_id: string | null;
     },
     epoch: string,
+    owner: string,
   ): Promise<unknown>;
   /** 返回已入库的编号（最多 200 个一批，`POST /sync/receipts`）。 */
-  receipts(ids: string[]): Promise<string[]>;
+  receipts(ids: string[], owner: string): Promise<string[]>;
 };
 
 export type SyncDeps = {
   api: SyncApi;
   /** 当前登录的账号（没有会话时 null）。 */
   sessionUser: () => string | null;
+  /**
+   * 登录会话此刻真正属于谁（读 Supabase 的会话；同一浏览器的别的标签页换账号后，这里先变，
+   * 页面的 `sessionUser` 后变）。回答到达后用它判断“账号是不是中途换了”。不给时用 `sessionUser`。
+   */
+  currentAccount?: () => Promise<string | null>;
   now?: () => number;
   /** 跨标签页的互斥（Web Locks）；没有时退回“只有可见的页面上传”。 */
   lock?: (work: () => Promise<void>) => Promise<boolean>;
@@ -82,6 +92,8 @@ type Classified = "unclear" | "auth" | "blocked" | "not_found" | "rejected";
 
 function classify(error: unknown): Classified {
   const e = error as Partial<SyncError> | null;
+  // 账号换了、请求没发出：和 401 一样结束这一轮，内容原样不动（D1）。
+  if (e?.code === "ACCOUNT_CHANGED") return "auth";
   const status = typeof e?.status === "number" ? e.status : 0;
   if (status === 0 || status >= 500) return "unclear";
   if (status === 401) return "auth";
@@ -105,11 +117,16 @@ export type UploadOutcome =
 export class SyncEngine {
   private readonly api: SyncApi;
   private readonly sessionUser: () => string | null;
+  private readonly currentAccount: () => Promise<string | null>;
   private readonly now: () => number;
   private readonly lock?: SyncDeps["lock"];
   /** 本次打开里补传过的到期内容（架构师 Q12：页面加载或后台满 10 分钟回来算一次新的打开）。 */
   private readonly triedThisOpen = new Set<string>();
   private readonly nextAttemptAt = new Map<string, number>();
+  /**
+   * 随手记会话 id，按“账号 + 展会”缓存（D1 同因，架构师）：只按展会缓存时，别的账号登录期间
+   * 读到的会话 id 之后会被所有人拿来用，服务器回 404，内容就被错标成“无法上传”。
+   */
   private readonly notesCache = new Map<string, string>();
   private current: Promise<void> | null = null;
   private stopped = false;
@@ -121,6 +138,7 @@ export class SyncEngine {
   constructor(deps: SyncDeps) {
     this.api = deps.api;
     this.sessionUser = deps.sessionUser;
+    this.currentAccount = deps.currentAccount ?? (async () => deps.sessionUser());
     this.now = deps.now ?? Date.now;
     this.lock = deps.lock;
   }
@@ -197,7 +215,7 @@ export class SyncEngine {
     if ((await listItems(owner)).length === 0) return;
     let me: MeInfo | null = null;
     try {
-      me = await this.api.me();
+      me = await this.api.me(owner);
     } catch {
       me = null;
     }
@@ -231,7 +249,12 @@ export class SyncEngine {
       const batch = pending.slice(start, start + RECEIPT_BATCH);
       let accepted: Set<string>;
       try {
-        accepted = new Set(await this.api.receipts(batch.map((item) => item.id)));
+        accepted = new Set(
+          await this.api.receipts(
+            batch.map((item) => item.id),
+            owner,
+          ),
+        );
       } catch {
         return false;
       }
@@ -313,10 +336,12 @@ export class SyncEngine {
 
   private async conversationFor(item: LocalItem): Promise<string> {
     if (item.target.kind === "lead") return item.target.conversationId;
-    const cached = this.notesCache.get(item.exhibitionId);
+    const key = `${item.ownerUserId}:${item.exhibitionId}`;
+    const cached = this.notesCache.get(key);
     if (cached) return cached;
-    const id = await this.api.notesConversation(item.exhibitionId);
-    this.notesCache.set(item.exhibitionId, id);
+    const id = await this.api.notesConversation(item.exhibitionId, item.ownerUserId);
+    // 回答到达时账号已经换了：这个 id 不可信，不缓存（这一轮随后会结束）。
+    if ((await this.currentAccount()) === item.ownerUserId) this.notesCache.set(key, id);
     return id;
   }
 
@@ -327,7 +352,7 @@ export class SyncEngine {
   private async deletedReason(item: LocalItem): Promise<RejectReason | null> {
     if (item.target.kind === "inbox") return "exhibition_deleted";
     try {
-      await this.api.notesConversation(item.exhibitionId);
+      await this.api.notesConversation(item.exhibitionId, item.ownerUserId);
       return "lead_deleted";
     } catch (error) {
       const kind = classify(error);
@@ -347,9 +372,19 @@ export class SyncEngine {
     return "unclear";
   }
 
+  /**
+   * 回答到达时，登录会话还是不是这条内容的所有人。不是：请求期间账号换了，这个回答不能用来改内容
+   * 的状态（409/403 不能标“无法上传”，404 不能标“被删除”）——按“没有明确结果”处理，这一轮结束，
+   * 等所有人下次登录时按编号查回执定结果（D1 的兜底，架构师）。
+   */
+  private async stillOwner(item: LocalItem): Promise<boolean> {
+    return (await this.currentAccount().catch(() => null)) === item.ownerUserId;
+  }
+
   private async refused(item: LocalItem, error: unknown, expired: boolean): Promise<UploadOutcome> {
     const kind = classify(error);
     if (kind === "auth") return "auth";
+    if (!(await this.stillOwner(item))) return "auth";
     if (kind === "blocked") {
       await markBlocked(item.id, {
         reason:
@@ -374,6 +409,7 @@ export class SyncEngine {
     try {
       conversationId = await this.conversationFor(item);
     } catch (error) {
+      if (!(await this.stillOwner(item))) return "auth";
       if (classify(error) === "unclear") {
         if (expired) await setExpiryWaiting(item.id);
         return expired ? "unclear" : this.temporaryFailure(item, errorCode(error));
@@ -389,8 +425,9 @@ export class SyncEngine {
         return "lost";
       }
       try {
-        text = await this.api.transcribe(conversationId, audio);
+        text = await this.api.transcribe(conversationId, audio, item.ownerUserId);
       } catch (error) {
+        if (!(await this.stillOwner(item))) return "auth"; // 账号中途换了：录音原样保留
         const kind = classify(error);
         if (kind === "unclear") {
           // 转写没有副作用，不用查回执；到期补传时“这次不删”（提案 §5.2 末尾）。
@@ -425,8 +462,16 @@ export class SyncEngine {
           capture_group_id: item.captureGroupId,
         },
         item.membershipEpoch,
+        item.ownerUserId,
       );
     } catch (error) {
+      if (classify(error) === "auth" && (error as SyncError).code === "ACCOUNT_CHANGED") {
+        // 读令牌时账号已经换了，什么都没发：去掉“可能已发出”，内容原样，这一轮结束。
+        await setMaybeSent(item.id, false);
+        return "auth";
+      }
+      // 回答到达时账号已经换了：结果按“不明确”，保留“可能已发出”，所有人下次登录时第 2 步查回执。
+      if (!(await this.stillOwner(item))) return "auth";
       if (classify(error) !== "unclear") {
         await setMaybeSent(item.id, false);
         return this.refused(item, error, expired);
@@ -446,8 +491,9 @@ export class SyncEngine {
   ): Promise<UploadOutcome> {
     let accepted: string[];
     try {
-      accepted = await this.api.receipts([item.id]);
+      accepted = await this.api.receipts([item.id], item.ownerUserId);
     } catch {
+      if (!(await this.stillOwner(item))) return "auth"; // 账号换了：保持 maybe_sent，原样留着
       // 查询也没有结果：保持 maybe_sent，下一轮第 2 步再查；到期补传时这次不删。
       if (expired) await setExpiryWaiting(item.id);
       else await this.temporaryFailure(item, errorCode(error));

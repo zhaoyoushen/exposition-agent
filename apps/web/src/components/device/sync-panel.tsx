@@ -76,6 +76,17 @@ export function SyncPanel() {
   };
   const rows = byDeleteTime(queue.items, now);
   const blocked = rows.filter((item) => item.blocked);
+
+  // 从首页横幅下的“放弃这 N 条”打开：直接显示二次确认（读一次就清掉，“先不放弃”回到列表）。
+  const { panelIntent, consumePanelIntent } = queue;
+  const blockedCount = blocked.length;
+  useEffect(() => {
+    if (panelIntent !== "discard_blocked") return;
+    void Promise.resolve().then(() => {
+      consumePanelIntent();
+      if (blockedCount) setConfirm({ kind: "blocked", count: blockedCount });
+    });
+  }, [panelIntent, consumePanelIntent, blockedCount]);
   const context = { now, online: queue.online, inFlight: queue.inFlight };
 
   async function discardConfirmed() {
@@ -178,7 +189,7 @@ export function SyncPanel() {
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <StatusChip tone={TONE[row.chip.tone]}>{row.chip.text}</StatusChip>
-                    {item.state === "rejected" && !item.blocked ? (
+                    {item.state === "rejected" || item.blocked ? (
                       <button
                         type="button"
                         aria-label={`放弃这条：${itemTitle(item)}`}

@@ -17,20 +17,25 @@ export const NO_SPEECH = "TRANSCRIPTION_INVALID_TEXT";
 
 type MeBody = { user_id: string; membership_epoch: string; team: { id: string } };
 
+// 每个请求都带 `owner`（内容的所有人）：`apiRequest` 在读令牌时比较，别的账号的会话一律不发（D1）。
 export const queueApi: SyncApi = {
-  async me(): Promise<MeInfo> {
-    const body = (await apiRequest("/me")) as MeBody;
+  async me(owner: string): Promise<MeInfo> {
+    const body = (await apiRequest("/me", {}, { expectedUser: owner })) as MeBody;
     return { userId: body.user_id, epoch: body.membership_epoch, teamId: body.team.id };
   },
-  async notesConversation(exhibitionId: string): Promise<string> {
-    const body = (await apiRequest(`/exhibitions/${exhibitionId}/conversation`)) as { id: string };
+  async notesConversation(exhibitionId: string, owner: string): Promise<string> {
+    const body = (await apiRequest(
+      `/exhibitions/${exhibitionId}/conversation`,
+      {},
+      { expectedUser: owner },
+    )) as { id: string };
     return body.id;
   },
-  async transcribe(conversationId: string, audio: Blob): Promise<string> {
+  async transcribe(conversationId: string, audio: Blob, owner: string): Promise<string> {
     const body = (await apiRequest(
       `/conversations/${conversationId}/transient-transcription`,
       { method: "POST", body: audio, headers: { "Content-Type": audio.type || "audio/webm" } },
-      { timeoutMs: TRANSCRIBE_TIMEOUT_MS },
+      { timeoutMs: TRANSCRIBE_TIMEOUT_MS, expectedUser: owner },
     )) as { status: string; original_text: string | null; error_code?: string };
     if (body.status !== "succeeded") {
       // 没认出文字：明确的失败（录音保留，“没认出文字”）。其余（超时、服务暂时不可用、没配置）
@@ -40,18 +45,19 @@ export const queueApi: SyncApi = {
     }
     return body.original_text ?? "";
   },
-  async submit(conversationId, body, epoch) {
+  async submit(conversationId, body, epoch, owner) {
     return apiRequest(
       `/conversations/${conversationId}/messages`,
       { method: "POST", body: JSON.stringify(body) },
-      { timeoutMs: SUBMIT_TIMEOUT_MS, membershipEpoch: epoch },
+      { timeoutMs: SUBMIT_TIMEOUT_MS, membershipEpoch: epoch, expectedUser: owner },
     );
   },
-  async receipts(ids: string[]): Promise<string[]> {
-    const body = (await apiRequest("/sync/receipts", {
-      method: "POST",
-      body: JSON.stringify({ client_ids: ids }),
-    })) as { accepted: string[] };
+  async receipts(ids: string[], owner: string): Promise<string[]> {
+    const body = (await apiRequest(
+      "/sync/receipts",
+      { method: "POST", body: JSON.stringify({ client_ids: ids }) },
+      { expectedUser: owner },
+    )) as { accepted: string[] };
     return body.accepted;
   },
 };
