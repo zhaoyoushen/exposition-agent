@@ -7,8 +7,12 @@
 - 生成后端运行所需的环境变量；
 - 执行 Alembic 迁移（服务端不保存录音，因此不再创建音频 bucket）。
 
-所有函数只接受 127.0.0.1/localhost 地址，拒绝云端连接，避免误改真实数据。
-失败时抛出 ``RuntimeError`` 或 ``subprocess.CalledProcessError``，由调用脚本终止流程。
+只连本机（EA-SEC-05，规则在 ``scripts/local_stack.py``）：数据库地址只接受字面回环地址
+127.0.0.1/::1（不接受 localhost，不做名称解析）；``ensure_runtime_role`` 经 ``connect_pinned``
+显式传 host/hostaddr/port，PG* 环境变量改不了目标；``apply_migrations`` 的 alembic 子进程去掉
+全部 PG* 变量并显式写入检查过的迁移连接串；Supabase CLI 不带代理变量、关闭遥测。
+失败时抛出 ``RuntimeError``（含 ``CleanupRefused``）或 ``subprocess.CalledProcessError``，
+由调用脚本终止流程。
 
 .NET 类比：相当于把 ``Program.cs`` 里的初始化步骤抽成一个静态帮助类，
 两个入口（开发启动、集成测试）共用同一份逻辑，避免维护两套配置代码。
@@ -16,61 +20,37 @@
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
-import psycopg
+from dotenv import dotenv_values
+from local_stack import (
+    MIGRATION_URL_ENV,
+    alembic_child_env,
+    connect_pinned,
+    supabase_cli,
+    supabase_cli_env,
+    supabase_status,
+)
 from psycopg import sql
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
-
-def supabase_cli() -> str:
-    """返回 Supabase CLI 可执行文件路径；优先使用 SUPABASE_CLI，其次仓库 node_modules。"""
-    override = os.getenv("SUPABASE_CLI")
-    if override:
-        return override
-    name = "supabase.cmd" if os.name == "nt" else "supabase"
-    local = ROOT / "node_modules/.bin" / name
-    if local.exists():
-        return str(local)
-    raise RuntimeError(
-        "Supabase CLI not found; run `npm ci` in the repository root first"
-    )
-
-
-def supabase_status(workdir: Path | None = None) -> dict[str, str]:
-    """读取 CLI 状态 JSON。workdir 为 None 时使用仓库根目录的开发栈。
-
-    输出含本地 service_role 密钥：捕获到内存后解析，绝不回显到控制台。
-    """
-    command = [supabase_cli(), "status", "-o", "json"]
-    if workdir is not None:
-        command += ["--workdir", str(workdir)]
-    result = subprocess.run(
-        command, cwd=ROOT, capture_output=True, text=True, check=False
-    )
-    if result.returncode != 0:
-        # 只输出 stderr；stdout 可能含密钥。
-        raise RuntimeError("supabase status failed: " + result.stderr.strip()[-500:])
-    # 新版 CLI 可能在 JSON 前输出提示行，因此从第一个 "{" 开始解析。
-    status = json.loads(result.stdout[result.stdout.index("{") :])
-    if urlparse(status["DB_URL"]).hostname not in LOCAL_HOSTS:
-        raise RuntimeError("Only a local Supabase database is supported")
-    return status
+# supabase_cli、supabase_cli_env、supabase_status 的实现在 local_stack（只有一份），这里导出给
+# configure-local.py、reset-app-schema.py、test-integration.py、confirm-local-user.py 用。
+__all__ = ["supabase_cli", "supabase_cli_env", "supabase_status"]
 
 
 def ensure_runtime_role(db_url: str, password: str) -> None:
     """创建或更新无特权的 app_runtime 角色；已有角色若带特权则拒绝使用。
 
     业务代码通过该角色连接，RLS 才会真正生效（超级用户/BYPASSRLS 会绕过 RLS）。
+    ``db_url`` 来自 ``supabase status``；经 ``connect_pinned`` 只连本机（规则见 local_stack）。
     """
-    with psycopg.connect(db_url, autocommit=True) as connection:
+    with connect_pinned(db_url, autocommit=True) as connection:
         role = connection.execute(
             "SELECT rolsuper, rolbypassrls, rolcreatedb, rolcreaterole "
             "FROM pg_roles WHERE rolname='app_runtime'"
@@ -109,13 +89,35 @@ def backend_env(status: dict[str, str], password: str) -> dict[str, str]:
     }
 
 
+def migration_url(env: dict[str, str] | None = None) -> str:
+    """alembic 将要用的迁移连接串。
+
+    按 env 参数、当前进程环境（不分大小写）、backend/.env 的顺序取第一个。
+
+    与 pydantic 设置的优先级一致（环境变量优先于 .env 文件）。都没有时抛 RuntimeError。
+    """
+    for source in (env or {}, os.environ):
+        for key, value in source.items():
+            if key.upper() == MIGRATION_URL_ENV and value:
+                return value
+    value = dotenv_values(ROOT / "backend/.env").get(MIGRATION_URL_ENV)
+    if not value:
+        raise RuntimeError(f"{MIGRATION_URL_ENV} is not configured (env or backend/.env)")
+    return value
+
+
 def apply_migrations(
     env: dict[str, str] | None = None, python: str = sys.executable
 ) -> None:
-    """在 backend/ 执行 ``alembic upgrade head``。env 中的变量覆盖 backend/.env。"""
+    """在 backend/ 执行 ``alembic upgrade head``。env 中的变量覆盖 backend/.env。
+
+    子进程环境由 ``local_stack.alembic_child_env`` 生成：迁移连接串必须是字面回环地址，
+    去掉全部 PG* 变量（EA-SEC-05），连接串作为环境变量显式传入。
+    """
+    child_env = alembic_child_env(migration_url(env), env)
     subprocess.run(
         [python, "-m", "alembic", "upgrade", "head"],
         cwd=ROOT / "backend",
-        env={**os.environ, **(env or {})},
+        env=child_env,
         check=True,
     )

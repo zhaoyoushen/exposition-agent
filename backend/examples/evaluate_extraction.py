@@ -162,6 +162,8 @@ async def main() -> int:
         print("缺少所选供应商的密钥或 EXTRACTION_MODEL；未调用模型。")
         return 2
     extractor, _ = create_models(settings)
+    # 评估脚本没有运行级的自动重试，保留请求内的瞬态重试（应用里关闭，见 structured.py）。
+    extractor.retry_transient = True
     report = {
         "started_at": datetime.now(UTC).isoformat(),
         "requested_model": model,

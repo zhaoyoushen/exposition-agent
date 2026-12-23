@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, MouseEvent } from "react";
+import type { ButtonHTMLAttributes, MouseEvent, Ref } from "react";
 import { cx, focusRing } from "./cx";
 import { SpinnerIcon } from "./icons";
 
@@ -37,9 +37,12 @@ const sizeClass: Record<ButtonSize, string> = {
  * 禁用：不用透明度（实测文字只有 2.85:1，强光下读不出），改成灰底 + muted 文字（4.64:1）。
  * 用 enabled:/disabled: 前缀而不是在 loading 时也套禁用样式：加载中的按钮保持原色，只是不能点。
  */
-// not-aria-busy：在禁用的 fieldset 里（Sheet busy）正在加载的按钮也匹配 :disabled，但应保持原色。
-const disabledClass =
-  "disabled:not-aria-busy:cursor-not-allowed disabled:not-aria-busy:border-neutral-tint disabled:not-aria-busy:bg-neutral-tint disabled:not-aria-busy:text-muted";
+// in-data-sheet-busy：Sheet busy 时面板里的其他按钮不再用原生 disabled（会丢焦点，EA-20 第 15 条），
+// 而是加 aria-disabled，外观和禁用一样；正在加载的那个（aria-busy）保持原色。
+const disabledClass = cx(
+  "disabled:not-aria-busy:cursor-not-allowed disabled:not-aria-busy:border-neutral-tint disabled:not-aria-busy:bg-neutral-tint disabled:not-aria-busy:text-muted",
+  "in-data-sheet-busy:not-aria-busy:cursor-not-allowed in-data-sheet-busy:not-aria-busy:border-neutral-tint in-data-sheet-busy:not-aria-busy:bg-neutral-tint in-data-sheet-busy:not-aria-busy:text-muted",
+);
 
 export type ButtonStyleOptions = {
   variant?: ButtonVariant;
@@ -76,6 +79,8 @@ export function buttonClassName({
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> &
   ButtonStyleOptions & {
+    /** React 19 把 ref 当普通属性传给函数组件，这里透传到 <button>（例如面板关上后把焦点放回来）。 */
+    ref?: Ref<HTMLButtonElement>;
     /**
      * 正在处理：显示 16px 旋转圈，children 由调用方换成“正在…”文字（例如“正在保存”）。
      * 期间点击无效、aria-busy=true，但保持原底色——区分“正在处理”和“暂时不能点”，也防止重复提交。

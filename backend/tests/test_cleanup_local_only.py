@@ -23,12 +23,15 @@
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import os
 import socket
 import sys
 import threading
 from contextlib import contextmanager
 from ipaddress import ip_address
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -378,6 +381,9 @@ def test_proxy_env_cannot_route_auth_requests(monkeypatch, db_calls, stack, name
 # ---- CLI 子进程：不带代理变量，关闭遥测
 
 
+STATUS_JSON = json.dumps({"API_URL": "http://127.0.0.1:54321", "DB_URL": LOCAL_DSN})
+
+
 def test_supabase_status_runs_cli_without_proxy_and_telemetry(monkeypatch):
     """``supabase status`` 子进程不继承代理变量，并关闭 CLI 遥测（否则遥测经代理发往 PostHog）。"""
     import local_stack
@@ -386,12 +392,12 @@ def test_supabase_status_runs_cli_without_proxy_and_telemetry(monkeypatch):
 
     def fake_run(command, **kwargs):
         seen.update(kwargs)
-        return SimpleNamespace(stdout='{"API_URL": "http://127.0.0.1:54321"}')
+        return SimpleNamespace(returncode=0, stdout=STATUS_JSON, stderr="")
 
     monkeypatch.setattr(local_stack.subprocess, "run", fake_run)
     for name in PROXY_VARS:
         monkeypatch.setenv(name, "http://127.0.0.1:9")
-    assert local_stack.local_supabase_status() == {"API_URL": "http://127.0.0.1:54321"}
+    assert local_stack.local_supabase_status()["API_URL"] == "http://127.0.0.1:54321"
     env = seen["env"]
     assert not [key for key in env if key.lower() in ("http_proxy", "https_proxy", "all_proxy")]
     assert env["SUPABASE_TELEMETRY_DISABLED"] == "1" and env["DO_NOT_TRACK"] == "1"
@@ -601,3 +607,125 @@ def test_connect_local_accepts_only_psycopg_options(db_calls, option):
     with pytest.raises(TypeError, match=option):
         connect_local(LOCAL_DSN, **{option: "x"})
     assert db_calls == []
+
+
+# ---- EA-SEC-05 后续：reset-app-schema.py（DROP SCHEMA）和 configure-local.py（建角色）
+
+
+def load_script(filename: str):
+    """按文件名加载 scripts/ 下带连字符的脚本模块（不执行 main）。"""
+    path = Path(__file__).resolve().parents[2] / "scripts" / filename
+    spec = importlib.util.spec_from_file_location(filename.replace("-", "_")[:-3], path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def set_pg_case(monkeypatch, tmp_path, case: str, other_port: int) -> None:
+    if case in ("PGHOSTADDR", "PGHOST"):
+        monkeypatch.setenv(case, "127.0.0.2")
+    elif case == "PGPORT":
+        monkeypatch.setenv("PGPORT", str(other_port))
+    elif case == "PGSERVICEFILE":
+        monkeypatch.setenv("PGSERVICEFILE", str(tmp_path / "pg_service.conf"))
+    else:
+        monkeypatch.setenv("PGSERVICE", "elsewhere")
+
+
+def run_reset(monkeypatch, dsn: str, port: int) -> BaseException | None:
+    reset = load_script("reset-app-schema.py")
+    monkeypatch.setattr(reset, "supabase_status", lambda: {"DB_URL": dsn})
+    monkeypatch.setattr(reset, "DEV_DB_PORT", port)
+    monkeypatch.setattr(reset, "apply_migrations", lambda *a, **k: pytest.fail("migrated"))
+    monkeypatch.setattr(sys, "argv", ["reset-app-schema.py", "--yes"])
+    return run_ignoring_errors(reset.main)
+
+
+def run_configure(monkeypatch, tmp_path, dsn: str) -> BaseException | None:
+    configure = load_script("configure-local.py")
+    monkeypatch.setattr(configure, "ROOT", tmp_path)
+    status = {"DB_URL": dsn, "API_URL": "http://127.0.0.1:54321", "ANON_KEY": "anon"}
+    monkeypatch.setattr(configure, "supabase_status", lambda: status)
+    monkeypatch.setattr(configure, "apply_migrations", lambda *a, **k: pytest.fail("migrated"))
+    return run_ignoring_errors(configure.main)
+
+
+PG_CASES = ["PGHOSTADDR", "PGHOST", "PGPORT", "PGSERVICE", "PGSERVICEFILE"]
+
+
+@pytest.mark.parametrize("case", PG_CASES)
+@pytest.mark.parametrize("script", ["reset-app-schema", "configure-local"])
+def test_local_scripts_are_pinned_or_refused_under_pg_env(monkeypatch, tmp_path, script, case):
+    """PGHOST/PGHOSTADDR/PGPORT：连接仍到连接串里的 127.0.0.1:P（诱饵 0）；PGSERVICE/PGSERVICEFILE：
+    连接之前拒绝。假数据库只接受连接就关闭，所以脚本随后报连接错误，不会执行 DROP 或写配置文件。"""
+    with (
+        listening("127.0.0.1", mode="close") as real,
+        listening("127.0.0.2", port=real.port, mode="close") as decoy,
+        listening("127.0.0.1", mode="close") as decoy_port,
+    ):
+        dsn = f"postgresql://postgres:x@127.0.0.1:{real.port}/postgres"
+        set_pg_case(monkeypatch, tmp_path, case, decoy_port.port)
+        if script == "reset-app-schema":
+            error = run_reset(monkeypatch, dsn, real.port)
+        else:
+            error = run_configure(monkeypatch, tmp_path, dsn)
+    assert decoy.requests == [] and decoy_port.requests == [], f"{case} 改变了 {script} 的目标"
+    if case.startswith("PGSERVICE"):
+        assert isinstance(error, CleanupRefused) and real.requests == [], error
+    else:
+        assert real.requests and isinstance(error, psycopg.OperationalError), error
+    assert not (tmp_path / "backend/.env").exists()
+
+
+@pytest.mark.parametrize("script", ["reset-app-schema", "configure-local"])
+def test_local_scripts_refuse_localhost_database(monkeypatch, tmp_path, db_calls, script):
+    """数据库主机只接受字面回环地址：localhost 要经过名称解析，拒绝，不连接。"""
+    dsn = "postgresql://postgres:x@localhost:54322/postgres"
+    if script == "reset-app-schema":
+        error = run_reset(monkeypatch, dsn, 54322)
+    else:
+        error = run_configure(monkeypatch, tmp_path, dsn)
+    assert isinstance(error, CleanupRefused) and db_calls == [], error
+
+
+def test_configure_local_refuses_existing_localhost_config(monkeypatch, tmp_path, db_calls):
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend/.env").write_text(
+        'DATABASE_URL="postgresql+asyncpg://app_runtime:pw@localhost:54322/postgres"\n',
+        encoding="utf-8",
+    )
+    error = run_configure(monkeypatch, tmp_path, LOCAL_DSN)
+    assert isinstance(error, RuntimeError) and "not local" in str(error)
+    assert db_calls == []
+
+
+@pytest.mark.parametrize("case", ["PGHOSTADDR", "PGOPTIONS", "pgsslmode", "PGSERVICE"])
+def test_alembic_child_env_drops_every_pg_variable(monkeypatch, case):
+    """按前缀去掉所有 PG 开头的变量（含 PGOPTIONS、小写形式），迁移连接串显式写入。"""
+    from local_stack import alembic_child_env
+
+    monkeypatch.setenv(case, "x")
+    monkeypatch.setenv("migration_database_url", "postgresql+psycopg://u:p@10.0.0.5:5432/db")
+    url = "postgresql+psycopg://postgres:x@127.0.0.1:54322/postgres"
+    env = alembic_child_env(url, {"PGHOST": "10.0.0.5", "OTHER": "kept"})
+    assert not [key for key in env if key.upper().startswith("PG")]
+    assert [key for key in env if key.upper() == "MIGRATION_DATABASE_URL"] == [
+        "MIGRATION_DATABASE_URL"
+    ]
+    assert env["MIGRATION_DATABASE_URL"] == url and env["OTHER"] == "kept"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql+psycopg://postgres:x@localhost:54322/postgres",
+        "postgresql+psycopg://postgres:x@10.0.0.5:54322/postgres",
+        "postgresql+psycopg://postgres:x@127.0.0.1/postgres",
+        "postgresql+psycopg://postgres:x@127.0.0.1:54322/postgres?hostaddr=10.0.0.5",
+    ],
+)
+def test_alembic_child_env_refuses_non_literal_loopback(url):
+    from local_stack import alembic_child_env
+
+    with pytest.raises(CleanupRefused):
+        alembic_child_env(url)

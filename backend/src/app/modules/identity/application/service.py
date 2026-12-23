@@ -27,6 +27,7 @@ from app.modules.identity.domain.actor import (
     require_admin,
 )
 from app.shared.domain.errors import Conflict, team_switch_message
+from app.shared.domain.receipts import ReceiptKind
 
 
 class IdentityRepository(Protocol):
@@ -34,6 +35,7 @@ class IdentityRepository(Protocol):
     async def ensure_team(self) -> UUID: ...
     async def team(self, team_id: UUID) -> dict: ...
     async def update_team_settings(self, values: dict) -> None: ...
+    async def claim(self, client_id: UUID, kind: ReceiptKind) -> bool: ...
     async def active_members(self) -> list[TeamMemberName]: ...
     async def open_invite(self) -> dict | None: ...
     async def create_invite(self, token_sha256: bytes) -> dict: ...
@@ -115,9 +117,25 @@ class TeamService:
         actor = self._actor()
         return team_view(await self.repository.team(actor.team_id), actor)
 
-    async def update_team(self, values: dict) -> dict:
-        """服务层先检查管理员，数据库函数 update_team_settings 内再检查一次。"""
+    async def update_team(self, values: dict, request_id: UUID) -> dict:
+        """保存团队设置（公司英文名、公司介绍、产品与常用术语、团队名）。
+
+        提交回执（EA-22，``ReceiptKind.TEAM_UPDATE``，架构师 2026-12-22）：Actor 已由
+        ``begin_team_change`` 按固定锁顺序加载，这里第一条业务语句就是占用 ``request_id``：
+
+        - 占用成功：服务层检查管理员，数据库函数 ``update_team_settings`` 内再检查一次；
+          被拒（403）时整个事务回滚，回执一起消失，所以成员的保存不会留下回执。
+        - 重放（同一 ``request_id`` 已经提交过）：只读团队当前设置返回，不再调用数据库函数，
+          ``updated_at`` 不会第二次变化；同一个 ID 用于别的操作时 409。
+        - 两个相同请求并发：后到的在回执主键上等先到的事务结束（团队行锁已在 begin_team_change
+          里按同一顺序拿到），所以只生效一次，也不死锁。
+
+        为什么重放不检查权限：回执证明这次保存当时已经通过检查并生效，重放只是把结果再告诉
+        前端；这期间被降级的管理员拿到的响应里 ``can_edit`` 已是 False。
+        """
         actor = self._actor()
+        if not await self.repository.claim(request_id, ReceiptKind.TEAM_UPDATE):
+            return team_view(await self.repository.team(actor.team_id), actor)
         require_admin(actor)
         if values:
             await self.repository.update_team_settings(values)

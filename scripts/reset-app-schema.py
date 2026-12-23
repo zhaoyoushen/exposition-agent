@@ -14,8 +14,10 @@
 不做什么：不删 Docker 卷，不动 ``auth`` schema（本机账号保留，下次打开应用时
 ``GET /api/v1/me`` 自动建个人团队），不连接云端。
 
-保护：只接受 ``supabase status`` 报告的 127.0.0.1:54322 开发库（沿用 configure-local.py
-的本机校验）；不带 ``--yes`` 时只打印将要执行的操作并退出。
+保护：只接受 ``supabase status`` 报告的 127.0.0.1:54322 开发库（字面回环地址，不接受 localhost）；
+不带 ``--yes`` 时只打印将要执行的操作并退出。连接经 ``local_stack.connect_pinned``，迁移经
+``apply_migrations``（子进程去掉全部 PG* 变量、显式传入同一个连接串），所以 PGHOSTADDR 等环境变量
+改不了目标；设置了 PGSERVICE/PGSERVICEFILE 时拒绝运行（EA-SEC-05）。
 失败语义：任何一步失败都抛异常并以非零退出码结束；DROP 在一个事务内完成。
 """
 
@@ -24,13 +26,11 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
-
-import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from local_supabase import LOCAL_HOSTS, apply_migrations, supabase_status  # noqa: E402
+from local_stack import LOOPBACK_HOSTS, connect_pinned, require_local_dsn  # noqa: E402
+from local_supabase import apply_migrations, supabase_status  # noqa: E402
 
 DEV_DB_PORT = 54322
 
@@ -42,17 +42,20 @@ def main() -> int:
 
     status = supabase_status()
     db_url = status["DB_URL"]
-    endpoint = urlparse(db_url)
-    if endpoint.hostname not in LOCAL_HOSTS or endpoint.port != DEV_DB_PORT:
+    target = require_local_dsn(db_url)
+    if target["host"] not in LOOPBACK_HOSTS or target["port"] != DEV_DB_PORT:
         raise RuntimeError("Only the local development database on port 54322 can be reset")
     if not args.yes:
         print("Would drop schema app and public.alembic_version on 127.0.0.1:54322, then")
         print("run alembic upgrade head. Re-run with --yes to proceed.")
         return 1
-    with psycopg.connect(db_url) as connection:
+    with connect_pinned(db_url) as connection:
         connection.execute("DROP SCHEMA IF EXISTS app CASCADE")
         connection.execute("DROP TABLE IF EXISTS public.alembic_version")
-    apply_migrations()
+    # 迁移用刚才删过的同一个库（supabase status 的 DB_URL），不依赖 backend/.env 里写的是什么。
+    apply_migrations(
+        {"MIGRATION_DATABASE_URL": db_url.replace("postgresql://", "postgresql+psycopg://", 1)}
+    )
     print("app schema reset to the team baseline; accounts in auth are unchanged.")
     return 0
 

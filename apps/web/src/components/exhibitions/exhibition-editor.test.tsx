@@ -1,0 +1,166 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/*
+ * EA-20 第 7、8 条：新建展会和展会设置的表单校验（tokens.md §6）和带回执的保存（states.md §7）。
+ * 只替换接口（apiRequest）、外壳（useShell）和路由；表单、回执工具都是真的。
+ */
+
+type Call = { path: string; method: string; body: Record<string, unknown> | null };
+const calls: Call[] = [];
+type Handler = (call: Call) => unknown;
+let handlers: Record<string, Handler[]> = {};
+
+class FakeApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly requestId?: string,
+    public readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+vi.mock("@/lib/api-client", () => ({
+  ApiError: FakeApiError,
+  apiRequest: vi.fn(async (path: string, init: RequestInit = {}) => {
+    const call: Call = {
+      path,
+      method: (init.method ?? "GET").toUpperCase(),
+      body: init.body ? JSON.parse(String(init.body)) : null,
+    };
+    calls.push(call);
+    // 路径里的 UUID 换成 :id，方便按接口登记回应。
+    const key = `${call.method} ${path.split("?")[0].replace(/[0-9a-f-]{36}$/, ":id")}`;
+    const next = handlers[key]?.shift();
+    if (!next) throw new Error(`unexpected ${call.method} ${path}`);
+    return next(call);
+  }),
+}));
+
+const router = { push: vi.fn(), replace: vi.fn() };
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+const shell = { upsertExhibition: vi.fn(), switchExhibition: vi.fn(async () => true) };
+vi.mock("../shell/shell-provider", () => ({ useShell: () => shell }));
+vi.mock("../shell/app-page", () => ({
+  AppPage: ({ children, footer }: { children: React.ReactNode; footer?: React.ReactNode }) => (
+    <div>
+      <main>{children}</main>
+      {footer}
+    </div>
+  ),
+  BackBar: () => null,
+}));
+
+const { NewExhibition } = await import("./exhibition-editor");
+const { ApiError } = await import("@/lib/api-client");
+
+function on(key: string, ...items: Handler[]) {
+  (handlers[key] ??= []).push(...items);
+}
+const fail =
+  (status: number, message = "x") =>
+  () => {
+    throw new ApiError(message, status);
+  };
+const posts = () => calls.filter((c) => c.method === "POST" && c.path === "/exhibitions");
+
+beforeEach(() => {
+  calls.length = 0;
+  handlers = {};
+  router.push.mockClear();
+  shell.switchExhibition.mockClear();
+});
+afterEach(cleanup);
+
+async function fillValid() {
+  await userEvent.type(screen.getByLabelText("展会名称"), "巴黎秋季采购展");
+}
+
+describe("新建展会", () => {
+  it("不用浏览器气泡：空名称提交时字段下面提示，焦点到名称，不发请求；输入后马上去掉", async () => {
+    render(<NewExhibition />);
+    const name = screen.getByLabelText("展会名称");
+    expect(name.closest("form")?.noValidate).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "创建展会" }));
+    expect(screen.getByText("请填写展会名称")).toBeTruthy();
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(name);
+    expect(posts()).toHaveLength(0);
+    // 失去焦点不动出错说明；输入改对后马上去掉。
+    fireEvent.blur(name);
+    expect(screen.getByText("请填写展会名称")).toBeTruthy();
+    await userEvent.type(name, "A");
+    expect(screen.queryByText("请填写展会名称")).toBeNull();
+  });
+
+  it("结束日期早于开始日期：红边在结束日期，说明在这一行下面", async () => {
+    render(<NewExhibition />);
+    await fillValid();
+    fireEvent.input(screen.getByLabelText("开始日期"), { target: { value: "2026-09-12" } });
+    fireEvent.input(screen.getByLabelText("结束日期"), { target: { value: "2026-09-10" } });
+    await userEvent.click(screen.getByRole("button", { name: "创建展会" }));
+    const end = screen.getByLabelText("结束日期");
+    expect(end.getAttribute("aria-invalid")).toBe("true");
+    const error = screen.getByText("结束日期不能早于开始日期");
+    expect(end.getAttribute("aria-describedby")).toBe(error.closest("p")?.id);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("名称超过 120 个字：输入时就写明上限和超出的数量，不截断", async () => {
+    render(<NewExhibition />);
+    const name = screen.getByLabelText("展会名称") as HTMLInputElement;
+    fireEvent.input(name, { target: { value: "展".repeat(125) } });
+    expect(screen.getByText("最多 120 个字，现在多了 5 个。")).toBeTruthy();
+    expect(name.value).toHaveLength(125);
+  });
+
+  it("没有回应 → 按编号（= 展会 id）查询；已处理 → 读取这个展会、设为当前、进入记录", async () => {
+    on("POST /exhibitions", fail(0, "网络不通"));
+    on("POST /sync/receipts", (call) => ({ accepted: call.body?.client_ids }));
+    on("GET /exhibitions/:id", (call) => ({
+      id: call.path.split("/").pop(),
+      name: "巴黎秋季采购展",
+    }));
+    render(<NewExhibition />);
+    await fillValid();
+    await userEvent.click(screen.getByRole("button", { name: "创建展会" }));
+    const id = String(posts()[0]?.body?.id);
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    await vi.waitFor(() => expect(router.push).toHaveBeenCalledWith("/record"));
+    expect(shell.switchExhibition).toHaveBeenCalledWith(id);
+    expect(calls.find((c) => c.path === "/sync/receipts")?.body?.client_ids).toEqual([id]);
+    expect(calls.some((c) => c.method === "GET" && c.path === `/exhibitions/${id}`)).toBe(true);
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("查询也失败 → “没能确认是否建成功”，主按钮“重新确认”，再点只查询；确认没建 → “没建成功”，重试用同一个 id", async () => {
+    on("POST /exhibitions", fail(503), (call) => ({ id: call.body?.id, name: "x" }));
+    on("POST /sync/receipts", fail(0, "连接超时，请检查后端状态后重试。"), () => ({
+      accepted: [],
+    }));
+    render(<NewExhibition />);
+    await fillValid();
+    await userEvent.click(screen.getByRole("button", { name: "创建展会" }));
+    expect(await screen.findByText("没能确认是否建成功")).toBeTruthy();
+    expect(screen.getByText(/连接超时，请重新确认。填的内容还在。/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "重新确认" }));
+    expect(await screen.findByText("没建成功，请再试一次。")).toBeTruthy();
+    expect(posts()).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "创建展会" }));
+    await vi.waitFor(() => expect(router.push).toHaveBeenCalledWith("/record"));
+    const [first, second] = posts();
+    expect(second.body?.id).toBe(first.body?.id);
+  });
+
+  it("明确的拒绝：横幅显示服务器的原因，不查询", async () => {
+    on("POST /exhibitions", fail(409, "这个提交标识已用于另一个操作。"));
+    render(<NewExhibition />);
+    await fillValid();
+    await userEvent.click(screen.getByRole("button", { name: "创建展会" }));
+    expect(await screen.findByText("这个提交标识已用于另一个操作。")).toBeTruthy();
+    expect(calls.some((c) => c.path === "/sync/receipts")).toBe(false);
+  });
+});

@@ -1,4 +1,8 @@
-"""文字闭环用例：原文先提交，外部调用期间不持有数据库事务。
+"""文字闭环用例：原文先提交，AI 整理在后台进行，外部调用期间不持有数据库事务。
+
+EA-05/06（ADR 0017）：提交记录的请求只登记整理运行（``processing.reconcile``），提交后交给
+进程内执行器（``RunScheduler``）就返回；执行器再调用 ``execute``。会返回整理状态的读取
+先接手本团队中断的运行（``_resume_stale``）。
 
 所有写入先锁客户这一聚合根，保持一致锁顺序；版本和处理租约防止并发覆盖。
 追加消息以当前草稿/确认资料为基线，未声明的字段不更新，不混入别的客户资料。
@@ -12,42 +16,70 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import asdict
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import datetime
 from time import perf_counter
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
 from app.modules.identity.domain.actor import Actor, require_creator_or_admin, require_epoch
-from app.modules.leads.application.context import ContextBuilder, merge_changes
+from app.modules.leads.application.context import merge_changes
 from app.modules.leads.application.contracts import (
     ExportRow,
     ExtractionFailed,
     LeadExtractor,
     LeadFieldsV1,
 )
-from app.modules.leads.application.ports import LeadUnitOfWork
-from app.modules.leads.application.summaries import (
-    HistorySummarizer,
-    prepare_summary,
-    update_summary,
+from app.modules.leads.application.ports import LeadUnitOfWork, RunScheduler
+from app.modules.leads.application.processing import (
+    LEASE_SECONDS,
+    START_DELAY_SECONDS,
+    SUPERSEDED,
+    CustomerProcessing,
+    Prepared,
+    Reconciled,
+    auto_retry_delay,
+    customer_processing,
+    input_ids,
+    load_baseline,
+    prepare_input,
+    reconcile,
+    same_fingerprint,
 )
+from app.modules.leads.application.summaries import HistorySummarizer, update_summary
 from app.modules.leads.domain.entities import Conflict, LeadVersion
+from app.shared.domain.errors import Forbidden, NotFound
 from app.shared.domain.receipts import ReceiptKind
 
 logger = logging.getLogger("uvicorn.error")
 
+#: 后台执行时这些异常表示“运行已不归我管”：记录/客户删了、执行人被移除、运行被替代。
+QUIET_END = (NotFound, Forbidden, Conflict)
+
+
+@dataclass
+class Dispatch:
+    """一次事务里登记/替代的运行；事务提交之后才交给执行器（未提交的运行执行器读不到）。"""
+
+    user_id: UUID | None = None
+    scheduled: list[tuple[UUID, float]] = field(default_factory=list)
+    cancelled: list[UUID] = field(default_factory=list)
+
 
 class LeadService:
+    """客户用例。``scheduler`` 为 None 时只登记运行不执行（测试可显式调用 ``execute``）。"""
+
     def __init__(
         self,
         unit: LeadUnitOfWork,
         extractor: LeadExtractor,
         summarizer: HistorySummarizer | None = None,
+        scheduler: RunScheduler | None = None,
     ):
         self.unit, self.extractor = unit, extractor
         self.summarizer = summarizer
+        self.scheduler = scheduler
 
     async def create(
         self, exhibition_id: UUID, client_lead_id: UUID, epoch: UUID | None = None
@@ -57,37 +89,61 @@ class LeadService:
             return lead_view(repo.actor, await repo.create(exhibition_id, client_lead_id))
 
     async def list(self, exhibition_id: UUID, offset: int, limit: int) -> dict:
-        """一页客户；每行带录入人当前显示名和第一条记录的时间（EA-02b）。
+        """一页客户；每行带录入人当前显示名和第一条记录的时间（EA-02b）和汇总整理状态（EA-05+06）。
 
         时间以 UTC ISO 8601 返回，前端按 ``exhibition_timezone`` 显示（Q7）。
         """
+        await self._resume_stale()
         async with self.unit() as repo:
             exhibition = await repo.exhibition(exhibition_id)
             rows = await repo.list(exhibition_id, offset, limit + 1)
             names = await repo.member_names()
-            return {
-                "items": [lead_view(repo.actor, row, names) for row in rows[:limit]],
+            # 每位客户的汇总整理状态（idle / processing / failed，与详情的 processing.state
+            # 同一套词）：单独查询，不改列表 SQL。
+            states = await repo.processing_states([row["id"] for row in rows[:limit]])
+            view = {
+                "items": [
+                    {
+                        **lead_view(repo.actor, row, names),
+                        "processing_state": states.get(row["id"], "idle"),
+                    }
+                    for row in rows[:limit]
+                ],
                 "next_offset": offset + limit if len(rows) > limit else None,
                 "exhibition_timezone": exhibition["timezone"],
             }
+        return view
 
     async def details(self, lead_id: UUID) -> dict:
+        """客户详情：每条记录带整理状态和删除后果，客户带整理汇总（第 9 节）。"""
+        await self._resume_stale()
         async with self.unit() as repo:
             # 读取同一客户的消息、草稿和版本也用短锁，避免混合两个确认版本。
-            await repo.lead(lead_id, lock=True)
+            lead = await repo.lead(lead_id, lock=True)
             details = await repo.details(lead_id)
             names = await repo.member_names()
-            return {
+            state = await customer_processing(repo, lead)
+            view = {
                 **lead_view(repo.actor, details, names),
-                "messages": [message_view(repo.actor, row, names) for row in details["messages"]],
+                "messages": [
+                    message_view(repo.actor, row, state, names) for row in details["messages"]
+                ],
                 "draft": draft_view(repo.actor, details["draft"], names),
+                "processing": state.summary(),
             }
+        return view
 
     async def messages(self, conversation_id: UUID, before: int | None = None) -> list[dict]:
+        await self._resume_stale()
         async with self.unit() as repo:
+            conversation = await repo.conversation(conversation_id)
+            state = None
+            if conversation["lead_id"] is not None:
+                state = await customer_processing(repo, await repo.lead(conversation["lead_id"]))
             rows = await repo.messages(conversation_id, before=before)
             names = await repo.member_names()
-            return [message_view(repo.actor, row, names) for row in rows]
+            view = [message_view(repo.actor, row, state, names) for row in rows]
+        return view
 
     async def has_older(self, conversation_id: UUID, sequence: int) -> bool:
         """序号有空号时，“序号大于 1”不代表还有更早的记录，要查实际条数。"""
@@ -118,33 +174,49 @@ class LeadService:
         和“谁能确认这条记录触发的草稿”都不因分配而改变。原文录入人不是本人时
         （管理员分配从被移除成员转交来的随手记），数据库只允许管理员这样写。
         """
+        dispatch = Dispatch()
         async with self.unit() as repo:
-            require_epoch(repo.actor, epoch)
-            source = await repo.message(message_id)
-            if source["lead_id"] is not None:
-                raise Conflict("只有展会公共记录需要选择客户。")
-            await repo.conversation(source["conversation_id"], lock=True)
-            source = await repo.message(message_id)
-            if source["resolution"] != "needs_selection":
-                if source["resolution"] == "note" and target == "note":
-                    return source
-                if source["resolution"] == "customer" and source["routed_message_id"]:
-                    routed = await repo.message(source["routed_message_id"])
-                    if target != "note" and routed["lead_id"] == lead_id:
-                        return {**source, "routed_lead_id": lead_id}
-                raise Conflict("这条记录已分配或目标客户已删除，请重新加载核对。")
-            if target == "note":
-                return await repo.resolve_message(message_id, "note", None)
-            if target == "new":
-                await repo.create(source["exhibition_id"], lead_id)
-            lead = await repo.lead(lead_id, lock=True)
-            if lead["exhibition_id"] != source["exhibition_id"]:
-                raise Conflict("请选择当前展会的客户。")
-            routed = await repo.submit(
-                lead["conversation_id"], uuid4(), source["content"], copy_from=source
-            )
-            resolved = await repo.resolve_message(message_id, "customer", routed["id"])
-            return {**resolved, "routed_lead_id": lead["id"]}
+            resolved = await self._resolve(repo, message_id, target, lead_id, epoch, dispatch)
+        self._dispatch(dispatch)
+        return resolved
+
+    async def _resolve(
+        self,
+        repo,
+        message_id: UUID,
+        target: str,
+        lead_id: UUID | None,
+        epoch: UUID | None,
+        dispatch: Dispatch,
+    ) -> dict:
+        require_epoch(repo.actor, epoch)
+        source = await repo.message(message_id)
+        if source["lead_id"] is not None:
+            raise Conflict("只有展会公共记录需要选择客户。")
+        await repo.conversation(source["conversation_id"], lock=True)
+        source = await repo.message(message_id)
+        if source["resolution"] != "needs_selection":
+            if source["resolution"] == "note" and target == "note":
+                return source
+            if source["resolution"] == "customer" and source["routed_message_id"]:
+                routed = await repo.message(source["routed_message_id"])
+                if target != "note" and routed["lead_id"] == lead_id:
+                    return {**source, "routed_lead_id": lead_id}
+            raise Conflict("这条记录已分配或目标客户已删除，请重新加载核对。")
+        if target == "note":
+            return await repo.resolve_message(message_id, "note", None)
+        if target == "new":
+            await repo.create(source["exhibition_id"], lead_id)
+        lead = await repo.lead(lead_id, lock=True)
+        if lead["exhibition_id"] != source["exhibition_id"]:
+            raise Conflict("请选择当前展会的客户。")
+        routed = await repo.submit(
+            lead["conversation_id"], uuid4(), source["content"], copy_from=source
+        )
+        resolved = await repo.resolve_message(message_id, "customer", routed["id"])
+        # 分配到客户也在同一事务登记整理（触发记录是刚复制的这条，即会话里最新的一条）。
+        await self._reconcile(repo, lead, dispatch)
+        return {**resolved, "routed_lead_id": lead["id"]}
 
     async def delete_public_message(self, message_id: UUID) -> None:
         """锁公共会话后删除展会原文，避免与并发分配交错；客户副本不受影响。"""
@@ -156,23 +228,39 @@ class LeadService:
             await repo.delete_public_message(message_id)
 
     async def delete_lead_message(self, message_id: UUID) -> None:
-        """删除客户会话中的一条记录（Q1）：录入人或管理员。同一事务内：
+        """删除客户会话中的一条记录（Q1）：录入人或管理员。同一事务内、锁住客户：
 
         1. 替代这条记录触发的待确认草稿（数据库触发器在外键置空时也会兜底）；
-        2. 删除记录（processing_runs 级联删除，已确认草稿的触发记录置空）；
-        3. 删除滚动摘要，下次整理时重建，因为摘要可能包含被删的内容。
+        2. EA-06b 规则 1：记录在待确认草稿里、不在已确认资料里 → 待确认草稿作废（要重建）；
+           规则 2：记录在已确认资料里 → 什么都不变，已确认资料不回滚，待确认草稿保留；
+        3. 删除记录（processing_runs 级联删除，已确认草稿的触发记录置空）；
+        4. 删除滚动摘要，下次整理时重建，因为摘要可能包含被删的内容；
+        5. 规则 3：调用第 2 节的函数。不在基线里的剩余记录登记一个运行，草稿自动重建；
+           删掉的是未完成运行的输入时，那个运行被替代。
 
-        已确认资料不回滚；序号留空号，不重新编号。
+        序号留空号，不重新编号。读取时给的 ``delete_effect`` 只是建议，结果以这里为准。
         """
+        dispatch = Dispatch()
         async with self.unit() as repo:
             message = await repo.message(message_id)
             if message["lead_id"] is None:
                 raise Conflict("这条是随手记原文，请在展会随手记中删除。")
-            await repo.lead(message["lead_id"], lock=True)
+            lead = await repo.lead(message["lead_id"], lock=True)
             require_creator_or_admin(repo.actor, message["created_by"])
+            baseline = await load_baseline(repo, lead)
+            key = str(message_id)
+            if (
+                baseline.pending
+                and key in {str(i) for i in baseline.pending["included_message_ids"] or []}
+                and key not in baseline.confirmed_ids
+            ):
+                await repo.supersede(baseline.pending["id"])
+            # 手工草稿等没有列出这条记录、却以它为触发记录的待确认草稿（只剩 status='pending' 的）。
             await repo.supersede_for_message(message_id)
             await repo.delete_lead_message(message_id)
             await repo.delete_summary(message["conversation_id"])
+            await self._reconcile(repo, lead, dispatch, deleted=True)
+        self._dispatch(dispatch)
 
     async def submit(
         self,
@@ -182,101 +270,106 @@ class LeadService:
         epoch: UUID | None = None,
         client_captured_at: datetime | None = None,
     ) -> dict:
+        """提交一条记录。客户会话：同一事务登记（或更新）整理运行，提交后交给执行器就返回。
+
+        请求里不调用模型、不等待执行器（EA-05：提交到能开始下一位客户 P90 ≤ 2 秒）。
+        响应带这条记录的整理状态（``processing_state``）和客户级汇总（``processing``）。
+        """
+        dispatch = Dispatch()
         async with self.unit() as repo:
             require_epoch(repo.actor, epoch)
             conversation = await repo.conversation(conversation_id)
             if conversation["lead_id"] is None:
                 await repo.conversation(conversation_id, lock=True)
-            else:
-                await repo.lead(conversation["lead_id"], lock=True)
+                message = await repo.submit(conversation_id, client_id, content, client_captured_at)
+                return message_view(repo.actor, message, names=await repo.member_names())
+            lead = await repo.lead(conversation["lead_id"], lock=True)
             message = await repo.submit(conversation_id, client_id, content, client_captured_at)
-            return message_view(repo.actor, message, await repo.member_names())
+            await self._reconcile(repo, lead, dispatch)
+            state = await customer_processing(repo, lead)
+            view = {
+                **message_view(repo.actor, message, state, await repo.member_names()),
+                "processing": state.summary(),
+            }
+        self._dispatch(dispatch)
+        return view
 
     async def run(self, run_id: UUID) -> dict:
+        """查询一次运行。会返回整理状态的读取都先接手本团队中断的运行（第 6 节）。"""
+        await self._resume_stale()
         async with self.unit() as repo:
-            return await repo.run(run_id)
+            run = await repo.run(run_id)
+        return run
 
-    async def process(self, message_id: UUID, attempt_id: UUID) -> dict:
-        """三段：提交 running → 无事务调用模型 → 核对租约保存草稿/失败。
+    async def retry(self, lead_id: UUID, attempt_id: UUID) -> dict:
+        """手动“重新整理”：整理这位客户所有还没整理的记录（一次请求，一个运行）。
 
-        同 attempt_id 重放返回原运行。显式重试需新 attempt_id；成功消息不会再次收费。
-        进程崩溃遗留的运行在 120 秒后允许新尝试，晚到的旧响应不能写入草稿。
-
-        提交回执（EA-22，架构师 D1 决定选 A）：整理的回执表示“用这个 attempt_id 新建了运行”，
-        编号属于哪条记录由运行行决定（attempt_id 唯一）。顺序与其他四个接口不同：
+        提交回执（EA-22，与 PR #28 的决定相同：只有这次请求新建了运行才有回执）：
 
         1. 只读检查编号没有被别的种类用过（否则 409）；
-        2. 读记录、锁客户；
-        3. 已有这个 attempt_id 的运行：属于这条记录 → 原样返回（不调用模型）；属于另一条 → 409；
-        4. 提前返回已成功或租约内的运行时**不写回执**——这次没有新建运行，编号也就没被绑定；
-        5. 新建运行之前在同一事务里占用回执；第一段事务失败时回执和运行一起消失。
+        2. 锁客户；
+        3. 已有这个 attempt_id 的运行：属于这位客户 → 原样返回；属于别的客户 → 409；
+        4. 没有要整理的记录，或已有未完成的运行：返回当前状态，**不写回执**；
+        5. 否则占用回执，登记 attempt_no=1 的运行。
 
-        为什么不在最前面占用：最前面占用后若走第 4 步，会留下一张没有运行的回执，之后这个编号
-        用到别的记录上就分不清（QA EA-QA-11 D1）。相同编号的并发请求在同一客户行锁上排队；
-        不同客户的两条记录用同一个编号时，后到的在回执主键上等待，见 ``_attempt_taken``。
+        编号现在绑定到客户，不再绑定到某条记录（ADR 0014 第 7 节 EA-22 条目的修订）。
+        返回 ``{"run": 运行或 None, "processing": 客户级汇总}``，HTTP 202。
         """
+        dispatch = Dispatch()
+        await self._resume_stale()
         async with self.unit() as repo:
             await repo.require_unused_by_other_kind(attempt_id, ReceiptKind.PROCESS)
-            message = await repo.message(message_id)
-            if message["lead_id"] is None:
-                raise Conflict("请先为这条展会记录选择客户，再进入客户页面整理。")
-            lead = await repo.lead(message["lead_id"], lock=True)
-            if existing := await self._run_for_attempt(repo, message_id, attempt_id):
-                return existing
-            runs = await repo.runs(message_id)
-            for previous in runs:
-                if previous["status"] == "succeeded":
-                    return previous
-                if previous["status"] == "running":
-                    age = (datetime.now(UTC) - previous["started_at"]).total_seconds()
-                    if age < 120:
-                        return previous
-                    await repo.finish_run(
-                        previous["id"],
-                        {
-                            "status": "failed",
-                            "error_code": "RUN_EXPIRED",
-                        },
-                    )
-            latest = await repo.messages(message["conversation_id"], limit=1)
-            if latest[-1]["id"] != message_id:
-                raise Conflict("只能处理最新记录；旧记录不会覆盖后续的更正。")
-            baseline_draft = await repo.pending(lead["id"])
-            exhibition = await repo.exhibition(lead["exhibition_id"])
-            team = await repo.team_context()
-            previous = await repo.messages(
-                message["conversation_id"], before=message["sequence"], limit=10
-            )
-            source = ContextBuilder().build(
-                message,
-                lead,
-                baseline_draft,
-                exhibition,
-                team,
-                previous,
-                # 删除记录会留空号，此前的记录条数要按实际存在的行统计。
-                await repo.count_before(message["conversation_id"], message["sequence"]),
-            )
-            source, summary_plan = await prepare_summary(repo, message["conversation_id"], source)
-            if not await repo.claim(attempt_id, ReceiptKind.PROCESS):
-                # 别的请求刚用这个编号新建了运行（另一个客户的记录，没在同一行锁上排队）。
-                return await self._attempt_taken(repo, message_id, attempt_id)
-            run = await repo.start_run(
-                message_id,
-                attempt_id,
-                self.extractor.model_id,
-                ("lead-update-summary-v2" if source.omitted_history_count else "lead-update-v1")
-                if source.baseline is not None
-                else self.extractor.prompt_version,
-                {
-                    **asdict(source),
-                    "base_version": lead["version"],
-                    "draft_id": baseline_draft["id"] if baseline_draft else None,
-                    "draft_revision": baseline_draft["revision"] if baseline_draft else None,
-                },
-            )
+            lead = await repo.lead(lead_id, lock=True)
+            run = await self._run_for_attempt(repo, lead, attempt_id)
+            if run is None:
+                state = await customer_processing(repo, lead)
+                if state.unfinished or not state.uncovered_count:
+                    run = state.unfinished or state.last_finished
+                elif not await repo.claim(attempt_id, ReceiptKind.PROCESS):
+                    # 别的客户的请求刚用这个编号建了运行（没在同一行锁上排队）。
+                    run = await self._run_for_attempt(repo, lead, attempt_id)
+                    if run is None:
+                        raise Conflict("处理标识已用于另一位客户。")
+                else:
+                    result = await self._reconcile(repo, lead, dispatch, attempt_id=attempt_id)
+                    run = result.registered or result.failed
+            view = {"run": run, "processing": (await customer_processing(repo, lead)).summary()}
+        self._dispatch(dispatch)
+        return view
 
-        started = perf_counter()
+    @staticmethod
+    async def _run_for_attempt(repo, lead: dict, attempt_id: UUID) -> dict | None:
+        """这个 attempt_id 已建的运行：属于这位客户就返回，属于别的客户 409，没有返回 None。"""
+        existing = await repo.attempt(attempt_id)
+        if existing is None:
+            return None
+        message = await repo.message(existing["message_id"])
+        if message["lead_id"] != lead["id"]:
+            raise Conflict("处理标识已用于另一位客户。")
+        return existing
+
+    async def execute(self, run_id: UUID) -> None:
+        """执行器调用：开始 → 无事务调用模型 → 结束。以登记运行的那位成员的身份执行。
+
+        - 开始（短事务，锁客户）：运行仍是 running；基线指纹没变就写 started_at（租约开始），
+          变了就换成同一 attempt_no 的新运行，这次不调用模型；
+        - 模型（不持有事务，75 秒预算）：先摘要，再提取；
+        - 结束（短事务，锁客户）：运行仍是 running、基线没变才保存草稿；然后恢复第 2 节的规则
+          （成功后还有没整理的记录就登记下一批；可自动重试的失败登记下一次尝试）。
+
+        运行已不存在（记录或客户删了）、已不是 running（被替代）、执行人已不是有效成员：
+        安静结束，什么都不写。执行人被移除的运行会过期，由同团队别的成员读取状态时接手。
+        """
+        dispatch = Dispatch()
+        try:
+            started = await self._start(run_id, dispatch)
+        except QUIET_END:
+            return  # 事务已回滚，没有要交给执行器的东西。
+        self._dispatch(dispatch)
+        if started is None:
+            return
+        run, lead, prepared, trigger = started
+        timer = perf_counter()
         result, error = None, None
         failed_calls, failed_usage = 0, {}
         try:
@@ -285,10 +378,10 @@ class LeadService:
                     self.unit,
                     self.summarizer,
                     lead["id"],
-                    message["conversation_id"],
+                    lead["conversation_id"],
                     run["id"],
-                    source,
-                    summary_plan,
+                    prepared.source,
+                    prepared.plan,
                 )
                 result = await self.extractor.extract(source)
         except TimeoutError:
@@ -296,68 +389,184 @@ class LeadService:
         except ExtractionFailed as exc:
             error = exc.code
             failed_calls, failed_usage = exc.calls, exc.token_usage
-        # 未知异常交给全局处理；保留已提交的 running，租约到期可重试。
+        except QUIET_END:
+            return
+        # 未知异常交给执行器记录类型；已提交的 running 保留，租约过期后由状态读取接手重试。
+        dispatch = Dispatch()
+        try:
+            await self._finish(
+                run,
+                lead,
+                prepared,
+                trigger,
+                result,
+                error,
+                {
+                    "latency_ms": round((perf_counter() - timer) * 1000),
+                    "calls": failed_calls,
+                    "token_usage": failed_usage,
+                },
+                dispatch,
+            )
+        except QUIET_END:
+            return
+        self._dispatch(dispatch)
 
+    async def _start(self, run_id: UUID, dispatch: Dispatch):
+        async with self.unit() as repo:
+            run = await repo.run(run_id)
+            message = await repo.message(run["message_id"])
+            lead = await repo.lead(message["lead_id"], lock=True)
+            run = await repo.run(run_id)
+            if run["status"] != "running":
+                return None
+            pending = await repo.pending(lead["id"])
+            snapshot = run["context_snapshot"] or {}
+            ids = input_ids(run)
+            inputs = await repo.messages_by_ids(lead["conversation_id"], ids)
+            prepared = None
+            if same_fingerprint(snapshot, lead, pending) and len(inputs) == len(ids):
+                try:
+                    prepared = await prepare_input(repo, lead, inputs, pending, self.extractor)
+                except Conflict:
+                    prepared = None
+            if (
+                prepared is None
+                or prepared.prompt_version != run["prompt_version"]
+                or prepared.schema_version != run["schema_version"]
+            ):
+                # 等待期间基线变了（草稿被编辑/确认）：换成新运行，attempt_no 不变，不调用模型。
+                await repo.finish_run(run_id, {"status": "failed", "error_code": SUPERSEDED})
+                dispatch.cancelled.append(run_id)
+                await self._reconcile(
+                    repo, lead, dispatch, attempt_no=run["attempt_no"], immediate=True
+                )
+                return None
+            await repo.mark_started(run_id)
+            return run, lead, prepared, inputs[-1]
+
+    async def _finish(
+        self,
+        run: dict,
+        lead: dict,
+        prepared: Prepared,
+        trigger: dict,
+        result,
+        error: str | None,
+        metrics: dict,
+        dispatch: Dispatch,
+    ) -> None:
         async with self.unit() as repo:
             current = await repo.lead(lead["id"], lock=True)
             active = await repo.run(run["id"])
             if active["status"] != "running":
-                raise Conflict("本次处理已过期，请加载最新处理结果。")
-            values = {
-                "status": "failed",
-                "error_code": error,
-                "latency_ms": round((perf_counter() - started) * 1000),
-                "calls": failed_calls,
-                "token_usage": failed_usage,
-            }
+                return  # 已被替代或接手：晚到的结果不写任何东西。
+            values = {"status": "failed", "error_code": error, **metrics}
             if result is not None:
                 values.update(
                     calls=result.calls, token_usage=result.token_usage, model_id=result.model_id
                 )
-                pending = await repo.pending(lead["id"])
-
-                def fingerprint(draft: dict | None) -> tuple | None:
-                    return (draft["id"], draft["revision"]) if draft else None
-
-                if current["version"] != lead["version"] or fingerprint(pending) != fingerprint(
-                    baseline_draft
-                ):
+                baseline = await load_baseline(repo, current)
+                if not same_fingerprint(run["context_snapshot"], current, baseline.pending):
                     values.update(error_code="CONTEXT_CHANGED")
-                    return await repo.finish_run(run["id"], values)
-                try:
-                    fields = merge_changes(source.baseline, result.fields, result.changed_fields)
-                except ValueError:
-                    values.update(error_code="INVALID_MODEL_OUTPUT")
-                    return await repo.finish_run(run["id"], values)
-                if pending:
-                    await repo.supersede(pending["id"])
-                draft = await repo.new_draft(current, fields, trigger=message)
-                values.update(
-                    status="succeeded",
-                    error_code=None,
-                    draft_id=draft["id"],
-                    model_id=result.model_id,
-                    token_usage=result.token_usage,
-                    calls=result.calls,
-                )
-            return await repo.finish_run(run["id"], values)
+                else:
+                    try:
+                        fields = merge_changes(
+                            prepared.source.baseline, result.fields, result.changed_fields
+                        )
+                    except ValueError:
+                        values.update(error_code="INVALID_MODEL_OUTPUT")
+                    else:
+                        if baseline.pending:
+                            await repo.supersede(baseline.pending["id"])
+                        draft = await repo.new_draft(
+                            current,
+                            fields,
+                            trigger=trigger,
+                            included=[*baseline.included_ids, *input_ids(run)],
+                        )
+                        values.update(status="succeeded", error_code=None, draft_id=draft["id"])
+            await repo.finish_run(run["id"], values)
+            if values["status"] == "succeeded":
+                await self._reconcile(repo, current, dispatch)
+                return
+            next_attempt = run["attempt_no"] + 1
+            delay = auto_retry_delay(values["error_code"], next_attempt)
+            if delay is not None:
+                await self._reconcile(repo, current, dispatch, attempt_no=next_attempt, delay=delay)
 
-    @staticmethod
-    async def _run_for_attempt(repo, message_id: UUID, attempt_id: UUID) -> dict | None:
-        """这个 attempt_id 已建的运行：属于这条记录就返回它，属于另一条记录 409，没有返回 None。"""
-        existing = await repo.attempt(attempt_id)
-        if existing and existing["message_id"] != message_id:
-            raise Conflict("处理标识已用于另一条消息。")
-        return existing
+    async def _reconcile(
+        self,
+        repo,
+        lead: dict,
+        dispatch: Dispatch,
+        *,
+        attempt_no: int = 1,
+        attempt_id: UUID | None = None,
+        deleted: bool = False,
+        delay: float | None = None,
+        immediate: bool = False,
+    ) -> Reconciled:
+        """调用第 2 节的函数，并记下提交后要交给执行器/要取消的运行。"""
+        result = await reconcile(
+            repo,
+            lead,
+            self.extractor,
+            attempt_no=attempt_no,
+            attempt_id=attempt_id,
+            deleted=deleted,
+        )
+        dispatch.user_id = repo.actor.user_id
+        dispatch.cancelled.extend(result.superseded)
+        if result.registered is not None:
+            wait = 0.0 if immediate else (START_DELAY_SECONDS if delay is None else delay)
+            dispatch.scheduled.append((result.registered["id"], wait))
+        return result
 
-    async def _attempt_taken(self, repo, message_id: UUID, attempt_id: UUID) -> dict:
-        """占用回执时发现它已存在：不当作成功，也不撞唯一约束变成 500，重新按运行判断。
+    async def _resume_stale(self) -> None:
+        """接手本团队中断的运行（第 6 节）：标 RUN_EXPIRED，按下一次尝试重新登记。
 
-        回执和运行在同一事务写入，所以回执已提交就一定有运行；万一没有（不应出现）也按 409。
+        在调用方的读取事务**之前**执行，每位客户一个独立的短事务（架构师 PR #41 复核）：
+        读取事务因此最多只锁它自己的客户，两个同时读取的人不会各持一位客户、互等对方的锁。
+        租约按数据库时钟判断；本进程执行器还持有的运行（在等空位）不算中断。
+        调用者成为新运行的执行人。没有过期运行时只多一个走部分索引的短查询事务。
+        某位客户接手失败（运行已删、调用者已被移除等）只跳过它，不影响后面的读取。
         """
-        if existing := await self._run_for_attempt(repo, message_id, attempt_id):
-            return existing
-        raise Conflict("处理标识已用于另一条消息。")
+        async with self.unit() as repo:
+            stale_runs = await repo.stale_runs(LEASE_SECONDS)
+        for stale in stale_runs:
+            if self.scheduler is not None and self.scheduler.holds(stale["id"]):
+                continue
+            dispatch = Dispatch()
+            try:
+                async with self.unit() as repo:
+                    lead = await repo.lead(stale["lead_id"], lock=True)
+                    if not await repo.stale_runs(LEASE_SECONDS, stale["id"]):
+                        continue  # 加锁前别人已经接手或运行已结束。
+                    await repo.finish_run(
+                        stale["id"], {"status": "failed", "error_code": "RUN_EXPIRED"}
+                    )
+                    dispatch.cancelled.append(stale["id"])
+                    next_attempt = stale["attempt_no"] + 1
+                    delay = auto_retry_delay("RUN_EXPIRED", next_attempt)
+                    if delay is not None:
+                        await self._reconcile(
+                            repo, lead, dispatch, attempt_no=next_attempt, delay=delay
+                        )
+            except QUIET_END:
+                continue
+            self._dispatch(dispatch)
+
+    def _dispatch(self, dispatch: Dispatch) -> None:
+        """事务提交之后才调用：取消被替代的运行，把新登记的运行交给执行器。"""
+        if self.scheduler is None:
+            return
+        for run_id in dispatch.cancelled:
+            self.scheduler.cancel(run_id)
+        if dispatch.user_id is None:
+            return
+        for run_id, delay in dispatch.scheduled:
+            self.scheduler.schedule(run_id, dispatch.user_id, delay)
 
     async def manual_draft(self, lead_id: UUID, base_version: int) -> dict:
         """修改已确认资料（手工草稿）：只有客户创建人或管理员能发起（Q2），确认人是发起人。"""
@@ -370,7 +579,12 @@ class LeadService:
                 return draft_view(repo.actor, pending, names)
             if lead["confirmed_data"] is None:
                 raise Conflict("尚无已确认记录，请先完成原文整理。")
-            return draft_view(repo.actor, await repo.new_draft(lead, lead["confirmed_data"]), names)
+            # 手工草稿包含的记录 = 已确认草稿包含的记录（EA-06b）。
+            baseline = await load_baseline(repo, lead)
+            draft = await repo.new_draft(
+                lead, lead["confirmed_data"], included=sorted(baseline.confirmed_ids)
+            )
+            return draft_view(repo.actor, draft, names)
 
     async def edit(
         self, draft_id: UUID, revision: int, fields: LeadFieldsV1, request_id: UUID
@@ -387,6 +601,8 @@ class LeadService:
             await repo.lead(draft["lead_id"], lock=True)
             draft = await repo.draft(draft_id)
             require_creator_or_admin(repo.actor, draft["confirmer_id"])
+            if draft["status"] == "superseded":
+                raise await superseded_conflict(repo, draft)
             if draft["status"] != "pending" or draft["revision"] != revision:
                 raise Conflict("草稿已变化，请重新加载后核对；你的输入仍保留在页面。")
             saved = await repo.edit_draft(draft_id, fields.model_dump(mode="json"))
@@ -412,6 +628,8 @@ class LeadService:
             lead = await repo.lead(draft["lead_id"], lock=True)
             draft = await repo.draft(draft_id)
             require_creator_or_admin(repo.actor, draft["confirmer_id"])
+            if draft["status"] == "superseded":
+                raise await superseded_conflict(repo, draft)
             if draft["revision"] != revision or draft["base_version"] != base_version:
                 raise Conflict("草稿版本已变化，请重新加载核对。")
             if draft["status"] == "confirmed":
@@ -483,9 +701,16 @@ def lead_view(actor: Actor, lead: dict, names: dict[UUID, str] | None = None) ->
     return view
 
 
-def message_view(actor: Actor, message: dict, names: dict[UUID, str] | None = None) -> dict:
+def message_view(
+    actor: Actor,
+    message: dict,
+    state: CustomerProcessing | None = None,
+    names: dict[UUID, str] | None = None,
+) -> dict:
     """记录响应附带 can_delete：客户记录看录入人或管理员；随手记只有持有人。
 
+    客户记录在给了 ``state`` 时再附带 ``processing_state``（processed / processing / failed）和
+    ``delete_effect``（none / rebuild / discard，删除后草稿会怎样，EA-06b）。
     给了 ``names`` 时加 ``created_by_name``：这条记录录入人的当前显示名（Q12），找不到时为空。
     """
     if message["conversation_kind"] == "notes":
@@ -495,7 +720,30 @@ def message_view(actor: Actor, message: dict, names: dict[UUID, str] | None = No
     view = {**message, "can_delete": can_delete}
     if names is not None:
         view["created_by_name"] = names.get(message["created_by"], "")
+    if state is not None and message["conversation_kind"] != "notes":
+        view["processing_state"] = state.record_state(message["id"])
+        view["delete_effect"] = state.delete_effect(message["id"])
     return view
+
+
+async def superseded_conflict(repo, draft: dict) -> Conflict:
+    """保存/确认一份已被替代的草稿：409，``details.reason`` 说明原因（客户锁内判断）。
+
+    - ``DRAFT_SUPERSEDED``：客户已有更新的草稿（界面提示有新结果并载入）；
+    - ``RECORD_DELETED``：草稿作废了但还没有新草稿（例如删除记录后正在重建）。
+    用户输入保留在页面；数据库触发器的 DRAFT_STATE_CHANGED 仍是第二道防线。
+    """
+    if await repo.newer_draft_exists(draft):
+        return Conflict(
+            "这份草稿已有更新的整理结果，你的输入仍保留在页面。",
+            "DRAFT_STATE_CHANGED",
+            {"reason": "DRAFT_SUPERSEDED"},
+        )
+    return Conflict(
+        "这份草稿已作废，正在按剩下的记录重新整理；你的输入仍保留在页面。",
+        "DRAFT_STATE_CHANGED",
+        {"reason": "RECORD_DELETED"},
+    )
 
 
 def draft_view(actor: Actor, draft: dict | None, names: dict[UUID, str]) -> dict | None:

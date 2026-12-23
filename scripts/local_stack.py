@@ -1,9 +1,17 @@
-"""测试工具连接本机 Supabase 的唯一入口：只连本机的数据库连接、只连本机的 HTTP 客户端（EA-SEC-05）。
+"""本机工具连接本地 Supabase 的唯一入口：只连本机的数据库连接、HTTP 客户端、alembic 子进程环境，
+以及关闭遥测的 Supabase CLI 调用（EA-SEC-05）。
 
-谁用：``team_support``（``delete_test_users``、``LocalAuth``、``as_user``、``as_admin``）、
-``cleanup_test_users.py``（浏览器 e2e 的清理入口）以及需要直连本地栈的集成测试。
-这些代码会删除团队和账号、带着迁移角色密码或 service role key，所以必须保证只到达本机。
-它在 ``backend/tests`` 下，不进生产镜像（backend/.dockerignore 只放行 src、alembic）。
+谁用：
+- 测试工具：``team_support``（``delete_test_users``、``LocalAuth``、``as_user``、``as_admin``）、
+  ``cleanup_test_users.py``（浏览器 e2e 的清理入口）、需要直连本地栈的集成测试、
+  ``test_team_structure.alembic_upgrade``；
+- 本机脚本：``local_supabase.py``（``ensure_runtime_role``、``apply_migrations``、
+  ``supabase_status``）、
+  ``reset-app-schema.py``、``configure-local.py``、``test-integration.py``。
+这些代码会删除团队、账号或整个 app schema，带着迁移角色密码或 service role key，
+所以必须保证只到达本机。
+它在 ``scripts/`` 下（测试经 pytest 的 pythonpath 导入），不进生产镜像
+（backend/.dockerignore 只放行 src、alembic）。
 
 为什么只检查连接串/URL 不够：决定连到哪里的是 libpq 和 httpx，它们还会读环境变量——
 - libpq 对连接串里**没给**的参数读 ``PGHOST``/``PGHOSTADDR``/``PGPORT``；连接串写了
@@ -25,6 +33,18 @@
    不起作用——不拒绝，只在 stderr 提示一行（每个进程一次）。
 5. 连上之后、执行第一条语句之前，核对驱动报告的对端（``conn.info.hostaddr``/``port``）
    是回环地址和预期端口，否则关闭连接并拒绝。
+
+``connect_pinned`` 做 1、3、4、5，不做 2：给 ``ensure_runtime_role`` 这类连接串本身就来自
+``supabase status``（可能是 ``--workdir`` 指定的测试栈）的调用方用。
+
+alembic 子进程（``alembic_child_env``）：迁移在子进程里由 ``backend/alembic/env.py`` 按
+``MIGRATION_DATABASE_URL`` 建引擎，子进程的 libpq 照样读 PG* 环境变量。所以：
+1. 迁移连接串必须是单个字面回环地址（规则同上第 1 条），不接受 localhost，子进程不做名称解析；
+2. 子进程环境去掉**所有**名字以 ``PG`` 开头的变量（按前缀，不是列一张表：PGOPTIONS、PGSSLMODE
+   等也一并去掉），并显式写入检查过的 ``MIGRATION_DATABASE_URL``（环境变量优先于 backend/.env）。
+
+Supabase CLI（``supabase_status``、``supabase_cli_env``）：子进程不带代理变量，并设
+``SUPABASE_TELEMETRY_DISABLED=1``、``DO_NOT_TRACK=1``（CLI 2.117 每次运行都向 PostHog 发遥测）。
 
 HTTP（``local_http_client``）：
 1. 地址必须是 ``http(s)://127.0.0.1`` 或 ``http(s)://[::1]``；拒绝 localhost、URL 里的用户信息
@@ -55,7 +75,7 @@ import httpx
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 LOOPBACK_HOSTS = ("127.0.0.1", "::1")
 PG_IGNORED_ENV = ("PGHOST", "PGHOSTADDR", "PGPORT")
 PG_REFUSED_ENV = ("PGSERVICE", "PGSERVICEFILE")
@@ -64,6 +84,8 @@ PROXY_ENV = ("http_proxy", "https_proxy", "all_proxy")
 # connect_local 只接受这些 psycopg 选项（不是 libpq 连接参数）：除了固定的 host、hostaddr、port、
 # dbname、user、password，没有别的东西能到达 libpq。
 CONNECT_OPTIONS = frozenset({"row_factory", "autocommit", "prepare_threshold", "cursor_factory"})
+
+MIGRATION_URL_ENV = "MIGRATION_DATABASE_URL"
 
 # 已经提示过的被忽略变量组合：同一个进程里只提示一次（集成测试会开很多连接）。
 _warned_env: set[tuple[str, ...]] = set()
@@ -76,25 +98,56 @@ class CleanupRefused(RuntimeError):
 # ---------------------------------------------------------------- 本机栈状态
 
 
-def local_supabase_status() -> dict[str, str]:
-    """读取本地 Supabase CLI 状态（含本地密钥，只在内存中使用）。
-
-    TEST_SUPABASE_WORKDIR 指向 scripts/test-integration.py 生成的独立测试栈；
-    未设置时沿用仓库根目录的开发栈。CLI 文件名按平台选择，使 CI（Linux）也能运行。
-
-    CLI 子进程不带代理变量，并关闭遥测（``SUPABASE_TELEMETRY_DISABLED``、``DO_NOT_TRACK``）：
-    Supabase CLI 2.117 每次运行都会向 PostHog（eu.i.posthog.com）发遥测，设置了代理时会经代理
-    发出（EA-SEC-05 手工复测发现）。``status`` 只读本机 Docker，不需要外网。
-    """
+def supabase_cli() -> str:
+    """返回 Supabase CLI 可执行文件路径；优先使用 SUPABASE_CLI，其次仓库 node_modules。"""
+    override = os.getenv("SUPABASE_CLI")
+    if override:
+        return override
     name = "supabase.cmd" if os.name == "nt" else "supabase"
-    command = [os.getenv("SUPABASE_CLI") or str(ROOT / "node_modules/.bin" / name)]
-    command += ["status", "-o", "json"]
-    if workdir := os.getenv("TEST_SUPABASE_WORKDIR"):
-        command += ["--workdir", workdir]
+    local = ROOT / "node_modules/.bin" / name
+    if local.exists():
+        return str(local)
+    raise RuntimeError("Supabase CLI not found; run `npm ci` in the repository root first")
+
+
+def supabase_cli_env() -> dict[str, str]:
+    """Supabase CLI 子进程的环境：去掉代理变量，关闭遥测。
+
+    CLI 2.117 每次运行都向 PostHog（eu.i.posthog.com）发遥测，设置了代理时会经代理发出
+    （EA-SEC-05 实测：只设这两个变量、代理变量保留时，代理收到 0 个连接）。
+    ``status``/``start``/``stop`` 只操作本机 Docker，不需要外网。
+    """
     env = {key: value for key, value in os.environ.items() if key.lower() not in PROXY_ENV}
     env.update(SUPABASE_TELEMETRY_DISABLED="1", DO_NOT_TRACK="1")
-    result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, check=True)
-    return json.loads(result.stdout[result.stdout.index("{") :])
+    return env
+
+
+def supabase_status(workdir: Path | str | None = None) -> dict[str, str]:
+    """读取 CLI 状态 JSON（含本地密钥，只在内存中解析，绝不回显）。
+
+    workdir 为 None 时用仓库根目录的开发栈。
+
+    ``DB_URL`` 必须是单个字面回环地址并写明端口（``require_local_dsn``），否则抛 CleanupRefused。
+    CLI 失败时抛 RuntimeError，只带 stderr（stdout 可能含密钥）。
+    """
+    command = [supabase_cli(), "status", "-o", "json"]
+    if workdir is not None:
+        command += ["--workdir", str(workdir)]
+    result = subprocess.run(
+        command, cwd=ROOT, env=supabase_cli_env(), capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        raise RuntimeError("supabase status failed: " + result.stderr.strip()[-500:])
+    # 新版 CLI 可能在 JSON 前输出提示行，因此从第一个 "{" 开始解析。
+    status = json.loads(result.stdout[result.stdout.index("{") :])
+    require_local_dsn(status["DB_URL"])
+    return status
+
+
+def local_supabase_status() -> dict[str, str]:
+    """测试用的本机栈状态：TEST_SUPABASE_WORKDIR 指向 scripts/test-integration.py 生成的独立测试栈，
+    未设置时沿用仓库根目录的开发栈。"""
+    return supabase_status(os.getenv("TEST_SUPABASE_WORKDIR") or None)
 
 
 @cache
@@ -176,6 +229,31 @@ def verify_peer(conn: psycopg.Connection, port: int) -> None:
         )
 
 
+def _check_options(kwargs: dict) -> None:
+    unknown = sorted(set(kwargs) - CONNECT_OPTIONS)
+    if unknown:
+        raise TypeError(f"connect_local 不接受这些参数：{', '.join(unknown)}")
+
+
+def _open(target: dict[str, str | int], kwargs: dict) -> psycopg.Connection:
+    warn_ignored_pg_env()
+    # hostaddr 与 host 相同：两者都显式给出，libpq 不再读 PGHOST/PGHOSTADDR，也不做名称解析。
+    conn = psycopg.connect(**target, hostaddr=target["host"], **kwargs)
+    verify_peer(conn, int(target["port"]))
+    return conn
+
+
+def connect_pinned(dsn: str, **kwargs) -> psycopg.Connection:
+    """与 ``connect_local`` 相同，只是不核对 ``supabase status`` 的 DB_URL。
+
+    给连接串本身就取自 ``supabase status`` 的调用方用（例如 ``ensure_runtime_role``：
+    测试栈由 ``--workdir`` 指定，进程里的 TEST_SUPABASE_WORKDIR 不一定指向它）。
+    """
+    _check_options(kwargs)
+    refuse_pg_service_env()
+    return _open(require_local_dsn(dsn), kwargs)
+
+
 def connect_local(dsn: str, **kwargs) -> psycopg.Connection:
     """打开一个只到本机栈的 psycopg 连接（规则见模块说明）。
 
@@ -184,20 +262,38 @@ def connect_local(dsn: str, **kwargs) -> psycopg.Connection:
 
     返回的连接与 ``psycopg.connect`` 相同，可以用 ``with``，也可以手动 close。
     """
-    unknown = sorted(set(kwargs) - CONNECT_OPTIONS)
-    if unknown:
-        raise TypeError(f"connect_local 不接受这些参数：{', '.join(unknown)}")
+    _check_options(kwargs)
     refuse_pg_service_env()
     target = require_local_dsn(dsn)
     if (target["host"], target["port"]) != stack_db_endpoint():
         raise CleanupRefused(
             "数据库连接串与正在运行的本地 Supabase（supabase status 的 DB_URL）不一致，拒绝运行。"
         )
-    warn_ignored_pg_env()
-    # hostaddr 与 host 相同：两者都显式给出，libpq 不再读 PGHOST/PGHOSTADDR，也不做名称解析。
-    conn = psycopg.connect(**target, hostaddr=target["host"], **kwargs)
-    verify_peer(conn, int(target["port"]))
-    return conn
+    return _open(target, kwargs)
+
+
+# ---------------------------------------------------------------- alembic 子进程
+
+
+def without_pg_env(env: dict[str, str]) -> dict[str, str]:
+    """去掉所有名字以 PG 开头的变量（不分大小写）：libpq 会读的 PGHOST、PGHOSTADDR、PGPORT、
+    PGSERVICE、PGOPTIONS 等全部不传给子进程。按前缀而不是列表，新出现的 PG* 变量也一样去掉。"""
+    return {key: value for key, value in env.items() if not key.upper().startswith("PG")}
+
+
+def alembic_child_env(migration_url: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """``python -m alembic`` 子进程的环境：当前环境 + ``extra``，去掉 PG*，写入检查过的迁移连接串。
+
+    ``migration_url`` 是 alembic 要用的连接串（``postgresql+psycopg://`` 或 ``postgresql://``），
+    必须是单个字面回环地址并写明端口，否则抛 CleanupRefused（子进程不启动）。它作为
+    ``MIGRATION_DATABASE_URL`` 写进子进程环境——pydantic 设置里环境变量优先于 backend/.env，
+    所以子进程用的正是这里检查过的连接串；同名的其他大小写形式先删掉，避免歧义。
+    """
+    require_local_dsn(migration_url.replace("postgresql+psycopg://", "postgresql://", 1))
+    env = without_pg_env({**os.environ, **(extra or {})})
+    env = {key: value for key, value in env.items() if key.upper() != MIGRATION_URL_ENV}
+    env[MIGRATION_URL_ENV] = migration_url
+    return env
 
 
 # ---------------------------------------------------------------- HTTP

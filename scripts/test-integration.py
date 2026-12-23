@@ -51,6 +51,7 @@ from local_supabase import (  # noqa: E402
     backend_env,
     ensure_runtime_role,
     supabase_cli,
+    supabase_cli_env,
     supabase_status,
 )
 
@@ -76,9 +77,15 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # QA EA-QA-11 D1 修复再加 3 个整理编号的用例，共 88 个；EA-03b 接受前的核对再加 5 个
 # tests/test_invite_preview.py：五种情况预览不改数据且与接受一致、401/404/字段集合、等锁期间作废、
 # 预览后锁已释放、没读过 /me 的新用户，共 93 个；EA-02b 录入人与 Excel 三列再加 4 个
-# tests/test_recorder_and_export.py：补记不改录入人、删第一条/删光、被移除成员的随手记、随手记带时区，共 97 个）。
+# tests/test_recorder_and_export.py：补记不改录入人、删第一条/删光、被移除成员的随手记、随手记带时区，共 97 个；
+# EA-SEC-05 第二个 PR 再加 4 个 tests/test_team_structure.py 的真实栈用例：设了 PGHOSTADDR、PGHOST、PGPORT、
+# PGSERVICE 时 alembic_upgrade、apply_migrations、ensure_runtime_role 仍连本机栈，共 101 个；
+# EA-05+06 后台整理再加 21 个 tests/test_async_processing.py：架构师验收第 1–7、10–12、14、15、17–20、22 项
+# 和 409 原因，其中第 7、11、17/18 项各两种情况，另有关闭时不写库、基线在开始前变化各 1 个，共 122 个；
+# QA EA-QA-17 D1、D2 再加 7 个模型调用次数的用例：一直 503 / 一直不回应各 1 个、长历史 1 个、成功 1 个、
+# 401/403/400 拒绝各 1 个，共 129 个）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 97
+MIN_DB_TESTS = 129
 
 
 def write_test_config(port_base: int) -> None:
@@ -108,6 +115,8 @@ def run_cli(*args: str, log_name: str) -> None:
         result = subprocess.run(
             [supabase_cli(), *args, "--workdir", str(WORKDIR)],
             cwd=ROOT,
+            # 不带代理变量、关闭 CLI 遥测（EA-SEC-05，见 local_stack.supabase_cli_env）。
+            env=supabase_cli_env(),
             stdout=handle,
             stderr=subprocess.STDOUT,
             check=False,

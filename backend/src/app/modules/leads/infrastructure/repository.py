@@ -297,7 +297,6 @@ class SqlLeadRepository:
             "exhibition_timezone": exhibition["timezone"],
             "older_messages_before": messages[0]["sequence"] if has_older else None,
             "draft": await self.pending(lead_id),
-            "runs": await self.runs(messages[-1]["id"]) if messages else [],
         }
 
     async def public_conversation(self, exhibition_id: UUID) -> dict:
@@ -387,13 +386,8 @@ class SqlLeadRepository:
             if rows[0]["conversation_id"] != conversation_id or rows[0]["content"] != content:
                 raise Conflict("消息标识已用于不同内容，原消息保持不变。")
             return rows[0]
+        # EA-06：上一条记录整理失败时也能继续追加；未整理的记录由 processing.reconcile 一起登记。
         previous = await self.messages(conversation_id, limit=1)
-        if (
-            conversation["kind"] == "lead"
-            and previous
-            and not any(run["status"] == "succeeded" for run in await self.runs(previous[0]["id"]))
-        ):
-            raise Conflict("上一条记录还未整理成功，请先重试，避免跳过尚未处理的更正。")
         if copy_from is not None:
             times = {
                 "author": copy_from["created_by"],
@@ -471,12 +465,20 @@ class SqlLeadRepository:
         model: str,
         prompt: str,
         context: dict | None = None,
+        *,
+        attempt_no: int = 1,
+        schema_version: str | None = None,
     ) -> dict:
+        """登记一次运行（status='running'）。``attempt_no`` 只随 INSERT 写入，不在 UPDATE 授权里。
+
+        ``started_at`` 默认取数据库 now()：执行器开始执行时会再写一次（租约从那里算起）；
+        进程重启后还没开始的运行按登记时间判断是否过期。
+        """
         return await self.one(
             """INSERT INTO app.processing_runs(id,team_id,created_by,message_id,attempt_id,status,
-               model_id,prompt_version,context_snapshot,schema_version)
+               model_id,prompt_version,context_snapshot,schema_version,attempt_no)
                VALUES(:id,:team,:me,:message,:attempt,'running',:model,:prompt,
-                      CAST(:context AS jsonb),:schema)
+                      CAST(:context AS jsonb),:schema,:attempt_no)
                RETURNING *""",
             id=uuid4(),
             message=message_id,
@@ -484,10 +486,125 @@ class SqlLeadRepository:
             model=model,
             prompt=prompt,
             context=json.dumps(context, default=str),
-            schema="lead-patch-v1"
-            if context and context.get("baseline") is not None
-            else "lead-fields-v1",
+            schema=schema_version
+            or (
+                "lead-patch-v1"
+                if context and context.get("baseline") is not None
+                else "lead-fields-v1"
+            ),
+            attempt_no=attempt_no,
         )
+
+    async def mark_started(self, run_id: UUID) -> None:
+        """执行器开始执行：租约从这里开始计时（数据库时钟）。"""
+        await self.one(
+            """UPDATE app.processing_runs SET started_at=now()
+               WHERE team_id=:team AND id=:id AND status='running' RETURNING id""",
+            id=run_id,
+        )
+
+    async def unfinished_runs(self, conversation_id: UUID) -> list[dict]:
+        """客户会话里 status='running' 的运行（规则保证最多一个；多于一个时由 reconcile 收拾）。"""
+        return await self.rows(
+            """SELECT r.* FROM app.processing_runs r
+               JOIN app.messages m ON m.team_id=r.team_id AND m.id=r.message_id
+               WHERE r.team_id=:team AND r.status='running' AND m.conversation_id=:conversation
+               ORDER BY r.started_at DESC,r.id""",
+            conversation=conversation_id,
+        )
+
+    async def last_finished_run(self, conversation_id: UUID) -> dict | None:
+        """最近结束的一次运行（不含被替代的）：失败状态的原因取它的错误码。"""
+        rows = await self.rows(
+            """SELECT r.* FROM app.processing_runs r
+               JOIN app.messages m ON m.team_id=r.team_id AND m.id=r.message_id
+               WHERE r.team_id=:team AND m.conversation_id=:conversation
+               AND r.status<>'running' AND r.error_code IS DISTINCT FROM 'SUPERSEDED'
+               ORDER BY r.finished_at DESC NULLS LAST,r.id LIMIT 1""",
+            conversation=conversation_id,
+        )
+        return rows[0] if rows else None
+
+    async def uncovered_messages(
+        self, conversation_id: UUID, included_ids: list[str], limit: int
+    ) -> list[dict]:
+        """不在基线草稿集合里的记录，从最早的开始（EA-06b：按记录 ID 判断，不按序号）。"""
+        return await self.rows(
+            """SELECT * FROM app.messages WHERE team_id=:team AND conversation_id=:conversation
+               AND NOT (id = ANY(CAST(:ids AS uuid[]))) ORDER BY sequence LIMIT :limit""",
+            conversation=conversation_id,
+            ids=included_ids,
+            limit=limit,
+        )
+
+    async def count_uncovered(self, conversation_id: UUID, included_ids: list[str]) -> int:
+        row = await self.one(
+            """SELECT count(*) AS count FROM app.messages
+               WHERE team_id=:team AND conversation_id=:conversation
+               AND NOT (id = ANY(CAST(:ids AS uuid[])))""",
+            conversation=conversation_id,
+            ids=included_ids,
+        )
+        return row["count"]
+
+    async def messages_by_ids(self, conversation_id: UUID, ids: list[str]) -> list[dict]:
+        return await self.rows(
+            """SELECT * FROM app.messages WHERE team_id=:team AND conversation_id=:conversation
+               AND id = ANY(CAST(:ids AS uuid[])) ORDER BY sequence""",
+            conversation=conversation_id,
+            ids=ids,
+        )
+
+    async def stale_runs(self, lease_seconds: int, run_id: UUID | None = None) -> list[dict]:
+        """本团队租约已过期的未完成运行（数据库时钟），附带客户 ID。
+
+        走部分索引 one_running_message（status='running'）。
+        """
+        return await self.rows(
+            """SELECT r.id,r.attempt_no,r.message_id,c.lead_id FROM app.processing_runs r
+               JOIN app.messages m ON m.team_id=r.team_id AND m.id=r.message_id
+               JOIN app.conversations c ON c.team_id=m.team_id AND c.id=m.conversation_id
+               WHERE r.team_id=:team AND r.status='running'
+               AND r.started_at < now() - make_interval(secs => :lease)
+               AND (CAST(:run AS uuid) IS NULL OR r.id=CAST(:run AS uuid))
+               ORDER BY c.lead_id,r.id""",
+            lease=lease_seconds,
+            run=run_id,
+        )
+
+    async def processing_states(self, lead_ids: list[UUID]) -> dict[UUID, str]:
+        """客户列表用的汇总状态：processing（有未完成的运行）/ failed（有未整理的记录）/ idle；
+        与客户详情 ``processing.state`` 用同一套词。
+
+        单独一条查询，不改列表本身的 SQL（EA-02b 同时在改它）。
+        """
+        if not lead_ids:
+            return {}
+        rows = await self.rows(
+            """SELECT l.id,
+                 EXISTS(SELECT 1 FROM app.processing_runs r
+                   JOIN app.messages m ON m.team_id=r.team_id AND m.id=r.message_id
+                   WHERE r.team_id=:team AND r.status='running' AND m.conversation_id=c.id)
+                   AS processing,
+                 EXISTS(SELECT 1 FROM app.messages m
+                   WHERE m.team_id=:team AND m.conversation_id=c.id
+                   AND NOT (m.id = ANY(COALESCE(
+                     (SELECT d.included_message_ids FROM app.lead_drafts d
+                      WHERE d.team_id=:team AND d.lead_id=l.id AND d.status='pending'),
+                     (SELECT d.included_message_ids FROM app.lead_drafts d
+                      WHERE d.team_id=:team AND d.id=l.confirmed_draft_id),
+                     '{}'::uuid[])))) AS uncovered
+               FROM app.leads l
+               JOIN app.conversations c ON c.team_id=l.team_id AND c.lead_id=l.id
+               WHERE l.team_id=:team AND l.id = ANY(CAST(:ids AS uuid[]))""",
+            ids=[str(i) for i in lead_ids],
+        )
+        return {
+            row["id"]: "processing"
+            if row["processing"]
+            else ("failed" if row["uncovered"] else "idle")
+            for row in rows
+        }
 
     async def finish_run(self, run_id: UUID, values: dict) -> dict:
         return await self.one(
@@ -518,20 +635,31 @@ class SqlLeadRepository:
         )
         return rows[0] if rows else None
 
-    async def new_draft(self, lead: dict, fields: dict, trigger: dict | None = None) -> dict:
+    async def new_draft(
+        self,
+        lead: dict,
+        fields: dict,
+        trigger: dict | None = None,
+        included: list[str] | None = None,
+    ) -> dict:
         """新建待确认草稿。
 
-        AI 草稿：``trigger`` 是触发这次整理的记录，确认人等于它的录入人（不论谁点了整理），
-        四列外键在数据库层强制这一点。手工草稿：没有触发记录，确认人等于发起人。
+        AI 草稿：``trigger`` 是触发这次整理的记录（这批输入的最后一条），确认人等于它的录入人
+        （不论谁点了整理），四列外键在数据库层强制这一点。手工草稿：没有触发记录，确认人等于发起人。
+        ``included``：草稿包含了哪些记录（EA-06b）。AI 草稿 = 基线的集合 + 本次输入；
+        手工草稿 = 已确认草稿的集合。只随 INSERT 写入，不在 UPDATE 授权里。
         """
         fields = normalized(fields)
         return await self.one(
             """INSERT INTO app.lead_drafts
                (id,team_id,created_by,lead_id,conversation_id,base_version,candidate_data,
-                changed_fields,trigger_message_id,trigger_message_kind,confirmer_id)
+                changed_fields,trigger_message_id,trigger_message_kind,confirmer_id,
+                included_message_ids)
                VALUES(:id,:team,:me,:lead,:conversation,:version,CAST(:fields AS jsonb),
-                      CAST(:changes AS jsonb),:trigger,:trigger_kind,:confirmer)
+                      CAST(:changes AS jsonb),:trigger,:trigger_kind,:confirmer,
+                      CAST(:included AS uuid[]))
                RETURNING *""",
+            included=sorted(set(included or [])),
             id=uuid4(),
             lead=lead["id"],
             # 客户自己的会话：外键要求触发记录也在这个会话里（ADR 0014 第 3 节）。
@@ -556,6 +684,18 @@ class SqlLeadRepository:
             WHERE team_id=:team AND id=:id RETURNING id""",
             id=draft_id,
         )
+
+    async def newer_draft_exists(self, draft: dict) -> bool:
+        """这份草稿之后，客户还有没有更新的有效草稿（待确认或已确认）：决定 409 的原因。"""
+        row = await self.one(
+            """SELECT EXISTS(SELECT 1 FROM app.lead_drafts d WHERE d.team_id=:team
+                 AND d.lead_id=:lead AND d.id<>:id AND d.status IN ('pending','confirmed')
+                 AND d.created_at>=:created) AS newer""",
+            lead=draft["lead_id"],
+            id=draft["id"],
+            created=draft["created_at"],
+        )
+        return row["newer"]
 
     async def supersede_for_message(self, message_id: UUID) -> None:
         """删除记录前先替代它触发的待确认草稿；数据库触发器在外键置空时也会兜底。"""

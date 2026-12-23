@@ -30,7 +30,7 @@ ROLE_CHECK_QUERY = """
 ROLE_CHECK_SQL = text(ROLE_CHECK_QUERY)
 ROLE_FLAGS = ("superuser", "bypassrls", "table owner")
 
-EXPECTED_SCHEMA_REVISION = "tb0006"
+EXPECTED_SCHEMA_REVISION = "tb0007"
 # 先判断版本表存在且可读，再读取：直接 SELECT 不存在或无权限的表会让整个连接报错。
 REVISION_READABLE_QUERY = """
     SELECT CASE WHEN to_regclass('public.alembic_version') IS NULL THEN false

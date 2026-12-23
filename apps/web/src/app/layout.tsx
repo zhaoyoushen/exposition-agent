@@ -1,10 +1,12 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/components/auth-provider";
+import { SignupRouteGuard } from "@/components/signup-route-guard";
 import { barlow, barlowSemiCondensed } from "./fonts";
 
 export const metadata: Metadata = {
-  title: "展会线索助手",
+  // 各页面的 metadata.title 或 useDocumentTitle 生成“页面 · 展会线索助手”（EA-20 第 5 条）。
+  title: { default: "展会线索助手", template: "%s · 展会线索助手" },
   description: "把每一次展会交流，整理成下一步行动。",
 };
 
@@ -29,6 +31,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="zh-CN" className={`${barlow.variable} ${barlowSemiCondensed.variable}`}>
       <body>
+        {/* 路由变化时、新页面绘制之前清掉内存里的注册信息（S8，第 26 条）。 */}
+        <SignupRouteGuard />
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>
