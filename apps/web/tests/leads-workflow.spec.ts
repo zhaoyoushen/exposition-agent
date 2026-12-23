@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -46,11 +46,12 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     const nav = page.getByRole("navigation", { name: "主导航" });
     await nav.getByRole("link", { name: "客户" }).click();
     await page.getByRole("button", { name: "新建客户" }).click();
-    await page.getByLabel("刚才聊了什么？").fill("失败测试：这段原文需要保存。");
-    // EA-05：保存后不等 AI，新记录带“整理中”，横幅“正在整理”；后台失败后轮询显示失败横幅。
-    await page.getByRole("button", { name: "保存原文" }).click();
-    await expect(page.getByLabel("刚才聊了什么？")).toHaveValue("");
-    await expect(page.getByRole("status").filter({ hasText: "正在整理 1 条记录" })).toBeVisible();
+    // EA-08：“补充一条”先存进手机，联网后直接补充给这位客户（PO Q4）；EA-05：提交后不等 AI，
+    // 横幅“正在整理”，后台失败后轮询显示失败横幅。
+    await addTyped(page, "失败测试：这段原文需要保存。");
+    await expect(page.getByRole("article", { name: "第 1 条记录" })).toBeVisible({
+      timeout: 20_000,
+    });
     const failedBanner = page.getByRole("alert").filter({ hasText: "有 1 条记录整理失败" });
     await expect(failedBanner).toContainText("AI 服务暂时用不了，请稍后再重新整理。", {
       timeout: 20_000,
@@ -64,21 +65,16 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await page.getByRole("link", { name: "客户列表" }).click();
     await expect(page.getByRole("region", { name: "客户记录" })).toBeVisible();
     await expect(page.getByRole("region", { name: "展会公共记录" })).toHaveCount(0);
-    await nav.getByRole("link", { name: "记录" }).click();
-    await expect(page.getByRole("region", { name: "客户记录" })).toHaveCount(0);
-    await page.getByLabel("展会交流原文").fill("展会笔记：午休时间");
-    await page.getByRole("button", { name: "保存到展会记录" }).click();
-    await page.getByLabel("第 1 条记录归属").selectOption("note");
-    await page.getByRole("button", { name: "确认记录归属" }).click();
-    await expect(page.getByText("已保留为展会笔记")).toBeVisible();
-    await page.getByLabel("展会交流原文").fill("John 来自法国，需要 500 个棉布袋。");
-    await page.getByRole("button", { name: "保存到展会记录" }).click();
-    await page.reload();
-    await expect(
-      page.getByRole("region", { name: "展会公共记录" }).getByRole("article"),
-    ).toHaveCount(2);
-    await page.getByLabel("第 2 条记录归属").selectOption("new");
-    await page.getByRole("button", { name: "确认记录归属" }).click();
+    // EA-07：记录首页打字 → 待处理 › 核对文字 → 选归属，开始整理（一个请求）。
+    await recordTyped(page, nav, "展会笔记：午休时间");
+    await review(page, nav, "展会笔记：午休时间", "只是展会笔记，不是客户");
+    await expect(page.getByRole("link", { name: /展会笔记（1）/ })).toBeVisible({
+      timeout: 20_000,
+    });
+    await recordTyped(page, nav, "John 来自法国，需要 500 个棉布袋。");
+    const newLead = await review(page, nav, "John 来自法国", "新客户");
+    const leadUrl = new URL(`/leads/${newLead}`, page.url()).toString();
+    await page.goto(leadUrl);
     // 分配到客户时服务器已登记后台整理，详情页轮询到结果。
     await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John", {
       timeout: 20_000,
@@ -102,7 +98,6 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await page.getByLabel("备注", { exact: true }).fill("回访确认");
     await page.getByRole("button", { name: "确认保存", exact: true }).click();
     await expect(page.getByRole("button", { name: "编辑已确认资料" })).toBeVisible();
-    const leadUrl = page.url();
     await page.getByRole("link", { name: "客户列表" }).click();
     const customerList = page.getByRole("region", { name: "客户记录" });
     const customerRows = customerList
@@ -114,19 +109,9 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
-    await nav.getByRole("link", { name: "记录" }).click();
-    await page.getByLabel("展会交流原文").fill("他把数量改成 800 个");
-    await page.getByRole("button", { name: "保存到展会记录" }).click();
-    await page.reload();
-    await page.getByLabel("第 3 条记录归属").selectOption(leadUrl.split("/").at(-1)!);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-      true,
-    );
-    await page
-      .getByRole("region", { name: "展会公共记录" })
-      .screenshot({ path: "../../artifacts/m3-public-mobile.png" });
-    await page.getByRole("button", { name: "确认记录归属" }).click();
-    await expect(page).toHaveURL(leadUrl);
+    await recordTyped(page, nav, "他把数量改成 800 个");
+    await review(page, nav, "他把数量改成 800 个", "existing");
+    await page.goto(leadUrl);
     await expect(page.getByLabel("变更对照")).toContainText("600 个 → 800 个", {
       timeout: 20_000,
     });
@@ -166,7 +151,7 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await expect(page).toHaveURL(/\/leads$/);
     await expect(page.getByRole("region", { name: "客户记录" })).not.toContainText("John");
     await page.getByRole("button", { name: "新建客户" }).click();
-    await page.getByLabel("刚才聊了什么？").waitFor();
+    await page.getByText("补充一条").waitFor();
     await page.getByRole("link", { name: "客户列表" }).click();
     const records = page
       .getByRole("region", { name: "客户记录" })
@@ -184,3 +169,49 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     cleanupTestUsers([user.id]);
   }
 });
+
+/** 客户详情“补充一条 › 打字”：存进手机，同步引擎上传到这位客户。 */
+async function addTyped(page: Page, text: string) {
+  await page.getByRole("button", { name: "打字", exact: true }).click();
+  await page.getByLabel("记录内容").fill(text);
+  await page.getByRole("button", { name: "存下来" }).click();
+}
+
+/** 记录首页“打字记录”：存进手机，上传后进“待处理 › 核对文字”。 */
+async function recordTyped(page: Page, nav: Locator, text: string) {
+  await nav.getByRole("link", { name: "记录" }).click();
+  await page.getByRole("button", { name: /打字记录/ }).click();
+  await page.getByLabel("记录内容").fill(text);
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect(page.getByText("已存到手机，可以接待下一位了。")).toBeVisible();
+}
+
+/**
+ * 待处理里打开这条核对文字，选归属后“文字没问题，开始整理”。返回请求里的 lead_id（新客户是前端生成的）。
+ * `choice` 为 "existing" 时在“选择客户”面板里选 John。
+ */
+async function review(page: Page, nav: Locator, text: string, choice: string) {
+  await nav.getByRole("link", { name: /待处理/ }).click();
+  const link = page.getByRole("link", { name: new RegExp(text) });
+  await expect(async () => {
+    await page.reload();
+    await expect(link).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await link.click();
+  if (choice === "existing") {
+    await page.getByText("补充给已有客户…").click();
+    await page
+      .getByRole("dialog", { name: "选择客户" })
+      .getByRole("button", { name: /John/ })
+      .click();
+  } else {
+    await page.getByText(choice, { exact: true }).click();
+  }
+  const sent = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().endsWith("/me/pending/review"),
+  );
+  await page.getByRole("button", { name: "文字没问题，开始整理" }).click();
+  const body = (await sent).postDataJSON() as { lead_id?: string };
+  await expect(page).toHaveURL(/\/inbox/);
+  return body.lead_id ?? "";
+}
