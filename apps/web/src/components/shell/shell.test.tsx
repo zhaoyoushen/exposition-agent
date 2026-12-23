@@ -98,7 +98,7 @@ describe("SyncPill", () => {
     const { rerender } = render(<SyncPill status={{ kind: "synced" }} />);
     expect(screen.queryByRole("button")).toBeNull();
     rerender(<SyncPill status={{ kind: "synced" }} onOpen={() => {}} />);
-    expect(screen.getByRole("button", { name: "已全部上传" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "已全部上传，查看手机上的内容" })).toBeTruthy();
   });
 });
 
