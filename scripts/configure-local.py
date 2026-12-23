@@ -2,6 +2,10 @@
 
 运行前执行 npm run infra:start。只连接 127.0.0.1 的 CLI 开发数据库，
 不连接云端、不重置数据库、不删除现有业务记录。已有环境文件保留其他配置。
+
+只连本机（EA-SEC-05）：已有配置的数据库主机只接受字面回环地址 127.0.0.1/::1（不接受 localhost）；
+建角色经 ``ensure_runtime_role``（``local_stack.connect_pinned``），迁移经 ``apply_migrations``
+（子进程去掉全部 PG* 变量，显式传入刚写好的迁移连接串）；设置了 PGSERVICE/PGSERVICEFILE 时拒绝运行。
 """
 
 import json
@@ -11,8 +15,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from dotenv import dotenv_values
+from local_stack import LOOPBACK_HOSTS
 from local_supabase import (
-    LOCAL_HOSTS,
     ROOT,
     apply_migrations,
     backend_env,
@@ -45,7 +49,7 @@ def main() -> None:
     env_path = ROOT / "backend/.env"
     previous = dotenv_values(env_path) if env_path.exists() else {}
     configured = previous.get("DATABASE_URL", "") or ""
-    if configured and urlparse(configured).hostname not in LOCAL_HOSTS:
+    if configured and urlparse(configured).hostname not in LOOPBACK_HOSTS:
         raise RuntimeError(
             "Existing backend configuration is not local; refusing to overwrite it"
         )
@@ -62,7 +66,7 @@ def main() -> None:
             "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": values["SUPABASE_PUBLISHABLE_KEY"],
         },
     )
-    apply_migrations()
+    apply_migrations(values)
     print(
         "Local Auth/database configured; private env files written; migrations applied."
     )

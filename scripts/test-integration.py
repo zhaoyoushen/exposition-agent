@@ -51,6 +51,7 @@ from local_supabase import (  # noqa: E402
     backend_env,
     ensure_runtime_role,
     supabase_cli,
+    supabase_cli_env,
     supabase_status,
 )
 
@@ -107,6 +108,8 @@ def run_cli(*args: str, log_name: str) -> None:
         result = subprocess.run(
             [supabase_cli(), *args, "--workdir", str(WORKDIR)],
             cwd=ROOT,
+            # 不带代理变量、关闭 CLI 遥测（EA-SEC-05，见 local_stack.supabase_cli_env）。
+            env=supabase_cli_env(),
             stdout=handle,
             stderr=subprocess.STDOUT,
             check=False,

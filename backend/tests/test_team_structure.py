@@ -24,7 +24,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from local_stack import connect_local, local_http_client
+from local_stack import alembic_child_env, connect_local, local_http_client
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 from team_support import Api, World, admin_url, as_admin, as_user, local_supabase_status
@@ -33,6 +33,7 @@ from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
 from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
+from app.shared.infrastructure.config import Settings
 from app.shared.infrastructure.role_check import (
     EXPECTED_SCHEMA_REVISION,
     StaleSchema,
@@ -377,9 +378,17 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 def alembic_upgrade(target: str = "head") -> subprocess.CompletedProcess:
+    """在 backend/ 运行 ``alembic upgrade <target>``，返回结果（不检查退出码）。
+
+    子进程环境由 ``local_stack.alembic_child_env`` 生成（EA-SEC-05）：迁移连接串（与 alembic 的
+    env.py 一样取自 Settings）必须是字面回环地址，否则抛 CleanupRefused、不启动子进程；
+    去掉全部 PG* 变量，连接串显式传入，PGHOSTADDR 等改不了迁移连到哪里。
+    """
+    url = Settings().migration_database_url.get_secret_value()
     return subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", target],
         cwd=BACKEND,
+        env=alembic_child_env(url),
         capture_output=True,
         text=True,
         check=False,
@@ -712,3 +721,118 @@ def test_multiple_revision_rows_are_not_ready(local_users):  # noqa: F811
             with as_admin(settings) as conn:
                 conn.execute("DELETE FROM public.alembic_version WHERE version_num = 'extra_row'")
         assert client.get("/api/v1/ready").status_code == 200
+
+
+# ---- EA-SEC-05 后续：alembic 子进程和 ensure_runtime_role 不受 PG* 环境变量影响
+#
+# 迁移在 alembic 子进程里连库，子进程的 libpq 照样读 PG* 变量（QA EA-QA-15 S1）。这组测试用
+# 回环地址上的假数据库（只接受连接就关闭）证明连接去了哪里：连接串指向 127.0.0.1:P（“本机栈”），
+# 诱饵是 127.0.0.2:P（PGHOSTADDR/PGHOST/服务文件指向它）和 127.0.0.1:Q（PGPORT 指向它）。
+# 不需要真实数据库，也不连任何非本机地址。修复前 PGHOSTADDR 让三个入口都连到诱饵。
+
+PG_ENV_CASES = ["PGHOSTADDR", "PGHOST", "PGPORT", "PGSERVICE"]
+
+
+def _scripts_module(name: str):
+    scripts = str(BACKEND.parent / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    return importlib.import_module(name)
+
+
+def _set_pg_env(monkeypatch, tmp_path, case: str, other_port: int) -> None:
+    for name in [key for key in os.environ if key.upper().startswith("PG")]:
+        monkeypatch.delenv(name)
+    if case == "PGHOSTADDR":
+        monkeypatch.setenv("PGHOSTADDR", "127.0.0.2")
+    elif case == "PGHOST":
+        monkeypatch.setenv("PGHOST", "127.0.0.2")
+    elif case == "PGPORT":
+        monkeypatch.setenv("PGPORT", str(other_port))
+    else:
+        service_file = tmp_path / "pg_service.conf"
+        service_file.write_text("[elsewhere]\nhostaddr=127.0.0.2\n", encoding="utf-8")
+        monkeypatch.setenv("PGSERVICEFILE", str(service_file))
+        monkeypatch.setenv("PGSERVICE", "elsewhere")
+
+
+@pytest.mark.parametrize("case", PG_ENV_CASES)
+@pytest.mark.parametrize("entry", ["alembic_upgrade", "apply_migrations", "ensure_runtime_role"])
+def test_pg_env_cannot_redirect_migrations_or_role_setup(monkeypatch, tmp_path, entry, case):
+    from team_support import CleanupRefused
+    from test_cleanup_local_only import listening
+
+    local_supabase = _scripts_module("local_supabase")
+    with (
+        listening("127.0.0.1", mode="close") as real,
+        listening("127.0.0.2", port=real.port, mode="close") as decoy,
+        listening("127.0.0.1", mode="close") as decoy_port,
+    ):
+        dsn = f"postgresql://postgres:x@127.0.0.1:{real.port}/postgres"
+        url = dsn.replace("postgresql://", "postgresql+psycopg://", 1)
+        monkeypatch.setenv("MIGRATION_DATABASE_URL", url)
+        _set_pg_env(monkeypatch, tmp_path, case, decoy_port.port)
+        error = None
+        try:
+            if entry == "alembic_upgrade":
+                alembic_upgrade()
+            elif entry == "apply_migrations":
+                local_supabase.apply_migrations({"MIGRATION_DATABASE_URL": url})
+            else:
+                local_supabase.ensure_runtime_role(dsn, "pw")
+        except Exception as raised:  # noqa: BLE001 - 假数据库会关闭连接，只关心连到了哪里
+            error = raised
+    assert decoy.requests == [] and decoy_port.requests == [], f"{case} 把 {entry} 的连接改到了诱饵"
+    if entry == "ensure_runtime_role" and case == "PGSERVICE":
+        # 进程内连接设置了 PGSERVICE/PGSERVICEFILE 就拒绝（与 connect_local 相同）。
+        assert isinstance(error, CleanupRefused) and real.requests == []
+    else:
+        assert real.requests, f"{entry} 没有连到连接串里的本机数据库"
+
+
+@pytest.mark.parametrize("case", PG_ENV_CASES)
+def test_migrations_and_role_setup_reach_local_stack_despite_pg_env(
+    local_users,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    case,
+):
+    """真实本地栈：设了 PG* 变量时，alembic_upgrade、apply_migrations、ensure_runtime_role 都成功。
+
+    库已是 head，升级是空操作；ensure_runtime_role 用当前运行角色密码，不改变任何东西。
+    诱饵能绑定时（Windows 可以；Linux 上 127.0.0.2 与 Docker 的 0.0.0.0 同端口冲突，绑不上）
+    同时断言诱饵 0 个连接；绑不上时，指向 127.0.0.2 的连接也会落到同一个本机栈，这里只断言成功。
+    PGSERVICE：两个 alembic 入口去掉了 PG* 变量照常成功，进程内的 ensure_runtime_role 拒绝运行。
+    """
+    from team_support import CleanupRefused
+
+    settings, _ = local_users
+    local_supabase = _scripts_module("local_supabase")
+    db_url = local_supabase_status()["DB_URL"]
+    port = make_url(db_url).port
+    password = make_url(settings.database_url.get_secret_value()).password
+    migration_url = settings.migration_database_url.get_secret_value()
+    try:
+        decoy = socket.socket()
+        decoy.bind(("127.0.0.2", port))
+        decoy.listen()
+        decoy.settimeout(0)
+    except OSError:
+        decoy.close()
+        decoy = None
+    try:
+        _set_pg_env(monkeypatch, tmp_path, case, port + 1)
+        result = alembic_upgrade()
+        assert result.returncode == 0, result.stderr[-2000:]
+        local_supabase.apply_migrations({"MIGRATION_DATABASE_URL": migration_url})
+        if case == "PGSERVICE":
+            with pytest.raises(CleanupRefused, match="PGSERVICE"):
+                local_supabase.ensure_runtime_role(db_url, password)
+        else:
+            local_supabase.ensure_runtime_role(db_url, password)
+        if decoy is not None:
+            with pytest.raises(BlockingIOError):
+                decoy.accept()
+    finally:
+        if decoy is not None:
+            decoy.close()
