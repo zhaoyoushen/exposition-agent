@@ -107,7 +107,7 @@ async function stub(page: Page, state: ReturnType<typeof backend>, signedIn = tr
       },
     };
     await page.addInitScript((value) => {
-      // supabase-js 的默认存储键：sb-<Supabase 地址主机名第一段>-auth-token。
+      // 登录会话的存储键：supabase.ts 里固定的 AUTH_STORAGE_KEY（ea-auth-session）。
       if (!sessionStorage.getItem("shell-signed-out"))
         localStorage.setItem("ea-auth-session", value);
     }, JSON.stringify(session));
