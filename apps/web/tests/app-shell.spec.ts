@@ -1393,3 +1393,131 @@ test("EA-20 第 11、12 条：/join 结果出现时焦点到标题；加入 A �
   expect(accepted).toHaveLength(1);
   expect(accepted[0]).toContain(A);
 });
+
+/*
+ * EA-20 视觉验收（Designer 2026-12-23，PR #46 074c2b3）的三处必改：
+ * (1) 登录、注册表单不用浏览器原生的英文气泡；(2) 横屏内容超出时面板打开焦点在“关闭”上；
+ * (3) 切换面板里的长展会名最多两行、省略号，“当前”留在右边，副标题一行。
+ */
+test("EA-20 视觉验收 1：登录和注册表单用字段级中文出错，不用浏览器气泡", async ({ page }) => {
+  await stub(page, backend(), false);
+  for (const path of ["/login", "/register"] as const) {
+    await page.goto(path);
+    const form = page.locator("form");
+    expect(await form.evaluate((el) => (el as HTMLFormElement).noValidate)).toBe(true);
+    const submit = page.getByRole("button", {
+      name: path === "/login" ? "登录" : "注册",
+      exact: true,
+    });
+    await submit.click();
+    const email = page.getByLabel("邮箱", { exact: true });
+    await expect(email).toBeFocused();
+    await expect(email).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText("请填写邮箱")).toBeVisible();
+    await expect(page.getByText("请填写密码")).toBeVisible();
+    // 浏览器原生校验没有触发：输入框没有 validationMessage 被显示（noValidate），也没有英文文字。
+    await expect(page.getByText(/Please fill/)).toHaveCount(0);
+    expect(await page.locator("[data-field-error-icon]").count()).toBe(2);
+    await shoot20(page, `16-${path.slice(1)}-errors`);
+    // 输入时重新校验：改对后马上去掉；失去焦点不动。
+    await email.fill("lena");
+    await expect(page.getByText("请填写完整的邮箱地址，例如 name@example.com")).toBeVisible();
+    await email.blur();
+    await expect(page.getByText("请填写完整的邮箱地址，例如 name@example.com")).toBeVisible();
+    await email.fill("lena@example.test");
+    await expect(email).not.toHaveAttribute("aria-invalid", "true");
+    if (path === "/register") {
+      await page.getByLabel("密码", { exact: true }).fill("short");
+      await expect(page.getByText("密码至少 8 个字符")).toBeVisible();
+    }
+  }
+});
+
+for (const viewport of [{ width: 640, height: 360 }, { width: 740, height: 360 }, ...VIEWPORTS]) {
+  test(`EA-20 视觉验收 2：${viewport.width}×${viewport.height} 内容超出时，面板打开焦点在“关闭”上`, async ({
+    page,
+  }) => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      exhibition(
+        `e1a0c0de-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
+        `展会 ${i + 1}`,
+        "Europe/Berlin",
+        "2026-04-01",
+        "2026-04-03",
+      ),
+    );
+    const state = backend({
+      last: FRANKFURT,
+      exhibitions: [
+        exhibition(FRANKFURT, "法兰克福春季家居展", "Europe/Berlin", "2026-03-11", "2026-03-14"),
+        ...many,
+      ],
+    });
+    await stub(page, state);
+    await page.setViewportSize(viewport);
+    await page.goto("/record");
+    const top = page.getByRole("button", { name: /当前展会：法兰克福春季家居展/ });
+    await top.focus();
+    await page.keyboard.press("Enter");
+    const sheet = page.getByRole("dialog", { name: "切换展会" });
+    await expect(sheet).toBeVisible();
+    // 内容确实超出（滚动区可滚动），焦点仍在“关闭”上，不在滚动区本身。
+    const scroller = sheet.locator("[data-sheet-body]");
+    expect(await scroller.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await expect(sheet.getByRole("button", { name: "关闭" })).toBeFocused();
+    // Tab 不会停在滚动区上。
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BUTTON");
+    await page.keyboard.press("Shift+Tab");
+    await expect(sheet.getByRole("button", { name: "关闭" })).toBeFocused();
+    if (process.env.SHELL_SCREENSHOTS === "1")
+      await page.screenshot({
+        path: `${EA20_DIR}/17-sheet-landscape-focus-${viewport.width}x${viewport.height}.png`,
+      });
+  });
+}
+
+test("EA-20 视觉验收 3：切换面板里的长展会名最多两行、省略号，“当前”留在右边，不溢出", async ({
+  page,
+}) => {
+  const longChinese =
+    "2026 年法兰克福国际春季消费品博览会暨家居用品、礼品与室内装饰专业采购洽谈会（第二届）";
+  const longWord = "A".repeat(57);
+  const state = backend({
+    last: FRANKFURT,
+    exhibitions: [
+      exhibition(FRANKFURT, longChinese, "Europe/Berlin", "2026-03-11", "2026-03-14"),
+      exhibition(PARIS, longWord, "Europe/Paris", "2026-09-12", "2026-09-15"),
+    ],
+  });
+  await stub(page, state);
+  for (const viewport of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await page.goto("/record");
+    await page.getByRole("button", { name: /当前展会：/ }).click();
+    const sheet = page.getByRole("dialog", { name: "切换展会" });
+    const rows = sheet.getByRole("list").getByRole("button");
+    await expect(rows).toHaveCount(2);
+    for (const row of await rows.all()) {
+      const box = (await row.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+      // 展会名最多两行。
+      const lines = await row.locator("span.line-clamp-2").evaluate((el) => {
+        const lh = parseFloat(getComputedStyle(el).lineHeight);
+        return Math.round(el.getBoundingClientRect().height / lh);
+      });
+      expect(lines).toBeLessThanOrEqual(2);
+    }
+    const current = sheet.getByText("当前", { exact: true });
+    const currentBox = (await current.boundingBox())!;
+    expect(currentBox.x + currentBox.width).toBeLessThanOrEqual(viewport.width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    if (process.env.SHELL_SCREENSHOTS === "1")
+      await page.screenshot({
+        path: `${EA20_DIR}/18-switcher-long-names-${viewport.width}x${viewport.height}.png`,
+      });
+    await sheet.getByRole("button", { name: "关闭" }).click();
+  }
+});

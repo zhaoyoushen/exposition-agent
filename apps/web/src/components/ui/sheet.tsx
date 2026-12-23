@@ -56,6 +56,7 @@ export function Sheet({
   className,
 }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const descriptionId = useId();
 
@@ -66,6 +67,10 @@ export function Sheet({
     if (open && !dialog.open) {
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
+      // 打开后焦点明确放在“关闭”上（tokens.md §6 Sheet 的焦点）。不能交给浏览器的默认规则：
+      // 内容超出时（横屏矮视口）可滚动的内容区本身也算“可聚焦”，Chromium 会把焦点给它，
+      // 显示一个黑色的默认焦点框（EA-20 视觉验收，640×360、740×360）。
+      closeRef.current?.focus();
     } else if (!open && dialog.open) {
       dialog.close();
     }
@@ -125,8 +130,11 @@ export function Sheet({
        * scroll-py-2：键盘聚焦到滚动区边上的按钮时，浏览器把按钮滚到离边缘 8px 处，
        * 焦点环（3px 线 + 3px 外偏移）不会被滚动区切掉（横屏矮视口，tokens.md §6 BackBar 一行，EA-20 第 16 条）。
        */}
+      {/* tabIndex=-1：可滚动的内容区不进 Tab 顺序，也不当成打开时的焦点目标；它不是可操作的控件，不画焦点框。 */}
       <div
         ref={bodyRef}
+        data-sheet-body=""
+        tabIndex={-1}
         data-sheet-busy={busy || undefined}
         aria-busy={busy || undefined}
         onClickCapture={(event) => {
@@ -137,7 +145,7 @@ export function Sheet({
         onBeforeInputCapture={(event) => {
           if (busy) event.preventDefault();
         }}
-        className="m-0 max-h-[85dvh] min-w-0 scroll-py-2 overflow-y-auto overscroll-contain rounded-t-lg border-0 bg-surface px-4.5 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
+        className="m-0 max-h-[85dvh] min-w-0 scroll-py-2 overflow-y-auto focus:outline-none overscroll-contain rounded-t-lg border-0 bg-surface px-4.5 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
       >
         <div aria-hidden="true" className="mx-auto mb-3.5 h-1.5 w-10 rounded-full bg-line" />
         <div className="mb-2 flex items-start justify-between gap-2">
@@ -148,7 +156,7 @@ export function Sheet({
           >
             {title}
           </h2>
-          <Button variant="ghost" onClick={onClose} className="-mr-2 shrink-0">
+          <Button ref={closeRef} variant="ghost" onClick={onClose} className="-mr-2 shrink-0">
             {closeLabel}
           </Button>
         </div>
