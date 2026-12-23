@@ -447,23 +447,10 @@ export type SplitResult = {
   replayed?: boolean;
 };
 
-/**
- * 拆分（EA-12 第 4 条）：带提交编号，结果不明确时按编号查询（submission.ts 的通用规则）。
- * 面板的状态按返回的 SubmitOutcome 选：succeeded / confirmed → 去待处理页；rejected → 面板里红色横幅；
- * not_done → “没有拆分成功”；unknown → “没能确认是否拆分成功”，主按钮“重新确认”（checkReceipt）。
- */
-export function splitRecords(
-  promptId: string,
-  submission: Submission,
-  query: ReceiptQuery = queryReceipts,
-): Promise<SubmitOutcome<SplitResult>> {
-  return submitWithReceipt(
-    submission,
-    (id) =>
-      apiRequest(`/split-prompts/${promptId}/split`, {
-        method: "POST",
-        body: JSON.stringify({ request_id: id }),
-      }) as Promise<SplitResult>,
-    query,
-  );
+/** 拆分（EA-12 第 4 条）：发一次请求，带提交编号（结果不明确时由调用方按编号查询，submission.ts）。 */
+export function sendSplit(promptId: string, requestId: string): Promise<SplitResult> {
+  return apiRequest(`/split-prompts/${promptId}/split`, {
+    method: "POST",
+    body: JSON.stringify({ request_id: requestId }),
+  }) as Promise<SplitResult>;
 }

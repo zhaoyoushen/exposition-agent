@@ -12,7 +12,7 @@ const shellOrigin = `http://127.0.0.1:${e2ePorts.shell}`;
  */
 export default defineConfig({
   ...base,
-  testMatch: ["app-shell.spec.ts", "processing-states.spec.ts"],
+  testMatch: ["app-shell.spec.ts", "processing-states.spec.ts", "draft-review.spec.ts"],
   testIgnore: [],
   forbidOnly: !!process.env.CI,
   use: { ...base.use, baseURL: shellOrigin },

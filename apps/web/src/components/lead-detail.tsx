@@ -2,15 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ApiError, apiRequest } from "@/lib/api-client";
-import {
-  leadFields,
-  type Draft,
-  type Lead,
-  type LeadFields,
-  type LeadMessage,
-  type Processing,
-} from "@/lib/lead-fields";
+import { apiRequest } from "@/lib/api-client";
+import { leadFields, type Lead, type LeadMessage, type Processing } from "@/lib/lead-fields";
 import { leadTitle } from "@/lib/lead-title";
 import { useAuth } from "./auth-provider";
 import { RecordTitleLine } from "./leads/record-meta";
@@ -23,12 +16,15 @@ import {
 } from "./leads/delete-record-sheet";
 import { failureCause, isRejection, retryUnclearReason } from "@/lib/request-failure";
 import { ProcessingBanner } from "./leads/processing-banner";
-import { Button } from "./ui/button";
+import { AppPage, BackBar } from "./shell/app-page";
+import { DraftReview } from "./leads/draft-review";
 import { FloatingToast } from "./ui/floating-toast";
 import { StatusChip } from "./ui/status-chip";
 
 /**
- * 客户详情（核对确认页的重排归 EA-18）。登录检查由已登录外壳 (app) 负责，这里不再重复。
+ * 客户详情。有待确认草稿时是核对确认页（EA-18，`leads/draft-review.tsx`），否则是已确认资料 /
+ * 等待整理。页面骨架（返回条、操作栏）在这里渲染：核对页的返回条要拦“未保存离开”、右端放“待确认”。
+ * 登录检查由已登录外壳 (app) 负责，这里不再重复。
  * 同一路由切换账号也重建状态（key 带用户 id），旧用户的字段不会短暂显示给新用户。
  */
 export function LeadDetail({ leadId }: { leadId: string }) {
@@ -73,6 +69,8 @@ function Editor({ leadId }: { leadId: string }) {
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const sourceHeading = useRef<HTMLHeadingElement>(null);
   const focusAfterRender = useRef<"review" | "source" | null>(null);
+  // 只为在读取完成后再渲染一次、让上面的焦点 effect 运行（值本身不用）。
+  const [, setFocusTick] = useState(0);
   const draftDirtyRef = useRef(false);
   const leadRef = useRef<Lead | null>(null);
   const failures = useRef(0);
@@ -181,6 +179,12 @@ function Editor({ leadId }: { leadId: string }) {
     setDraftDirty(false);
   }
 
+  // 核对页报告“表单有没保存的修改”：轮询来了新草稿时不替换表单（§4.2 C），补充和重新整理禁用。
+  const onDirtyChange = useCallback((dirty: boolean) => {
+    draftDirtyRef.current = dirty;
+    setDraftDirty(dirty);
+  }, []);
+
   /** 放弃表单里没保存的修改，载入新的整理结果（不再确认，按钮上的字已说明后果）。 */
   function loadNewer() {
     markClean();
@@ -287,10 +291,14 @@ function Editor({ leadId }: { leadId: string }) {
     setDeleteTarget(null);
     setDeleteFailure(null);
     setToast(`已删除第 ${target.sequence} 条记录`);
-    focusAfterRender.current = "source";
     // 草稿可能已作废或要重建：表单里没保存的修改已经在确认面板里提醒过。
     if (target.delete_effect !== "none") markClean();
-    void refresh().catch(() => undefined);
+    // 读取完再移焦点：草稿作废后页面从核对布局换成详情布局，“交流原文”标题是新的元素（EA-18）。
+    const focusSource = () => {
+      focusAfterRender.current = "source";
+      setFocusTick((tick) => tick + 1);
+    };
+    void refresh().then(focusSource, focusSource);
   }
 
   async function editConfirmed() {
@@ -345,223 +353,217 @@ function Editor({ leadId }: { leadId: string }) {
   }
 
   const edited = !!lead?.draft && (lead.draft.revision > 1 || draftDirty);
+  const timezone = lead ? leadTimezone(lead, current) : undefined;
+  const title = lead
+    ? leadTitle(lead.draft?.candidate_data, lead.confirmed_data, lead.first_captured_at, timezone)
+    : "客户记录";
+  const banner = lead ? (
+    <ProcessingBanner
+      key={`${lead.processing.state}:${lead.processing.count}`}
+      processing={lead.processing}
+      connectionLost={connectionLost}
+      retryReason={retryReason}
+      retrying={retrying}
+      retryBlocked={draftDirty}
+      onRetry={() => void retry()}
+    />
+  ) : null;
 
-  return (
-    <div>
-      {lead && <p className="eyebrow">{lead.exhibition_name} · 当前客户</p>}
-      <h1 className="m-0 mt-1 mb-3 text-name font-bold [overflow-wrap:anywhere]">
-        {lead ? (
-          <TitleText
-            text={leadTitle(
-              lead.draft?.candidate_data,
-              lead.confirmed_data,
-              lead.first_captured_at,
-              leadTimezone(lead, current),
-            )}
-          />
-        ) : (
-          "客户记录"
-        )}
-      </h1>
-      {lead && (
-        <ProcessingBanner
-          key={`${lead.processing.state}:${lead.processing.count}`}
-          processing={lead.processing}
-          connectionLost={connectionLost}
-          retryReason={retryReason}
-          retrying={retrying}
-          retryBlocked={draftDirty}
-          onRetry={() => void retry()}
+  // 记录时间线和补充输入框（states.md §4.2 A、D）：核对页放在字段组之后，详情页照旧。
+  const records = lead ? (
+    <>
+      <section className="panel mt-6">
+        <h2 ref={sourceHeading} tabIndex={-1} className="focus:outline-none">
+          交流原文
+        </h2>
+        <AudioRecorder
+          conversationId={lead.conversation_id}
+          guide={lead.confirmed_data ? "customer_update" : "new_customer"}
+          onMessageSaved={async () => {
+            await refresh();
+          }}
+          blocked={busy || draftDirty}
         />
-      )}
+        {lead.messages.length ? (
+          <>
+            {lead.older_messages_before && (
+              <button className="text-button" disabled={busy} onClick={older}>
+                加载更早记录
+              </button>
+            )}
+            {lead.messages.map((message) => (
+              <article
+                className="history-message"
+                key={message.id}
+                aria-label={`第 ${message.sequence} 条记录`}
+              >
+                {/* 标题行（EA-02b）左边折行，整理状态标签留在第一行右端（EA-05+06）。 */}
+                <div className="mt-5 flex items-start justify-between gap-2 [&>p]:mt-0 [&>p]:min-w-0">
+                  <RecordTitleLine
+                    sequence={message.sequence}
+                    name={message.created_by_name}
+                    capturedAt={message.captured_at ?? message.recorded_at}
+                    corrected={message.captured_at_corrected}
+                    timezone={timezone}
+                  />
+                  <RecordStateChip state={message.processing_state} />
+                </div>
+                <pre className="source-text">{message.content}</pre>
+                {message.can_delete && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      className="min-h-11 min-w-11 cursor-pointer bg-transparent px-1 text-meta font-semibold text-ink-2"
+                      aria-label={`删除第 ${message.sequence} 条记录`}
+                      onClick={() => {
+                        setDeleteFailure(null);
+                        setDeleteTarget(message);
+                      }}
+                    >
+                      删除
+                    </button>
+                  </div>
+                )}
+              </article>
+            ))}
+          </>
+        ) : null}
+        <form className="form-stack" onSubmit={submit}>
+          <label>
+            {lead.messages.length ? "继续补充这位客户" : "刚才聊了什么？"}
+            <textarea
+              disabled={saving}
+              required
+              maxLength={12000}
+              rows={8}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="例如：John 来自法国，需要 500 个棉布袋，明天发送报价。"
+            />
+          </label>
+          <button className="button primary" disabled={saving || draftDirty || !text.trim()}>
+            {saving ? "正在保存…" : lead.messages.length ? "保存补充" : "保存原文"}
+          </button>
+          {draftDirty && <p className="fine-print">请先保存正在编辑的资料，再追加交流。</p>}
+          <p className="m-0 text-meta text-muted">保存后会在后台自动整理，不用等。</p>
+        </form>
+      </section>
+      <div className="lead-actions">
+        <button
+          className="text-button"
+          disabled={busy}
+          onClick={() => {
+            setError("");
+            setReload((v) => v + 1);
+          }}
+        >
+          重新加载记录
+        </button>
+        {!deleting ? (
+          <button className="text-button" disabled={busy} onClick={() => setDeleting(true)}>
+            删除客户
+          </button>
+        ) : (
+          <>
+            <p>删除这位客户及其原文、草稿和处理记录？</p>
+            <button className="button secondary" disabled={busy} onClick={remove}>
+              确定删除
+            </button>
+            <button className="text-button" onClick={() => setDeleting(false)}>
+              取消
+            </button>
+          </>
+        )}
+      </div>
+      <DeleteRecordSheet
+        sequence={deleteTarget?.sequence ?? null}
+        effect={deleteTarget?.delete_effect ?? "none"}
+        edited={edited}
+        phase={deletePhase}
+        failure={deleteFailure}
+        onConfirm={() => void confirmDelete()}
+        onRecheck={() => void recheckDelete()}
+        onClose={() => {
+          setDeleteTarget(null);
+          setDeleteFailure(null);
+        }}
+      />
       <FloatingToast text={toast} />
       {error && (
         <p role="alert" className="error-message">
           {error}
         </p>
       )}
-      <button
-        className="text-button"
-        disabled={busy}
-        onClick={() => {
-          setError("");
-          setReload((v) => v + 1);
+    </>
+  ) : null;
+
+  if (lead?.draft && lead.draft.status !== "confirmed" && lead.draft.status !== "superseded")
+    return (
+      <DraftReview
+        key={lead.draft.id}
+        lead={lead}
+        draft={lead.draft}
+        newerDraft={newerLead?.draft ?? null}
+        timezone={timezone}
+        title={title}
+        backHref="/leads"
+        banner={banner}
+        records={records}
+        reviewHeadingRef={reviewHeading}
+        onDirtyChange={onDirtyChange}
+        onLoadNewer={loadNewer}
+        refresh={refresh}
+        onSaved={async () => {
+          markClean();
+          await refresh();
         }}
-      >
-        重新加载记录
-      </button>
+        onToast={setToast}
+      />
+    );
+
+  return (
+    <AppPage header={<BackBar href="/leads" label="客户列表" />}>
+      {lead && <p className="eyebrow">{lead.exhibition_name} · 当前客户</p>}
+      <h1 className="m-0 mt-1 mb-3 text-name font-bold [overflow-wrap:anywhere]">
+        <TitleText text={title} />
+      </h1>
+      {banner}
       {!lead ? (
-        <p>正在加载…</p>
+        error ? (
+          <p role="alert" className="error-message">
+            {error}
+          </p>
+        ) : (
+          <p>正在加载…</p>
+        )
       ) : (
         <>
-          <div className="lead-columns">
-            <section className="panel">
-              <h2 ref={sourceHeading} tabIndex={-1} className="focus:outline-none">
-                交流原文
-              </h2>
-              <AudioRecorder
-                conversationId={lead.conversation_id}
-                guide={lead.confirmed_data ? "customer_update" : "new_customer"}
-                onMessageSaved={async () => {
-                  await refresh();
-                }}
-                blocked={busy || draftDirty}
-              />
-              {lead.messages.length ? (
-                <>
-                  {lead.older_messages_before && (
-                    <button className="text-button" disabled={busy} onClick={older}>
-                      加载更早记录
-                    </button>
-                  )}
-                  {lead.messages.map((message) => (
-                    <article
-                      className="history-message"
-                      key={message.id}
-                      aria-label={`第 ${message.sequence} 条记录`}
-                    >
-                      {/* 标题行（EA-02b）左边折行，整理状态标签留在第一行右端（EA-05+06）。 */}
-                      <div className="mt-5 flex items-start justify-between gap-2 [&>p]:mt-0 [&>p]:min-w-0">
-                        <RecordTitleLine
-                          sequence={message.sequence}
-                          name={message.created_by_name}
-                          capturedAt={message.captured_at ?? message.recorded_at}
-                          corrected={message.captured_at_corrected}
-                          timezone={leadTimezone(lead, current)}
-                        />
-                        <RecordStateChip state={message.processing_state} />
-                      </div>
-                      <pre className="source-text">{message.content}</pre>
-                      {message.can_delete && (
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            className="min-h-11 min-w-11 cursor-pointer bg-transparent px-1 text-meta font-semibold text-ink-2"
-                            aria-label={`删除第 ${message.sequence} 条记录`}
-                            onClick={() => {
-                              setDeleteFailure(null);
-                              setDeleteTarget(message);
-                            }}
-                          >
-                            删除
-                          </button>
-                        </div>
-                      )}
-                    </article>
-                  ))}
-                </>
-              ) : null}
-              <form className="form-stack" onSubmit={submit}>
-                <label>
-                  {lead.messages.length ? "继续补充这位客户" : "刚才聊了什么？"}
-                  <textarea
-                    disabled={saving}
-                    required
-                    maxLength={12000}
-                    rows={8}
-                    value={text}
-                    onChange={(e) => setText(e.target.value)}
-                    placeholder="例如：John 来自法国，需要 500 个棉布袋，明天发送报价。"
-                  />
-                </label>
-                <button className="button primary" disabled={saving || draftDirty || !text.trim()}>
-                  {saving ? "正在保存…" : lead.messages.length ? "保存补充" : "保存原文"}
-                </button>
-                {draftDirty && (
-                  <p className="fine-print">请先保存右侧正在编辑的草稿，再追加交流。</p>
-                )}
-                <p className="m-0 text-meta text-muted">保存后会在后台自动整理，不用等。</p>
-              </form>
-            </section>
-            <section className="panel">
-              <h2 ref={reviewHeading} tabIndex={-1} className="focus:outline-none">
-                {lead.draft ? "核对整理结果" : lead.confirmed_data ? "已确认资料" : "等待整理结果"}
-              </h2>
-              {lead.draft ? (
-                <>
-                  {newerLead && (
-                    <div className="mt-4 mb-4 text-body text-ink">
-                      <p className="m-0">
-                        <span className="font-semibold">有新的整理结果。</span>
-                        你正在改的是旧的一份，保存不了。
-                      </p>
-                      <Button variant="secondary" className="mt-2" onClick={loadNewer}>
-                        放弃我的修改，载入新结果
-                      </Button>
-                    </div>
-                  )}
-                  <DraftForm
-                    key={`${lead.draft.id}:${lead.draft.revision}`}
-                    draft={lead.draft}
-                    confirmed={lead.confirmed_data}
-                    processing={busy}
-                    newerAvailable={!!newerLead}
-                    onLoadNewer={loadNewer}
-                    onConflict={async () => {
-                      await refresh().catch(() => undefined);
-                    }}
-                    onDirty={() => {
-                      draftDirtyRef.current = true;
-                      setDraftDirty(true);
-                    }}
-                    onSaved={async () => {
-                      markClean();
-                      await refresh();
-                    }}
-                  />
-                </>
-              ) : lead.confirmed_data ? (
-                <>
-                  <dl className="lead-values">
-                    {leadFields.map(([field, label]) => (
-                      <div key={field}>
-                        <dt>{label}</dt>
-                        <dd>{lead.confirmed_data?.[field] || "未提供"}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                  <button className="button secondary" disabled={busy} onClick={editConfirmed}>
-                    编辑已确认资料
-                  </button>
-                </>
-              ) : (
-                <p>成功整理后，可以逐项检查、修改并确认。尚未确认的信息不会导出。</p>
-              )}
-            </section>
-          </div>
-          <div className="lead-actions">
-            {!deleting ? (
-              <button className="text-button" disabled={busy} onClick={() => setDeleting(true)}>
-                删除客户
-              </button>
-            ) : (
+          <section className="panel">
+            <h2 ref={reviewHeading} tabIndex={-1} className="focus:outline-none">
+              {lead.confirmed_data ? "已确认资料" : "等待整理结果"}
+            </h2>
+            {lead.confirmed_data ? (
               <>
-                <p>删除这位客户及其原文、草稿和处理记录？</p>
-                <button className="button secondary" disabled={busy} onClick={remove}>
-                  确定删除
-                </button>
-                <button className="text-button" onClick={() => setDeleting(false)}>
-                  取消
+                <dl className="lead-values">
+                  {leadFields.map(([field, label]) => (
+                    <div key={field}>
+                      <dt>{label}</dt>
+                      <dd>{lead.confirmed_data?.[field] || "未提供"}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <button className="button secondary" disabled={busy} onClick={editConfirmed}>
+                  编辑已确认资料
                 </button>
               </>
+            ) : (
+              <p>成功整理后，可以逐项检查、修改并确认。尚未确认的信息不会导出。</p>
             )}
-          </div>
-          <DeleteRecordSheet
-            sequence={deleteTarget?.sequence ?? null}
-            effect={deleteTarget?.delete_effect ?? "none"}
-            edited={edited}
-            phase={deletePhase}
-            failure={deleteFailure}
-            onConfirm={() => void confirmDelete()}
-            onRecheck={() => void recheckDelete()}
-            onClose={() => {
-              setDeleteTarget(null);
-              setDeleteFailure(null);
-            }}
-          />
+          </section>
+          {records}
         </>
       )}
-    </div>
+    </AppPage>
   );
 }
 
@@ -580,149 +582,6 @@ function RecordStateChip({ state }: { state?: LeadMessage["processing_state"] })
       </StatusChip>
     );
   return null;
-}
-
-function DraftForm({
-  draft,
-  confirmed,
-  processing,
-  newerAvailable,
-  onLoadNewer,
-  onConflict,
-  onDirty,
-  onSaved,
-}: {
-  draft: Draft;
-  confirmed: LeadFields | null;
-  processing: boolean;
-  /** 已经有更新的整理结果（父组件轮询读到，表单有没保存的修改所以没替换）。 */
-  newerAvailable: boolean;
-  onLoadNewer: () => void;
-  /** 保存/确认被 409 拒绝（草稿已作废）：让父组件重新读取，发现新结果。 */
-  onConflict: () => Promise<void>;
-  onDirty: () => void;
-  onSaved: () => Promise<void>;
-}) {
-  const [fields, setFields] = useState<LeadFields>(draft.candidate_data);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  // 409 的原因（架构师 2026-12-23）：有更新的结果 / 有记录被删、正在重新整理。
-  const [conflict, setConflict] = useState<"DRAFT_SUPERSEDED" | "RECORD_DELETED" | null>(null);
-  async function save(confirm: boolean) {
-    setBusy(true);
-    setError("");
-    setConflict(null);
-    try {
-      // 提交编号（EA-22）：存草稿和确认各一个；按编号查询的交互在 EA-20 接入（src/lib/submission.ts）。
-      const saved = (await apiRequest(`/lead-drafts/${draft.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ request_id: crypto.randomUUID(), revision: draft.revision, fields }),
-      })) as Draft;
-      if (confirm)
-        await apiRequest(`/lead-drafts/${draft.id}/confirm`, {
-          method: "POST",
-          body: JSON.stringify({
-            request_id: crypto.randomUUID(),
-            revision: saved.revision,
-            base_version: saved.base_version,
-          }),
-        });
-      await onSaved();
-    } catch (err) {
-      const reason = err instanceof ApiError ? err.details?.reason : undefined;
-      if (reason === "DRAFT_SUPERSEDED" || reason === "RECORD_DELETED") {
-        setConflict(reason);
-        await onConflict();
-      } else {
-        setError(err instanceof Error ? err.message : "保存失败。输入仍保留，请核对最新记录。");
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <form
-      className="form-stack"
-      // 上方有“有新的整理结果”那一行时，按钮下面到第一行说明 16px（Designer 复核第 6 处）。
-      style={newerAvailable ? { marginTop: 0 } : undefined}
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save(true);
-      }}
-    >
-      <p className="fine-print" style={newerAvailable ? { marginTop: 0 } : undefined}>
-        AI 可能理解有误，请对照原文。空白表示未知；确认后才加入导出。
-      </p>
-      {confirmed && (
-        <div className="change-review" aria-label="变更对照">
-          <h3>相对已确认资料的变更</h3>
-          <ul>
-            {leadFields
-              .filter(([field]) => (confirmed[field] || null) !== (fields[field] || null))
-              .map(([field, label]) => (
-                <li key={field}>
-                  <strong>{label}</strong>：{confirmed[field] || "未提供"} →{" "}
-                  {fields[field] || "清空"}
-                </li>
-              ))}
-          </ul>
-          {leadFields.every(
-            ([field]) => (confirmed[field] || null) === (fields[field] || null),
-          ) && <p>没有字段变更。</p>}
-        </div>
-      )}
-      <div className="lead-fields">
-        {leadFields.map(([field, label]) => (
-          <label key={field}>
-            {label}
-            <input
-              disabled={busy || processing}
-              type={field === "follow_up_date" ? "date" : "text"}
-              maxLength={2000}
-              value={fields[field] || ""}
-              onChange={(e) => {
-                setFields({ ...fields, [field]: e.target.value || null });
-                onDirty();
-              }}
-            />
-          </label>
-        ))}
-      </div>
-      {error && (
-        <p role="alert" className="error-message">
-          {error}
-        </p>
-      )}
-      {conflict && (
-        // 保存按钮上方、表单现有的出错位置：用户这时在表单底部，看不到表单顶部。
-        <div role="alert" className="text-meta text-alert-ink">
-          {conflict === "RECORD_DELETED" && !newerAvailable ? (
-            <p className="m-0">这次没有保存。有记录被删除，资料正在重新整理。</p>
-          ) : (
-            <>
-              <p className="m-0">这次没有保存。有新的整理结果，你正在改的是旧的一份。</p>
-              <Button variant="secondary" className="mt-2" onClick={onLoadNewer}>
-                放弃我的修改，载入新结果
-              </Button>
-            </>
-          )}
-        </div>
-      )}
-      <div className="lead-actions">
-        <button className="button primary" disabled={busy || processing}>
-          确认保存
-        </button>
-        <button
-          className="button secondary"
-          type="button"
-          disabled={busy || processing}
-          onClick={() => void save(false)}
-        >
-          仅保存草稿
-        </button>
-      </div>
-    </form>
-  );
 }
 
 /** “未命名客户 · 03-12 10:14”里的时间用等宽数字（样稿 18-02）；其他标题原样显示。 */

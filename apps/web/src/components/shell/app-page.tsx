@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, type ReactNode } from "react";
+import { useRef, type MouseEvent, type ReactNode } from "react";
 import { cx, focusRing } from "../ui/cx";
 import { useStickyScrollPadding } from "./use-sticky-scroll-padding";
 
@@ -45,13 +45,30 @@ export function AppPage({ header, children, footer, className }: AppPageProps) {
 /**
  * 没有底部导航的页面（详情、表单）顶部的返回条：左边返回链接，右边可放标题。
  * 返回用链接而不是 history.back()：从书签或分享链接直接打开时没有上一页，链接总能回到固定位置。
+ *
+ * - ``trailing``：放在右端的内容（核对页的“待确认”标签，states.md §3.1）；
+ * - ``onNavigate``：点返回时先交给页面（核对页有没保存的修改时拦下来，打开“未保存离开”面板，D-01）；
+ *   调用 ``event.preventDefault()`` 就不跳转。
  */
-export function BackBar({ href, label, title }: { href: string; label: string; title?: string }) {
+export function BackBar({
+  href,
+  label,
+  title,
+  trailing,
+  onNavigate,
+}: {
+  href: string;
+  label: string;
+  title?: string;
+  trailing?: ReactNode;
+  onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void;
+}) {
   return (
     <header className="sticky top-0 z-10 border-b border-line bg-paper pt-[env(safe-area-inset-top)]">
       <div className="mx-auto flex min-h-14 w-full max-w-xl items-center gap-2 px-2">
         <Link
           href={href}
+          onClick={onNavigate}
           className={cx(
             "inline-flex min-h-11 min-w-11 items-center gap-1 rounded-md px-2 text-body font-semibold text-booth-deep",
             focusRing,
@@ -61,6 +78,9 @@ export function BackBar({ href, label, title }: { href: string; label: string; t
           {label}
         </Link>
         {title ? <p className="m-0 min-w-0 truncate text-title font-bold">{title}</p> : null}
+        {trailing ? (
+          <div className="ml-auto flex shrink-0 items-center pr-2">{trailing}</div>
+        ) : null}
       </div>
     </header>
   );

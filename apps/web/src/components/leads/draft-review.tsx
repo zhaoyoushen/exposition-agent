@@ -1,0 +1,853 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ApiError } from "@/lib/api-client";
+import {
+  DATE_CORRECTED_HINT,
+  type DraftConflict,
+  type FieldName,
+  type ReviewOutcome,
+  type ReviewStep,
+  changedFields,
+  charCount,
+  confirmedPanelBody,
+  decideNotMultiple,
+  editedByMe,
+  editedPanelBody,
+  fieldLabel,
+  overLimitFields,
+  overLimitMessage,
+  partitionFields,
+  recheckReview,
+  reviewApi,
+  showDateCorrectedHint,
+  submitReview,
+  supersededBracket,
+} from "@/lib/draft-review";
+import { setFlashNotice } from "@/lib/flash-notice";
+import type { Draft, Lead, LeadFields } from "@/lib/lead-fields";
+import { createSubmission, type QueryFailure } from "@/lib/submission";
+import { AppPage, BackBar } from "../shell/app-page";
+import { ActionBar } from "../ui/action-bar";
+import { Banner } from "../ui/banner";
+import { Button } from "../ui/button";
+import { cx, focusRing } from "../ui/cx";
+import { Sheet } from "../ui/sheet";
+import { StatusChip } from "../ui/status-chip";
+import { MultiCustomerBlock } from "./multi-customer-block";
+import { SplitSheet } from "./split-sheet";
+
+/**
+ * 核对确认页（EA-18 + EA-12，states.md §3、§3.1，样稿 04、10、23）。
+ *
+ * 只负责“待确认草稿”的那一屏：字段三组、“没提到的”、多位客户提示、冲突面板、未保存离开、
+ * 固定操作栏和两步确认。数据规则在 `lib/draft-review.ts`（有单元测试），这里只把状态接到界面上。
+ * 记录时间线、补充输入框和整理横幅仍由 `lead-detail.tsx` 渲染后传进来（§4.2 A、B、D 不变）。
+ *
+ * 父组件用 `key={draft.id}` 挂载：换了一份草稿（新的整理结果）就整体重建。同一份草稿的 revision
+ * 变了（存草稿成功、载入别人改过的最新版本）时只把表单值换成新的，不重建——“已存草稿、未确认”的
+ * 横幅要留着（EA-18 第 7 条）。表单有没保存的修改时，父组件不会把新草稿传进来（§4.2 C）。
+ */
+export type DraftReviewProps = {
+  lead: Lead;
+  /** 表单正在改的那一份（表单有没保存的修改时，父组件不替换它）。 */
+  draft: Draft;
+  /** 轮询或 409 之后读到的更新的草稿（PR #41：不替换正在改的表单）。 */
+  newerDraft: Draft | null;
+  timezone?: string;
+  title: string;
+  backHref: string;
+  /** 整理中 / 整理失败横幅（§4.2 B，位置不变）。 */
+  banner: ReactNode;
+  /** 记录时间线、补充输入框等（§4.2 A、D），放在字段组之后。 */
+  records: ReactNode;
+  /** “核对整理结果”标题：载入新结果后焦点落在这里（PR #41）。 */
+  reviewHeadingRef: RefObject<HTMLHeadingElement | null>;
+  onDirtyChange: (dirty: boolean) => void;
+  /** 放弃我的修改，载入新结果（PR #41）。 */
+  onLoadNewer: () => void;
+  /** 重新读取客户（409、拆分失败后）。 */
+  refresh: () => Promise<Lead>;
+  /** 存草稿成功：父组件标记干净并重新读取。 */
+  onSaved: () => Promise<void>;
+  onToast: (text: string) => void;
+};
+
+const UNKNOWN_REASON: Record<ReviewStep, Record<QueryFailure, string>> = {
+  confirm: {
+    no_response: "连接不上，请检查网络后重新核对。",
+    timeout: "连接超时，请重新核对。",
+    server_error: "服务暂时不可用，请稍后再试。",
+    unreadable: "服务暂时不可用，请稍后再试。",
+  },
+  save: {
+    no_response: "连接不上，请检查网络后重新确认。",
+    timeout: "连接超时，请重新确认。",
+    server_error: "服务暂时不可用，请稍后再试。",
+    unreadable: "服务暂时不可用，请稍后再试。",
+  },
+};
+
+type Pending = { mode: ReviewStep; checking: boolean } | null;
+type Problem =
+  | { kind: "not_done"; step: ReviewStep }
+  | { kind: "unknown"; step: ReviewStep; reason: QueryFailure }
+  | { kind: "rejected"; message: string }
+  | null;
+
+const LONG_FIELDS = new Set<FieldName>([
+  "requirements",
+  "delivery_requirement",
+  "notes",
+  "next_action",
+]);
+
+export function DraftReview({
+  lead,
+  draft,
+  newerDraft,
+  timezone,
+  title,
+  backHref,
+  banner,
+  records,
+  reviewHeadingRef,
+  onDirtyChange,
+  onLoadNewer,
+  refresh,
+  onSaved,
+  onToast,
+}: DraftReviewProps) {
+  const router = useRouter();
+  const loaded = draft.candidate_data;
+  const [fields, setFields] = useState<LeadFields>(loaded);
+  const [emptyOpen, setEmptyOpen] = useState(false);
+  const [pending, setPending] = useState<Pending>(null);
+  const [problem, setProblem] = useState<Problem>(null);
+  // PR #41 的两种 409：提示在操作栏里按钮上方（Designer 2026-12-23 改到固定操作栏里）。
+  const [stale, setStale] = useState<DraftConflict | null>(null);
+  // DRAFT_EDITED / LEAD_CONFIRMED：阻断面板。
+  const [panel, setPanel] = useState<DraftConflict | null>(null);
+  const [splitUndecided, setSplitUndecided] = useState(false);
+  const [deciding, setDeciding] = useState(false);
+  const [decideError, setDecideError] = useState("");
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const submissions = useRef({ save: createSubmission(), confirm: createSubmission() });
+  // 目标变了（新的 revision）：下一次存草稿和确认是新的操作，换新编号。
+  useEffect(() => {
+    submissions.current.save.finish();
+    submissions.current.confirm.finish();
+  }, [draft.revision]);
+  const saved = useRef<Draft | undefined>(undefined);
+  const multiTitle = useRef<HTMLHeadingElement>(null);
+  // 同一份草稿换了 revision：表单值换成服务器的（React 推荐的“渲染时按 props 调整 state”写法）。
+  const [revision, setRevision] = useState(draft.revision);
+  if (revision !== draft.revision) {
+    setRevision(draft.revision);
+    setFields(loaded);
+    setStale(null);
+  }
+
+  const editable = draft.can_edit !== false;
+  const partition = useMemo(() => partitionFields(loaded), [loaded]);
+  const changed = changedFields(loaded, fields);
+  const dirty = changed.length > 0;
+  const overLimit = overLimitFields(fields);
+  const edited = editedByMe(fields, draft.ai_candidate_data);
+  const busy = pending !== null;
+  // 结果不明确、查询也失败时表单只读，直到查清（编号按“一次操作 + 一个目标”持有）。
+  const locked = busy || problem?.kind === "unknown";
+  const prompt = draft.split_prompt ?? null;
+
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+
+  // 没保存就刷新或关闭标签页：浏览器自己的提示（D-01）。应用内返回由返回条拦下来，打开面板。
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  function setField(field: FieldName, value: string) {
+    setFields((old) => ({ ...old, [field]: value === "" ? null : value }));
+    // 内容变了：下一次存草稿和确认是新的操作，换新编号。
+    submissions.current.save.finish();
+    submissions.current.confirm.finish();
+    if (problem?.kind === "not_done" || problem?.kind === "rejected") setProblem(null);
+  }
+
+  function focusField(field: FieldName) {
+    if (partition.empty.includes(field)) setEmptyOpen(true);
+    window.setTimeout(() => {
+      const input = document.getElementById(`field-${field}`);
+      input?.scrollIntoView({ block: "center" });
+      input?.focus();
+    });
+  }
+
+  function focusMultiBlock() {
+    multiTitle.current?.scrollIntoView({ block: "start" });
+    multiTitle.current?.focus();
+  }
+
+  function apply(outcome: ReviewOutcome) {
+    switch (outcome.kind) {
+      case "confirmed": {
+        setFlashNotice({
+          text: `${title} 已确认。会出现在导出的 Excel 里。`,
+          action: { href: `/leads/${lead.id}`, label: "查看" },
+        });
+        onDirtyChange(false);
+        router.push("/inbox");
+        return;
+      }
+      case "saved":
+        saved.current = undefined;
+        void onSaved();
+        return;
+      case "conflict":
+        if (
+          outcome.conflict.reason === "DRAFT_SUPERSEDED" ||
+          outcome.conflict.reason === "RECORD_DELETED"
+        ) {
+          setStale(outcome.conflict);
+          void refresh().catch(() => undefined);
+        } else {
+          setPanel(outcome.conflict);
+          void refresh().catch(() => undefined);
+        }
+        return;
+      case "split_undecided":
+        setSplitUndecided(true);
+        focusMultiBlock();
+        return;
+      case "rejected":
+        setProblem({ kind: "rejected", message: outcome.error.message });
+        return;
+      case "not_done":
+        // 第一步存成功、第二步没成功：停在“已存草稿、未确认”，重新读取拿到新的 revision。
+        if (outcome.saved) void onSaved();
+        setProblem({ kind: "not_done", step: outcome.step });
+        return;
+      case "unknown":
+        saved.current = outcome.saved;
+        setProblem({ kind: "unknown", step: outcome.step, reason: outcome.reason });
+        return;
+    }
+  }
+
+  async function submit(mode: ReviewStep) {
+    if (busy) return;
+    if (overLimit.length) {
+      focusField(overLimit[0].field);
+      return;
+    }
+    if (mode === "confirm" && prompt) {
+      setSplitUndecided(true);
+      focusMultiBlock();
+      return;
+    }
+    setProblem(null);
+    setStale(null);
+    setPending({ mode, checking: false });
+    try {
+      const outcome = await submitReview({
+        mode,
+        draft,
+        fields,
+        dirty,
+        api: reviewApi(lead.id),
+        submissions: submissions.current,
+      });
+      apply(outcome);
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function recheck(step: ReviewStep) {
+    setPending({ mode: step, checking: true });
+    try {
+      apply(
+        await recheckReview({
+          step,
+          draft,
+          api: reviewApi(lead.id),
+          submissions: submissions.current,
+          saved: saved.current,
+        }),
+      );
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function notMultiple() {
+    if (!prompt) return;
+    setDeciding(true);
+    setDecideError("");
+    try {
+      await decideNotMultiple(prompt.id);
+      setSplitUndecided(false);
+      onToast("已记下：只有 1 位客户。");
+      await refresh();
+    } catch (error) {
+      setDecideError(error instanceof ApiError ? error.message : "没有记下，请再试一次。");
+    } finally {
+      setDeciding(false);
+    }
+  }
+
+  // 页头：客户名一行、公司一行（样稿 04-01）；没有联系人时公司或“未命名客户 · 时间”做标题。
+  const contact = (fields.contact_name ?? "").trim();
+  const company = (fields.company ?? "").trim();
+  const nameLine = contact || company || title;
+  const bracket = supersededBracket(stale, timezone ?? "UTC");
+
+  const header = (
+    <BackBar
+      href={backHref}
+      label="客户列表"
+      trailing={<StatusChip tone="review">待确认</StatusChip>}
+      onNavigate={(event) => {
+        if (!dirty || !editable) return;
+        event.preventDefault();
+        setLeaveOpen(true);
+      }}
+    />
+  );
+
+  const footer = editable ? (
+    <ActionBar label="确认操作">
+      {stale ? (
+        <div role="alert" className="text-meta text-alert-ink">
+          {stale.reason === "RECORD_DELETED" && !newerDraft ? (
+            <p className="m-0">这次没有保存。有记录被删除，资料正在重新整理。</p>
+          ) : (
+            <>
+              <p className="m-0">这次没有保存。有新的整理结果{bracket}，你正在改的是旧的一份。</p>
+              <Button variant="secondary" className="mt-2" onClick={onLoadNewer}>
+                放弃我的修改，载入新结果
+              </Button>
+            </>
+          )}
+        </div>
+      ) : null}
+      {problem ? <ProblemBanner problem={problem} /> : null}
+      <div className="grid grid-cols-[8rem_1fr] gap-2">
+        <Button
+          variant="secondary"
+          size="lg"
+          disabled={(busy && pending?.mode !== "save") || problem?.kind === "unknown"}
+          loading={pending?.mode === "save"}
+          onClick={() => void submit("save")}
+        >
+          {pending?.mode === "save" ? (pending.checking ? "正在确认…" : "正在保存…") : "存草稿"}
+        </Button>
+        {problem?.kind === "unknown" ? (
+          <Button
+            size="lg"
+            loading={busy}
+            disabled={busy}
+            onClick={() => void recheck(problem.step)}
+          >
+            {busy ? "正在确认…" : problem.step === "confirm" ? "重新核对" : "重新确认"}
+          </Button>
+        ) : (
+          <Button
+            size="lg"
+            disabled={busy && pending?.mode !== "confirm"}
+            loading={pending?.mode === "confirm"}
+            onClick={() => void submit("confirm")}
+          >
+            {pending?.mode === "confirm" ? "正在确认…" : "确认客户资料"}
+          </Button>
+        )}
+      </div>
+    </ActionBar>
+  ) : undefined;
+
+  const groups = partition.groups;
+  const included = new Set(draft.included_message_ids ?? []);
+  const sources = lead.messages.filter(
+    (message) => included.size === 0 || included.has(message.id),
+  );
+  const dateHint = showDateCorrectedHint(draft, lead.messages, fields);
+
+  return (
+    <AppPage header={header} footer={footer}>
+      <h1 className="m-0 mt-1 text-name font-bold [overflow-wrap:anywhere]">{nameLine}</h1>
+      {contact && company ? (
+        <p className="m-0 mt-1 text-body text-muted [overflow-wrap:anywhere]">{company}</p>
+      ) : null}
+      {banner}
+      <h2
+        ref={reviewHeadingRef}
+        tabIndex={-1}
+        className="m-0 mt-5 text-title font-bold focus:outline-none"
+      >
+        核对整理结果
+      </h2>
+      <p className="m-0 mt-0.5 text-meta text-muted">以下由 AI 整理，请逐项看一遍。</p>
+      {newerDraft && dirty ? (
+        <div className="mt-4 text-body text-ink">
+          <p className="m-0">
+            <span className="font-semibold">有新的整理结果{bracket}。</span>
+            你正在改的是旧的一份，保存不了。
+          </p>
+          <Button variant="secondary" className="mt-2" onClick={onLoadNewer}>
+            放弃我的修改，载入新结果
+          </Button>
+        </div>
+      ) : null}
+      {!editable ? (
+        <p className="m-0 mt-4 rounded-lg bg-surface px-4 py-3 text-body text-ink-2">
+          这份草稿由 {draft.confirmer_name ?? "录入人"} 整理，只有{" "}
+          {draft.confirmer_name ?? "录入人"}{" "}
+          或管理员可以确认。发现错误时，点下面的“补充一条”来更正。
+        </p>
+      ) : null}
+      {prompt ? (
+        <MultiCustomerBlock
+          prompt={prompt}
+          titleRef={multiTitle}
+          undecided={splitUndecided}
+          deciding={deciding}
+          error={decideError}
+          onSplit={() => setSplitOpen(true)}
+          onNotMultiple={() => void notMultiple()}
+        />
+      ) : null}
+      {sources.length ? (
+        <details className="mt-4 rounded-lg bg-surface">
+          <summary
+            className={cx(
+              "flex min-h-14 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-4 text-body font-semibold",
+              focusRing,
+            )}
+          >
+            看原文：{sources.length} 条记录
+            <span aria-hidden="true" className="text-meta">
+              ▾
+            </span>
+          </summary>
+          <div className="grid gap-3 px-4 pb-4">
+            {sources.map((message) => (
+              <p
+                key={message.id}
+                className="m-0 text-body whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]"
+              >
+                {message.content}
+              </p>
+            ))}
+          </div>
+        </details>
+      ) : null}
+      <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
+        <legend className="sr-only">客户资料</legend>
+        {groups.map((group) => (
+          <section key={group.title} aria-labelledby={`group-${group.title}`}>
+            <h3 id={`group-${group.title}`} className="m-0 mx-1 mt-5 mb-2 text-body font-semibold">
+              {group.title}
+            </h3>
+            <div className="overflow-hidden rounded-lg bg-surface">
+              {group.fields.map((field) => (
+                <FieldRow
+                  key={field}
+                  field={field}
+                  fields={fields}
+                  editable={editable}
+                  edited={edited.has(field)}
+                  dateHint={field === "follow_up_date" && dateHint}
+                  onChange={setField}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
+        {partition.empty.length ? (
+          <section aria-labelledby="group-empty">
+            <div className="mx-1 mt-5 mb-2 flex items-baseline justify-between gap-2">
+              <h3 id="group-empty" className="m-0 text-body font-semibold">
+                没提到的
+              </h3>
+              <span className="text-meta text-muted">留空不会导出猜测值</span>
+            </div>
+            <div className="overflow-hidden rounded-lg bg-surface">
+              {emptyOpen || !editable ? (
+                emptyOpen ? (
+                  partition.empty.map((field) => (
+                    <FieldRow
+                      key={field}
+                      field={field}
+                      fields={fields}
+                      editable={editable}
+                      edited={edited.has(field)}
+                      dateHint={false}
+                      onChange={setField}
+                    />
+                  ))
+                ) : (
+                  <p className="m-0 px-3.5 py-4 text-body text-muted">
+                    {partition.empty.map(fieldLabel).join("、")}
+                  </p>
+                )
+              ) : (
+                <div className="flex min-h-15 items-center justify-between gap-3 px-3.5 py-2">
+                  <span className="min-w-0 text-body text-muted">
+                    {partition.empty.map(fieldLabel).join("、")}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    className="-mr-2 shrink-0 text-booth-deep"
+                    onClick={() => {
+                      setEmptyOpen(true);
+                      window.setTimeout(() =>
+                        document.getElementById(`field-${partition.empty[0]}`)?.focus(),
+                      );
+                    }}
+                  >
+                    填写
+                  </Button>
+                </div>
+              )}
+            </div>
+          </section>
+        ) : null}
+      </fieldset>
+      {records}
+      <ConflictSheet
+        conflict={panel}
+        changed={newerDraft ? changedFields(loaded, newerDraft.candidate_data) : []}
+        timezone={timezone ?? "UTC"}
+        onUseLatest={() => {
+          setPanel(null);
+          onLoadNewer();
+        }}
+        onBack={() => setPanel(null)}
+        onSeeConfirmed={() => {
+          // 放弃修改并重新读取：客户已经没有待确认草稿，页面回到已确认资料（父组件的 loadNewer）。
+          setPanel(null);
+          onLoadNewer();
+        }}
+      />
+      {prompt ? (
+        <SplitSheet
+          open={splitOpen}
+          prompt={prompt}
+          manuallyEdited={draft.revision > 1 || dirty}
+          onClose={() => setSplitOpen(false)}
+          onDone={(copies) => {
+            setFlashNotice({
+              text: `已拆成 ${copies} 条。请逐条删掉不属于这位客户的文字，再开始整理。`,
+              sticky: true,
+            });
+            onDirtyChange(false);
+            router.push("/inbox");
+          }}
+        />
+      ) : null}
+      <LeaveSheet
+        open={leaveOpen}
+        changed={changed.length}
+        overLimit={overLimit.length}
+        saving={pending?.mode === "save"}
+        onStay={() => setLeaveOpen(false)}
+        onTrim={() => {
+          setLeaveOpen(false);
+          if (overLimit.length) focusField(overLimit[0].field);
+        }}
+        onLeave={() => {
+          setLeaveOpen(false);
+          onDirtyChange(false);
+          router.push(backHref);
+        }}
+        onSaveAndLeave={async () => {
+          setPending({ mode: "save", checking: false });
+          try {
+            const outcome = await submitReview({
+              mode: "save",
+              draft,
+              fields,
+              dirty,
+              api: reviewApi(lead.id),
+              submissions: submissions.current,
+            });
+            setLeaveOpen(false);
+            if (outcome.kind === "saved") {
+              onDirtyChange(false);
+              router.push(backHref);
+            } else apply(outcome);
+          } finally {
+            setPending(null);
+          }
+        }}
+      />
+    </AppPage>
+  );
+}
+
+/** 一个字段一行：字段名（13px/600 muted）+ “· 你改过”，下面是输入框；超限时整行红底、下方说明。 */
+function FieldRow({
+  field,
+  fields,
+  editable,
+  edited,
+  dateHint,
+  onChange,
+}: {
+  field: FieldName;
+  fields: LeadFields;
+  editable: boolean;
+  edited: boolean;
+  dateHint: boolean;
+  onChange: (field: FieldName, value: string) => void;
+}) {
+  const value = fields[field] ?? "";
+  const excess = charCount(value) - 2000;
+  const over = excess > 0;
+  const raw = field === "follow_up_date" ? fields.follow_up_date_raw : null;
+  const id = `field-${field}`;
+  const hintId = `${id}-hint`;
+  // 输入框的可访问名称只取字段名（“你改过”另读），测试和读屏按“备注”这样的名字找到它。
+  const nameId = `${id}-name`;
+  const inputClass = cx(
+    "block w-full min-w-0 rounded-sm border-[1.5px] bg-transparent px-0 py-0.5 text-body text-ink",
+    over ? "border-alert px-2" : "border-transparent",
+    "focus-visible:outline-none disabled:text-ink-2",
+  );
+  const label = (
+    <span className="text-label font-semibold text-muted">
+      <span id={nameId}>{fieldLabel(field)}</span>
+      {edited ? <span className="text-booth-deep"> · 你改过</span> : null}
+    </span>
+  );
+  const notes = (
+    <>
+      {raw ? <span className="text-meta text-muted">原话：“{raw}”</span> : null}
+      {dateHint ? (
+        <span className="text-meta font-semibold text-signal-ink">{DATE_CORRECTED_HINT}</span>
+      ) : null}
+      {over ? (
+        <span id={hintId} className="text-meta text-alert-ink">
+          {overLimitMessage(field, excess)}
+        </span>
+      ) : null}
+    </>
+  );
+  const rowClass = cx(
+    "grid min-h-15 gap-0.5 border-b border-line px-3.5 py-2 last:border-b-0",
+    over && "bg-alert-tint",
+    "focus-within:shadow-[inset_0_0_0_3px_var(--color-flow)]",
+  );
+  if (!editable)
+    return (
+      <div className={rowClass}>
+        {label}
+        <span className="text-body text-ink [overflow-wrap:anywhere]">{value || "—"}</span>
+        {notes}
+      </div>
+    );
+  return (
+    <label className={cx(rowClass, "cursor-text")}>
+      {label}
+      {field === "follow_up_date" ? (
+        <DateInput id={id} nameId={nameId} value={value} onChange={(v) => onChange(field, v)} />
+      ) : LONG_FIELDS.has(field) ? (
+        <textarea
+          id={id}
+          rows={Math.min(6, Math.max(1, Math.ceil(charCount(value) / 24)))}
+          className={cx(inputClass, "resize-none")}
+          value={value}
+          aria-labelledby={nameId}
+          aria-invalid={over || undefined}
+          aria-describedby={over ? hintId : undefined}
+          onChange={(event) => onChange(field, event.target.value)}
+        />
+      ) : (
+        <input
+          id={id}
+          className={inputClass}
+          value={value}
+          aria-labelledby={nameId}
+          aria-invalid={over || undefined}
+          aria-describedby={over ? hintId : undefined}
+          onChange={(event) => onChange(field, event.target.value)}
+        />
+      )}
+      {notes}
+    </label>
+  );
+}
+
+/** 日期输入：空的时候显示占位文字“选一个日期”（原生日期框不支持 placeholder，23-02）。 */
+function DateInput({
+  id,
+  nameId,
+  value,
+  onChange,
+}: {
+  id: string;
+  nameId: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  const empty = !value && !focused;
+  return (
+    <span className="relative block">
+      <input
+        id={id}
+        type="date"
+        aria-labelledby={nameId}
+        className={cx(
+          "block w-full min-w-0 border-0 bg-transparent p-0 py-0.5 text-body text-ink focus-visible:outline-none",
+          empty && "text-transparent",
+        )}
+        value={value}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {empty ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 flex items-center text-body text-muted"
+        >
+          选一个日期
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function ProblemBanner({ problem }: { problem: NonNullable<Problem> }) {
+  if (problem.kind === "rejected") return <Banner tone="alert" title={problem.message} />;
+  if (problem.kind === "not_done")
+    return (
+      <Banner
+        tone="alert"
+        title={problem.step === "confirm" ? "没确认成功，请再试一次。" : "没存成功，请再试一次。"}
+      >
+        你的修改还在这一页。
+      </Banner>
+    );
+  return (
+    <Banner
+      tone="alert"
+      title={problem.step === "confirm" ? "不确定客户资料有没有确认成功" : "没能确认是否存成功"}
+    >
+      {UNKNOWN_REASON[problem.step][problem.reason]}你的修改还在这一页。
+    </Banner>
+  );
+}
+
+/** 版本冲突的阻断面板（10-06、23-15、23-16）。DRAFT_SUPERSEDED / RECORD_DELETED 不走这里（§4.2 C）。 */
+function ConflictSheet({
+  conflict,
+  changed,
+  timezone,
+  onUseLatest,
+  onBack,
+  onSeeConfirmed,
+}: {
+  conflict: DraftConflict | null;
+  changed: FieldName[];
+  timezone: string;
+  onUseLatest: () => void;
+  onBack: () => void;
+  onSeeConfirmed: () => void;
+}) {
+  const confirmed = conflict?.reason === "LEAD_CONFIRMED";
+  return (
+    <Sheet
+      open={conflict !== null}
+      onClose={confirmed ? () => undefined : onBack}
+      hideClose={confirmed}
+      title={confirmed ? "这位客户已经被确认了" : "这份资料刚被别人改过"}
+      description={
+        conflict
+          ? confirmed
+            ? confirmedPanelBody(conflict, timezone)
+            : editedPanelBody(conflict, changed, timezone)
+          : null
+      }
+    >
+      {confirmed ? (
+        <Button size="lg" block onClick={onSeeConfirmed}>
+          放弃我的修改，看已确认的资料
+        </Button>
+      ) : (
+        <div className="grid gap-2">
+          <Button size="lg" block onClick={onUseLatest}>
+            放弃我的修改，用最新的
+          </Button>
+          <Button variant="ghost" block onClick={onBack}>
+            先回去看看我改了什么
+          </Button>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+/** 未保存离开（D-01，10-07 / 10-10）。有字段超限时没有“存草稿再离开”。 */
+function LeaveSheet({
+  open,
+  changed,
+  overLimit,
+  saving,
+  onStay,
+  onTrim,
+  onLeave,
+  onSaveAndLeave,
+}: {
+  open: boolean;
+  changed: number;
+  overLimit: number;
+  saving: boolean;
+  onStay: () => void;
+  onTrim: () => void;
+  onLeave: () => void;
+  onSaveAndLeave: () => void;
+}) {
+  return (
+    <Sheet
+      open={open}
+      onClose={onStay}
+      busy={saving}
+      title={`改了 ${changed} 处，还没保存`}
+      description={
+        overLimit
+          ? `有 ${overLimit} 项超出字数上限，删到上限内才能存草稿。离开后这 ${changed} 处修改会丢掉。`
+          : `离开后这 ${changed} 处修改会丢掉。`
+      }
+    >
+      <div className="grid gap-2">
+        {overLimit ? (
+          <Button size="lg" block onClick={onTrim}>
+            回去删减
+          </Button>
+        ) : (
+          <Button size="lg" block loading={saving} onClick={onSaveAndLeave}>
+            {saving ? "正在保存…" : "存草稿再离开"}
+          </Button>
+        )}
+        <Button variant="danger" block onClick={onLeave}>
+          不保存，离开
+        </Button>
+        {overLimit ? null : (
+          <Button variant="ghost" block onClick={onStay}>
+            留在这里
+          </Button>
+        )}
+      </div>
+    </Sheet>
+  );
+}
