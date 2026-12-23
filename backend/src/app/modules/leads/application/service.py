@@ -88,31 +88,66 @@ class LeadService:
             require_epoch(repo.actor, epoch)
             return lead_view(repo.actor, await repo.create(exhibition_id, client_lead_id))
 
-    async def list(self, exhibition_id: UUID, offset: int, limit: int) -> dict:
-        """一页客户；每行带录入人当前显示名和第一条记录的时间（EA-02b）和汇总整理状态（EA-05+06）。
+    async def list(
+        self,
+        exhibition_id: UUID,
+        offset: int,
+        limit: int,
+        q: str | None = None,
+        lead_filter: str = "all",
+    ) -> dict:
+        """一页客户卡片（EA-19）；每行带录入人当前显示名、第一条记录的时间（EA-02b）、
+        汇总整理状态（EA-05+06），以及服务器算好的 ``confirmation_state``、``display``、
+        ``can_confirm``（见 ``card_view``）。
 
-        时间以 UTC ISO 8601 返回，前端按 ``exhibition_timezone`` 显示（Q7）。
+        - ``q``：按公司名和联系人搜索（EA-07 D3）；``lead_filter``（接口参数 ``filter``）：
+          all / pending / confirmed / mine。两者同时给出时取交集（条件见 ``lead_conditions``）。
+        - ``counts.pending``：“待确认”按钮上的数字，只在第一页（``offset=0``）计算，不受 ``q``
+          影响；翻页时为 None，前端沿用第一页的值（架构师 Q11）。
+        - ``filter``、``q`` 回显服务器实际用的值（``q`` 已去首尾空白），前端用来写无结果的说明。
+
+        时间以 UTC ISO 8601 返回，前端按 ``exhibition_timezone`` 显示（Q7）。只读，没有副作用
+        （``_resume_stale`` 接手本团队过期运行除外，ADR 0017）。
         """
         await self._resume_stale()
         async with self.unit() as repo:
             exhibition = await repo.exhibition(exhibition_id)
-            rows = await repo.list(exhibition_id, offset, limit + 1)
+            rows = await repo.list(exhibition_id, offset, limit + 1, q=q, status=lead_filter)
             names = await repo.member_names()
             # 每位客户的汇总整理状态（idle / processing / failed，与详情的 processing.state
             # 同一套词）：单独查询，不改列表 SQL。
             states = await repo.processing_states([row["id"] for row in rows[:limit]])
+            pending = (
+                await repo.count_leads(exhibition_id, status="pending") if offset == 0 else None
+            )
             view = {
                 "items": [
                     {
-                        **lead_view(repo.actor, row, names),
+                        **card_view(repo.actor, row, names),
                         "processing_state": states.get(row["id"], "idle"),
                     }
                     for row in rows[:limit]
                 ],
                 "next_offset": offset + limit if len(rows) > limit else None,
                 "exhibition_timezone": exhibition["timezone"],
+                "counts": {"pending": pending} if pending is not None else None,
+                "filter": lead_filter,
+                "q": q,
             }
         return view
+
+    async def export_summary(self, exhibition_id: UUID) -> dict:
+        """导出前的计数（EA-19，PO Q3）：``exportable`` = 已确认的客户（M，与首页“已确认”同一个
+        ``count_confirmed``，这里不按人）；``unconfirmed`` = 从没确认过的客户（N，全队，含整理中、
+        整理失败）。同一个只读事务。界面的“已导出 M 位”不用它，用导出响应头 ``X-Export-Rows``：
+        读计数和真正导出之间可能有人确认或删除客户（架构师 Q11）。
+        """
+        async with self.unit() as repo:
+            await repo.exhibition(exhibition_id)
+            return {
+                "exportable": await repo.count_confirmed(exhibition_id),
+                "unconfirmed": await repo.count_unconfirmed(exhibition_id),
+            }
 
     async def details(self, lead_id: UUID) -> dict:
         """客户详情：每条记录带整理状态和删除后果，客户带整理汇总（第 9 节）。"""
@@ -699,6 +734,44 @@ def lead_view(actor: Actor, lead: dict, names: dict[UUID, str] | None = None) ->
     if "recorder_id" in view:
         view["recorder_name"] = (names or {}).get(view.pop("recorder_id"), "")
     return view
+
+
+#: 卡片上显示的四个字段（EA-19 第 1 条）。
+DISPLAY_FIELDS = ("company", "contact_name", "country", "product")
+
+
+def card_view(actor: Actor, row: dict, names: dict[UUID, str]) -> dict:
+    """客户列表的一行（EA-19）：在 ``lead_view`` 上加服务器算好的卡片字段，前端照着显示。
+
+    - ``confirmation_state``：有待确认草稿 → ``pending``（已确认又有新补充的也算，PO Q2）；
+      否则确认过 → ``confirmed``；都没有（还在整理、整理失败、没有草稿）→ ``none``。
+      不叫 ``status``：行里已有 ``processing_state``，架构师 Q11 要求名字说清是哪一种。
+    - ``display``：有待确认草稿取草稿，否则取已确认资料（PO Q5：卡片、搜索和核对表单同一个名字）；
+      四项各自可为 None。数据库只保证是 JSON 对象，读不懂的值给 None，不让列表 500。
+    - ``can_confirm``：轮到调用者确认（管理员任何一份），与 ``draft_view`` 和“待确认”筛选
+      同一条规则。
+    """
+    candidate = row.pop("pending_candidate", None)
+    confirmer = row.pop("pending_confirmer_id", None)
+    view = lead_view(actor, row, names)
+    has_draft = bool(row.get("has_draft"))
+    source = candidate if has_draft else row.get("confirmed_data")
+    view["confirmation_state"] = (
+        "pending" if has_draft else "confirmed" if row.get("confirmed_data") is not None else "none"
+    )
+    view["display"] = display_fields(source)
+    view["can_confirm"] = has_draft and actor.can_act_for(confirmer)
+    return view
+
+
+def display_fields(data: object) -> dict[str, str | None]:
+    """从一份资料里宽松地取卡片字段：不是对象、不是字符串或只有空白的值都当作没有。"""
+    source = data if isinstance(data, dict) else {}
+    result: dict[str, str | None] = {}
+    for name in DISPLAY_FIELDS:
+        value = source.get(name)
+        result[name] = (value.strip() or None) if isinstance(value, str) else None
+    return result
 
 
 def message_view(

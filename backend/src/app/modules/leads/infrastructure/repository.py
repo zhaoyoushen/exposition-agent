@@ -56,6 +56,89 @@ FIRST_RECORD_COLUMNS = """
     coalesce(first_record.captured_at_corrected, false) AS first_captured_at_corrected,
     coalesce(first_record.created_by, l.created_by) AS recorder_id"""
 
+# “我录的”筛选（EA-19，PO Q12、架构师 Q12）：和卡片上显示的录入人是同一个口径——第一条记录的
+# 录入人，没有记录时退回客户创建人。上面的 FIRST_RECORD_* 是外层别名 ``l`` 上的 LATERAL，
+# 筛选要在分页之前、对别名 ``x`` 求值，所以这里用同样排序的标量子查询；两处必须一起改
+# （test_lead_list_filters 断言“我录的”的每一行 recorder_name 都是本人，守住一致）。
+FIRST_RECORDER_OF_X = """coalesce((
+    SELECT m.created_by FROM app.conversations fc
+    JOIN app.messages m ON m.team_id = fc.team_id AND m.conversation_id = fc.id
+    WHERE fc.team_id = x.team_id AND fc.lead_id = x.id
+    ORDER BY m.sequence LIMIT 1), x.created_by)"""
+
+# 客户的待确认草稿（每位客户最多一份，one_pending_draft 唯一索引）。列表用它给卡片取名字
+# （有草稿取草稿，PO Q5）和算 can_confirm；使用方要求外层别名 ``l``。
+PENDING_DRAFT_JOIN = """
+    LEFT JOIN app.lead_drafts pd
+        ON pd.team_id = l.team_id AND pd.lead_id = l.id AND pd.status = 'pending'"""
+
+# 待确认草稿“轮到调用者确认”：管理员可以确认任何一份，成员只能确认 confirmer_id 是自己的
+# （ADR 0014；与 summaries/service 里的 ``actor.can_act_for(draft["confirmer_id"])`` 同一条规则）。
+# 用在 SQL 里时 ``:is_admin`` 由 lead_conditions 绑定、``:me`` 由 rows() 注入。
+CAN_CONFIRM_PENDING = """EXISTS(SELECT 1 FROM app.lead_drafts p
+    WHERE p.team_id = x.team_id AND p.lead_id = x.id AND p.status = 'pending'
+    AND (CAST(:is_admin AS boolean) OR p.confirmer_id = :me))"""
+
+HAS_PENDING_DRAFT = """EXISTS(SELECT 1 FROM app.lead_drafts p
+    WHERE p.team_id = x.team_id AND p.lead_id = x.id AND p.status = 'pending')"""
+
+#: 客户列表筛选（EA-19，架构师 Q11）。``all`` 不加条件。
+LEAD_FILTERS = ("all", "pending", "confirmed", "mine")
+
+# 搜索的字段（EA-07 D3，PO：不搜产品）。
+SEARCH_FIELDS = ("company", "contact_name")
+
+
+def lead_conditions(
+    *, q: str | None = None, status: str | None = None, is_admin: bool = False
+) -> tuple[str, dict]:
+    """客户列表的条件拼装（架构师：搜索和筛选是分开的两部分，同时给出时取交集）。
+
+    返回追加在 ``WHERE x.team_id=:team AND x.exhibition_id=:id`` 后面的 SQL 片段（以 `` AND``
+    开头，表别名 ``x`` 指 app.leads）和它的绑定参数。SQL 只来自代码常量，用户值只走参数。
+
+    - ``q``（EA-07 D3，架构师规则）：调用方已去首尾空白、限 1–100 个码点；不分大小写、子串匹配
+      ``SEARCH_FIELDS``，已确认资料和待确认草稿都搜（没确认的客户列表里显示的就是草稿的值）；
+      ``%``、``_``、``\\`` 转义。M1 不加索引：过滤范围是一个团队的一个展会。还没有名称和公司的
+      客户搜不到，只能在不带 ``q`` 的列表里找到。
+    - ``status``：EA-19 的筛选，即接口的 ``filter`` 参数（``LEAD_FILTERS``）：
+      ``pending`` 有待确认草稿且轮到调用者确认（管理员 = 全队，``is_admin``）；
+      ``confirmed`` 确认过且没有待确认草稿（PO Q2：已确认又有新补充的算待确认）；
+      ``mine`` 卡片上显示的录入人是调用者（``FIRST_RECORDER_OF_X``）；``all``/None 不加条件。
+      未知值直接报错（接口层已用 Literal 返回 422，这里是防御）。
+
+    与 EA-08 分支（``zhaoyoushen/ea-08-local-holding``）里的同名函数同一形状；两边后合并的一方
+    把两份合成一份。
+    """
+    parts, params = [], {}
+    if q is not None:
+        params["pattern"] = "%" + escape_like(q) + "%"
+        confirmed = " OR ".join(
+            f"x.confirmed_data->>'{field}' ILIKE :pattern ESCAPE '\\'" for field in SEARCH_FIELDS
+        )
+        draft = " OR ".join(
+            f"d.candidate_data->>'{field}' ILIKE :pattern ESCAPE '\\'" for field in SEARCH_FIELDS
+        )
+        parts.append(
+            f"({confirmed} OR EXISTS(SELECT 1 FROM app.lead_drafts d "
+            f"WHERE d.team_id=x.team_id AND d.lead_id=x.id AND d.status='pending' AND ({draft})))"
+        )
+    if status == "pending":
+        parts.append(CAN_CONFIRM_PENDING)
+        params["is_admin"] = is_admin
+    elif status == "confirmed":
+        parts.append(f"x.confirmed_data IS NOT NULL AND NOT {HAS_PENDING_DRAFT}")
+    elif status == "mine":
+        parts.append(f"{FIRST_RECORDER_OF_X} = :me")
+    elif status not in (None, "all"):
+        raise ValueError(f"unknown lead status filter: {status}")
+    return "".join(f" AND {part}" for part in parts), params
+
+
+def escape_like(value: str) -> str:
+    """把用户输入里的 LIKE 通配符当作普通字符（转义字符是反斜杠）。"""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
 
 def normalized(fields: dict) -> dict:
     """草稿写入时就存规范化的 JSON，确认时客户资料与草稿逐字一致（ADR 0014 第 6 节）。
@@ -246,23 +329,81 @@ class SqlLeadRepository:
             id=lead_id,
         )
 
-    async def list(self, exhibition_id: UUID, offset: int, limit: int) -> list[dict]:
+    async def list(
+        self,
+        exhibition_id: UUID,
+        offset: int,
+        limit: int,
+        *,
+        q: str | None = None,
+        status: str | None = None,
+    ) -> list[dict]:
+        """一页客户（展会内，``updated_at DESC``）。条件由 ``lead_conditions`` 拼出：
+        ``q`` 是搜索（EA-07 D3），``status`` 是 EA-19 的筛选，同时给出时取交集。
+
+        每行另带这位客户的待确认草稿的 ``pending_candidate``、``pending_confirmer_id``
+        （没有草稿时为 NULL），由服务层算成卡片的 ``display`` 和 ``can_confirm`` 后去掉。
+        """
         await self.exhibition(exhibition_id)
+        where, params = lead_conditions(q=q, status=status, is_admin=self.actor.is_admin)
         return await self.rows(
             # 先在子查询里分好页，再为这一页的客户取第一条记录：LATERAL 若写在外层，
             # PostgreSQL 会在排序和 OFFSET 之前为全部客户各算一次（1 万条时深分页慢 4–5 倍）。
-            f"""SELECT l.*, EXISTS(SELECT 1 FROM app.lead_drafts d
-                 WHERE d.team_id=:team AND d.lead_id=l.id AND d.status='pending') AS has_draft,
+            f"""SELECT l.*, pd.id IS NOT NULL AS has_draft,
+                 pd.candidate_data AS pending_candidate, pd.confirmer_id AS pending_confirmer_id,
                  {FIRST_RECORD_COLUMNS}
-               FROM (SELECT * FROM app.leads
-                     WHERE team_id=:team AND exhibition_id=:id
+               FROM (SELECT * FROM app.leads x
+                     WHERE x.team_id=:team AND x.exhibition_id=:id{where}
                      ORDER BY updated_at DESC,id LIMIT :limit OFFSET :offset) l
+               {PENDING_DRAFT_JOIN}
                {FIRST_RECORD_JOIN}
                ORDER BY l.updated_at DESC,l.id""",
             id=exhibition_id,
             limit=limit,
             offset=offset,
+            **params,
         )
+
+    async def count_leads(self, exhibition_id: UUID, *, status: str) -> int:
+        """这个展会里符合筛选的客户数（EA-19 “待确认”按钮上的数字；不带搜索词，架构师 Q11）。"""
+        where, params = lead_conditions(status=status, is_admin=self.actor.is_admin)
+        row = await self.one(
+            f"""SELECT count(*) AS count FROM app.leads x
+               WHERE x.team_id=:team AND x.exhibition_id=:id{where}""",
+            id=exhibition_id,
+            **params,
+        )
+        return row["count"]
+
+    async def count_confirmed(
+        self, exhibition_id: UUID, *, confirmed_by: UUID | None = None
+    ) -> int:
+        """这个展会的已确认客户数（``confirmed_data IS NOT NULL``）。唯一的“已确认客户”口径：
+        首页“已确认”（``confirmed_by`` = 本人，EA-08 PO D9）和 EA-19 导出前的“可导出”都调用它
+        （架构师 Q11：两处是同一个数，不能各写一份）。
+
+        ``confirmed_by`` 记的是最后一次确认的人（PO Q20）。与 EA-08 分支同名函数一致。
+        """
+        row = await self.one(
+            """SELECT count(*) AS count FROM app.leads
+               WHERE team_id=:team AND exhibition_id=:id AND confirmed_data IS NOT NULL
+               AND (CAST(:by AS uuid) IS NULL OR confirmed_by=CAST(:by AS uuid))""",
+            id=exhibition_id,
+            by=confirmed_by,
+        )
+        return row["count"]
+
+    async def count_unconfirmed(self, exhibition_id: UUID) -> int:
+        """这个展会里从没确认过的客户数（全队；整理中、整理失败的也算，PO Q3）。
+
+        导出里不会有它们。
+        """
+        row = await self.one(
+            """SELECT count(*) AS count FROM app.leads
+               WHERE team_id=:team AND exhibition_id=:id AND confirmed_data IS NULL""",
+            id=exhibition_id,
+        )
+        return row["count"]
 
     async def count_before(self, conversation_id: UUID, sequence: int) -> int:
         """会话中序号小于 ``sequence`` 的实际记录数（删除记录会留空号，不能用 sequence-1）。"""
