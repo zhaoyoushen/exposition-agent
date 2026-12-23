@@ -688,3 +688,121 @@ describe("两个标签页换账号（D1）", () => {
     expect(await getItem(item.id)).toMatchObject({ state: "saved", blocked: null, attempts: 0 });
   });
 });
+
+/**
+ * 架构师审阅 568232d：被叫停时这一轮可能正在等令牌（读令牌在请求函数里面）。替身按 `apiRequest` 的顺序：
+ * 先等“读令牌”（gate），再调发出前核对（guard），通过了才算发出。
+ */
+class GatedApi extends FakeApi {
+  gate: Promise<void> = Promise.resolve();
+  /** true：gate 放在核对之后（请求已经在线上，等回答）。 */
+  gateAfterGuard = false;
+  transcribed = 0;
+  private async pass(guard?: () => Promise<boolean>) {
+    if (!this.gateAfterGuard) await this.gate;
+    if (guard && !(await guard())) throw { status: 0, code: "CANCELLED" } satisfies SyncError;
+    if (this.gateAfterGuard) await this.gate;
+  }
+  async submit(
+    conversation: string,
+    body: Parameters<SyncApi["submit"]>[1],
+    epoch: string,
+    _owner?: string,
+    guard?: () => Promise<boolean>,
+  ): Promise<unknown> {
+    await this.pass(guard);
+    return super.submit(conversation, body, epoch);
+  }
+  async transcribe(
+    _conversation?: string,
+    _audio?: Blob,
+    _owner?: string,
+    guard?: () => Promise<boolean>,
+  ) {
+    await this.pass(guard);
+    this.transcribed += 1;
+    return super.transcribe();
+  }
+}
+
+function gated(api: GatedApi) {
+  let release: () => void = () => {};
+  api.gate = new Promise<void>((resolve) => (release = resolve));
+  return () => release();
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+describe("放弃时不等同步：等令牌期间被叫停的请求不发（架构师审阅 568232d）", () => {
+  it("提交：卡在读令牌时放弃并删掉这一条，令牌回来后不提交", async () => {
+    const item = await saveText(context(), "要放弃的这一条", T0);
+    const api = new GatedApi();
+    const release = gated(api);
+    const sync = engine(api, { now: T0 });
+    const running = sync.run();
+    await tick();
+    await sync.stop({ wait: false });
+    await deleteItems(ALICE, (row) => row.id === item.id);
+    sync.resume();
+    release();
+    await running;
+    expect(api.submits).toEqual([]);
+    expect(api.stored.size).toBe(0);
+  });
+
+  it("转写：卡在读令牌时放弃并删掉这条录音，令牌回来后不送去转写", async () => {
+    const item = await saveRecording(
+      context(),
+      new Blob(["abc"], { type: "audio/webm" }),
+      3000,
+      T0,
+    );
+    const api = new GatedApi();
+    const release = gated(api);
+    const sync = engine(api, { now: T0 });
+    const running = sync.run();
+    await tick();
+    await sync.stop({ wait: false });
+    await deleteItems(ALICE, (row) => row.id === item.id);
+    sync.resume();
+    release();
+    await running;
+    expect(api.transcribed).toBe(0);
+    expect(api.submits).toEqual([]);
+  });
+
+  it("放弃的是另一条、这一条还在：这一轮也不发，这一条不会停在“可能已发出”", async () => {
+    const item = await saveText(context(), "还在的这一条", T0);
+    const other = await saveText(context(), "放弃的另一条", T0 + 1000);
+    const api = new GatedApi();
+    const release = gated(api);
+    const sync = engine(api, { now: T0 + 2000 });
+    const running = sync.run();
+    await tick();
+    await sync.stop({ wait: false });
+    await deleteItems(ALICE, (row) => row.id === other.id);
+    sync.resume();
+    release();
+    await running;
+    expect(api.submits).toEqual([]);
+    expect(await getItem(item.id)).toMatchObject({ maybeSent: false, attempts: 0 });
+  });
+
+  it("请求已经在线上（通过了核对、等回答）：stop({ wait: false }) 仍然等它", async () => {
+    await saveText(context(), "x", T0);
+    const api = new GatedApi();
+    api.gateAfterGuard = true;
+    const release = gated(api);
+    const sync = engine(api, { now: T0 });
+    const running = sync.run();
+    await tick();
+    let stopped = false;
+    const stopping = sync.stop({ wait: false }).then(() => (stopped = true));
+    await tick();
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    await running;
+    expect(stopped).toBe(true);
+  });
+});

@@ -75,6 +75,9 @@ function currentMembership(token: string, userId: string): Promise<Membership> {
 // 这时不能先读 /me——没有团队的人会被自动建一个个人团队（同上）。
 const NO_MEMBERSHIP_PATHS = new Set(["/me", "/invites/preview", "/invites/accept", "/team"]);
 
+/** `beforeSend` 返回 false：请求没有发出。 */
+export const CANCELLED = "CANCELLED";
+
 /** 登录会话已经不是这次请求要代表的账号（`expectedUser`）：请求没有发出。 */
 export const ACCOUNT_CHANGED = "ACCOUNT_CHANGED";
 const ACCOUNT_CHANGED_TEXT = "这个浏览器里登录的账号已经换了，内容没有提交。请刷新页面。";
@@ -102,6 +105,12 @@ export async function apiRequest(
      * 抛 `ACCOUNT_CHANGED`（401）。只在请求开始前检查不够：检查和读令牌之间账号可能刚好换掉。
      */
     expectedUser?: string;
+    /**
+     * 发出前的最后核对（EA-08，架构师审阅 568232d）：在读完令牌和成员身份之后、`fetch` 之前调用。
+     * 读令牌可能要等很久（离线时 auth-js 刷新令牌的退避重试约 25 秒），等的期间内容可能已被放弃；
+     * 返回 false 就什么都不发，抛 `CANCELLED`。本机队列用它核对“这一轮没被叫停、这条内容还在”。
+     */
+    beforeSend?: () => boolean | Promise<boolean>;
   } = {},
 ): Promise<unknown> {
   const controller = new AbortController();
@@ -121,6 +130,8 @@ export async function apiRequest(
           headers.set("X-Membership-Epoch", options.membershipEpoch ?? member.epoch);
       }
     }
+    if (options.beforeSend && !(await options.beforeSend()))
+      throw new ApiError("已取消，没有发出。", 0, undefined, CANCELLED);
     if (init.body && !headers.has("Content-Type") && !(init.body instanceof Blob))
       headers.set("Content-Type", "application/json");
     // 自动刷新由 Supabase SDK 管理，业务客户端不自动重试有副作用的请求。

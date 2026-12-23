@@ -48,12 +48,23 @@ export type MeInfo = { userId: string; epoch: string; teamId: string };
  * 每个方法最后一个参数 `owner` 是这次请求要代表的账号（内容的所有人）：实现必须在读登录令牌的
  * 那一刻核对，会话已经是别的账号时什么都不发，抛 `{ status: 401, code: "ACCOUNT_CHANGED" }`（D1）。
  */
+/**
+ * 发出前的最后核对：实现必须在读完令牌之后、真正发请求之前调用它；返回 false 就什么都不发，
+ * 抛 `{ status: 0, code: "CANCELLED" }`。返回 true 表示请求马上上线（引擎据此数“线上的请求”）。
+ */
+export type SendGuard = () => Promise<boolean>;
+
 export type SyncApi = {
   me(owner: string): Promise<MeInfo>;
   /** 本人在这个展会的随手记会话 id（`GET /exhibitions/{id}/conversation`）。 */
-  notesConversation(exhibitionId: string, owner: string): Promise<string>;
+  notesConversation(exhibitionId: string, owner: string, guard?: SendGuard): Promise<string>;
   /** 一次性转写，返回文字（可能为空）。 */
-  transcribe(conversationId: string, audio: Blob, owner: string): Promise<string>;
+  transcribe(
+    conversationId: string,
+    audio: Blob,
+    owner: string,
+    guard?: SendGuard,
+  ): Promise<string>;
   /** 提交一条记录；`epoch` 放进 `X-Membership-Epoch`。 */
   submit(
     conversationId: string,
@@ -66,6 +77,7 @@ export type SyncApi = {
     },
     epoch: string,
     owner: string,
+    guard?: SendGuard,
   ): Promise<unknown>;
   /** 返回已入库的编号（最多 200 个一批，`POST /sync/receipts`）。 */
   receipts(ids: string[], owner: string): Promise<string[]>;
@@ -94,7 +106,7 @@ type Classified = "unclear" | "auth" | "blocked" | "not_found" | "rejected";
 function classify(error: unknown): Classified {
   const e = error as Partial<SyncError> | null;
   // 账号换了、请求没发出：和 401 一样结束这一轮，内容原样不动（D1）。
-  if (e?.code === "ACCOUNT_CHANGED") return "auth";
+  if (e?.code === "ACCOUNT_CHANGED" || e?.code === "CANCELLED") return "auth";
   const status = typeof e?.status === "number" ? e.status : 0;
   if (status === 0 || status >= 500) return "unclear";
   if (status === 401) return "auth";
@@ -132,6 +144,8 @@ export class SyncEngine {
   private current: Promise<void> | null = null;
   /** 每次 `stop()` 加一；一轮开始时记下（`roundGeneration`），之后变了就说明这一轮已经被叫停。 */
   private generation = 0;
+  /** 已经通过发出前核对、还没有回答的请求数（`stop({ wait: false })` 只在它为 0 时不等）。 */
+  private onWire = 0;
   private roundGeneration = 0;
   private stopped = false;
   private hiddenAt: number | null = null;
@@ -202,7 +216,8 @@ export class SyncEngine {
     // 这时进行中的一轮卡在 auth-js 刷新令牌的退避重试里（约 25 秒），拿到令牌之前发不出任何请求，所以不等它。
     // 为了让它之后也不会上传：每次停止都换一“代”，进行中的一轮在每个请求之前核对代没变、这条内容还在手机上
     // （`cancelledFor`），否则什么都不发就结束。
-    if (options.wait === false) return;
+    // 线上还有请求（发出时令牌还能用，回答还没到）：照旧等，不能按“发不出去”处理。
+    if (options.wait === false && this.onWire === 0) return;
     await this.current?.catch(() => undefined);
   }
 
@@ -220,6 +235,24 @@ export class SyncEngine {
   /** 这一轮被叫停了（停止过，哪怕之后又 `resume()`）。 */
   private cancelled(): boolean {
     return this.stopped || this.generation !== this.roundGeneration;
+  }
+
+  /**
+   * 带着发出前核对调用一个请求（架构师审阅 568232d）：核对放在读完令牌之后、`fetch` 之前（`beforeSend`），
+   * 所以在等令牌（auth-js 刷新重试）期间被叫停、内容被放弃，请求也不会发出。通过核对的请求计入 `onWire`。
+   */
+  private async guarded<T>(item: LocalItem, call: (guard: SendGuard) => Promise<T>): Promise<T> {
+    let sent = false;
+    try {
+      return await call(async () => {
+        if (await this.cancelledFor(item)) return false;
+        sent = true;
+        this.onWire += 1;
+        return true;
+      });
+    } finally {
+      if (sent) this.onWire -= 1;
+    }
   }
 
   /** 发请求之前：这一轮被叫停了，或这条内容已经不在手机上（放弃了），就什么都不发。 */
@@ -366,7 +399,9 @@ export class SyncEngine {
     const key = `${item.ownerUserId}:${item.exhibitionId}`;
     const cached = this.notesCache.get(key);
     if (cached) return cached;
-    const id = await this.api.notesConversation(item.exhibitionId, item.ownerUserId);
+    const id = await this.guarded(item, (guard) =>
+      this.api.notesConversation(item.exhibitionId, item.ownerUserId, guard),
+    );
     // 回答到达时账号已经换了：这个 id 不可信，不缓存（这一轮随后会结束）。
     if ((await this.currentAccount()) === item.ownerUserId) this.notesCache.set(key, id);
     return id;
@@ -454,7 +489,9 @@ export class SyncEngine {
       }
       if (await this.cancelledFor(item)) return "auth";
       try {
-        text = await this.api.transcribe(conversationId, audio, item.ownerUserId);
+        text = await this.guarded(item, (guard) =>
+          this.api.transcribe(conversationId, audio, item.ownerUserId, guard),
+        );
       } catch (error) {
         if (!(await this.stillOwner(item))) return "auth"; // 账号中途换了：录音原样保留
         const kind = classify(error);
@@ -484,22 +521,28 @@ export class SyncEngine {
     if (await this.cancelledFor(item)) return "auth";
     await setMaybeSent(item.id, true);
     try {
-      await this.api.submit(
-        conversationId,
-        {
-          client_message_id: item.id,
-          content: text,
-          client_captured_at: item.firstSavedAt,
-          capture_kind: item.captureKind,
-          capture_group_id: item.captureGroupId,
-        },
-        item.membershipEpoch,
-        item.ownerUserId,
+      const content = text;
+      await this.guarded(item, (guard) =>
+        this.api.submit(
+          conversationId,
+          {
+            client_message_id: item.id,
+            content,
+            client_captured_at: item.firstSavedAt,
+            capture_kind: item.captureKind,
+            capture_group_id: item.captureGroupId,
+          },
+          item.membershipEpoch,
+          item.ownerUserId,
+          guard,
+        ),
       );
     } catch (error) {
-      if (classify(error) === "auth" && (error as SyncError).code === "ACCOUNT_CHANGED") {
-        // 读令牌时账号已经换了，什么都没发：去掉“可能已发出”，内容原样，这一轮结束。
-        await setMaybeSent(item.id, false);
+      const code = (error as SyncError).code;
+      if (code === "ACCOUNT_CHANGED" || code === "CANCELLED") {
+        // 读令牌时账号已经换了，或等令牌期间这一轮被叫停、内容被放弃：什么都没发。去掉“可能已发出”，
+        // 不查回执、不退避，这一轮结束。
+        await setMaybeSent(item.id, false).catch(() => undefined);
         return "auth";
       }
       // 回答到达时账号已经换了：结果按“不明确”，保留“可能已发出”，所有人下次登录时第 2 步查回执。
