@@ -1,7 +1,14 @@
 # EA-02b 技术提案：录入人、记录时间、展会名称
 
 日期：2026-12-23
-状态：**提议**（阶段 1，待 Software Architect 批准、UI/UX Designer 出样稿或确认后再实现）。本文件同时作为 PR 说明的草稿。
+状态：阶段 1 的提议（2026-12-23）；**已按下面的决定实现**，正文保留提议时的原文作为历史。实际实现以代码、ADR 0014 的两条修订和开发记录为准。
+
+阶段 2 的决定（2026-12-23，经协调者转达）与本提议不同的地方：
+
+- 客户行“录入人”改为**第一条记录**（`sequence` 最小）的录入人，没有记录时退回客户创建人（PO 决定；本提议第 2 节建议的是 `leads.created_by`）。与记录时间来自同一个 SQL 片段。字段名：客户行 `recorder_name`、`first_captured_at`、`first_captured_at_corrected`；记录行 `created_by_name`。
+- Excel 三列放在**最后**（“备注”之后），表头“记录时间（展会当地时间）”（PO；本提议建议放最前、表头不带时区）。
+- 界面按 Designer 样稿 18（PR #38，2d85f91）：任何宽度都不加列，每位客户下面一行“录入人 · 记录时间”；“时间已校正”用 `StatusChip tone="note"`。
+- 索引：按预先定下的规则测量（见开发记录）；本故事不带迁移，tb0007 归 EA-05+06，需要的索引随后以 tb0008 的小 PR 补上。
 
 依据：PO backlog EA-02（经协调者 2026-12-23 转交）、[ADR 0014](adr/0014-团队数据空间与成员权限.md) 第 2、3、10、12 节和实现复核“延后”一行、[states.md](ux/states.md) §1.1、§4、§5 和通用规则“时区名称”、[questions-for-po.md](ux/questions-for-po.md) Q7、样稿 05、12。
 
@@ -50,14 +57,14 @@
 | 字段 | 类型 | 含义 |
 |---|---|---|
 | `created_by_name` | `string` | 客户创建人的当前显示名 |
-| `recorded_at_first` | `string \| null`（ISO 8601，UTC） | 第一条记录的 `captured_at`；没有记录时为 `null` |
-| `recorded_at_first_corrected` | `boolean` | 第一条记录的 `captured_at_corrected`；没有记录时为 `false` |
+| `first_captured_at` | `string \| null`（ISO 8601，UTC） | 第一条记录的 `captured_at`；没有记录时为 `null` |
+| `first_captured_at_corrected` | `boolean` | 第一条记录的 `captured_at_corrected`；没有记录时为 `false` |
 
 SQL：在现有列表查询上 `JOIN app.conversations c ON c.team_id = l.team_id AND c.lead_id = l.id`（`UNIQUE (team_id, lead_id)`），再 `LEFT JOIN LATERAL (SELECT captured_at, captured_at_corrected FROM app.messages m WHERE m.team_id = l.team_id AND m.conversation_id = c.id ORDER BY m.sequence LIMIT 1)`，走已有的 `message_sequence_unique (team_id, conversation_id, sequence)` 索引，每个客户一次索引查找。排序和分页不变（`updated_at DESC, id`）。字段名最终以架构师意见为准。
 
 ### `GET /api/v1/leads/{id}`
 
-加 `created_by_name`、`exhibition_timezone`、`recorded_at_first`、`recorded_at_first_corrected`；`messages[]` 每条加 `created_by_name`（`captured_at`、`captured_at_corrected` 现在已经随 `m.*` 返回，前端改用它们，不再用 `recorded_at` 显示）。`GET /conversations/{id}/messages`（翻页）同样每条加 `created_by_name`。
+加 `created_by_name`、`exhibition_timezone`、`first_captured_at`、`first_captured_at_corrected`；`messages[]` 每条加 `created_by_name`（`captured_at`、`captured_at_corrected` 现在已经随 `m.*` 返回，前端改用它们，不再用 `recorded_at` 显示）。`GET /conversations/{id}/messages`（翻页）同样每条加 `created_by_name`。
 
 ### `GET /api/v1/exhibitions/{id}/export.xlsx`
 
@@ -69,17 +76,17 @@ SQL：在现有列表查询上 `JOIN app.conversations c ON c.team_id = l.team_i
 
 ## 4. Excel
 
-**列顺序**（建议把三列放在最前，便于按时间排序和看出处；PO 可改）：
+**列顺序**（PO 2026-12-23 最终决定：三列放在**最后**，接在“备注”之后，顺序记录时间、展会名称、录入人；顺序只在 `export.py` 的 `COLUMNS` 里定义）：
 
-`记录时间 | 展会名称 | 录入人 | 公司 | 联系人 | 国家 | 城市 | 联系方式 | 业务类型 | 产品 | 需求 | 数量 | 起订量 | 目标价格 | 交付要求 | 下一步 | 负责人 | 跟进日期 | 跟进日期原话 | 备注`
+`公司 | 联系人 | 国家 | 城市 | 联系方式 | 业务类型 | 产品 | 需求 | 数量 | 起订量 | 目标价格 | 交付要求 | 下一步 | 负责人 | 跟进日期 | 跟进日期原话 | 备注 | 记录时间（展会当地时间） | 展会名称 | 录入人`
 
-- **记录时间**：`captured_at` 按 `exhibitions.timezone` 换算（Python `zoneinfo`：`captured_at.astimezone(ZoneInfo(tz))`，夏令时由 tz 数据库处理），去掉时区后写成 Excel **日期时间单元格**，`number_format = "yyyy-mm-dd hh:mm"`，显示为 `YYYY-MM-DD HH:mm`，在 Excel 里可以按时间排序和筛选。不是外部文本，没有公式注入问题。备选：写成文本 `"2026-03-12 10:14"`（与现有“全部文本单元格”一致，但不能按日期筛选）。**请架构师二选一，我建议日期单元格。**
+- **记录时间**：`captured_at` 按 `exhibitions.timezone` 换算（Python `zoneinfo`：`captured_at.astimezone(ZoneInfo(tz))`，夏令时由 tz 数据库处理），去掉时区后写成 Excel **日期时间单元格**，`number_format = "yyyy-mm-dd hh:mm"`，显示为 `YYYY-MM-DD HH:mm`，在 Excel 里可以按时间排序和筛选。不是外部文本，没有公式注入问题。（架构师已定：日期单元格，**值**截断到分钟，列宽固定不显示 `####`。）
 - 秒以下截断（不四舍五入），和应用里显示的分钟一致。
 - 没有记录的已确认客户（确认后记录全被删掉）：记录时间留空。
 - **不标“时间已校正”**（Q13）。
 - **展会名称**：`exhibitions.name` 的当前值，文本单元格（经 `ILLEGAL_CHARACTERS_RE` 和 `data_type = "s"`，防公式）。一次导出只有一个展会，每行相同。
 - **录入人**：当前显示名，文本单元格，同上防公式（名字是用户输入）。
-- 表头只写“记录时间”，不带时区；样稿 12 的提示语“表里包含记录时间（中欧时间）……”已经告诉用户是展会当地时间。**待 PO/Designer 确认**是否要在表头加时区，例如“记录时间（Europe/Berlin）”（Python 端拿不到浏览器那种中文时区通称，只能写 IANA 名）。
+- 表头写“记录时间（展会当地时间）”，不写时区英文名（PO、Designer 已定）。
 - 存量的时区值如果不是合法 IANA 名（只可能来自绕过应用直接写库）：退回 UTC 并记日志，不让导出 500。
 - 行顺序不变（`updated_at DESC`）。
 
@@ -98,7 +105,7 @@ SQL：在现有列表查询上 `JOIN app.conversations c ON c.team_id = l.team_i
 ### 客户详情（`components/lead-detail.tsx`）
 
 - 每条记录的标题行从 `第 N 条 · <recorded_at 本地时间>` 改为 `第 N 条 · <录入人> · <captured_at，展会时区 MM-DD HH:mm> <时区通称>`，被校正的记录后面加同样的“时间已校正”标签。时区通称按 `states.md` 通用规则“时区名称”（`longGeneric` → `long` → IANA 名）。
-- “未命名客户 · 03-12 10:14”改用 `recorded_at_first` 并按展会时区显示。
+- “未命名客户 · 03-12 10:14”改用 `first_captured_at` 并按展会时区显示。
 
 ### 随手记（`components/exhibition-conversation.tsx`）
 
@@ -158,7 +165,7 @@ PostgreSQL 不会给外键的**引用方**自动建索引；删除被引用的�
 | 1 | P3 由 7 天改为 90 天，确认并在 ADR 0014 记修订 | 架构师（PO 已在任务说明中给出 90 天） | 照改；ADR 加修订说明 |
 | 2 | 客户行“录入人”取 `leads.created_by` 还是第一条记录的 `created_by`（第 2 节边角） | 架构师 / PO | 保持 ADR §10（客户创建人），与“谁能删除整个客户”的口径一致 |
 | 3 | Excel 记录时间用日期单元格还是文本 | 架构师 | 日期单元格 |
-| 4 | Excel 三列放最前还是最后；表头是否带时区 | PO / Designer | 放最前；表头不带时区 |
+| 4 | Excel 三列放最前还是最后；表头是否带时区 | PO / Designer | 已定：放最后（“备注”之后），表头“记录时间（展会当地时间）” |
 | 5 | “时间已校正”标签颜色（灰色 vs 样稿 05 的 signal-ink）、手机列表行的写法、详情时间线写法 | Designer | 按第 5 节，出样稿或确认 |
 | 6 | 前端在 EA-08 之前不发 `client_captured_at` | 架构师 | 不发 |
 | 7 | 导出前提示等状态留给 EA-19/EA-20 | PO | 是 |

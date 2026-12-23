@@ -75,9 +75,10 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 再加 14 个：五个接口各 1 个、并发 5 个、他人确认/回执隔离/被移除成员各 1 个、tb0006 迁移 1 个，共 85 个；
 # QA EA-QA-11 D1 修复再加 3 个整理编号的用例，共 88 个；EA-03b 接受前的核对再加 5 个
 # tests/test_invite_preview.py：五种情况预览不改数据且与接受一致、401/404/字段集合、等锁期间作废、
-# 预览后锁已释放、没读过 /me 的新用户，共 93 个）。
+# 预览后锁已释放、没读过 /me 的新用户，共 93 个；EA-02b 录入人与 Excel 三列再加 4 个
+# tests/test_recorder_and_export.py：补记不改录入人、删第一条/删光、被移除成员的随手记、随手记带时区，共 97 个）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 93
+MIN_DB_TESTS = 97
 
 
 def write_test_config(port_base: int) -> None:

@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from app.modules.identity.domain.actor import Actor, require_creator_or_admin, require_epoch
 from app.modules.leads.application.context import ContextBuilder, merge_changes
 from app.modules.leads.application.contracts import (
+    ExportRow,
     ExtractionFailed,
     LeadExtractor,
     LeadFieldsV1,
@@ -56,11 +57,18 @@ class LeadService:
             return lead_view(repo.actor, await repo.create(exhibition_id, client_lead_id))
 
     async def list(self, exhibition_id: UUID, offset: int, limit: int) -> dict:
+        """一页客户；每行带录入人当前显示名和第一条记录的时间（EA-02b）。
+
+        时间以 UTC ISO 8601 返回，前端按 ``exhibition_timezone`` 显示（Q7）。
+        """
         async with self.unit() as repo:
+            exhibition = await repo.exhibition(exhibition_id)
             rows = await repo.list(exhibition_id, offset, limit + 1)
+            names = await repo.member_names()
             return {
-                "items": [lead_view(repo.actor, row) for row in rows[:limit]],
+                "items": [lead_view(repo.actor, row, names) for row in rows[:limit]],
                 "next_offset": offset + limit if len(rows) > limit else None,
+                "exhibition_timezone": exhibition["timezone"],
             }
 
     async def details(self, lead_id: UUID) -> dict:
@@ -70,15 +78,16 @@ class LeadService:
             details = await repo.details(lead_id)
             names = await repo.member_names()
             return {
-                **lead_view(repo.actor, details),
-                "messages": [message_view(repo.actor, row) for row in details["messages"]],
+                **lead_view(repo.actor, details, names),
+                "messages": [message_view(repo.actor, row, names) for row in details["messages"]],
                 "draft": draft_view(repo.actor, details["draft"], names),
             }
 
     async def messages(self, conversation_id: UUID, before: int | None = None) -> list[dict]:
         async with self.unit() as repo:
             rows = await repo.messages(conversation_id, before=before)
-            return [message_view(repo.actor, row) for row in rows]
+            names = await repo.member_names()
+            return [message_view(repo.actor, row, names) for row in rows]
 
     async def has_older(self, conversation_id: UUID, sequence: int) -> bool:
         """序号有空号时，“序号大于 1”不代表还有更早的记录，要查实际条数。"""
@@ -89,7 +98,12 @@ class LeadService:
         async with self.unit() as repo:
             conversation = await repo.public_conversation(exhibition_id)
             rows = await repo.messages(conversation["id"])
-            return {**conversation, "messages": [message_view(repo.actor, r) for r in rows]}
+            exhibition = await repo.exhibition(exhibition_id)
+            return {
+                **conversation,
+                "exhibition_timezone": exhibition["timezone"],
+                "messages": [message_view(repo.actor, r) for r in rows],
+            }
 
     async def resolve(
         self, message_id: UUID, target: str, lead_id: UUID | None, epoch: UUID | None = None
@@ -176,7 +190,7 @@ class LeadService:
             else:
                 await repo.lead(conversation["lead_id"], lock=True)
             message = await repo.submit(conversation_id, client_id, content, client_captured_at)
-            return message_view(repo.actor, message)
+            return message_view(repo.actor, message, await repo.member_names())
 
     async def run(self, run_id: UUID) -> dict:
         async with self.unit() as repo:
@@ -414,46 +428,74 @@ class LeadService:
             require_creator_or_admin(repo.actor, lead["created_by"])
             await repo.delete(lead_id)
 
-    async def export_rows(self, exhibition_id: UUID) -> tuple[list[dict], int]:
-        """返回 (可导出的已确认资料, 因格式不合规被跳过的条数)。
+    async def export_rows(self, exhibition_id: UUID) -> tuple[list[ExportRow], int, str]:
+        """返回 (可导出的行, 因格式不合规被跳过的条数, 展会时区)。
 
         数据库只保证 confirmed_data 是 JSON 对象；单条不合规时跳过并记录日志（只记客户 ID
         和错误类型，不记内容），跳过数通过响应头告诉调用方，不静默丢弃，也不让整个导出 500。
+
+        记录时间和录入人与列表来自同一个 SQL 片段（``repo.list``），两处不会不一致；
+        显示名在同一个事务里读取，是导出那一刻的当前名字（Q12）。
         """
         async with self.unit() as repo:
+            exhibition = await repo.exhibition(exhibition_id)
             # MVP 限制单次导出规模，避免意外耗尽内存；上限后明确报错，绝不静默截断。
             rows = await repo.list(exhibition_id, 0, 10001)
             if len(rows) > 10000:
                 raise Conflict("单次导出最多支持 10000 条客户，请联系管理员分批导出。")
+            names = await repo.member_names()
         exported, skipped = [], 0
         for row in rows:
             if row["confirmed_data"] is None:
                 continue
             try:
                 exported.append(
-                    LeadFieldsV1.model_validate(row["confirmed_data"]).model_dump(mode="json")
+                    ExportRow(
+                        fields=LeadFieldsV1.model_validate(row["confirmed_data"]).model_dump(
+                            mode="json"
+                        ),
+                        record_time=row["first_captured_at"],
+                        exhibition_name=exhibition["name"],
+                        recorder_name=names.get(row["recorder_id"], ""),
+                    )
                 )
             except ValidationError as exc:
                 skipped += 1
                 logger.warning(
                     "export_row_skipped lead_id=%s error_type=%s", row["id"], type(exc).__name__
                 )
-        return exported, skipped
+        return exported, skipped, exhibition["timezone"]
 
 
-def lead_view(actor: Actor, lead: dict) -> dict:
-    """客户响应附带权限标记：can_delete（Q1）、can_start_manual_draft（Q2）。"""
+def lead_view(actor: Actor, lead: dict, names: dict[UUID, str] | None = None) -> dict:
+    """客户响应附带权限标记：can_delete（Q1）、can_start_manual_draft（Q2）。
+
+    权限只看 ``leads.created_by`` 和管理员角色，由服务端算好；不跟随显示用的“录入人”
+    （第一条记录的录入人，EA-02b），前端也不能据录入人推断权限。
+
+    行里有 ``recorder_id``（来自 ``FIRST_RECORD_COLUMNS``）时换成 ``recorder_name``：
+    当前显示名；ID 不在名单里时给空字符串，不让列表或导出失败。
+    """
     can_manage = actor.can_act_for(lead["created_by"])
-    return {**lead, "can_delete": can_manage, "can_start_manual_draft": can_manage}
+    view = {**lead, "can_delete": can_manage, "can_start_manual_draft": can_manage}
+    if "recorder_id" in view:
+        view["recorder_name"] = (names or {}).get(view.pop("recorder_id"), "")
+    return view
 
 
-def message_view(actor: Actor, message: dict) -> dict:
-    """记录响应附带 can_delete：客户记录看录入人或管理员；随手记只有持有人。"""
+def message_view(actor: Actor, message: dict, names: dict[UUID, str] | None = None) -> dict:
+    """记录响应附带 can_delete：客户记录看录入人或管理员；随手记只有持有人。
+
+    给了 ``names`` 时加 ``created_by_name``：这条记录录入人的当前显示名（Q12），找不到时为空。
+    """
     if message["conversation_kind"] == "notes":
         can_delete = message["notes_holder_id"] == actor.user_id
     else:
         can_delete = actor.can_act_for(message["created_by"])
-    return {**message, "can_delete": can_delete}
+    view = {**message, "can_delete": can_delete}
+    if names is not None:
+        view["created_by_name"] = names.get(message["created_by"], "")
+    return view
 
 
 def draft_view(actor: Actor, draft: dict | None, names: dict[UUID, str]) -> dict | None:

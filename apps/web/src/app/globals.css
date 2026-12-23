@@ -518,6 +518,14 @@
   .lead-record-actions .text-button {
     padding: 0;
   }
+  /* EA-02b（样稿 18，states.md §4.1）：每位客户两行，所有宽度都显示，分隔线只在第二行下面。 */
+  .lead-record-table tr.lead-main td {
+    border-bottom: none;
+    padding-bottom: 2px;
+  }
+  .lead-record-table tr.lead-rec td {
+    padding-top: 0; /* 下内边距沿用旧样式：桌面 12px，手机 10px */
+  }
   @media (max-width: 640px) {
     .lead-record-extra {
       display: none;
