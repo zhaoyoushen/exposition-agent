@@ -100,8 +100,11 @@ test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏�
     // 当前展会保存在服务器（member_preferences），重新登录后仍是上次的展会。
     await expect(page).toHaveURL(/\/record$/);
     await expect(page.getByRole("button", { name: /^当前展会：巴黎学习展，/ })).toBeVisible();
+    // EA-20：公司背景与术语在“我的”的入口后面，不再是“我的”页里的表单。
     await nav.getByRole("link", { name: "我的" }).click();
+    await page.getByRole("link", { name: "公司背景与术语" }).click();
     await expect(page.getByLabel("公司介绍")).toHaveValue("出口棉布袋");
+    await page.getByRole("link", { name: "返回我的" }).click();
     await page.getByRole("button", { name: "退出登录" }).click();
     await page.goto("/forgot-password");
     await page.getByLabel("邮箱", { exact: true }).fill(email);

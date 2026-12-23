@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { takeFlashNotice } from "@/lib/flash-notice";
-import { InfoIcon } from "../ui/icons";
+import { FloatingToast } from "../ui/floating-toast";
 
 /**
- * 显示上一页留下的一次性提示条：墨色、信息图形（不用成功的勾），4 秒消失（states.md 15-09）。
+ * 显示上一页留下的一次性提示条（例如 /join 点“不加入”后回到首页的 15-09、删除客户后回到列表的
+ * “已删除 X”）：浮动提示条，信息图形，4 秒消失（EA-20 C17 起改用 FloatingToast，不再占文档流）。
  * 放在带底部导航的页面骨架里，所有标签页都能接住。
  */
 export function FlashNotice() {
@@ -17,21 +18,5 @@ export function FlashNotice() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (pending) setText(pending);
   }, []);
-  useEffect(() => {
-    if (!text) return;
-    const timer = window.setTimeout(() => setText(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [text]);
-  if (!text) return null;
-  return (
-    <p
-      role="status"
-      className="m-0 mb-3 flex items-start gap-2 rounded-md bg-ink px-4 py-3 text-meta text-white"
-    >
-      <span className="mt-0.5 shrink-0">
-        <InfoIcon />
-      </span>
-      {text}
-    </p>
-  );
+  return <FloatingToast text={text} onHide={() => setText(null)} />;
 }
