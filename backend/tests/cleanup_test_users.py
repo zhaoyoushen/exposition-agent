@@ -7,7 +7,9 @@ apps/web/tests 里的 Playwright 测试结束时调用它。逻辑全部在 ``te
 团队里混有其他成员时报错退出（退出码 1）且什么都不删。
 
 本机连接信息来自 backend/.env（``Settings``，迁移角色连接串）和本地 Supabase CLI 状态
-（service role key），并核对两者指向同一个本机 Supabase。
+（service role key）。数据库和 Auth 地址都必须与 ``supabase status`` 报告的本机栈一致；
+连接经 ``local_stack``，PG*/代理环境变量改不了目标（EA-SEC-05），PGSERVICE/PGSERVICEFILE
+已设置时拒绝。所有拒绝都是退出码 1，stderr 一行原因。
 """
 
 import sys
@@ -16,13 +18,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "src")]
 
-from team_support import (  # noqa: E402
-    CleanupRefused,
-    admin_url,
-    delete_test_users,
-    local_supabase_status,
-    require_local,
-)
+from local_stack import CleanupRefused, stack_status  # noqa: E402
+from team_support import admin_url, delete_test_users  # noqa: E402
 
 from app.shared.infrastructure.config import Settings  # noqa: E402
 
@@ -30,11 +27,7 @@ from app.shared.infrastructure.config import Settings  # noqa: E402
 def main(user_ids: list[str]) -> int:
     settings = Settings()
     try:
-        require_local(settings.supabase_url, "Auth")
-        status = local_supabase_status()
-        if status["API_URL"].rstrip("/") != settings.supabase_url.rstrip("/"):
-            raise CleanupRefused("backend/.env 与正在运行的本地 Supabase 不一致，拒绝清理。")
-        key = status["SERVICE_ROLE_KEY"]
+        key = stack_status()["SERVICE_ROLE_KEY"]
         delete_test_users(
             admin_url(settings),
             settings.supabase_url.rstrip("/") + "/auth/v1",
