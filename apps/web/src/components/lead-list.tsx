@@ -1,16 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
+import { RecorderLine } from "./leads/record-meta";
+
+type LeadPage = { items: Lead[]; next_offset: number | null; exhibition_timezone?: string };
 
 /** 只读取当前展会的客户；父组件用用户/展会 key 隔离账户切换时的界面状态。 */
 export function LeadList({ exhibitionId }: { exhibitionId: string }) {
   const router = useRouter();
   const [items, setItems] = useState<Lead[]>([]);
   const [offset, setOffset] = useState<number | null>(null);
+  const [timezone, setTimezone] = useState<string | undefined>(undefined);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [createKey, setCreateKey] = useState<string | null>(null);
@@ -20,9 +24,10 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
     apiRequest(`/exhibitions/${exhibitionId}/leads`)
       .then((value) => {
         if (!active) return;
-        const data = value as { items: Lead[]; next_offset: number | null };
+        const data = value as LeadPage;
         setItems(data.items);
         setOffset(data.next_offset);
+        setTimezone(data.exhibition_timezone);
       })
       .catch((err) => {
         if (active) setError(err.message);
@@ -54,10 +59,9 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
     if (offset === null) return;
     setBusy(true);
     try {
-      const data = (await apiRequest(`/exhibitions/${exhibitionId}/leads?offset=${offset}`)) as {
-        items: Lead[];
-        next_offset: number | null;
-      };
+      const data = (await apiRequest(
+        `/exhibitions/${exhibitionId}/leads?offset=${offset}`,
+      )) as LeadPage;
       setItems((old) => [...old, ...data.items]);
       setOffset(data.next_offset);
     } catch (err) {
@@ -145,62 +149,77 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
           </thead>
           <tbody className="lead-record-list">
             {items.map((lead) => (
-              <tr key={lead.id}>
-                <td>
-                  <span
-                    className="lead-record-text"
-                    title={lead.confirmed_data?.company || "公司未填写"}
-                  >
-                    {lead.confirmed_data?.company || "公司未填写"}
-                  </span>
-                </td>
-                <td>
-                  <span
-                    className="lead-record-text"
-                    title={lead.confirmed_data?.country || "未填写"}
-                  >
-                    {lead.confirmed_data?.country || "—"}
-                  </span>
-                </td>
-                <td>
-                  <span
-                    className="lead-record-text"
-                    title={lead.confirmed_data?.contact_name || "未填写"}
-                  >
-                    {lead.confirmed_data?.contact_name || "—"}
-                  </span>
-                </td>
-                <td className="lead-record-extra">
-                  <span
-                    className="lead-record-text"
-                    title={
-                      lead.confirmed_data?.product || lead.confirmed_data?.requirements || "未填写"
-                    }
-                  >
-                    {lead.confirmed_data?.product || lead.confirmed_data?.requirements || "—"}
-                  </span>
-                </td>
-                <td className="lead-record-extra">
-                  {lead.has_draft ? "草稿待确认" : lead.confirmed_data ? "已确认" : "待确认"}
-                </td>
-                <td>
-                  <div className="lead-record-actions">
-                    <Link
-                      href={`/leads/${lead.id}`}
-                      aria-label={`查看并编辑 ${lead.confirmed_data?.company || lead.confirmed_data?.contact_name || "未命名客户"}`}
+              <Fragment key={lead.id}>
+                <tr className="lead-main">
+                  <td>
+                    <span
+                      className="lead-record-text"
+                      title={lead.confirmed_data?.company || "公司未填写"}
                     >
-                      查看
-                    </Link>
-                    <button
-                      className="text-button"
-                      disabled={busy}
-                      onClick={() => setDeleteId(lead.id)}
+                      {lead.confirmed_data?.company || "公司未填写"}
+                    </span>
+                  </td>
+                  <td>
+                    <span
+                      className="lead-record-text"
+                      title={lead.confirmed_data?.country || "未填写"}
                     >
-                      删除
-                    </button>
-                  </div>
-                </td>
-              </tr>
+                      {lead.confirmed_data?.country || "—"}
+                    </span>
+                  </td>
+                  <td>
+                    <span
+                      className="lead-record-text"
+                      title={lead.confirmed_data?.contact_name || "未填写"}
+                    >
+                      {lead.confirmed_data?.contact_name || "—"}
+                    </span>
+                  </td>
+                  <td className="lead-record-extra">
+                    <span
+                      className="lead-record-text"
+                      title={
+                        lead.confirmed_data?.product ||
+                        lead.confirmed_data?.requirements ||
+                        "未填写"
+                      }
+                    >
+                      {lead.confirmed_data?.product || lead.confirmed_data?.requirements || "—"}
+                    </span>
+                  </td>
+                  <td className="lead-record-extra">
+                    {lead.has_draft ? "草稿待确认" : lead.confirmed_data ? "已确认" : "待确认"}
+                  </td>
+                  <td>
+                    <div className="lead-record-actions">
+                      <Link
+                        href={`/leads/${lead.id}`}
+                        aria-label={`查看并编辑 ${lead.confirmed_data?.company || lead.confirmed_data?.contact_name || "未命名客户"}`}
+                      >
+                        查看
+                      </Link>
+                      <button
+                        className="text-button"
+                        disabled={busy}
+                        onClick={() => setDeleteId(lead.id)}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+                {/* EA-02b：录入人 · 记录时间（所有宽度都显示；分隔线只画在这一行下面，样稿 18）。 */}
+                <tr className="lead-rec">
+                  <td colSpan={6}>
+                    <RecorderLine
+                      name={lead.recorder_name ?? ""}
+                      capturedAt={lead.first_captured_at}
+                      corrected={lead.first_captured_at_corrected}
+                      timezone={timezone}
+                    />
+                  </td>
+                </tr>
+              </Fragment>
             ))}
           </tbody>
         </table>

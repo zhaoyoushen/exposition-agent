@@ -172,7 +172,11 @@ async function answer(route: Route, state: ReturnType<typeof backend>) {
     return json(route, row);
   }
   if (/^\/exhibitions\/[^/]+\/leads$/.test(p))
-    return json(route, { items: [lead()], next_offset: null });
+    return json(route, {
+      items: [lead()],
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+    });
   if (/^\/exhibitions\/[^/]+\/conversation$/.test(p))
     return json(route, { id: "c0000000-0000-4000-8000-000000000001", messages: [] });
   if (p === `/leads/${LEAD_ID}`) return json(route, lead());
@@ -216,6 +220,11 @@ function lead() {
     version: 1,
     confirmed_data: null,
     has_draft: false,
+    recorder_name: "Lena",
+    first_captured_at: "2026-03-12T09:14:00Z",
+    first_captured_at_corrected: false,
+    exhibition_timezone: "Europe/Berlin",
+    can_delete: true,
     draft: null,
     messages: [
       {
@@ -223,6 +232,9 @@ function lead() {
         client_message_id: "m0000000-0000-4000-8000-000000000002",
         content: "客户对棉布袋感兴趣，要报价。",
         recorded_at: "2026-03-12T09:14:00Z",
+        captured_at: "2026-03-12T09:14:00Z",
+        captured_at_corrected: false,
+        created_by_name: "Lena",
         sequence: 1,
       },
     ],
@@ -811,3 +823,195 @@ test("已登录打开 /join 但没有邀请令牌：显示粘贴邀请链接入�
   await expect(page.getByRole("textbox")).toBeVisible();
   await shoot(page, "19-join-signed-in-no-token");
 });
+
+/*
+ * EA-02b：录入人 · 记录时间和“时间已校正”（states.md §4.1，样稿 18）。数据全部虚构。
+ * SHELL_SCREENSHOTS=1 时截图写到 docs/ux/screenshots/ea-02b-review/。
+ */
+const EA02B_DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/ea-02b-review");
+
+async function shootTo(page: Page, name: string, prepare?: () => Promise<void>) {
+  if (process.env.SHELL_SCREENSHOTS !== "1") return;
+  const original = page.viewportSize();
+  for (const viewport of [...VIEWPORTS, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(viewport);
+    await prepare?.();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({
+      path: `${EA02B_DIR}/${name}-${viewport.width}x${viewport.height}.png`,
+    });
+  }
+  if (original) await page.setViewportSize(original);
+}
+
+function listRow(
+  n: number,
+  company: string | null,
+  contact: string | null,
+  country: string | null,
+  recorder: string,
+  captured: string | null,
+  corrected = false,
+) {
+  return {
+    ...lead(),
+    id: `1ead0000-0000-4000-8000-00000000010${n}`,
+    confirmed_data: company || contact ? { company, contact_name: contact, country } : null,
+    recorder_name: recorder,
+    first_captured_at: captured,
+    first_captured_at_corrected: corrected,
+    messages: [],
+  };
+}
+
+const LIST = [
+  listRow(1, "Nordlicht Haushalt GmbH", "Lena Vogt", "德国", "王小雨", "2026-03-12T09:14:00Z"),
+  listRow(2, "Hemma AB", "Jonas Berg", "瑞典", "李强", "2026-03-12T08:12:00Z", true),
+  listRow(
+    3,
+    "Kurashi Store",
+    "Aiko Tanaka",
+    "日本",
+    "zhang.wei.export2024.long.name",
+    "2026-03-11T15:30:00Z",
+    true,
+  ),
+  listRow(4, null, null, null, "陈一", null),
+  listRow(
+    5,
+    "Società Italiana Arredamenti per la Casa S.p.A.",
+    "Giulia Romano",
+    "意大利",
+    "王小雨",
+    "2026-03-11T14:02:00Z",
+  ),
+];
+
+test("EA-02b 客户列表：每位客户下面一行“录入人 · 记录时间”，被校正时跟标签，任何宽度都不加列", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  await page.route("**/api/v1/exhibitions/*/leads", (route) =>
+    json(route, { items: LIST, next_offset: null, exhibition_timezone: "Europe/Berlin" }),
+  );
+  await page.goto("/leads");
+  const lines = page.getByTestId("recorder-line");
+  await expect(lines).toHaveCount(5);
+  await expect(lines.nth(0)).toHaveText("录入人 王小雨\u00a0· ，记录时间 03-12 10:14");
+  await expect(lines.nth(1)).toContainText("03-12 09:12");
+  await expect(lines.nth(1).locator('[data-tone="note"]')).toHaveAttribute(
+    "title",
+    "手机时间不准，这条记录改用了上传时的时间。",
+  );
+  await expect(lines.nth(3)).toHaveText("录入人 陈一");
+  await expect(page.getByRole("columnheader", { name: "录入人" })).toHaveCount(0);
+  for (const viewport of [...VIEWPORTS, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(viewport);
+    await noHorizontalOverflow(page);
+    // 长名字只省略名字：时间和标签完整显示。
+    const fits = await lines.nth(2).evaluate((line) => {
+      const box = line.getBoundingClientRect();
+      return [...line.querySelectorAll(".tabular-nums, [data-tone]")].every(
+        (item) => item.getBoundingClientRect().right <= box.right + 0.5,
+      );
+    });
+    expect(fits).toBe(true);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shootTo(page, "01-list", async () => {
+    await page.locator(".lead-record-table").scrollIntoViewIfNeeded();
+  });
+});
+
+function detail(timezone: string) {
+  const message = (n: number, name: string, at: string, corrected: boolean, content: string) => ({
+    id: `m0000000-0000-4000-8000-0000000002${n.toString().padStart(2, "0")}`,
+    client_message_id: `m0000000-0000-4000-8000-0000000003${n.toString().padStart(2, "0")}`,
+    content,
+    recorded_at: at,
+    captured_at: at,
+    captured_at_corrected: corrected,
+    created_by_name: name,
+    sequence: n,
+  });
+  return {
+    ...lead(),
+    exhibition_timezone: timezone,
+    recorder_name: "王小雨",
+    messages: [
+      message(
+        1,
+        "王小雨",
+        "2026-03-12T09:14:00Z",
+        false,
+        "汉堡的进口商，要硅胶折叠收纳盒三种颜色。",
+      ),
+      message(2, "李强", "2026-03-12T08:12:00Z", true, "补充：每色 2000 个，目标价 1.8 欧。"),
+      message(
+        10,
+        "zhang.wei.export2024.long.name",
+        "2026-03-11T15:30:00Z",
+        true,
+        "样品寄汉堡仓库。",
+      ),
+    ],
+  };
+}
+
+for (const [label, timezone] of [
+  ["02-detail", "Europe/Berlin"],
+  ["03-detail-long-zone", "America/Argentina/Buenos_Aires"],
+] as const) {
+  test(`EA-02b 客户详情（${timezone}）：第 N 条 · 录入人 · 时间 时区名，被校正时跟标签，不溢出`, async ({
+    page,
+  }) => {
+    await stub(page, backend({ last: FRANKFURT }));
+    const iana = timezone !== "Europe/Berlin";
+    if (iana)
+      // 模拟不支持时区名称的浏览器：带 timeZoneName 时抛 RangeError，页面退回 IANA 名
+      // （Edge 会显示“阿根廷标准时间”，看不到退回写法；Designer 要求截图画出退回）。
+      await page.addInitScript(() => {
+        const Original = Intl.DateTimeFormat;
+        const Patched = function (
+          locales?: string | string[],
+          options?: Intl.DateTimeFormatOptions,
+        ) {
+          if (options?.timeZoneName) throw new RangeError("timeZoneName not supported");
+          return new Original(locales, options);
+        } as unknown as typeof Intl.DateTimeFormat;
+        Object.assign(Patched, Original);
+        Intl.DateTimeFormat = Patched;
+      });
+    await page.route(`**/api/v1/leads/${LEAD_ID}`, (route) => json(route, detail(timezone)));
+    await page.goto(`/leads/${LEAD_ID}`);
+    const titles = page.getByTestId("record-title-line");
+    await expect(titles).toHaveCount(3);
+    if (iana) {
+      // IANA 名整体是一个单位，只在“/”后面可以折行（两个 <wbr>）。
+      await expect(titles.nth(0)).toContainText("America/Argentina/Buenos_Aires");
+      await expect(titles.nth(0).locator("wbr")).toHaveCount(2);
+    }
+    const time = timezone === "Europe/Berlin" ? "03-12 10:14" : "03-12 06:14";
+    await expect(titles.nth(0)).toContainText(`第 1 条 · 王小雨 · ${time}`);
+    await expect(titles.nth(0).getByText("时间已校正")).toHaveCount(0);
+    await expect(titles.nth(1).getByText("时间已校正")).toHaveCount(1);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`未命名客户 · ${time}`);
+    for (const viewport of [...VIEWPORTS, { width: 1280, height: 800 }]) {
+      await page.setViewportSize(viewport);
+      await noHorizontalOverflow(page);
+      const inside = await titles.evaluateAll((lines) =>
+        lines.every((line) => {
+          const box = line.getBoundingClientRect();
+          return [...line.querySelectorAll("span")].every(
+            (item) => item.getBoundingClientRect().right <= box.right + 0.5,
+          );
+        }),
+      );
+      expect(inside).toBe(true);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shootTo(page, label, async () => {
+      await titles.nth(0).scrollIntoViewIfNeeded();
+    });
+  });
+}

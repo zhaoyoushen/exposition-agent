@@ -1224,6 +1224,415 @@
     "truncated": []
   },
   {
+    "file": "18-ea02b-recorder-time.html",
+    "frame": 1,
+    "viewport": "360x640",
+    "shot": "screenshots/states/18-ea02b-recorder-time-01-360x640.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": [
+      "Nordlicht Haushalt GmbH",
+      "Lena Vogt",
+      "Hemma AB",
+      "Jonas Berg",
+      "Kurashi Store",
+      "Aiko Tanaka",
+      "录入人 zhang.wei.export2024",
+      "公司未填写",
+      "Società Italiana Arredamenti per la Casa",
+      "Giulia Romano"
+    ]
+  },
+  {
+    "file": "18-ea02b-recorder-time.html",
+    "frame": 2,
+    "viewport": "360x640",
+    "shot": "screenshots/states/18-ea02b-recorder-time-02-360x640.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      },
+      {
+        "el": "button.text-button",
+        "text": "加载更早记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "18-ea02b-recorder-time.html",
+    "frame": 3,
+    "viewport": "360x640",
+    "shot": "screenshots/states/18-ea02b-recorder-time-03-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 1,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-01-360x640.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 2,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-02-360x640.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 3,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-03-360x640.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 4,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-04-360x640.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 5,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-05-360x640.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 6,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-06-360x640.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 7,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-07-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 8,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-08-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 9,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-09-360x640.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": [
+      "Nordlicht Haushalt GmbH",
+      "Lena Vogt",
+      "Hemma AB",
+      "Jonas Berg",
+      "Kurashi Store",
+      "Aiko Tanaka",
+      "录入人 zhang.wei.export2024",
+      "Casa Brisa S.L.",
+      "Marco Ruiz",
+      "录入人 zhang.wei.export2024",
+      "公司未填写"
+    ]
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 10,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-10-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 11,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-11-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 12,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-12-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 13,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-13-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 14,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-14-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 15,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-15-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 16,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-16-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "01-capture-home.html",
     "frame": 1,
     "viewport": "390x844",
@@ -2441,6 +2850,411 @@
     "frame": 9,
     "viewport": "390x844",
     "shot": "screenshots/states/17-expiry-reminders-09-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "18-ea02b-recorder-time.html",
+    "frame": 1,
+    "viewport": "390x844",
+    "shot": "screenshots/states/18-ea02b-recorder-time-01-390x844.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": [
+      "Nordlicht Haushalt GmbH",
+      "Lena Vogt",
+      "Jonas Berg",
+      "Kurashi Store",
+      "Aiko Tanaka",
+      "录入人 zhang.wei.export2024",
+      "Società Italiana Arredamenti per la Casa",
+      "Giulia Romano"
+    ]
+  },
+  {
+    "file": "18-ea02b-recorder-time.html",
+    "frame": 2,
+    "viewport": "390x844",
+    "shot": "screenshots/states/18-ea02b-recorder-time-02-390x844.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      },
+      {
+        "el": "button.text-button",
+        "text": "加载更早记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "18-ea02b-recorder-time.html",
+    "frame": 3,
+    "viewport": "390x844",
+    "shot": "screenshots/states/18-ea02b-recorder-time-03-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 1,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-01-390x844.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 2,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-02-390x844.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 3,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-03-390x844.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 4,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-04-390x844.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 5,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-05-390x844.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 6,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-06-390x844.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "button.text-button",
+        "text": "重新加载记录",
+        "w": 96,
+        "h": 37
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 7,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-07-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 8,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-08-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 9,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-09-390x844.png",
+    "contrast": [],
+    "touch": [
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "a",
+        "text": "查看",
+        "w": 26,
+        "h": 20
+      },
+      {
+        "el": "button.text-button",
+        "text": "删除",
+        "w": 26,
+        "h": 20
+      }
+    ],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": [
+      "Nordlicht Haushalt GmbH",
+      "Lena Vogt",
+      "Jonas Berg",
+      "Kurashi Store",
+      "Aiko Tanaka",
+      "录入人 zhang.wei.export2024",
+      "Casa Brisa S.L.",
+      "Marco Ruiz",
+      "录入人 zhang.wei.export2024"
+    ]
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 10,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-10-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 11,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-11-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 12,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-12-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 13,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-13-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 14,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-14-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 15,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-15-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 16,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-16-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],

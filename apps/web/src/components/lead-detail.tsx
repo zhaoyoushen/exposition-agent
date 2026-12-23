@@ -13,6 +13,7 @@ import {
 } from "@/lib/lead-fields";
 import { leadTitle } from "@/lib/lead-title";
 import { useAuth } from "./auth-provider";
+import { RecordTitleLine } from "./leads/record-meta";
 import { useShell } from "./shell/shell-provider";
 import { AudioRecorder } from "./audio-recorder";
 
@@ -211,14 +212,18 @@ function Editor({ leadId }: { leadId: string }) {
     <div>
       {lead && <p className="eyebrow">{lead.exhibition_name} · 当前客户</p>}
       <h1 className="m-0 mt-1 mb-3 text-name font-bold [overflow-wrap:anywhere]">
-        {lead
-          ? leadTitle(
+        {lead ? (
+          <TitleText
+            text={leadTitle(
               lead.draft?.candidate_data,
               lead.confirmed_data,
-              firstRecordedAt(lead),
-              current?.id === lead.exhibition_id ? current.timezone : undefined,
-            )
-          : "客户记录"}
+              lead.first_captured_at,
+              leadTimezone(lead, current),
+            )}
+          />
+        ) : (
+          "客户记录"
+        )}
       </h1>
       {error && (
         <p role="alert" className="error-message">
@@ -266,9 +271,13 @@ function Editor({ leadId }: { leadId: string }) {
                       key={message.id}
                       aria-label={`第 ${message.sequence} 条记录`}
                     >
-                      <p className="fine-print">
-                        第 {message.sequence} 条 · {new Date(message.recorded_at).toLocaleString()}
-                      </p>
+                      <RecordTitleLine
+                        sequence={message.sequence}
+                        name={message.created_by_name}
+                        capturedAt={message.captured_at ?? message.recorded_at}
+                        corrected={message.captured_at_corrected}
+                        timezone={leadTimezone(lead, current)}
+                      />
                       <pre className="source-text">{message.content}</pre>
                     </article>
                   ))}
@@ -489,8 +498,21 @@ function DraftForm({
   );
 }
 
-/** 已加载记录里最早的时间，用于“未命名客户 · 03-12 10:14”。 */
-function firstRecordedAt(lead: Lead): string | null {
-  const times = lead.messages.map((item) => item.recorded_at).sort();
-  return times[0] ?? null;
+/** “未命名客户 · 03-12 10:14”里的时间用等宽数字（样稿 18-02）；其他标题原样显示。 */
+function TitleText({ text }: { text: string }) {
+  const prefix = "未命名客户 · ";
+  if (!text.startsWith(prefix)) return <>{text}</>;
+  return (
+    <>
+      {prefix}
+      <span className="tabular-nums">{text.slice(prefix.length)}</span>
+    </>
+  );
+}
+
+/** 展会时区：详情接口带 exhibition_timezone（EA-02b）；旧响应退回外壳的当前展会。 */
+function leadTimezone(lead: Lead, current: { id: string; timezone: string } | null | undefined) {
+  return (
+    lead.exhibition_timezone ?? (current?.id === lead.exhibition_id ? current.timezone : undefined)
+  );
 }
