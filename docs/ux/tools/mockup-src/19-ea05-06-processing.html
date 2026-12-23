@@ -86,10 +86,21 @@
   /* 补充输入框下的小字：14px muted（不新增 12px 的字） */
   .old .form-stack .hint { margin: -6px 0 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
   .old .form-stack .old-fine + .hint { margin-top: -12px; }
-  /* 表单上方一行：14px ink-2；下面一个次按钮（Button secondary） */
+  /* 表单上方一行；下面一个次按钮（Button secondary） */
   .form-note { margin: 16px 0 0; display: grid; gap: 10px; justify-items: start; }
-  .form-note p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+  .form-note p { margin: 0; }
   .form-note .btn.load { min-height: 48px; font-size: 16px; }
+  /* 动作在正文下面（.bn.stack，EA-05+06 失败横幅）：正文用满文字宽度、分两段（不加段间距）；按钮和正文左对齐（负左外边距抵消按钮的 6px 内边距），
+     高 44px，上外边距 0，下外边距 -10px 吃进横幅的下内边距；按钮文字离正文最后一行约 11.5px */
+  .bn.stack .tx p + p { margin-top: 0; }
+  .bn.stack .act { display: flex; width: max-content; min-height: 44px; margin: 0 0 -10px -6px; }
+  /* 表单上方一行（19-07）：16px（text-body）、ink，第一句 600 */
+  .form-note p { font-size: 16px; line-height: 1.55; color: var(--ink); }
+  .form-note p b { font-weight: 600; }
+  /* 保存按钮上方、表单现有的出错位置（19-08、19-16）：红色、role=alert，14px alert-ink；有按钮时按钮在下面 */
+  .form-error { display: grid; gap: 10px; justify-items: start; }
+  .form-error p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--alert-ink); }
+  .form-error .btn.load { min-height: 48px; font-size: 16px; }
   /* 删除确认面板：同 14-11（标题 + 右上“关闭”，最高 85dvh） */
   .sheet.tall { max-height: 85dvh; overflow-y: auto; }
   .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
@@ -152,7 +163,7 @@
         <div class="page-main">
           <p class="eyebrow">法兰克福春季家居展 · 当前客户</p>
           <h1>Lena Vogt · Nordlicht GmbH</h1>
-          <div class="bn alert" role="alert"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>有 2 条记录整理失败</b><p>AI 这次没整理出来。可以过一会儿再重新整理。原文已保存，不会丢。这 2 条的内容还没有进到客户资料里。</p></div><button class="act" type="button">重新整理</button></div>
+          <div class="bn alert stack" role="alert"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>有 2 条记录整理失败</b><p>AI 这次没整理出来。可以过一会儿再重新整理。</p><p>原文已保存，不会丢。这 2 条的内容还没有进到客户资料里。</p><button class="act" type="button">重新整理</button></div></div>
           <button class="text-button" type="button">重新加载记录</button>
           <section class="panel" style="margin-top:24px">
             <h2>交流原文</h2>
@@ -182,7 +193,7 @@
       </div>
       
     </div>
-    <p class="frame-caption">19-02 详情 · 整理失败（temporary）。第 2、3 条“整理失败”，标签在标题行右端，左边文字放不下时折行，标签留在第一行；第 3 条的“时间已校正”仍跟在时间后面。横幅：原因句 + “原文已保存，不会丢。……”，按钮“重新整理”一次处理这位客户所有没整理的记录。</p>
+    <p class="frame-caption">19-02 详情 · 整理失败（temporary）。第 2、3 条“整理失败”，标签在标题行右端，左边文字放不下时折行，标签留在第一行；第 3 条的“时间已校正”仍跟在时间后面。横幅：正文分两段（原因句；“原文已保存，不会丢。……”），正文用满文字宽度；按钮“重新整理”在正文下面、和正文左对齐（可点区域高 44px），一次处理这位客户所有没整理的记录。</p>
   </div>
 
   <div class="frame-wrap">
@@ -193,7 +204,7 @@
         <div class="page-main">
           <p class="eyebrow">法兰克福春季家居展 · 当前客户</p>
           <h1>Lena Vogt · Nordlicht GmbH</h1>
-          <div class="bn alert" role="alert"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>有 1 条记录整理失败</b><p>AI 服务暂时用不了，请稍后再重新整理。原文已保存，不会丢。这 1 条的内容还没有进到客户资料里。</p></div><button class="act" type="button">重新整理</button></div>
+          <div class="bn alert stack" role="alert"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>有 1 条记录整理失败</b><p>AI 服务暂时用不了，请稍后再重新整理。</p><p>原文已保存，不会丢。这 1 条的内容还没有进到客户资料里。</p><button class="act" type="button">重新整理</button></div></div>
           <button class="text-button" type="button">重新加载记录</button>
           <section class="panel" style="margin-top:24px">
             <h2>交流原文</h2>
@@ -234,7 +245,7 @@
         <div class="page-main">
           <p class="eyebrow">法兰克福春季家居展 · 当前客户</p>
           <h1>Lena Vogt · Nordlicht GmbH</h1>
-          <div class="bn alert" role="alert"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>有 1 条记录整理失败</b><p>这位客户的资料里有不合规的内容，现在整理不了。请先检查并保存待确认的资料，再重新整理。原文已保存，不会丢。这 1 条的内容还没有进到客户资料里。</p></div><button class="act" type="button">重新整理</button></div>
+          <div class="bn alert stack" role="alert"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>有 1 条记录整理失败</b><p>这位客户的资料里有不合规的内容，现在整理不了。请先检查并保存待确认的资料，再重新整理。</p><p>原文已保存，不会丢。这 1 条的内容还没有进到客户资料里。</p><button class="act" type="button">重新整理</button></div></div>
           <button class="text-button" type="button">重新加载记录</button>
           <section class="panel" style="margin-top:24px">
             <h2>交流原文</h2>
@@ -275,7 +286,7 @@
         <div class="page-main">
           <p class="eyebrow">法兰克福春季家居展 · 当前客户</p>
           <h1>Lena Vogt · Nordlicht GmbH</h1>
-          <div class="bn alert" role="alert"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>有 2 条记录整理失败</b><p>AI 这次没整理出来。可以过一会儿再重新整理。原文已保存，不会丢。这 2 条的内容还没有进到客户资料里。</p></div><button class="act" type="button" aria-busy="true" disabled><i class="spin" aria-hidden="true"></i>正在提交…</button></div>
+          <div class="bn alert stack" role="alert"><span class="ic"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg></span><div class="tx"><b>有 2 条记录整理失败</b><p>AI 这次没整理出来。可以过一会儿再重新整理。</p><p>原文已保存，不会丢。这 2 条的内容还没有进到客户资料里。</p><button class="act" type="button" aria-busy="true" disabled><i class="spin" aria-hidden="true"></i>正在提交…</button></div></div>
           <button class="text-button" type="button">重新加载记录</button>
           <section class="panel" style="margin-top:24px">
             <h2>交流原文</h2>
@@ -357,7 +368,7 @@
         <div class="page-main">
           <section class="panel">
             <h2>核对整理结果</h2>
-            <div class="form-note" role="status"><p>有新的整理结果。你正在改的是旧的一份，保存不了。</p><button class="btn secondary load" type="button">放弃我的修改，载入新结果</button></div>
+            <div class="form-note" role="status"><p><b>有新的整理结果。</b>你正在改的是旧的一份，保存不了。</p><button class="btn secondary load" type="button">放弃我的修改，载入新结果</button></div>
             <form class="form-stack" onsubmit="return false" style="margin-top:12px">
               <p class="old-fine" style="margin:0">AI 可能理解有误，请对照原文。空白表示未知；确认后才加入导出。</p>
               <div class="lead-fields">
@@ -372,7 +383,7 @@
         </div>
       </div>
     </div>
-    <p class="frame-caption">19-07 详情 · 表单有没保存的修改时来了新的整理结果（页面已向下滚到“核对整理结果”）。表单不被替换，表单上方一行说明 + 次按钮“放弃我的修改，载入新结果”（点了直接载入，不再确认）。保存或确认返回 DRAFT_SUPERSEDED 时同样的写法，文字换成“这次没有保存。有新的整理结果，你正在改的是旧的一份。”。</p>
+    <p class="frame-caption">19-07 详情 · 表单有没保存的修改时来了新的整理结果（页面已向下滚到“核对整理结果”）。表单不被替换，表单上方一行说明（16px、ink，第一句 600 字重，出现后一直留着）+ 次按钮“放弃我的修改，载入新结果”（点了直接载入，不再确认）。保存或确认被拒绝时的提示在表单底部，见 19-08、19-16。</p>
   </div>
 
   <div class="frame-wrap">
@@ -380,25 +391,22 @@
       {{STATUS}}
       <div class="scroll old" style="padding:0">
         <div class="backbar"><a href="#">客户列表</a></div>
-        <div class="page-main">
-          <section class="panel">
-            <h2>核对整理结果</h2>
-            <div class="form-note" role="status"><p>这次没有保存。有记录被删除，资料正在重新整理。</p></div>
-            <form class="form-stack" onsubmit="return false" style="margin-top:12px">
-              <p class="old-fine" style="margin:0">AI 可能理解有误，请对照原文。空白表示未知；确认后才加入导出。</p>
+        <div class="page-main" style="padding-top:0">
+          <section class="panel cut-top">
+            <form class="form-stack" onsubmit="return false" style="margin-top:0">
               <div class="lead-fields">
-                <label>公司<input value="Nordlicht Haushalt GmbH"></label>
-                <label>联系人<input value="Lena Vogt"></label>
-                <label>数量<input value="每色 2500 个"></label>
-                <label>目标价格<input value="EUR 1.75/个"></label>
+                <label>下一步<input value="下周二前发报价和样品照片"></label>
+                <label>跟进日期<input value="2027-03-16"></label>
+                <label>备注<input value="外箱印客户 logo"></label>
               </div>
+              <div class="form-error" role="alert"><p>这次没有保存。有记录被删除，资料正在重新整理。</p></div>
               <div class="lead-actions"><button class="button primary" type="submit">确认保存</button><button class="button secondary" type="button">仅保存草稿</button></div>
             </form>
           </section>
         </div>
       </div>
     </div>
-    <p class="frame-caption">19-08 详情 · 保存或确认返回 RECORD_DELETED（页面已向下滚到“核对整理结果”；页面上方的横幅是“正在整理”）。没有按钮；整理结束后换成 19-07 那一行和按钮。表单里填的内容保留。</p>
+    <p class="frame-caption">19-08 详情 · 保存或确认返回 RECORD_DELETED（页面已向下滚到表单底部）。提示在保存按钮上方、表单现有的出错位置（红色，role=alert），因为用户这时在表单底部。没有按钮，表单上方不加东西（页面上方的横幅已经是“正在整理”）。整理结束后这一处换成 19-16 的写法，表单上方出现 19-07 那一行。表单里填的内容保留。</p>
   </div>
 
   <div class="frame-wrap">
@@ -416,13 +424,13 @@
                 <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-12 10:14</span></span></span><span class="st push processing"><i class="spin" aria-hidden="true"></i><span class="sr-only">，</span>整理中</span></div></td></tr>
                 <tr class="lead-main"><td><span class="lead-record-text">Hemma AB</span></td><td><span class="lead-record-text">瑞典</span></td><td><span class="lead-record-text">Jonas Berg</span></td>
                   <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
-                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-12 09:12</span></span></span><span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。"><span class="sr-only">，</span>时间已校正</span><span class="st push failed"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></div></td></tr>
+                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>李强</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-12 09:12</span></span></span><span class="st push failed"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></div></td></tr>
                 <tr class="lead-main"><td><span class="lead-record-text">Kurashi Store</span></td><td><span class="lead-record-text">日本</span></td><td><span class="lead-record-text">Aiko Tanaka</span></td>
                   <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
-                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who" title="zhang.wei.export2024"><span class="sr-only">录入人 </span>zhang.wei.export2024</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-11 16:30</span></span></span></div></td></tr>
+                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who" title="zhang.wei.export2024"><span class="sr-only">录入人 </span>zhang.wei.export2024</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-11 16:30</span></span></span><span class="chip-note" title="手机时间不准，这条记录改用了上传时的时间。"><span class="sr-only">，</span>时间已校正</span></div></td></tr>
                 <tr class="lead-main"><td><span class="lead-record-text">Casa Brisa S.L.</span></td><td><span class="lead-record-text">西班牙</span></td><td><span class="lead-record-text">Marco Ruiz</span></td>
                   <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
-                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>王小雨</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-11 15:02</span></span></span><span class="st push failed"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></div></td></tr>
+                <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who" title="zhang.wei.export2024"><span class="sr-only">录入人 </span>zhang.wei.export2024</span><span class="when"><span aria-hidden="true"> · </span><span class="sr-only">，记录时间 </span><span class="tnum">03-11 15:02</span></span></span><span class="st push failed"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.5v4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11.3" r="1" fill="currentColor"/></svg><span class="sr-only">，</span>整理失败</span></div></td></tr>
                 <tr class="lead-main"><td><span class="lead-record-text">公司未填写</span></td><td><span class="lead-record-text">—</span></td><td><span class="lead-record-text">—</span></td>
                   <td><div class="lead-record-actions"><a href="#">查看</a><button class="text-button" type="button">删除</button></div></td></tr>
                 <tr class="lead-rec"><td colspan="4"><div class="rec"><span class="who-when"><span class="who"><span class="sr-only">录入人 </span>陈一</span></span></div></td></tr>
@@ -433,7 +441,7 @@
       </div>
       {{TABBAR:leads:0}}
     </div>
-    <p class="frame-caption">19-09 客户列表（手机，页面已向下滚到表格）。每位客户下面那一行（样稿 18）的右端放标签：有整理中的显示“整理中”，没有整理中、有失败的显示“整理失败”，其他不显示。桌面也一样放在这一行右端。第 2 行同时有“时间已校正”和“整理失败”：360 宽放不下，名字被挤没、时间被标签盖住（按规则照实画出，实测和建议见开发记录，待决定）；390 宽勉强放下。</p>
+    <p class="frame-caption">19-09 客户列表（手机，页面已向下滚到表格）。每位客户下面那一行（样稿 18）的右端放一个标签：有整理中的显示“整理中”，没有整理中、有失败的显示“整理失败”。一行只放一个标签：有状态标签时不显示“时间已校正”（第 2 行的记录其实被校正过，详情页里照常显示）；没有状态标签时照常显示“时间已校正”（第 3 行）。第 4 行：长名字 + 整理失败，只省略名字。桌面也一样放在这一行右端。</p>
   </div>
 
   <div class="frame-wrap">
@@ -680,6 +688,29 @@
       </div>
     </div>
     <p class="frame-caption">19-15 删除进行中：主按钮转圈 +“正在删除”，“先不删除”和“关闭”禁用，面板不能关闭。成功后关闭面板，提示条“已删除第 2 条记录”；会重新整理时剩下没确认的记录变“整理中”，页面横幅换成“正在整理”并开始轮询。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll old" style="padding:0">
+        <div class="backbar"><a href="#">客户列表</a></div>
+        <div class="page-main" style="padding-top:0">
+          <section class="panel cut-top">
+            <form class="form-stack" onsubmit="return false" style="margin-top:0">
+              <div class="lead-fields">
+                <label>下一步<input value="下周二前发报价和样品照片"></label>
+                <label>跟进日期<input value="2027-03-16"></label>
+                <label>备注<input value="外箱印客户 logo"></label>
+              </div>
+              <div class="form-error" role="alert"><p>这次没有保存。有新的整理结果，你正在改的是旧的一份。</p><button class="btn secondary load" type="button">放弃我的修改，载入新结果</button></div>
+              <div class="lead-actions"><button class="button primary" type="submit">确认保存</button><button class="button secondary" type="button">仅保存草稿</button></div>
+            </form>
+          </section>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">19-16 详情 · 保存或确认返回 DRAFT_SUPERSEDED（页面已向下滚到表单底部）。保存按钮上方、表单现有的出错位置（红色，role=alert）写原因，下面跟次按钮“放弃我的修改，载入新结果”；同时表单上方也出现 19-07 那一行和按钮。表单里填的内容保留。</p>
   </div>
 
 </div>

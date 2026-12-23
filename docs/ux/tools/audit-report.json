@@ -1539,13 +1539,7 @@
         "h": 20
       }
     ],
-    "overflow": [
-      {
-        "el": "span.who-when",
-        "text": "录入人 李强 · ，记录时间 03-12 09:12",
-        "note": "nowrap 文字超出容器"
-      }
-    ],
+    "overflow": [],
     "skipped": 0,
     "truncated": [
       "Nordlicht Haushalt GmbH",
@@ -1554,8 +1548,10 @@
       "Jonas Berg",
       "Kurashi Store",
       "Aiko Tanaka",
+      "录入人 zhang.wei.export2024",
       "Casa Brisa S.L.",
       "Marco Ruiz",
+      "录入人 zhang.wei.export2024",
       "公司未填写"
     ]
   },
@@ -1619,6 +1615,17 @@
     "frame": 15,
     "viewport": "360x640",
     "shot": "screenshots/states/19-ea05-06-processing-15-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 16,
+    "viewport": "360x640",
+    "shot": "screenshots/states/19-ea05-06-processing-16-360x640.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
@@ -3169,11 +3176,12 @@
       "Nordlicht Haushalt GmbH",
       "Lena Vogt",
       "Jonas Berg",
-      "录入人 李强",
       "Kurashi Store",
       "Aiko Tanaka",
+      "录入人 zhang.wei.export2024",
       "Casa Brisa S.L.",
-      "Marco Ruiz"
+      "Marco Ruiz",
+      "录入人 zhang.wei.export2024"
     ]
   },
   {
@@ -3236,6 +3244,17 @@
     "frame": 15,
     "viewport": "390x844",
     "shot": "screenshots/states/19-ea05-06-processing-15-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "19-ea05-06-processing.html",
+    "frame": 16,
+    "viewport": "390x844",
+    "shot": "screenshots/states/19-ea05-06-processing-16-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
