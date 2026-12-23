@@ -30,18 +30,40 @@ export type User = { id: string; email: string; password: string; token: string 
 const ROOT = path.resolve(__dirname, "../../../..");
 let cached: Status | null = null;
 
+/**
+ * Supabase CLI 子进程的环境：去掉代理变量（不分大小写），关闭遥测。
+ * CLI 每次运行都会向 PostHog 发遥测，设置了代理时会经代理发出（EA-SEC-05）；
+ * 与 scripts/local_stack.py 的 supabase_cli_env 相同。
+ */
+function cliEnv(): NodeJS.ProcessEnv {
+  const proxies = new Set(["http_proxy", "https_proxy", "all_proxy"]);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    SUPABASE_TELEMETRY_DISABLED: "1",
+    DO_NOT_TRACK: "1",
+  };
+  for (const key of Object.keys(env)) if (proxies.has(key.toLowerCase())) delete env[key];
+  return env;
+}
+
 /** 读取本机 Supabase 状态；只允许 127.0.0.1，防止对云端用户执行创建或清理。 */
 export function stackStatus(): Status {
   if (cached) return cached;
   const workdir = process.env.TEST_SUPABASE_WORKDIR;
   const args = ["status", "-o", "json", ...(workdir ? ["--workdir", workdir] : [])];
   const cli = process.env.SUPABASE_CLI;
+  const env = cliEnv();
   const out = cli
-    ? execFileSync(cli, args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    ? execFileSync(cli, args, {
+        cwd: ROOT,
+        encoding: "utf8",
+        env,
+        stdio: ["ignore", "pipe", "ignore"],
+      })
     : execFileSync(
         process.execPath,
         [path.join(ROOT, "node_modules/supabase/dist/supabase.js"), ...args],
-        { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+        { cwd: ROOT, encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] },
       );
   const status = JSON.parse(out.slice(out.indexOf("{"))) as Status;
   if (new URL(status.API_URL).hostname !== "127.0.0.1")
