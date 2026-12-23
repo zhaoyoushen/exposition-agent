@@ -28,10 +28,11 @@
   .multi { background: var(--signal-tint); border-radius: var(--radius-m); padding: 12px 14px; margin: 4px 0 10px; }
   .multi h3 { margin: 0 0 6px; font-size: 15px; line-height: 1.45; color: var(--signal-ink); }
   .multi p { margin: 0; font-size: 15px; color: var(--ink-2); }
-  .multi ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-  .multi li { background: #fff; border-radius: 10px; padding: 8px 12px; display: grid; }
-  .multi li b { font-weight: 600; overflow-wrap: anywhere; }
-  .multi li span { font-size: 14px; color: var(--muted); }
+  /* 名单每位一行：姓名（600）接说明（muted），行高 24px；放不下时说明省略，姓名完整（协调者 2026-12-23） */
+  .multi ul { list-style: none; margin: 4px 0 0; padding: 0; }
+  .multi li { display: flex; align-items: baseline; gap: 8px; min-width: 0; line-height: 24px; font-size: 15px; }
+  .multi li b { font-weight: 600; flex-shrink: 0; max-width: 100%; overflow-wrap: anywhere; color: var(--ink); }
+  .multi li span { min-width: 0; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .multi .more { margin-top: 8px; }
   .multi .acts { display: grid; gap: 8px; margin-top: 12px; }
   .multi .note { font-size: 14px; color: var(--ink-2); margin-top: 10px; }
@@ -43,7 +44,7 @@
   .field input:placeholder-shown { min-height: 26px; }
   .rec-meta { font-size: 14px; color: var(--muted); margin: 14px 4px; }
   /* DRAFT_SUPERSEDED：表单上方一行 + 次按钮（同 19-07）；保存按钮上方的红字（同 19-16，新布局里在底部操作栏里） */
-  .form-note { margin: 12px 4px 12px; display: grid; gap: 10px; justify-items: start; }
+  .form-note { margin: 16px 4px 12px; display: grid; gap: 10px; justify-items: start; }
   .form-note p { margin: 0; }
   .actionbar .save-err { margin: 0; display: grid; gap: 8px; justify-items: start; }
   .actionbar .save-err p { margin: 0; color: var(--alert-ink); font-size: 14px; }
@@ -122,7 +123,7 @@
         <div class="rv-lead"><h1>Anna Nowak</h1></div>
         <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
         <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
-        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn primary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <section class="multi" aria-labelledby="mc-t"><h3 id="mc-t" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条客户资料只能记一位客户。AI 识别到：</p><ul><li><b>Anna Nowak</b><span>波兰 · 家居网店</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn secondary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
         <details class="src"><summary><span>看原文：录音 1 段</span><span aria-hidden="true">▾</span></summary><p>两位从波兰来的，一位是 Anna，做家居网店；另一位做超市采购的 Piotr，想要藤编收纳篮……</p></details>
         <div class="group-h">客户是谁</div>
         <div class="card">
