@@ -422,10 +422,20 @@ describe("LeadList 整理结束后的自动刷新", () => {
     });
   }
 
-  it("“已确认”里正在整理的客户整理完变成待确认：卡片离开列表，不再轮询，待确认数量更新", async () => {
+  /** 客户详情（GET /leads/{id}）：带同一套卡片字段，整理已结束。 */
+  function detail(id: string, extra: Partial<Lead> = {}) {
+    return lead(id, {
+      draft: null,
+      processing: { state: "idle" } as Lead["processing"],
+      ...extra,
+    });
+  }
+
+  it("“已确认”里正在整理的客户整理完变成待确认：读详情后卡片离开列表，不再轮询，待确认数量更新", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let polls = 0;
     serve((path) => {
+      if (path === "/leads/a") return detail("a", { confirmation_state: "pending" });
       if (!path.includes("/leads")) return null;
       if (!path.includes("filter=confirmed"))
         return listPage([lead("x")], { counts: { pending: 2 } });
@@ -443,6 +453,7 @@ describe("LeadList 整理结束后的自动刷新", () => {
     expect(screen.getByText("整理中")).toBeTruthy();
     await settle();
     await waitFor(() => expect(screen.queryByText("Lena Vogt")).toBeNull());
+    expect(calls).toContain("/leads/a");
     expect(screen.getByText("Marco Ruiz")).toBeTruthy();
     expect(screen.queryByText("整理中")).toBeNull();
     expect(screen.getByRole("button", { name: "待确认 3" })).toBeTruthy();
@@ -455,10 +466,14 @@ describe("LeadList 整理结束后的自动刷新", () => {
     expect(polls).toBe(after);
   });
 
-  it("搜索词不再匹配整理后的新名字：卡片离开列表，不再轮询，待确认数量更新", async () => {
+  it("有搜索词、整理后的新名字不再匹配：卡片留着并显示新状态，不再轮询，待确认数量更新（不重新搜索）", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let polls = 0;
     serve((path) => {
+      if (path === "/leads/a")
+        return detail("a", {
+          display: { company: "Nordwind", contact_name: null, country: null, product: null },
+        });
       if (!path.includes("/leads")) return null;
       if (!path.includes("q=")) return listPage([lead("x")], { counts: { pending: 2 } });
       const unnamed = lead("a", {
@@ -474,13 +489,88 @@ describe("LeadList 整理结束后的自动刷新", () => {
     renderList();
     await userEvent.type(await screen.findByRole("searchbox", { name: "搜索客户" }), "Casa");
     expect(await screen.findByText("Casa Bri")).toBeTruthy();
+    const searches = calls.filter((path) => path.includes("q=Casa") && !path.includes("limit="));
     await settle();
-    await waitFor(() => expect(screen.queryByText("Casa Bri")).toBeNull());
+    expect(await screen.findByText("Nordwind")).toBeTruthy();
+    expect(screen.queryByText("Casa Bri")).toBeNull();
+    expect(screen.queryByText("整理中")).toBeNull();
     expect(screen.getByText("Marco Ruiz")).toBeTruthy();
     expect(screen.getByRole("button", { name: "待确认 3" })).toBeTruthy();
     const after = polls;
     await settle();
     await settle();
     expect(polls).toBe(after);
+    // 整理结束后不重新跑整个搜索。
+    expect(calls.filter((path) => path.includes("q=Casa") && !path.includes("limit="))).toEqual(
+      searches,
+    );
+  });
+
+  it("“全部”里正在整理的客户被同事新建的客户挤出第一页：卡片留着并更新，不再轮询", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let polls = 0;
+    serve((path) => {
+      if (path === "/leads/a") return detail("a");
+      if (!path.includes("/leads")) return null;
+      if (!path.includes("limit="))
+        return listPage(
+          [
+            lead("a", {
+              processing_state: "processing",
+              confirmation_state: "none",
+              display: { company: null, contact_name: null, country: null, product: null },
+            }),
+            casa(),
+          ],
+          { counts: { pending: 2 } },
+        );
+      polls += 1;
+      // 同事刚新建的客户排在最前，第一页（limit=2）里已经没有 a。
+      return listPage(
+        [
+          lead("new", {
+            confirmation_state: "none",
+            display: {
+              company: "Hemma AB",
+              contact_name: "Jonas Berg",
+              country: null,
+              product: null,
+            },
+          }),
+          casa(),
+        ],
+        { counts: { pending: 3 }, next_offset: 2 },
+      );
+    });
+    renderList();
+    expect(await screen.findByText("未命名客户")).toBeTruthy();
+    await settle();
+    expect(await screen.findByText("Lena Vogt")).toBeTruthy();
+    expect(calls).toContain("/leads/a");
+    const card = screen.getByText("Lena Vogt").closest("a")!;
+    expect(within(card).getByText("待确认")).toBeTruthy();
+    expect(screen.queryByText("整理中")).toBeNull();
+    expect(screen.getAllByRole("link")).toHaveLength(2); // 不把同事新建的客户插进来，也不删 a
+    expect(screen.getByRole("button", { name: "待确认 3" })).toBeTruthy();
+    const after = polls;
+    await settle();
+    await settle();
+    expect(polls).toBe(after);
+  });
+
+  it("没读到的整理中客户已被删除（详情 404）：卡片离开列表", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    serve((path) => {
+      if (path === "/leads/a") return new ApiError("不存在", 404);
+      if (!path.includes("/leads")) return null;
+      if (!path.includes("limit="))
+        return listPage([lead("a", { processing_state: "processing" }), casa()]);
+      return listPage([casa()]);
+    });
+    renderList();
+    expect(await screen.findByText("Lena Vogt")).toBeTruthy();
+    await settle();
+    await waitFor(() => expect(screen.queryByText("Lena Vogt")).toBeNull());
+    expect(screen.getByText("Marco Ruiz")).toBeTruthy();
   });
 });

@@ -111,6 +111,12 @@ def test_filters_cards_and_counts(env):  # noqa: F811
     admin_rows = {item["id"]: item for item in page(api, a1, fair)["items"]}
     assert all(admin_rows[i]["can_confirm"] for i in ids(admin))
 
+    # 客户详情带同一套卡片字段（列表轮询时改读详情更新被挤出第一页的卡片）。
+    for lead_id, row in rows.items():
+        detail = api("GET", f"/leads/{lead_id}", a2)
+        for field in ("confirmation_state", "display", "can_confirm", "recorder_name"):
+            assert detail[field] == row[field], (field, lead_id)
+
     # 已确认不含又有新补充的。
     assert ids(page(api, a2, fair, "&filter=confirmed")) == {done["id"]}
     # 我录的：跟显示的录入人走。

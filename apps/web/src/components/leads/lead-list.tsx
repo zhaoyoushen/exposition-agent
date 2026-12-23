@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { timezoneLabel } from "@/lib/exhibition-context";
+import { ApiError, apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
 import {
   FILTER_LABELS,
@@ -187,27 +188,71 @@ export function LeadList({
   }, [listKey, filter, query, page, pendingCount]);
 
   // 整理中的客户：轮询当前条件的第一页。读到的行整行替换（名字、卡片字段、confirmation_state、
-  // 整理状态都可能变了），“待确认”数量也换成新的；没读到的行（例如后面几页）不动，不重排。
+  // 整理状态都可能变了），“待确认”数量也换成新的；没读到、也不在整理的行（例如后面几页）不动，不重排。
+  //
+  // 正在整理、这次却没读到的行，可能是整理完后不再符合筛选（例如“已确认”里变成了待确认），也可能只是
+  // 同事新建的客户把它挤出了第一页（展位上几个人同时记录时常见）。所以不凭“没读到”就删：改读这位
+  // 客户的详情（详情带同一套卡片字段），按下面的规则处理（PO、协调者 2026-12-23）：
+  // - 404（客户已删除）：去掉；
+  // - 按服务器给的新状态明显不属于当前筛选（“已确认”里 confirmation_state 不是 confirmed，
+  //   “待确认”里 can_confirm 为 false）：去掉；
+  // - 其他（全部、我录的、有搜索词时前端判断不了是否还匹配）：更新这一行；整理结束后它不再是“整理中”，
+  //   也就不再为它轮询，直到下次搜索或重新读取。不重新跑整个搜索。
+  const checking = useRef(new Set<string>());
+  const pageRef = useRef(page);
+  useEffect(() => {
+    pageRef.current = page;
+  }, [page]);
+  const applyRow = useCallback((id: string, next: Lead | null) => {
+    setPage((old) => {
+      if (!old || !old.items.some((item) => item.id === id)) return old;
+      if (next) {
+        return { ...old, items: old.items.map((item) => (item.id === id ? next : item)) };
+      }
+      return {
+        ...old,
+        items: old.items.filter((item) => item.id !== id),
+        // offset 分页：去掉已加载的行后，下一页的起点跟着前移。
+        next_offset: old.next_offset === null ? null : Math.max(0, old.next_offset - 1),
+      };
+    });
+  }, []);
+  const recheck = useCallback(
+    async (row: Lead, current: LeadFilter) => {
+      if (checking.current.has(row.id)) return;
+      checking.current.add(row.id);
+      const mine = sequence.current;
+      try {
+        const detail = (await apiRequest(`/leads/${row.id}`)) as Lead;
+        if (mine !== sequence.current) return; // 列表已经按新条件重读，旧结果作废
+        const leaves =
+          (current === "confirmed" && detail.confirmation_state !== "confirmed") ||
+          (current === "pending" && !detail.can_confirm);
+        applyRow(row.id, leaves ? null : rowFromDetail(row, detail));
+      } catch (error) {
+        if (mine !== sequence.current) return;
+        // 客户已经被删除：去掉。其他失败（断网等）不动，下一轮轮询再试。
+        if (error instanceof ApiError && error.status === 404) applyRow(row.id, null);
+      } finally {
+        checking.current.delete(row.id);
+      }
+    },
+    [applyRow],
+  );
   const updateRows = useCallback(
     (fresh: { items: Lead[]; counts?: { pending: number } | null }) => {
       const rows = new Map(fresh.items.map((item) => [item.id, item]));
-      setPage((old) => {
-        if (!old) return old;
-        // 正在整理的行这次没读到：整理完后不再符合当前筛选或搜索词（例如“已确认”里变成了待确认，
-        // 或改了名字不再匹配），从列表里去掉，也就不再为它轮询（PO 2026-12-23）。
-        // 其他没读到的行（不在轮询范围里）不动。
-        const gone = (item: Lead) => item.processing_state === "processing" && !rows.has(item.id);
-        const removed = old.items.filter(gone).length;
-        return {
-          ...old,
-          items: old.items.filter((item) => !gone(item)).map((item) => rows.get(item.id) ?? item),
-          // offset 分页：去掉已加载的行后，下一页的起点跟着前移。
-          next_offset: old.next_offset === null ? null : Math.max(0, old.next_offset - removed),
-        };
-      });
+      const current = pageRef.current;
+      for (const item of current?.items ?? []) {
+        if (item.processing_state === "processing" && !rows.has(item.id))
+          void recheck(item, current!.filter);
+      }
+      setPage(
+        (old) => old && { ...old, items: old.items.map((item) => rows.get(item.id) ?? item) },
+      );
       if (fresh.counts) setPendingCount(fresh.counts.pending);
     },
-    [],
+    [recheck],
   );
   const pollPath = useMemo(
     () => leadListPath(exhibitionId, { filter, q: searchText }),
@@ -610,4 +655,20 @@ function Skeleton() {
       </ul>
     </div>
   );
+}
+
+/** 用客户详情更新列表里的一行：只取卡片用得到的字段，详情的记录、草稿不放进列表。 */
+function rowFromDetail(row: Lead, detail: Lead): Lead {
+  return {
+    ...row,
+    confirmed_data: detail.confirmed_data,
+    has_draft: detail.draft !== null,
+    confirmation_state: detail.confirmation_state,
+    display: detail.display,
+    can_confirm: detail.can_confirm,
+    processing_state: detail.processing?.state ?? row.processing_state,
+    recorder_name: detail.recorder_name,
+    first_captured_at: detail.first_captured_at,
+    first_captured_at_corrected: detail.first_captured_at_corrected,
+  };
 }

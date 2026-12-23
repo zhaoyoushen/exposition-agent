@@ -160,6 +160,8 @@ class LeadService:
             state = await customer_processing(repo, lead)
             view = {
                 **lead_view(repo.actor, details, names),
+                # 和客户列表的行同一套卡片字段（列表轮询时改读详情来更新被挤出第一页的卡片）。
+                **card_fields(repo.actor, details["confirmed_data"], details["draft"]),
                 "messages": [
                     message_view(repo.actor, row, state, names) for row in details["messages"]
                 ],
@@ -754,14 +756,27 @@ def card_view(actor: Actor, row: dict, names: dict[UUID, str]) -> dict:
     candidate = row.pop("pending_candidate", None)
     confirmer = row.pop("pending_confirmer_id", None)
     view = lead_view(actor, row, names)
-    has_draft = bool(row.get("has_draft"))
-    source = candidate if has_draft else row.get("confirmed_data")
-    view["confirmation_state"] = (
-        "pending" if has_draft else "confirmed" if row.get("confirmed_data") is not None else "none"
-    )
-    view["display"] = display_fields(source)
-    view["can_confirm"] = has_draft and actor.can_act_for(confirmer)
-    return view
+    draft = None
+    if row.get("has_draft"):
+        draft = {"candidate_data": candidate, "confirmer_id": confirmer}
+    return {**view, **card_fields(actor, row.get("confirmed_data"), draft)}
+
+
+def card_fields(actor: Actor, confirmed_data: object, draft: dict | None) -> dict:
+    """卡片字段的唯一算法（列表的行和客户详情都用，见 ``card_view``）。
+
+    ``draft`` 是这位客户的待确认草稿（至少有 ``candidate_data``、``confirmer_id``），没有时为 None。
+    客户详情也带这三个字段：客户列表轮询时，被挤出第一页的行改读客户详情来更新卡片（EA-19）。
+    """
+    has_draft = draft is not None
+    source = draft["candidate_data"] if has_draft else confirmed_data
+    return {
+        "confirmation_state": (
+            "pending" if has_draft else "confirmed" if confirmed_data is not None else "none"
+        ),
+        "display": display_fields(source),
+        "can_confirm": has_draft and actor.can_act_for(draft["confirmer_id"]),
+    }
 
 
 def display_fields(data: object) -> dict[str, str | None]:
