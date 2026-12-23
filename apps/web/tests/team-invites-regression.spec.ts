@@ -712,7 +712,11 @@ test.fixme("D2（EA-20）/join 的结果出现时读屏能知道：live 区域�
   test.setTimeout(180_000);
   const check = async (heading: string) => {
     await expect(firstHeading(page)).toHaveText(heading);
-    await expect.poll(() => announced(page, heading), { message: heading }).toBe(true);
+    // 软断言：一个状态没播报不挡住后面的状态，失败报告里能看到全部七种。
+    await expect
+      .configure({ soft: true })
+      .poll(() => announced(page, heading), { message: heading, timeout: 3_000 })
+      .toBe(true);
   };
   // 确认页 → 加入成功
   const t1 = await namedTeam(request, "d2a");
