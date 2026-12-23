@@ -15,6 +15,8 @@
   .capture > span:not(.mic) { font-size: 15px; color: #e3efe8; }
   .alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 4px; }
   .alt .btn { min-height: 64px; flex-direction: column; gap: 2px; font-size: 16px; }
+  /* EA-09 之前不显示“拍名片”：“打字记录”占满这一行，高度、字号不变，标题和副文案仍上下居中。 */
+  .alt.one { grid-template-columns: 1fr; }
   .alt .btn small { font-weight: 400; font-size: 13px; color: var(--muted); }
   /* 同步面板（同 05-02、17-05） */
   .sync-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
@@ -39,6 +41,9 @@
   .gone .t { color: var(--ink-2); }
   /* 录音被打断的提示条：和 02-02“已存到手机”同一个位置和样子（.toast），右侧“知道了”。不自动消失。 */
   .toast.keep > span { flex: 1; min-width: 0; }
+  /* 不是成功：用信息图标（白色），整句同一种颜色和字重；时长是一个不拆开的单位。 */
+  .toast.keep .info-ic { width: 22px; height: 22px; flex-shrink: 0; color: #fff; }
+  .toast.keep .dur { white-space: nowrap; }
   .toast.keep .btn.text { flex-shrink: 0; padding: 0 4px 0 8px; margin: -6px -4px -6px 0; }
 </style>
 <div class="board-title">
@@ -59,8 +64,8 @@
           <div class="sh"><h2 id="r1-t">还有 <span class="num">3</span> 条在这台手机上</h2><button class="btn ghost" type="button">关闭</button></div>
           <p id="r1-d">上传成功后会自动从手机删除。没上传的最多保留 7 天，到期自动删除。</p>
           <div class="card sync-list" tabindex="0" aria-label="这台手机上的内容，共 3 条" style="background:var(--paper);padding:0 14px;margin-bottom:14px">
-            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">无法上传</span><small>首次保存 <span class="num">03-12 10:18</span> · <span class="num when">3月19日 10:18</span> 删除</small><span class="why">服务器没有接受这条内容。</span><button class="drop" type="button" aria-label="放弃这条：未命名客户 · 录音">放弃这条</button></div>
-            <div class="sync-item"><span>未命名客户 · 名片</span><span class="chip flow"><span class="spin"></span>上传中</span><small>首次保存 今天 <span class="num">10:19</span> · <span class="num when">3月19日 10:19</span> 删除</small></div>
+            <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip fail">无法上传</span><small>首次保存 今天 <span class="num">10:18</span> · <span class="num when">3月19日 10:18</span> 删除</small><span class="why">服务器没有接受这条内容。</span><button class="drop" type="button" aria-label="放弃这条：未命名客户 · 录音">放弃这条</button></div>
+            <div class="sync-item"><span>未命名客户 · 文字</span><span class="chip flow"><span class="spin"></span>上传中</span><small>首次保存 今天 <span class="num">10:19</span> · <span class="num when">3月19日 10:19</span> 删除</small></div>
             <div class="sync-item"><span>未命名客户 · 录音</span><span class="chip local"><span class="dot"></span>等待网络</span><small>首次保存 今天 <span class="num">10:21</span> · <span class="num when">3月19日 10:21</span> 删除</small></div>
           </div>
           <button class="btn primary block" type="button">立即同步</button>
@@ -129,22 +134,21 @@
           <strong>说一位客户</strong>
           <span>点一下开始，说完再点一下</span>
         </button>
-        <div class="alt">
+        <div class="alt one">
           <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
-          <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
         </div>
         <div class="section-h"><h2>刚刚记的</h2><span>2 条</span></div>
         <ul class="list">
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
             <span class="meta"><span class="num">10:23</span><span>录音 <span class="num">0:42</span></span><span>联网后自动上传</span></span></li>
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
-            <span class="meta"><span class="num">10:19</span><span>名片</span></span></li>
+            <span class="meta"><span class="num">10:19</span><span>文字</span></span></li>
         </ul>
       </div>
-      <div class="toast keep" role="status"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>录音被打断了</b>，已存下 <span class="num">42</span> 秒。没说完的可以再录一条。</span><button class="btn text" type="button">知道了</button></div>
+      <div class="toast keep" role="status"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>录音被打断，已存下 <span class="dur"><span class="num">42</span> 秒</span>。</span><button class="btn text" type="button">知道了</button></div>
       {{TABBAR:record:5}}
     </div>
-    <p class="frame-caption">录音被打断（切到后台、来电、锁屏、麦克风轨道结束）：自动停止并存下，回到记录首页时出现这条提示条，位置和样子同 02-02“已存到手机”，但不自动消失，右侧“知道了”。点“知道了”、开始新录音或离开记录首页时消失。存下的这条照常进队列（列表第一条），不另加标记。</p>
+    <p class="frame-caption">录音被打断（切到后台、来电、锁屏、麦克风轨道结束）：自动停止并存下，回到记录首页时出现这条提示条，位置和样子同 02-02“已存到手机”，但不自动消失，右侧“知道了”；用信息图标（不是对勾，这不是成功），整句同一种颜色和字重，只说一句。点“知道了”、开始新录音或离开记录首页时消失。存下的这条照常进队列（列表第一条），不另加标记。首页按 EA-09 之前的样子画：没有“拍名片”，“打字记录”占满一行。</p>
   </div>
 
   <!-- 05 录音被打断 · 下次打开才发现 -->
@@ -163,21 +167,20 @@
           <strong>说一位客户</strong>
           <span>点一下开始，说完再点一下</span>
         </button>
-        <div class="alt">
+        <div class="alt one">
           <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
-          <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
         </div>
         <div class="section-h"><h2>刚刚记的</h2><span>2 条</span></div>
         <ul class="list">
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
             <span class="meta"><span class="num">10:16</span><span>录音 <span class="num">1:12</span></span><span>联网后自动上传</span></span></li>
           <li class="row"><span class="title">未命名客户</span><span class="chip local"><span class="dot"></span>在手机上</span>
-            <span class="meta"><span class="num">10:09</span><span>名片</span></span></li>
+            <span class="meta"><span class="num">10:09</span><span>文字</span></span></li>
         </ul>
       </div>
-      <div class="toast keep" role="status"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>上次的录音被打断了</b>，已存下 <span class="num">1</span> 分 <span class="num">12</span> 秒。没说完的可以再录一条。</span><button class="btn text" type="button">知道了</button></div>
+      <div class="toast keep" role="status"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>上次的录音被打断，已存下 <span class="dur"><span class="num">1</span> 分 <span class="num">12</span> 秒</span>。</span><button class="btn text" type="button">知道了</button></div>
       {{TABBAR:record:5}}
     </div>
-    <p class="frame-caption">下次打开才发现：上次录音时页面被关掉或被系统杀掉，打开应用时发现一份没转正的草稿，转成正式内容后在记录首页出这条提示条。文案开头换成“上次的录音被打断了”。时长不满 1 分钟写“N 秒”，否则写“1 分 12 秒”。消失条件同 20-04。</p>
+    <p class="frame-caption">下次打开才发现：上次录音时页面被关掉或被系统杀掉，打开应用时发现一份没转正的草稿，转成正式内容后在记录首页出这条提示条。文案开头换成“上次的录音被打断”。时长不满 1 分钟写“N 秒”，否则写“1 分 12 秒”；时长是一个不拆开的单位，不折行。消失条件同 20-04。</p>
   </div>
 </div>
