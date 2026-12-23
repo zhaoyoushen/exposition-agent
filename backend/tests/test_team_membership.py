@@ -167,15 +167,10 @@ def test_removed_member_history_transfer_and_rejoin(env):
     notes = api("GET", f"/exhibitions/{fair['id']}/conversation", a3)
     open_notes = [api.message(a3, notes["id"], f"a3 未分配 {n}") for n in range(2)]
     routed_note = api.message(a3, notes["id"], "a3 已分配")
-    api("POST", f"/messages/{routed_note['id']}/resolve", a3, {"target": "note"})
+    api.review(a3, routed_note, "note")
     assigned = api.message(a3, notes["id"], "a3 分配给客户")
     other_lead = api.lead(a2, fair["id"])
-    api(
-        "POST",
-        f"/messages/{assigned['id']}/resolve",
-        a3,
-        {"target": "existing", "lead_id": other_lead["id"]},
-    )
+    api.review(a3, assigned, "existing", other_lead["id"])
     old_epoch = a3["epoch"]
     old_headers = dict(a3["headers"])
     with world.sql(a1) as conn:
@@ -195,12 +190,7 @@ def test_removed_member_history_transfer_and_rejoin(env):
     assert all(m["created_by"] == a3["id"] for m in mine)
     # 管理员分配转交来的随手记：生成的客户记录录入人仍是 a3（was_removed_member）。
     target = api.lead(a1, fair["id"])
-    api(
-        "POST",
-        f"/messages/{open_notes[0]['id']}/resolve",
-        a1,
-        {"target": "existing", "lead_id": target["id"]},
-    )
+    api.review(a1, open_notes[0], "existing", target["id"])
     assert api("GET", f"/leads/{target['id']}", a1)["messages"][0]["created_by"] == a3["id"]
     # a3 的业务请求被拒绝；历史客户和记录仍在团队里，录入人名字保留。
     forbidden = api("GET", "/exhibitions", a3, status=403)
@@ -248,12 +238,7 @@ def test_removed_member_history_transfer_and_rejoin(env):
     api("POST", "/exhibitions", {**a3, "headers": old_headers}, {"name": "旧"}, 409)
     api("POST", "/exhibitions", a3, {"name": "新 epoch"}, 201)
     # 重新加入后，管理员仍能分配从 a3 转来的随手记。
-    api(
-        "POST",
-        f"/messages/{open_notes[1]['id']}/resolve",
-        a1,
-        {"target": "new", "lead_id": str(uuid4())},
-    )
+    api.review(a1, open_notes[1], "new", str(uuid4()))
 
 
 def test_processing_writeback_rejected_after_removal(env):

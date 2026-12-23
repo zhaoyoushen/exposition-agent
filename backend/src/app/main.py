@@ -22,13 +22,14 @@ from app.modules.exhibitions.presentation.router import router as workspace_rout
 from app.modules.identity.infrastructure.auth import SupabaseTokenVerifier
 from app.modules.identity.presentation.router import router as team_router
 from app.modules.leads.application.service import LeadService
+from app.modules.leads.domain.capture_time import capture_max_future
 from app.modules.leads.infrastructure.executor import ProcessingExecutor
 from app.modules.leads.infrastructure.model_factory import create_models
 from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 from app.modules.leads.presentation.router import router as leads_router
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
-from app.shared.infrastructure.config import Settings
+from app.shared.infrastructure.config import Settings, enforce_startup_policies
 from app.shared.infrastructure.role_check import assert_runtime_role, install_role_guard
 from app.shared.infrastructure.tracing_guard import enforce_tracing_policy
 
@@ -54,6 +55,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     # 先于模型装配：生产环境配置了追踪开关就拒绝启动，其他环境强制关闭后继续。
     enforce_tracing_policy(settings.app_env)
+    enforce_startup_policies(settings)
+    if settings.capture_max_future_days:
+        logger.warning(
+            "capture_max_future_days=%s (test only: future capture times are accepted)",
+            settings.capture_max_future_days,
+        )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -75,7 +82,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async def run_processing(run_id: UUID, user_id: UUID) -> None:
             # 每个任务用执行人自己的短事务；模型从 app.state 读取，测试替换后立即生效。
             await LeadService(
-                SqlLeadUnitOfWork(application.state.session_factory, user_id),
+                SqlLeadUnitOfWork(
+                    application.state.session_factory,
+                    user_id,
+                    max_future=capture_max_future(settings),
+                ),
                 application.state.extractor,
                 application.state.summarizer,
                 application.state.processing,

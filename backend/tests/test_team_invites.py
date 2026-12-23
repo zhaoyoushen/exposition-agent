@@ -405,12 +405,7 @@ def test_remove_member_transfers_notes_and_blocks_later_uploads(env):
     notes = api("GET", f"/exhibitions/{fair['id']}/conversation", a3)
     open_notes = [api.message(a3, notes["id"], f"a3 未分配 {n}") for n in range(2)]
     assigned = api.message(a3, notes["id"], "a3 已分配")
-    api(
-        "POST",
-        f"/messages/{assigned['id']}/resolve",
-        a3,
-        {"target": "new", "lead_id": str(uuid4())},
-    )
+    api.review(a3, assigned, "new", str(uuid4()))
     # 管理员在这个展会已有随手记：转来的接在后面，序号连续。
     mine = api("GET", f"/exhibitions/{fair['id']}/conversation", a1)
     api.message(a1, mine["id"], "a1 自己的")

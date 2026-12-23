@@ -30,3 +30,4 @@ class ReceiptKind(StrEnum):
     DRAFT_EDIT = "draft_edit"  # 编辑草稿：request_id
     DRAFT_CONFIRM = "draft_confirm"  # 确认草稿：request_id
     PROCESS = "process"  # AI 整理：attempt_id
+    REVIEW_SUBMIT = "review_submit"  # 提交核对后的文字（EA-07）：request_id

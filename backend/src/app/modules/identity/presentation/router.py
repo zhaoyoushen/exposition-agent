@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.identity.application.service import TeamService
@@ -30,6 +30,7 @@ from app.presentation.dependencies import (
     team_change_service,
     team_service,
 )
+from app.shared.infrastructure.data_flow import data_flow
 
 router = APIRouter(prefix="/api/v1", tags=["team"])
 # function scope 使事务在响应发送前提交；提交失败不能先给用户一个成功响应。
@@ -49,12 +50,26 @@ class TeamResponse(BaseModel):
     can_edit: bool
 
 
+class Destination(BaseModel):
+    recipient: Literal["own_server", "third_party"]
+    name: str
+    outside_mainland_china: bool
+
+
+class DataFlow(BaseModel):
+    """录音和文字会发给谁（Q21）：前端据此选数据去向说明的写法。"""
+
+    transcription: Destination
+    extraction: Destination
+
+
 class MeResponse(BaseModel):
     user_id: UUID
     display_name: str
     role: Literal["admin", "member"]
     membership_epoch: UUID
     team: TeamResponse
+    data_flow: DataFlow
 
 
 class UpdateTeam(BaseModel):
@@ -68,8 +83,13 @@ class UpdateTeam(BaseModel):
 
 
 @router.get("/me", response_model=MeResponse)
-async def get_me(service: MeService) -> dict:
-    return await service.me()
+async def get_me(service: MeService, request: Request) -> dict:
+    """当前用户和团队；``data_flow`` 来自服务器配置（``shared/infrastructure/data_flow.py``）。"""
+    settings = request.app.state.settings
+    return {
+        **await service.me(),
+        "data_flow": data_flow(settings.stt_provider, settings.ai_provider),
+    }
 
 
 @router.get("/team", response_model=TeamResponse)

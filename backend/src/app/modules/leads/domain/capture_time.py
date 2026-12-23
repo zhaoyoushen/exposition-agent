@@ -22,8 +22,20 @@ MAX_PAST = timedelta(days=90)
 MAX_FUTURE = timedelta(minutes=5)
 
 
+def capture_max_future(settings) -> timedelta:
+    """未来上限：正常 5 分钟；测试环境可用 ``CAPTURE_MAX_FUTURE_DAYS`` 放宽（架构师 Q15）。
+
+    只放宽“手机上报的时间可以比收到时间晚多少”，不平移收到时间：没有上报手机时间的记录
+    仍然存服务器收到的时间，“今天”、排序和显示都不受影响。生产环境非 0 时 API 不启动。
+    """
+    days = getattr(settings, "capture_max_future_days", 0) or 0
+    return timedelta(days=days) if days else MAX_FUTURE
+
+
 def resolve_captured_at(
-    client_captured_at: datetime | None, received_at: datetime
+    client_captured_at: datetime | None,
+    received_at: datetime,
+    max_future: timedelta = MAX_FUTURE,
 ) -> tuple[datetime, bool]:
     """返回 (实际采用的记录时间, 是否已校正)。两个时间都必须带时区。"""
     if received_at.tzinfo is None or (
@@ -32,6 +44,6 @@ def resolve_captured_at(
         raise ValueError("captured_at timestamps must be timezone-aware")
     if client_captured_at is None:
         return received_at, False
-    if received_at - MAX_PAST <= client_captured_at <= received_at + MAX_FUTURE:
+    if received_at - MAX_PAST <= client_captured_at <= received_at + max_future:
         return client_captured_at, False
     return received_at, True
