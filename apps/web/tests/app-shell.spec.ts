@@ -966,10 +966,31 @@ for (const [label, timezone] of [
     page,
   }) => {
     await stub(page, backend({ last: FRANKFURT }));
+    const iana = timezone !== "Europe/Berlin";
+    if (iana)
+      // 模拟不支持时区名称的浏览器：带 timeZoneName 时抛 RangeError，页面退回 IANA 名
+      // （Edge 会显示“阿根廷标准时间”，看不到退回写法；Designer 要求截图画出退回）。
+      await page.addInitScript(() => {
+        const Original = Intl.DateTimeFormat;
+        const Patched = function (
+          locales?: string | string[],
+          options?: Intl.DateTimeFormatOptions,
+        ) {
+          if (options?.timeZoneName) throw new RangeError("timeZoneName not supported");
+          return new Original(locales, options);
+        } as unknown as typeof Intl.DateTimeFormat;
+        Object.assign(Patched, Original);
+        Intl.DateTimeFormat = Patched;
+      });
     await page.route(`**/api/v1/leads/${LEAD_ID}`, (route) => json(route, detail(timezone)));
     await page.goto(`/leads/${LEAD_ID}`);
     const titles = page.getByTestId("record-title-line");
     await expect(titles).toHaveCount(3);
+    if (iana) {
+      // IANA 名整体是一个单位，只在“/”后面可以折行（两个 <wbr>）。
+      await expect(titles.nth(0)).toContainText("America/Argentina/Buenos_Aires");
+      await expect(titles.nth(0).locator("wbr")).toHaveCount(2);
+    }
     const time = timezone === "Europe/Berlin" ? "03-12 10:14" : "03-12 06:14";
     await expect(titles.nth(0)).toContainText(`第 1 条 · 王小雨 · ${time}`);
     await expect(titles.nth(0).getByText("时间已校正")).toHaveCount(0);

@@ -212,14 +212,18 @@ function Editor({ leadId }: { leadId: string }) {
     <div>
       {lead && <p className="eyebrow">{lead.exhibition_name} · 当前客户</p>}
       <h1 className="m-0 mt-1 mb-3 text-name font-bold [overflow-wrap:anywhere]">
-        {lead
-          ? leadTitle(
+        {lead ? (
+          <TitleText
+            text={leadTitle(
               lead.draft?.candidate_data,
               lead.confirmed_data,
               lead.first_captured_at,
               leadTimezone(lead, current),
-            )
-          : "客户记录"}
+            )}
+          />
+        ) : (
+          "客户记录"
+        )}
       </h1>
       {error && (
         <p role="alert" className="error-message">
@@ -491,6 +495,18 @@ function DraftForm({
         </button>
       </div>
     </form>
+  );
+}
+
+/** “未命名客户 · 03-12 10:14”里的时间用等宽数字（样稿 18-02）；其他标题原样显示。 */
+function TitleText({ text }: { text: string }) {
+  const prefix = "未命名客户 · ";
+  if (!text.startsWith(prefix)) return <>{text}</>;
+  return (
+    <>
+      {prefix}
+      <span className="tabular-nums">{text.slice(prefix.length)}</span>
+    </>
   );
 }
 
