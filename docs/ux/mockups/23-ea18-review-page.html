@@ -349,6 +349,7 @@ body {
   .field .fix { font-size: 14px; color: var(--signal-ink); font-weight: 600; }
   .field.focus { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
   .field input:placeholder-shown { min-height: 26px; }
+  .field input::placeholder { color: var(--muted); opacity: 1; } /* 占位文字用 muted（对白 5.63:1），同搜索框的占位 */
   .rec-meta { font-size: 14px; color: var(--muted); margin: 14px 4px; }
   /* DRAFT_SUPERSEDED：表单上方一行 + 次按钮（同 19-07）；保存按钮上方的红字（同 19-16，新布局里在底部操作栏里） */
   .form-note { margin: 16px 4px 12px; display: grid; gap: 10px; justify-items: start; }
@@ -437,7 +438,7 @@ body {
         <div class="group-h">下一步</div>
         <div class="card">
           <label class="field"><span>下一步</span><input value="发报价和样品照片"></label>
-          <label class="field"><span>跟进日期</span><input value="" placeholder=""><span class="raw">原话：“展会结束后两周左右”</span></label>
+          <label class="field"><span>跟进日期</span><input value="" placeholder="选一个日期"><span class="raw">原话：“展会结束后两周左右”</span></label>
         </div>
         <div class="group-h">没提到的 <small>留空不会导出猜测值</small></div>
         <div class="card"><div class="empty"><span>起订量、负责人、备注</span><button type="button">填写</button></div></div>
@@ -445,7 +446,7 @@ body {
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
-    <p class="frame-caption">23-02 原话有值、跟进日期为空（AI 没能算出日期，页面已向下滚动）：“跟进日期”这一行不收起，空着显示，下面照常有原话，让用户自己填日期。跟进日期为空时不显示“记录时间已校正，请核对这个日期。”。原话和跟进日期都空时才收进“没提到的”。</p>
+    <p class="frame-caption">23-02 原话有值、跟进日期为空（AI 没能算出日期，页面已向下滚动）：“跟进日期”这一行不收起，输入框显示占位文字“选一个日期”（<code>muted</code>），下面照常有原话，让用户自己填日期。跟进日期为空时不显示“记录时间已校正，请核对这个日期。”。原话和跟进日期都空时才收进“没提到的”。</p>
   </div>
 
   <!-- 23-03 补充的记录引起 -->
