@@ -251,7 +251,9 @@ test("03b-8 结果不明确 C：接受回应丢失且自动核对也失败 → 1
     await route.fetch();
     await route.fulfill(lost(502));
   });
+  // 断网：核对邀请和读取当前团队都失败（EA-20 F1 之后，预览说不了话时还要读团队 id 来判断）。
   await page.route("**/api/v1/invites/preview", (route) => route.abort("internetdisconnected"));
+  await page.route("**/api/v1/team", (route) => route.abort("internetdisconnected"));
   await page.getByRole("button", { name: "加入", exact: true }).click();
   await expect(page.getByText("没能确认是否加入成功")).toBeVisible();
   await expect(page.getByText(recheckText.network)).toBeVisible();
@@ -285,6 +287,7 @@ test("03b-9 结果不明确 D：接受没到服务器且核对失败 → 网络�
   const calls = trackApi(page);
   await page.route("**/api/v1/invites/accept", (route) => route.abort("timedout"));
   await page.route("**/api/v1/invites/preview", (route) => route.abort("internetdisconnected"));
+  await page.route("**/api/v1/team", (route) => route.abort("internetdisconnected"));
   await page.getByRole("button", { name: "加入", exact: true }).click();
   await expect(page.getByText("没能确认是否加入成功")).toBeVisible();
   await page.unroute("**/api/v1/invites/preview");
@@ -307,8 +310,11 @@ test("03b-10 加入中刷新（服务器没收到）：刷新后先核对，回�
   // 请求停在浏览器里，不到服务器。不能 unroute：那会让挂起的请求立即失败，制造出测试自己的假象。
   await page.route("**/api/v1/invites/accept", () => new Promise(() => {}));
   page.on("dialog", (d) => void d.accept());
+  // 点“加入”后先读当前团队（加入前的团队 id，EA-20 F1），再发接受：等接受真的发出去再开始计数。
+  const sent = page.waitForRequest("**/api/v1/invites/accept");
   await page.getByRole("button", { name: "加入", exact: true }).click();
   await expect(page.getByRole("button", { name: "正在加入" })).toBeVisible();
+  await sent;
   const calls = trackApi(page);
   await page.reload();
   await expect(confirmHeading(page, teamName)).toBeVisible({ timeout: 30_000 });
@@ -554,6 +560,8 @@ test("03b-17 /join 15-07 三种原因的原文：没有回应、超时、服务�
       await route.fulfill(lost(502));
     });
     await page.route("**/api/v1/invites/preview", (route) => failWith(route, reason));
+    // 预览说不了话时还要读当前团队（EA-20 F1）：同样的原因读不到，才是“没能确认”。
+    await page.route("**/api/v1/team", (route) => failWith(route, reason));
     await page.getByRole("button", { name: "加入", exact: true }).click();
     const banner = page.getByRole("alert").filter({ hasText: "没能确认是否加入成功" });
     await expect(banner).toBeVisible({ timeout: 20_000 });

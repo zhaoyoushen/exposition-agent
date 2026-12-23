@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  exhibitionListSubtitle,
   calendarDaysBetween,
   chooseCurrentExhibition,
   exhibitionDay,
@@ -126,16 +127,34 @@ describe("顶部条副标题（states.md §0）", () => {
     expect(exhibitionSubtitle(show("a", "2026-03-12", "2026-03-14"), NOW)).toMatch(/^第 1 天 · /);
   });
 
-  it("开始之前“M月D日开始”；结束之后“已结束 · 短日期范围”；没有日期“日期待定”", () => {
+  it("开始之前“M月D日开始”；结束之后“已结束 · 开始日期”；没有日期“日期待定”", () => {
     expect(exhibitionSubtitle(show("a", "2026-05-01", "2026-05-03"), NOW)).toMatch(
       /^5月1日开始 · /,
     );
     expect(exhibitionSubtitle(show("a", "2026-03-13", null), NOW)).toMatch(/^3月13日开始 · /);
-    expect(exhibitionSubtitle(show("a", "2026-01-05", "2026-01-08"), NOW)).toBe(
-      "已结束 · 1月5日–8日",
-    );
+    // 顶部条和切换面板：已结束只写开始日期（EA-20 第 4 条）。
+    expect(exhibitionSubtitle(show("a", "2026-01-05", "2026-01-08"), NOW)).toBe("已结束 · 1月5日");
     expect(exhibitionSubtitle(show("a", "2026-03-11", null), NOW)).toBe("已结束 · 3月11日");
     expect(exhibitionSubtitle(show("a", null, null), NOW)).toMatch(/^日期待定 · /);
+  });
+
+  it("往年已结束的展会带年份，跨年的展会按开始日期的年份（EA-20 第 4 条）", () => {
+    expect(exhibitionSubtitle(show("a", "2025-09-12", "2025-09-15"), NOW)).toBe(
+      "已结束 · 2025年9月12日",
+    );
+    expect(exhibitionSubtitle(show("a", "2025-12-30", "2026-01-02"), NOW)).toBe(
+      "已结束 · 2025年12月30日",
+    );
+  });
+
+  it("“我的展会”列表里已结束的展会写完整的日期范围", () => {
+    expect(exhibitionListSubtitle(show("a", "2026-01-05", "2026-01-08"), NOW)).toBe(
+      "已结束 · 1月5日–8日",
+    );
+    expect(exhibitionListSubtitle(show("a", "2025-12-30", "2026-01-02"), NOW)).toBe(
+      "已结束 · 2025年12月30日–2026年1月2日",
+    );
+    expect(exhibitionListSubtitle(show("a", "2026-05-01", null), NOW)).toMatch(/^5月1日开始 · /);
   });
 
   it("短日期范围：同月、跨月、跨年、同一天", () => {

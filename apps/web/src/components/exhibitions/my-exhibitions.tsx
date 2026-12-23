@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { apiRequest } from "@/lib/api-client";
-import { exhibitionSubtitle, type Exhibition } from "@/lib/exhibition-context";
+import { exhibitionListSubtitle, type Exhibition } from "@/lib/exhibition-context";
+import { FAILURE_TEXT, failureReason } from "@/lib/team-api";
 import { ShellGate } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
 import { Button, buttonClassName } from "../ui/button";
@@ -14,6 +15,8 @@ import { StatusChip } from "../ui/status-chip";
 
 /**
  * 我的展会列表：每行点进去把它设为当前展会并打开客户列表；右侧“设置”进入展会设置。
+ * 先列出已有展会，列表下面是“新建展会”按钮（EA-20 第 3 条）；一个展会都没有时是空状态的主按钮。
+ * 已结束的展会写完整的日期范围（exhibitionListSubtitle），顶部条和切换面板只写开始日期。
  *
  * 列表先用外壳已读取的展会（最多 100 个），“加载更多”再按页读取，不重复请求第一页。
  */
@@ -44,7 +47,7 @@ export function MyExhibitions() {
       setMore((old) => [...old, ...page.items]);
       setNextOffset(page.next_offset);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "加载失败。");
+      setError(FAILURE_TEXT[failureReason(err)]);
     } finally {
       setBusy(false);
     }
@@ -52,12 +55,7 @@ export function MyExhibitions() {
 
   return (
     <ShellGate>
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h1 className="m-0 text-title font-bold">我的展会</h1>
-        <Link href="/me/exhibitions/new" className={buttonClassName({ variant: "secondary" })}>
-          新建展会
-        </Link>
-      </div>
+      <h1 className="m-0 mb-3 text-title font-bold">我的展会</h1>
       {error ? (
         <p role="alert" className="m-0 mb-3 text-meta text-alert-ink">
           {error}
@@ -90,8 +88,9 @@ export function MyExhibitions() {
                   <span className="min-w-0 truncate text-body font-bold text-ink">{item.name}</span>
                   {item.id === current?.id ? <StatusChip tone="confirmed">当前</StatusChip> : null}
                 </span>
-                <span className="truncate text-meta text-muted">
-                  {exhibitionSubtitle(item, now)}
+                {/* 完整日期范围放不下时折成两行，不省略（states.md 通用规则“展会日期”）。 */}
+                <span className="text-meta text-muted [overflow-wrap:anywhere]">
+                  {exhibitionListSubtitle(item, now)}
                 </span>
               </button>
               <Link
@@ -113,6 +112,14 @@ export function MyExhibitions() {
         <Button variant="ghost" block className="mt-2" disabled={busy} onClick={loadMore}>
           {busy ? "正在加载" : "加载更多"}
         </Button>
+      ) : null}
+      {rows.length ? (
+        <Link
+          href="/me/exhibitions/new"
+          className={buttonClassName({ variant: "secondary", block: true, className: "mt-4" })}
+        >
+          新建展会
+        </Link>
       ) : null}
     </ShellGate>
   );
