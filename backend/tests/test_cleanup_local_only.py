@@ -45,7 +45,7 @@ STACK_DB_PORT = 54322
 LOCAL_DSN = f"postgresql://postgres:postgres@127.0.0.1:{STACK_DB_PORT}/postgres"
 
 
-# ---------------------------------------------------------------- 测试工具
+# ---- 测试工具
 
 
 @pytest.fixture(autouse=True)
@@ -53,6 +53,11 @@ def clean_env(monkeypatch):
     """每个测试从“没有代理、没有 PG* 变量”开始，避免开发机自己的设置影响结果。"""
     for name in (*PROXY_VARS, "NO_PROXY", "no_proxy", *PG_VARS):
         monkeypatch.delenv(name, raising=False)
+    # local_stack 每个进程只提示一次被忽略的 PG* 变量；每个测试都要能看到这一行。
+    # 经被测函数自己的全局变量清空，确保清的就是 connect_local 实际使用的那个集合。
+    # 修复前（main）没有 connect_local，这一步什么都不做，证明测试照常运行并失败。
+    connect = getattr(team_support, "connect_local", None)
+    getattr(connect, "__globals__", {}).get("_warned_env", set()).clear()
 
 
 class EmptyResult(list):
@@ -263,7 +268,7 @@ def restore_cli_settings():
     cli.Settings = original
 
 
-# ---------------------------------------------------------------- 验收 1/9：PG* 不能改变数据库目标
+# ---- 验收 1/9：PG* 不能改变数据库目标
 
 
 def db_targets(settings, auth_url):
@@ -284,9 +289,10 @@ def test_pg_env_cannot_redirect_db_connection(monkeypatch, capfd, stack, target)
     修复前：libpq 采用 PGHOSTADDR，连接到了诱饵。修复后：连接到 127.0.0.1:P，诱饵 0 个连接，
     stderr 有一行提示忽略了哪些变量。两个监听器都只接受连接就关闭，所以被测代码随后报连接错误。
     """
-    with listening("127.0.0.1", mode="close") as real, listening(
-        "127.0.0.2", port=real.port, mode="close"
-    ) as decoy:
+    with (
+        listening("127.0.0.1", mode="close") as real,
+        listening("127.0.0.2", port=real.port, mode="close") as decoy,
+    ):
         dsn = f"postgresql://postgres:x@127.0.0.1:{real.port}/postgres"
         auth_url = f"http://127.0.0.1:{free_port()}"
         stack(api_url=auth_url, db_url=dsn)
@@ -301,7 +307,7 @@ def test_pg_env_cannot_redirect_db_connection(monkeypatch, capfd, stack, target)
     assert all(name in err for name in ("PGHOST", "PGHOSTADDR", "PGPORT")), err
 
 
-# ---------------------------------------------------------------- 验收 2：PGSERVICE/PGSERVICEFILE 直接拒绝
+# ---- 验收 2：PGSERVICE/PGSERVICEFILE 直接拒绝
 
 
 @pytest.mark.parametrize("name", ["PGSERVICE", "PGSERVICEFILE"])
@@ -314,13 +320,16 @@ def test_pg_service_env_refuses_before_connecting(monkeypatch, tmp_path, db_call
         delete_test_users(LOCAL_DSN, auth_url + "/auth/v1", {}, [str(uuid4())])
     code, error = run_cli(settings_for(auth_url))
     assert (code, error) == (1, None)
-    for helper in (lambda: as_admin(settings_for(auth_url)), lambda: as_user(settings_for(auth_url), None)):
+    for helper in (
+        lambda: as_admin(settings_for(auth_url)),
+        lambda: as_user(settings_for(auth_url), None),
+    ):
         with pytest.raises(CleanupRefused, match=name), helper():
             pass
     assert db_calls == [], "设置了 PGSERVICE/PGSERVICEFILE 仍然连接了数据库"
 
 
-# ---------------------------------------------------------------- 验收 6/9：代理变量不能接走 Auth 请求
+# ---- 验收 6/9：代理变量不能接走 Auth 请求
 
 
 def auth_targets(auth_url: str):
@@ -366,7 +375,29 @@ def test_proxy_env_cannot_route_auth_requests(monkeypatch, db_calls, stack, name
         assert any(r["tls"] for r in auth.requests)
 
 
-# ---------------------------------------------------------------- 验收 1：本地 Supabase 上的真实连接
+# ---- CLI 子进程：不带代理变量，关闭遥测
+
+
+def test_supabase_status_runs_cli_without_proxy_and_telemetry(monkeypatch):
+    """``supabase status`` 子进程不继承代理变量，并关闭 CLI 遥测（否则遥测经代理发往 PostHog）。"""
+    import local_stack
+
+    seen: dict = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(stdout='{"API_URL": "http://127.0.0.1:54321"}')
+
+    monkeypatch.setattr(local_stack.subprocess, "run", fake_run)
+    for name in PROXY_VARS:
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    assert local_stack.local_supabase_status() == {"API_URL": "http://127.0.0.1:54321"}
+    env = seen["env"]
+    assert not [key for key in env if key.lower() in ("http_proxy", "https_proxy", "all_proxy")]
+    assert env["SUPABASE_TELEMETRY_DISABLED"] == "1" and env["DO_NOT_TRACK"] == "1"
+
+
+# ---- 验收 1：本地 Supabase 上的真实连接
 
 
 @pytest.mark.skipif(
@@ -383,7 +414,10 @@ def test_proxy_env_cannot_route_auth_requests(monkeypatch, db_calls, stack, name
     ids=["PGHOST", "PGHOSTADDR", "PGPORT", "all"],
 )
 def test_pg_env_ignored_against_local_stack(monkeypatch, capfd, env):
-    """PG* 指向 192.0.2.1（TEST-NET-1）或错误端口时，仍连到本机栈，驱动报告的对端是回环地址和预期端口。"""
+    """PG* 指向 192.0.2.1（TEST-NET-1）或错误端口时，仍连到本机栈。
+
+    驱动报告的对端必须是回环地址和预期端口。
+    """
     from app.shared.infrastructure.config import Settings
 
     settings = Settings()
@@ -395,4 +429,165 @@ def test_pg_env_ignored_against_local_stack(monkeypatch, capfd, env):
             assert ip_address(conn.info.hostaddr).is_loopback
             assert conn.info.port == expected
             assert conn.execute("SELECT 1 AS one").fetchone()["one"] == 1
-    assert all(name in capfd.readouterr().err for name in env)
+    err = capfd.readouterr().err
+    assert all(name in err for name in env), err
+
+
+# ---- 验收 3：连接串本身不明确，连接前拒绝
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "postgresql://postgres:x@127.0.0.1:54322/postgres?host=db.example.com",
+        "postgresql://postgres:x@127.0.0.1:54322/postgres?hostaddr=127.0.0.1",
+        "postgresql://postgres:x@127.0.0.1:54322/postgres?hostaddr=10.0.0.5",
+        "service=prod",
+        "postgresql://postgres:x@127.0.0.1:54322,127.0.0.1:54322/postgres",
+        "postgresql:///postgres",
+        "dbname=postgres port=54322",
+        "postgresql://postgres@%2Ftmp:54322/postgres",
+        "host=/var/run/postgresql port=54322 dbname=postgres",
+    ],
+    ids=[
+        "?host",
+        "?hostaddr-loopback",
+        "?hostaddr",
+        "service",
+        "two-hosts",
+        "no-host-url",
+        "no-host-kv",
+        "socket-url",
+        "socket-kv",
+    ],
+)
+def test_ambiguous_dsn_refused_before_connecting(db_calls, stack, dsn):
+    stack(api_url="http://127.0.0.1:54321")
+    from local_stack import connect_local
+
+    with pytest.raises(CleanupRefused):
+        connect_local(dsn)
+    with pytest.raises(CleanupRefused):
+        delete_test_users(dsn, "http://127.0.0.1:54321/auth/v1", {}, [str(uuid4())])
+    assert db_calls == []
+
+
+# ---- 验收 4：驱动报告的对端不是本机
+
+
+@pytest.mark.parametrize(
+    ("hostaddr", "port"),
+    [("203.0.113.10", STACK_DB_PORT), ("127.0.0.1", 5432), ("", STACK_DB_PORT), (None, None)],
+    ids=["non-loopback", "wrong-port", "empty", "unknown"],
+)
+def test_unexpected_peer_refused_before_any_statement(monkeypatch, stack, hostaddr, port):
+    stack(api_url="http://127.0.0.1:54321")
+    fake = FakeConnection(hostaddr=hostaddr, port=port)
+    monkeypatch.setattr(psycopg, "connect", lambda *a, **k: fake)
+    with pytest.raises(CleanupRefused, match="对端"):
+        with as_admin(settings_for("http://127.0.0.1:54321")):
+            pass
+    assert fake.statements == [] and fake.closed
+
+
+def test_connect_passes_only_explicit_loopback_parameters(db_calls, stack):
+    """libpq 只对没给的参数读环境变量：host、hostaddr、port 必须都显式给出。
+
+    连接串里的其他参数（sslmode、options 等）不传给 libpq。
+    """
+    stack(api_url="http://127.0.0.1:54321")
+    with as_admin(
+        settings_for("http://127.0.0.1:54321", LOCAL_DSN + "?sslmode=disable&options=-c")
+    ):
+        pass
+    ((args, kwargs),) = db_calls
+    assert args == ()
+    assert {k: kwargs[k] for k in ("host", "hostaddr", "port")} == {
+        "host": "127.0.0.1",
+        "hostaddr": "127.0.0.1",
+        "port": STACK_DB_PORT,
+    }
+    assert "sslmode" not in kwargs and "options" not in kwargs and "service" not in kwargs
+
+
+# ---- 验收 5：端口与正在运行的栈不一致
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "postgresql://postgres:x@127.0.0.1:54399/postgres",
+        "postgresql://postgres:x@[::1]:54322/postgres",
+    ],
+    ids=["other-port", "other-loopback-host"],
+)
+def test_dsn_not_matching_running_stack_refused(db_calls, stack, dsn):
+    stack(api_url="http://127.0.0.1:54321")
+    with pytest.raises(CleanupRefused, match="DB_URL"):
+        delete_test_users(dsn, "http://127.0.0.1:54321/auth/v1", {}, [str(uuid4())])
+    with pytest.raises(CleanupRefused, match="DB_URL"):
+        with as_admin(settings_for("http://127.0.0.1:54321", dsn)):
+            pass
+    assert db_calls == []
+
+
+# ---- 验收 7：HTTP 地址不是字面回环地址
+
+
+@pytest.mark.parametrize(
+    "host_part",
+    [
+        "localhost",
+        "10.0.0.5",
+        "127.0.0.1.evil.test",
+        "user@127.0.0.1",
+        "user:pw@127.0.0.1",
+        "evil.test@127.0.0.1",
+        "127.0.0.1@evil.test",
+    ],
+)
+def test_non_literal_loopback_auth_url_refused_without_request(db_calls, stack, host_part):
+    with listening() as auth:
+        url = f"http://{host_part}:{auth.port}"
+        stack(api_url=f"http://127.0.0.1:{auth.port}")
+        with pytest.raises(CleanupRefused):
+            delete_test_users(LOCAL_DSN, url + "/auth/v1", {"apikey": FAKE_KEY}, [str(uuid4())])
+        with pytest.raises(CleanupRefused):
+            LocalAuth(settings_for(url))
+        code, error = run_cli(settings_for(url))
+    assert (code, error) == (1, None)
+    assert auth.requests == [] and db_calls == []
+
+
+def test_auth_url_not_matching_running_stack_refused(db_calls, stack):
+    with listening() as auth, listening() as other:
+        stack(api_url=f"http://127.0.0.1:{other.port}")
+        url = f"http://127.0.0.1:{auth.port}/auth/v1"
+        with pytest.raises(CleanupRefused, match="API_URL"):
+            delete_test_users(LOCAL_DSN, url, {"apikey": FAKE_KEY}, [str(uuid4())])
+    assert auth.requests == [] and other.requests == [] and db_calls == []
+
+
+def test_ipv6_loopback_auth_url_accepted(db_calls, stack):
+    with listening("::1") as auth:
+        url = f"http://[::1]:{auth.port}"
+        stack(api_url=url)
+        delete_test_users(LOCAL_DSN, url + "/auth/v1", {"apikey": FAKE_KEY}, [str(uuid4())])
+    assert [r["line"].split(" ")[0] for r in auth.requests] == ["DELETE"]
+
+
+# ---- 验收 8：3xx 不跟随，清理失败
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_redirect_not_followed_and_fails(db_calls, stack, status):
+    with listening("127.0.0.2") as elsewhere:
+        location = f"http://127.0.0.2:{elsewhere.port}/auth/v1/admin/users/x"
+        with listening(status=status, headers=[("Location", location)]) as auth:
+            url = f"http://127.0.0.1:{auth.port}"
+            stack(api_url=url)
+            with pytest.raises(CleanupRefused, match="重定向"):
+                delete_test_users(LOCAL_DSN, url + "/auth/v1", {"apikey": FAKE_KEY}, [str(uuid4())])
+            code, error = run_cli(settings_for(url))
+    assert (code, error) == (1, None)
+    assert len(auth.requests) == 2 and elsewhere.requests == []

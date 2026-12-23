@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from local_stack import connect_local
 from psycopg.rows import dict_row
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -70,13 +71,13 @@ def env(local_users):  # noqa: F811
 
 def connect(world, user):
     """手动管理事务的 app_runtime 连接（调用方负责 commit/rollback/close）。"""
-    conn = psycopg.connect(runtime_url(world.settings), row_factory=dict_row)
+    conn = connect_local(runtime_url(world.settings), row_factory=dict_row)
     conn.execute("SELECT set_config('app.user_id', %s, true)", [user["id"]])
     return conn
 
 
 def wait_until_blocked(world, pid: int, timeout: float = 5.0) -> None:
-    with psycopg.connect(runtime_url(world.settings), autocommit=True) as probe:
+    with connect_local(runtime_url(world.settings), autocommit=True) as probe:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             row = probe.execute(

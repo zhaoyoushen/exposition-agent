@@ -22,10 +22,9 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-import httpx
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from local_stack import connect_local, local_http_client
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 from team_support import Api, World, admin_url, as_admin, as_user, local_supabase_status
@@ -460,7 +459,7 @@ def test_new_public_objects_are_not_granted_to_api_roles(local_users):  # noqa: 
     上线前可以对云端库原样运行。"""
     settings, _ = local_users
     suffix = uuid4().hex[:8]
-    with psycopg.connect(admin_url(settings)) as conn:
+    with connect_local(admin_url(settings)) as conn:
         try:
             conn.execute(f"CREATE TABLE public.probe_t_{suffix} (id int)")
             conn.execute(f"CREATE SEQUENCE public.probe_s_{suffix}")
@@ -545,7 +544,7 @@ def api_identities(settings, alice) -> dict[str, dict[str, str]]:
 
 def rest_alembic_version_failures(settings, alice) -> list:
     """对 /rest/v1/alembic_version 做读、插、改、删；返回未被拒绝或改动了表的调用。"""
-    rest = settings.supabase_url.rstrip("/") + "/rest/v1/alembic_version"
+    rest = "/rest/v1/alembic_version"
 
     def versions():
         with as_admin(settings) as conn:
@@ -565,10 +564,12 @@ def rest_alembic_version_failures(settings, alice) -> list:
         ("DELETE", f"?version_num=eq.{original[0]}", None),
     ]
     failures = []
+    # service role key 只经只连本机的客户端发送（EA-SEC-05：不读代理环境变量，不跟随重定向）。
+    client = local_http_client(settings.supabase_url)
     try:
         for name, headers in api_identities(settings, alice).items():
             for method, query, body in calls:
-                response = httpx.request(
+                response = client.request(
                     method,
                     rest + query,
                     headers={**headers, "Prefer": "return=representation"},
@@ -581,6 +582,7 @@ def rest_alembic_version_failures(settings, alice) -> list:
                 if after != original:
                     restore()
     finally:
+        client.close()
         if versions() != original:
             restore()
     return failures
@@ -594,12 +596,13 @@ def rpc_probe_failures(settings, alice) -> list:
     返回不符合预期的调用；探针在 finally 中删除。
     """
     name = f"ea_probe_{uuid4().hex[:10]}"
-    url = settings.supabase_url.rstrip("/") + f"/rest/v1/rpc/{name}"
+    url = f"/rest/v1/rpc/{name}"
     identities = api_identities(settings, alice)
     failures = []
+    client = local_http_client(settings.supabase_url)
 
     def admin(sql: str) -> None:
-        with psycopg.connect(admin_url(settings), autocommit=True) as conn:
+        with connect_local(admin_url(settings), autocommit=True) as conn:
             conn.execute(sql)
 
     try:
@@ -608,7 +611,7 @@ def rpc_probe_failures(settings, alice) -> list:
         admin("NOTIFY pgrst, 'reload schema'")
         deadline = time.monotonic() + 20
         while True:
-            control = httpx.post(url, headers=identities["anon"], json={}, timeout=10)
+            control = client.post(url, headers=identities["anon"], json={}, timeout=10)
             if control.status_code == 200 or time.monotonic() > deadline:
                 break
             time.sleep(0.3)
@@ -616,10 +619,11 @@ def rpc_probe_failures(settings, alice) -> list:
             return [("control: anon with EXECUTE", control.status_code, control.text[:120])]
         admin(f"REVOKE EXECUTE ON FUNCTION public.{name}() FROM anon")
         for who, headers in identities.items():
-            response = httpx.post(url, headers=headers, json={}, timeout=10)
+            response = client.post(url, headers=headers, json={}, timeout=10)
             if response.status_code < 400 or '"42501"' not in response.text:
                 failures.append((who, response.status_code, response.text[:120]))
     finally:
+        client.close()
         admin(f"DROP FUNCTION IF EXISTS public.{name}()")
         admin("NOTIFY pgrst, 'reload schema'")
     return failures
@@ -649,7 +653,7 @@ def reopen_like_before_tb0004(settings, reopen_alembic_version: bool) -> None:
     aa21f42：tb0003 已撤销 alembic_version 和 public 中按 schema 的默认权限，但没有撤销全局的
     “函数对 PUBLIC 可执行”。两者都把全局默认的函数 PUBLIC EXECUTE 恢复。
     """
-    with psycopg.connect(admin_url(settings), autocommit=True) as conn:
+    with connect_local(admin_url(settings), autocommit=True) as conn:
         conn.execute("ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO PUBLIC")
         if reopen_alembic_version:
             roles = "anon, authenticated, service_role"

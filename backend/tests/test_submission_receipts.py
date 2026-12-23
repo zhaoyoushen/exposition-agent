@@ -33,6 +33,7 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi.testclient import TestClient
+from local_stack import connect_local
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 from team_support import Api, World, admin_url, as_admin, runtime_url
@@ -429,7 +430,7 @@ def test_same_process_id_on_two_leads_concurrently(env):
         messages.append(api.message(a1, lead["conversation_id"], content))
     k = new_id()
     calls = model.count
-    holder = psycopg.connect(admin_url(world.settings))
+    holder = connect_local(admin_url(world.settings))
     try:
         # 先到的占用回执后停在新建运行上（表锁），后到的停在回执主键上。
         holder.execute("LOCK TABLE app.processing_runs IN SHARE MODE")
@@ -460,7 +461,7 @@ def wait_for_lock_waiters(world, timeout: float = 10.0, *, on_receipt: bool = Tr
     都停在测试持有的客户行锁上，没有人停在回执主键上。
     """
     queries: list[str] = []
-    with psycopg.connect(runtime_url(world.settings), autocommit=True) as probe:
+    with connect_local(runtime_url(world.settings), autocommit=True) as probe:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             rows = probe.execute(
@@ -505,7 +506,7 @@ def test_concurrent_identical_requests_take_effect_once(env, endpoint):
             method, path = "POST", f"/messages/{message['id']}/process"
             body = {"attempt_id": same}
     calls = model.count
-    holder = psycopg.connect(admin_url(world.settings))
+    holder = connect_local(admin_url(world.settings))
     try:
         holder.execute(hold, params)
         with ThreadPoolExecutor(max_workers=2) as pool:

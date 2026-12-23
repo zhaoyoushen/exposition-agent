@@ -1,8 +1,9 @@
 """测试账号清理（``team_support.delete_test_users``）的安全检查。
 
 这段代码会删除整个团队，所以两道保险都要有测试：
-- 只允许本机：数据库或 Auth 地址不是 127.0.0.1/localhost 时，在连接之前就拒绝
-  （不需要数据库，CI 也跑）；
+- 只允许本机：数据库或 Auth 地址不是单个回环地址（127.0.0.1 或 ::1）时，在连接之前就拒绝
+  （不需要数据库，CI 也跑）；环境变量（PG*、代理）的绕过见 test_cleanup_local_only.py，
+  HTTP 地址规则、对端核对、与本机栈端口一致等见 test_local_stack.py；
 - 混入非测试成员：团队里有不属于本次清理名单的成员时报错，并且一个团队、一个账号都不删
   （需要本地 Supabase，TEST_LOCAL_SUPABASE=1 时运行）。
 """
@@ -38,7 +39,7 @@ LOCAL_AUTH = "http://127.0.0.1:54321/auth/v1"
     ],
 )
 def test_refuses_non_local_targets_before_connecting(dsn, auth):
-    with pytest.raises(CleanupRefused, match="不是本机地址"):
+    with pytest.raises(CleanupRefused, match="不是本机"):
         delete_test_users(dsn, auth, {}, [str(uuid4())])
 
 
@@ -49,9 +50,20 @@ def test_refuses_non_local_targets_before_connecting(dsn, auth):
         "postgresql://postgres:x@127.0.0.1:54322/postgres?host=db.example.com",
         "postgresql://postgres:x@localhost:54322/postgres?hostaddr=10.0.0.5",
         "postgresql://postgres:x@127.0.0.1/postgres?hostaddr=127.0.0.1,10.0.0.5",
-        # 多个主机，其中一个不是本机。
+        # 多个主机：其中一个不是本机，或者全是本机（EA-SEC-05 起只接受单个 host）。
         "postgresql://postgres:x@127.0.0.1:54322,db.example.com:5432/postgres",
         "host=127.0.0.1,db.example.com dbname=postgres",
+        "postgresql://postgres:x@127.0.0.1:54322,localhost:54323/postgres",
+        # hostaddr 一律不接受，即使是回环地址（由工具自己显式设置）。
+        "postgresql://postgres:x@127.0.0.1:54322/postgres?hostaddr=127.0.0.1",
+        "host=127.0.0.1 hostaddr=127.0.0.1,::1 port=54322 dbname=postgres",
+        # localhost 要经过名称解析，不保证指向本机。
+        "postgresql://postgres:x@localhost:54322/postgres",
+        # Unix 套接字目录（EA-SEC-05 起不再接受）。
+        "postgresql://postgres@%2Fvar%2Frun%2Fpostgresql:54322/postgres",
+        "host=/tmp port=54322 dbname=postgres",
+        # 没写端口：libpq 会用 PGPORT。
+        "postgresql://postgres:x@127.0.0.1/postgres",
         # 参数来自服务文件，看不到。
         "service=prod",
         # 没写 host：libpq 会用 PGHOST 或平台默认值。
@@ -71,18 +83,13 @@ def test_refuses_dsn_that_libpq_would_send_elsewhere(dsn):
     "dsn",
     [
         LOCAL_DSN,
-        "postgresql://postgres:x@localhost:54322/postgres",
         "postgresql://postgres:x@[::1]:54322/postgres",
-        "postgresql://postgres:x@127.0.0.1:54322,localhost:54323/postgres",
-        "postgresql://postgres:x@127.0.0.1/postgres?hostaddr=127.0.0.1",
-        "host=127.0.0.1 hostaddr=127.0.0.1,::1 dbname=postgres",
-        # Unix 套接字目录只能在本机。
-        "postgresql://postgres@%2Fvar%2Frun%2Fpostgresql/postgres",
-        "host=/tmp dbname=postgres",
+        "host=127.0.0.1 port=54322 dbname=postgres",
     ],
 )
 def test_accepts_only_local_dsn(dsn):
-    require_local_dsn(dsn)
+    target = require_local_dsn(dsn)
+    assert target["host"] in ("127.0.0.1", "::1") and target["port"] == 54322
 
 
 @pytest.mark.skipif(

@@ -6,6 +6,9 @@
   （例如改写 recorded_at、删除测试团队），绝不在被测代码路径里使用。
 - ``as_user``：在一个事务里设置 ``app.user_id``，与应用的短事务方式相同。
 
+连接：所有到本地栈的数据库连接和 HTTP 请求都经 ``local_stack``（``connect_local``、
+``local_http_client``），只到本机，PG*/代理环境变量不能把它们改到别处（EA-SEC-05）。
+
 清理顺序：``team_members.user_id → auth.users`` 是 RESTRICT，所以先用迁移角色删除测试账号
 所在的团队（级联删除全部业务数据），再删除账号（ADR 0014 第 11 节）。这一步由
 ``delete_test_users`` 完成；后端集成测试（``LocalAuth.cleanup``）和浏览器 e2e
@@ -15,39 +18,24 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import os
 import secrets
-import subprocess
 from contextlib import contextmanager
-from ipaddress import ip_address
-from pathlib import Path
-from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
-import httpx
-import psycopg
-from psycopg.conninfo import conninfo_to_dict
+from local_stack import (
+    CleanupRefused,
+    connect_local,
+    local_http_client,
+    local_supabase_status,
+    require_local_dsn,
+    require_local_url,
+    stack_status,
+)
 from psycopg.rows import dict_row
 from submission_ids import with_ids
 
-ROOT = Path(__file__).resolve().parents[2]
-LOCAL_HOSTS = ("127.0.0.1", "localhost")
-
-
-def local_supabase_status() -> dict[str, str]:
-    """读取本地 Supabase CLI 状态（含本地密钥，只在内存中使用）。
-
-    TEST_SUPABASE_WORKDIR 指向 scripts/test-integration.py 生成的独立测试栈；
-    未设置时沿用仓库根目录的开发栈。CLI 文件名按平台选择，使 CI（Linux）也能运行。
-    """
-    name = "supabase.cmd" if os.name == "nt" else "supabase"
-    command = [os.getenv("SUPABASE_CLI") or str(ROOT / "node_modules/.bin" / name)]
-    command += ["status", "-o", "json"]
-    if workdir := os.getenv("TEST_SUPABASE_WORKDIR"):
-        command += ["--workdir", workdir]
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
-    return json.loads(result.stdout[result.stdout.index("{") :])
+# 供测试导入：CleanupRefused、local_supabase_status、require_local_dsn 原来定义在这里。
+__all__ = ["CleanupRefused", "local_supabase_status", "require_local_dsn", "require_local_url"]
 
 
 def runtime_url(settings) -> str:
@@ -62,52 +50,6 @@ def admin_url(settings) -> str:
     )
 
 
-class CleanupRefused(RuntimeError):
-    """清理被安全检查拒绝：目标不是本机，或要删的团队里有不是本次测试创建的成员。什么都没删。"""
-
-
-def require_local(url: str, what: str) -> None:
-    """只允许本机 HTTP 地址（Auth）。删除整个团队的代码绝不能指向云端或别人的服务。"""
-    host = urlparse(url).hostname
-    if host not in LOCAL_HOSTS:
-        raise CleanupRefused(f"{what} 不是本机地址（{host!r}），拒绝清理。")
-
-
-def require_local_dsn(dsn: str) -> None:
-    """数据库连接串必须只连本机，按 psycopg（libpq）自己解析出的结果判断，而不是看 URL 的主机部分。
-
-    为什么：``postgresql://u@127.0.0.1/db?host=db.example.com`` 的 URL 主机是 127.0.0.1，
-    但 libpq 实际连的是查询参数里的 host；``?hostaddr=10.0.0.5`` 也会让连接绕过 host
-    （QA EA-QA-10）。
-    规则（全部满足才放行）：
-    - 不能用 ``service``（连接参数来自服务文件，看不到）；
-    - 必须显式给出 host 或 hostaddr：缺省时 libpq 会取 PGHOST/PGHOSTADDR 环境变量
-      或平台默认值，不可控；
-    - host 可以有多个（逗号分隔），每一个都必须是 127.0.0.1/localhost/::1
-      或 Unix 套接字目录（以 / 开头，只能在本机）；
-    - hostaddr 的每一个都必须是回环地址。
-    """
-    try:
-        params = conninfo_to_dict(dsn)
-    except psycopg.ProgrammingError as error:
-        raise CleanupRefused(f"数据库连接串无法解析，拒绝清理：{error}") from error
-    if params.get("service"):
-        raise CleanupRefused("数据库连接串使用了 service，无法确认是本机，拒绝清理。")
-    hosts, addrs = params.get("host"), params.get("hostaddr")
-    if not hosts and not addrs:
-        raise CleanupRefused("数据库连接串没有写明 host，无法确认是本机，拒绝清理。")
-    for host in (hosts or "").split(",") if hosts else []:
-        if host not in LOCAL_HOSTS and host != "::1" and not host.startswith("/"):
-            raise CleanupRefused(f"数据库不是本机地址（{host!r}），拒绝清理。")
-    for addr in (addrs or "").split(",") if addrs else []:
-        try:
-            loopback = ip_address(addr).is_loopback
-        except ValueError:
-            loopback = False
-        if not loopback:
-            raise CleanupRefused(f"数据库 hostaddr 不是本机地址（{addr!r}），拒绝清理。")
-
-
 def delete_test_users(
     admin_dsn: str, auth_url: str, admin_headers: dict[str, str], user_ids: list[str]
 ) -> None:
@@ -119,21 +61,33 @@ def delete_test_users(
     本次测试创建的用户 ID（只有这些用户算“测试用户”）。
 
     两道保险（这段代码会删除整个团队）：
-    1. 数据库和 Auth 地址都必须是本机，否则在连接之前就拒绝（数据库按 libpq 解析结果判断，
-       见 ``require_local_dsn``）；
+    1. 数据库和 Auth 地址都必须是本机栈，否则在连接之前就拒绝；连接经 ``local_stack``，
+       PG*/代理环境变量改不了目标（规则见 local_stack 模块说明）；
     2. 要删的团队里只要有一个成员（含已移除的成员关系）不在 ``user_ids`` 里，
        就抛 ``CleanupRefused``，事务回滚，一个团队、一个账号都不删。
        检查和删除在同一个事务里，团队行先 ``FOR UPDATE`` 锁住，检查之后不会有新成员混进来。
 
-    失败语义：团队已删、但某个账号删除失败时抛 httpx 错误（再次运行可以继续删剩下的账号，
-    404 视为已删除）。
+    失败语义：团队已删、但某个账号删除失败时抛 httpx 错误或 ``CleanupRefused``（例如 Auth 返回
+    3xx）；再次运行可以继续删剩下的账号，404 视为已删除。
     """
+    # 先做不需要 supabase status 的纯检查，再建 HTTP 客户端（核对 API_URL），最后才连数据库：
+    # Auth 地址不对时，一个团队都不能先删掉。
     require_local_dsn(admin_dsn)
-    require_local(auth_url, "Auth")
+    require_local_url(auth_url)
     ids = [UUID(user_id) for user_id in user_ids]
     if not ids:
         return
-    with psycopg.connect(admin_dsn) as conn, conn.transaction():
+    with local_http_client(auth_url, admin_headers) as client:
+        _delete_teams(admin_dsn, ids)
+        for user_id in user_ids:
+            response = client.delete("/admin/users/" + user_id)
+            if response.status_code != 404:
+                response.raise_for_status()
+
+
+def _delete_teams(admin_dsn: str, ids: list[UUID]) -> None:
+    """在一个事务里锁住、检查并删除这些账号所在的团队；混有名单外成员时整体回滚。"""
+    with connect_local(admin_dsn) as conn, conn.transaction():
         teams = [
             row[0]
             for row in conn.execute(
@@ -153,23 +107,20 @@ def delete_test_users(
                 f"团队里有不是本次测试创建的成员，拒绝清理，未删除任何数据：{listed}"
             )
         conn.execute("DELETE FROM app.teams WHERE id = ANY(%s)", [teams])
-    with httpx.Client(base_url=auth_url.rstrip("/"), headers=admin_headers) as client:
-        for user_id in user_ids:
-            response = client.delete("/admin/users/" + user_id)
-            if response.status_code != 404:
-                response.raise_for_status()
 
 
 class LocalAuth:
-    """本机 Supabase Auth：创建已确认邮箱的测试账号并登录取 token。"""
+    """本机 Supabase Auth：创建已确认邮箱的测试账号并登录取 token。
+
+    客户端经 ``local_http_client``：地址必须是本机栈的 API_URL，不读代理环境变量，不跟随重定向；
+    不满足时构造就抛 ``CleanupRefused``（原来是 assert，``python -O`` 下会被跳过）。
+    """
 
     def __init__(self, settings):
-        assert urlparse(settings.supabase_url).hostname in LOCAL_HOSTS
-        status = local_supabase_status()
-        assert status["API_URL"].rstrip("/") == settings.supabase_url.rstrip("/")
+        status = stack_status()
         self.settings = settings
-        self.client = httpx.Client(
-            base_url=settings.supabase_url + "/auth/v1", headers={"apikey": status["ANON_KEY"]}
+        self.client = local_http_client(
+            settings.supabase_url.rstrip("/") + "/auth/v1", {"apikey": status["ANON_KEY"]}
         )
         self.admin_headers = {
             "apikey": status["SERVICE_ROLE_KEY"],
@@ -214,7 +165,7 @@ class LocalAuth:
 @contextmanager
 def as_user(settings, user_id: str | UUID | None):
     """以 app_runtime 打开一个事务并设置身份；退出时提交，异常时回滚。"""
-    with psycopg.connect(runtime_url(settings), row_factory=dict_row) as conn:
+    with connect_local(runtime_url(settings), row_factory=dict_row) as conn:
         with conn.transaction():
             if user_id is not None:
                 conn.execute("SELECT set_config('app.user_id', %s, true)", [str(user_id)])
@@ -224,7 +175,7 @@ def as_user(settings, user_id: str | UUID | None):
 @contextmanager
 def as_admin(settings):
     """迁移角色连接：只用于测试准备/断言（例如跨团队核对、改写时间），不经过 RLS。"""
-    with psycopg.connect(admin_url(settings), row_factory=dict_row) as conn:
+    with connect_local(admin_url(settings), row_factory=dict_row) as conn:
         with conn.transaction():
             yield conn
 
