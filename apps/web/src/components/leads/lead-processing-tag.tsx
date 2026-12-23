@@ -25,11 +25,11 @@ export function LeadProcessingTag({ state }: { state: Lead["processing_state"] }
 }
 
 /**
- * 列表里有“整理中”的行时，每 4 秒重读第一页，只更新已加载行的汇总状态；没有就停。
- * 读不到时静默跳过下一次再读（列表不显示连接提示）。
+ * 列表里有“整理中”的行时，每 4 秒重读当前筛选和搜索的第一页（``path`` 不带 offset/limit），
+ * 只更新已加载行的汇总状态；没有就停。读不到时静默跳过下一次再读（列表不显示连接提示）。
  */
 export function useLeadProcessingPoll(
-  exhibitionId: string,
+  path: string,
   items: Lead[],
   update: (states: Map<string, Lead["processing_state"]>) => void,
 ) {
@@ -38,7 +38,7 @@ export function useLeadProcessingPoll(
   useEffect(() => {
     if (!anyProcessing) return;
     const timer = window.setInterval(() => {
-      apiRequest(`/exhibitions/${exhibitionId}/leads?limit=${limit}`)
+      apiRequest(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}`)
         .then((value) => {
           const data = value as { items: Lead[] };
           update(new Map(data.items.map((item) => [item.id, item.processing_state])));
@@ -46,5 +46,5 @@ export function useLeadProcessingPoll(
         .catch(() => undefined);
     }, 4000);
     return () => window.clearInterval(timer);
-  }, [anyProcessing, exhibitionId, limit, update]);
+  }, [anyProcessing, path, limit, update]);
 }

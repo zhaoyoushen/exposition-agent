@@ -11,6 +11,8 @@ import {
   type LeadMessage,
   type Processing,
 } from "@/lib/lead-fields";
+import { setFlashNotice } from "@/lib/flash-notice";
+import { markLeadDeleted } from "@/lib/lead-list";
 import { leadTitle } from "@/lib/lead-title";
 import { useAuth } from "./auth-provider";
 import { RecordTitleLine } from "./leads/record-meta";
@@ -337,6 +339,16 @@ function Editor({ leadId }: { leadId: string }) {
     setError("");
     try {
       await apiRequest(`/leads/${lead.id}`, { method: "DELETE" });
+      // 回到列表时先显示离开时的列表（去掉这一位）再后台重新读取，不闪空（EA-14 第 5 条）。
+      markLeadDeleted(lead.id);
+      setFlashNotice(
+        `已删除 ${leadTitle(
+          lead.draft?.candidate_data,
+          lead.confirmed_data,
+          lead.first_captured_at,
+          leadTimezone(lead, current),
+        )}`,
+      );
       router.replace("/leads");
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败。");

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { cleanupTestUsers } from "./support/cleanup-users";
+import { createEmptyLead } from "./support/empty-lead";
 
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase Auth and AI double");
 test.use({
@@ -39,11 +40,12 @@ test("客户录音保存后自动整理一次，原文与草稿均可刷新恢�
     await page.getByRole("link", { name: "新建展会" }).click();
     await page.getByLabel("展会名称").fill("录音自动整理验证");
     await page.getByRole("button", { name: "创建展会" }).click();
-    await page
-      .getByRole("navigation", { name: "主导航" })
-      .getByRole("link", { name: "客户" })
-      .click();
-    await page.getByRole("button", { name: "新建客户" }).click();
+    // 等新建展会完成、离开新建页，再经接口读展会。
+    await expect(page).not.toHaveURL(/\/new$/);
+    await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
+    // EA-19：客户列表没有“新建客户”按钮（PO），经接口建一位空客户再用 URL 打开客户页。
+    const leadId = await createEmptyLead(request, local, email, password);
+    await page.goto(`/leads/${leadId}`);
     const audio = page.getByRole("region", { name: "录音" });
     await page.route("**/api/v1/conversations/*/transient-transcription?stream=true", (route) =>
       route.fulfill({

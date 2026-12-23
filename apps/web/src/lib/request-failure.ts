@@ -38,3 +38,12 @@ export function deleteUnclearReason(cause: FailureCause): string {
     server: "服务暂时不可用，请稍后再试。",
   }[cause];
 }
+
+/** 读取类失败的原因句（states.md 通用规则“连接出错的通用文案”；按钮是“重新读取”“重试”的地方）。 */
+export function readFailureReason(cause: FailureCause): string {
+  return {
+    network: "连接不上，请检查网络后再试一次。",
+    timeout: "连接超时，请再试一次。",
+    server: "服务暂时不可用，请稍后再试。",
+  }[cause];
+}

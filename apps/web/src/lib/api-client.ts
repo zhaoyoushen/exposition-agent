@@ -80,7 +80,7 @@ export function resetMembership(): void {
 export async function apiRequest(
   path: string,
   init: RequestInit = {},
-  options: { timeoutMs?: number; blob?: boolean } = {},
+  options: { timeoutMs?: number; blob?: boolean; withHeaders?: boolean } = {},
 ): Promise<unknown> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
@@ -105,7 +105,11 @@ export async function apiRequest(
       signal: controller.signal,
       headers,
     });
-    if (response.ok && options.blob) return await response.blob();
+    if (response.ok && options.blob) {
+      const blob = await response.blob();
+      // withHeaders：调用方还要读响应头（例如导出的 X-Export-Rows，EA-19），返回 { blob, headers }。
+      return options.withHeaders ? { blob, headers: response.headers } : blob;
+    }
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       if (response.status === 401) window.dispatchEvent(new Event("auth-expired"));

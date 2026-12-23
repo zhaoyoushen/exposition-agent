@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { cleanupTestUsers } from "./support/cleanup-users";
+import { createEmptyLead } from "./support/empty-lead";
 
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase Auth");
 test.use({
@@ -40,12 +41,12 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     await page.getByRole("link", { name: "新建展会" }).click();
     await page.getByLabel("展会名称").fill("一次性录音测试");
     await page.getByRole("button", { name: "创建展会" }).click();
-    await page
-      .getByRole("navigation", { name: "主导航" })
-      .getByRole("link", { name: "客户" })
-      .click();
-    await page.getByRole("button", { name: "新建客户" }).click();
-    await expect(page).toHaveURL(/\/leads\/[0-9a-f-]+$/);
+    // 等新建展会完成、离开新建页，再经接口读展会。
+    await expect(page).not.toHaveURL(/\/new$/);
+    await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
+    // EA-19：客户列表没有“新建客户”按钮（PO），经接口建一位空客户再用 URL 打开客户页。
+    const leadId = await createEmptyLead(request, status, email, password);
+    await page.goto(`/leads/${leadId}`);
     await page.getByLabel("刚才聊了什么？").waitFor();
     const panel = page.getByRole("region", { name: "录音" });
     let calls = 0;
