@@ -8,7 +8,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from time import perf_counter
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -21,7 +21,10 @@ from app.modules.capture.presentation.router import router as audio_router
 from app.modules.exhibitions.presentation.router import router as workspace_router
 from app.modules.identity.infrastructure.auth import SupabaseTokenVerifier
 from app.modules.identity.presentation.router import router as team_router
+from app.modules.leads.application.service import LeadService
+from app.modules.leads.infrastructure.executor import ProcessingExecutor
 from app.modules.leads.infrastructure.model_factory import create_models
+from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 from app.modules.leads.presentation.router import router as leads_router
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
@@ -68,6 +71,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.session_factory = (
             async_sessionmaker(engine, expire_on_commit=False) if engine else None
         )
+
+        async def run_processing(run_id: UUID, user_id: UUID) -> None:
+            # 每个任务用执行人自己的短事务；模型从 app.state 读取，测试替换后立即生效。
+            await LeadService(
+                SqlLeadUnitOfWork(application.state.session_factory, user_id),
+                application.state.extractor,
+                application.state.summarizer,
+                application.state.processing,
+            ).execute(run_id)
+
+        # 后台整理执行器（EA-05，ADR 0017）：只活在这个进程里，关闭时取消任务、不写数据库。
+        application.state.processing = ProcessingExecutor(
+            run_processing, concurrency=settings.processing_concurrency
+        )
         async with httpx.AsyncClient(timeout=10) as client:
             application.state.transcriber = create_transcriber(settings, client)
             application.state.verifier = SupabaseTokenVerifier(
@@ -76,6 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 yield
             finally:
+                await application.state.processing.close()
                 if engine:
                     await engine.dispose()
 

@@ -23,8 +23,15 @@ export type BannerProps = {
   title: ReactNode;
   /** 可选的补充说明。 */
   children?: ReactNode;
-  /** 右侧的行动按钮，用 <BannerAction>（或同样外观的链接，见 bannerActionClassName）。 */
+  /** 行动按钮，用 <BannerAction>（或同样外观的链接，见 bannerActionClassName）。 */
   action?: ReactNode;
+  /**
+   * 动作的摆法（tokens.md §6 Banner）：
+   * - end（默认）：右侧，只用于正文是一句短话的横幅；
+   * - below：正文下面、与正文左对齐，正文较长时用（EA-05+06 的失败横幅，states.md §4.2）。
+   *   按钮下外边距 -10px 吃进横幅的下内边距，按钮底离横幅底 2px。
+   */
+  actionPlacement?: "end" | "below";
   className?: string;
 };
 
@@ -38,7 +45,14 @@ export type BannerProps = {
  * （礼貌地排队朗读）。注意 live region 只朗读“插入后发生的变化”，所以横幅应随状态出现时渲染，
  * 而不是一直挂在页面上再切换显示。
  */
-export function Banner({ tone, title, children, action, className }: BannerProps) {
+export function Banner({
+  tone,
+  title,
+  children,
+  action,
+  actionPlacement = "end",
+  className,
+}: BannerProps) {
   return (
     <div
       role={tone === "alert" ? "alert" : "status"}
@@ -53,8 +67,13 @@ export function Banner({ tone, title, children, action, className }: BannerProps
       <div className="min-w-0 flex-1">
         <p className="m-0 text-body font-bold">{title}</p>
         {children ? <div className="mt-0.5">{children}</div> : null}
+        {action && actionPlacement === "below" ? (
+          <div className="-mb-2.5 -ml-1.5 mt-0.5">{action}</div>
+        ) : null}
       </div>
-      {action ? <div className="-my-3 -mr-1.5 shrink-0">{action}</div> : null}
+      {action && actionPlacement === "end" ? (
+        <div className="-my-3 -mr-1.5 shrink-0">{action}</div>
+      ) : null}
     </div>
   );
 }

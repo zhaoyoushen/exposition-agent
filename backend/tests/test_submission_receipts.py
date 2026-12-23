@@ -65,6 +65,7 @@ class CountingModel:
     async def extract(self, source):
         self.count += 1
         if self.fail_next:
+            # EXTRACTION_FAILED 不自动重试（EA-05/06 第 7 节）：客户停在“整理失败”。
             self.fail_next = False
             raise ExtractionFailed("EXTRACTION_FAILED", calls=1)
         fields = {**sample_fields(), "notes": source.content}
@@ -272,52 +273,75 @@ def test_confirm_draft_receipts(env, monkeypatch):
     )
     replay = api("POST", path, a1, body)
     assert replay["version"] == 2 and replay["id"] == lead["id"]
-    # 5. 确认的 ID 拿去整理 → 409，不启动运行。
-    runs_sql = "SELECT count(*) FROM app.processing_runs WHERE message_id = %s"
-    runs = admin_scalar(world, runs_sql, [message["id"]])
-    api("POST", f"/messages/{message['id']}/process", a1, {"attempt_id": c}, 409)
-    assert admin_scalar(world, runs_sql, [message["id"]]) == runs
+    # 5. 确认的 ID 拿去重新整理 → 409，不启动运行。
+    runs_sql = "SELECT count(*) FROM app.processing_runs WHERE team_id = %s"
+    runs = admin_scalar(world, runs_sql, [a1["team_id"]])
+    api.retry(a1, lead["id"], c, 409)
+    assert admin_scalar(world, runs_sql, [a1["team_id"]]) == runs
+
+
+def failed_lead(api, model, user, fair_id: str, content: str = "John 需要 500 个"):
+    """建客户并提交一条记录，让后台整理失败一次（不自动重试的错误码），返回 (客户, 记录, 运行)。"""
+    lead = api.lead(user, fair_id)
+    model.fail_next = True
+    message = api.message(user, lead["conversation_id"], content)
+    run = api.process(user, message["id"])
+    assert run["status"] == "failed" and run["error_code"] == "EXTRACTION_FAILED"
+    return lead, message, run
 
 
 def test_process_receipts(env, monkeypatch):
+    """手动重新整理（POST /leads/{id}/process）的回执：只有这次请求新建了运行才有回执。"""
     world, api, model = env
     a1 = world.a1
     fair = api.exhibition(a1)
-    lead = api.lead(a1, fair["id"])
-    message = api.message(a1, lead["conversation_id"])
-    process = f"/messages/{message['id']}/process"
+    lead, message, _ = failed_lead(api, model, a1, fair["id"])
     a = new_id()
-    run = api("POST", process, a1, {"attempt_id": a})
-    # 1.
-    assert run["status"] == "succeeded" and receipt_kind(world, a1, a) == "process"
+    accepted = api.retry(a1, lead["id"], a)
+    run = accepted["run"]
+    # 1. 新建运行、写回执；提交记录时服务器登记的运行没有回执。
+    assert run["status"] == "running" and run["attempt_id"] == a and run["attempt_no"] == 1
+    assert accepted["processing"]["state"] == "processing"
+    assert receipt_kind(world, a1, a) == "process"
+    api.drain()
     calls = model.count
     # 2. 重发：同一个运行，不再调用模型（不再收费），不新增运行行。
-    assert api("POST", process, a1, {"attempt_id": a})["id"] == run["id"]
+    replay = api.retry(a1, lead["id"], a)
+    assert replay["run"]["id"] == run["id"] and replay["run"]["status"] == "succeeded"
+    api.drain()
     assert model.count == calls
-    runs_sql = "SELECT count(*) FROM app.processing_runs WHERE message_id = %s"
-    assert admin_scalar(world, runs_sql, [message["id"]]) == 1
-    # 4a. 事务内的业务校验失败（随手记原文还没分配客户）：没有回执。
-    notes = api("GET", f"/exhibitions/{fair['id']}/conversation", a1)
-    note = api.message(a1, notes["id"], "公共记录")
+    runs_sql = "SELECT count(*) FROM app.processing_runs WHERE attempt_id = %s"
+    assert admin_scalar(world, runs_sql, [a]) == 1
+    # 4a. 没有要整理的记录：返回当前状态，不写回执，不新建运行。
     a2 = new_id()
-    api("POST", f"/messages/{note['id']}/process", a1, {"attempt_id": a2}, 409)
-    assert receipt_kind(world, a1, a2) is None
-    # 4b. 注入异常（启动运行时失败）：没有回执、没有运行、没调用模型；重发正常执行。
-    second = api.message(a1, lead["conversation_id"], "改成 800 个")
+    idle = api.retry(a1, lead["id"], a2)
+    assert idle["processing"]["state"] == "idle" and receipt_kind(world, a1, a2) is None
+    assert admin_scalar(world, runs_sql, [a2]) == 0
+    # 4b. 注入异常（登记运行时失败）：没有回执、没有运行、没调用模型；重发正常执行。
+    model.fail_next = True
+    api.message(a1, lead["conversation_id"], "改成 800 个")
+    api.drain()
+    assert api("GET", f"/leads/{lead['id']}", a1)["processing"]["state"] == "failed"
+    calls = model.count
     a3 = new_id()
     monkeypatch.setattr(SqlLeadRepository, "start_run", boom)
-    api("POST", f"/messages/{second['id']}/process", a1, {"attempt_id": a3}, 500)
+    api("POST", f"/leads/{lead['id']}/process", a1, {"attempt_id": a3}, 500)
     monkeypatch.undo()
     assert receipt_kind(world, a1, a3) is None
-    assert admin_scalar(world, runs_sql, [second["id"]]) == 0 and model.count == calls
-    retried = api("POST", f"/messages/{second['id']}/process", a1, {"attempt_id": a3})
-    assert retried["status"] == "succeeded" and model.count == calls + 1
-    # 5. 整理的 ID 拿去编辑草稿 → 409；同一个 attempt_id 用于另一条记录 → 409（原有规则）。
+    assert admin_scalar(world, runs_sql, [a3]) == 0 and model.count == calls
+    retried = api.retry(a1, lead["id"], a3)
+    api.drain()
+    assert api("GET", f"/processing-runs/{retried['run']['id']}", a1)["status"] == "succeeded"
+    assert model.count == calls + 1
+    # 5. 整理的 ID 拿去编辑草稿 → 409；同一个 attempt_id 用于另一位客户 → 409。
     draft = api("GET", f"/leads/{lead['id']}", a1)["draft"]
     edit = {"request_id": a, "revision": draft["revision"], "fields": draft["candidate_data"]}
     api("PATCH", f"/lead-drafts/{draft['id']}", a1, edit, 409)
-    api("POST", f"/messages/{second['id']}/process", a1, {"attempt_id": a}, 409)
-    assert model.count == calls + 1
+    other, _, _ = failed_lead(api, model, a1, fair["id"], "另一位客户")
+    calls = model.count
+    taken = api.retry(a1, other["id"], a, 409)
+    assert taken["error"]["message"] == "处理标识已用于另一位客户。"
+    assert model.count == calls
 
 
 def runs_with_attempt(world, attempt_id: str) -> list[dict]:
@@ -329,8 +353,8 @@ def runs_with_attempt(world, attempt_id: str) -> list[dict]:
 
 
 def test_process_id_first_used_without_a_new_run(env):
-    """QA EA-QA-11 D1：第一次使用直接返回了已有的成功运行（没新建运行）时不写回执；
-    这个编号之后用到另一条记录上按第一次请求正常整理，不是 404，也不返回别的记录的结果。"""
+    """QA EA-QA-11 D1：第一次使用时没新建运行（客户已全部整理好）就不写回执；
+    这个编号之后用到另一位整理失败的客户上，按第一次请求正常整理，不返回别的客户的结果。"""
     world, api, model = env
     a1 = world.a1
     fair = api.exhibition(a1)
@@ -340,48 +364,35 @@ def test_process_id_first_used_without_a_new_run(env):
     assert done["status"] == "succeeded"
     calls = model.count
     k = new_id()
-    path_a = f"/messages/{message_a['id']}/process"
-    # 第一次使用：返回 A 已有的运行，不调用模型，不写回执（没有用 K 新建运行）。
-    assert api("POST", path_a, a1, {"attempt_id": k})["id"] == done["id"]
+    # 第一次使用：A 没有要整理的记录，返回当前状态，不调用模型，不写回执。
+    first = api.retry(a1, lead_a["id"], k)
+    assert first["run"]["id"] == done["id"] and first["processing"]["state"] == "idle"
     assert model.count == calls and receipt_kind(world, a1, k) is None
-    # 回应丢了、对 A 重发同一个 K：仍是已有结果，不调用模型——前端按成功处理。
-    assert api("POST", path_a, a1, {"attempt_id": k})["id"] == done["id"]
+    # 回应丢了、对 A 重发同一个 K：仍是当前状态，不调用模型。
+    assert api.retry(a1, lead_a["id"], k)["run"]["id"] == done["id"]
+    api.drain()
     assert model.count == calls and runs_with_attempt(world, k) == []
-    # 同一个 K 用到从没整理过的记录 B：正常整理，新建运行，调用模型一次，写回执。
-    lead_b = api.lead(a1, fair["id"])
-    message_b = api.message(a1, lead_b["conversation_id"], "B 客户")
-    run_b = api("POST", f"/messages/{message_b['id']}/process", a1, {"attempt_id": k})
-    assert run_b["status"] == "succeeded" and run_b["message_id"] == message_b["id"]
+    # 同一个 K 用到整理失败的客户 B：新建运行，调用模型一次，写回执。
+    lead_b, message_b, failed = failed_lead(api, model, a1, fair["id"], "B 客户")
+    calls = model.count
+    run_b = api.retry(a1, lead_b["id"], k)["run"]
+    assert run_b["message_id"] == message_b["id"] and run_b["id"] != failed["id"]
+    api.drain()
     assert model.count == calls + 1 and receipt_kind(world, a1, k) == "process"
     assert [row["message_id"] for row in runs_with_attempt(world, k)] == [UUID(message_b["id"])]
     # K 已绑定到 B：再用到 A → 409，不调用模型。
-    taken = api("POST", path_a, a1, {"attempt_id": k}, 409)
-    assert taken["error"]["message"] == "处理标识已用于另一条消息。"
+    taken = api.retry(a1, lead_a["id"], k, 409)
+    assert taken["error"]["message"] == "处理标识已用于另一位客户。"
     assert model.count == calls + 1
-    # 记录 C 只有一次失败的运行：先拿新编号 K2 在 A 上空用一次，再用到 C → 新建运行并整理，
-    # 不返回 C 那条失败的运行。
-    lead_c = api.lead(a1, fair["id"])
-    message_c = api.message(a1, lead_c["conversation_id"], "C 客户")
-    model.fail_next = True
-    failed = api.process(a1, message_c["id"])
-    assert failed["status"] == "failed"
-    k2 = new_id()
-    assert api("POST", path_a, a1, {"attempt_id": k2})["id"] == done["id"]
-    assert receipt_kind(world, a1, k2) is None
-    calls = model.count
-    run_c = api("POST", f"/messages/{message_c['id']}/process", a1, {"attempt_id": k2})
-    assert run_c["status"] == "succeeded" and run_c["id"] != failed["id"]
-    assert model.count == calls + 1 and receipt_kind(world, a1, k2) == "process"
 
 
 def test_process_id_retried_after_an_in_lease_run_expired(env):
-    """第一次使用时这条记录有别人租约内的运行：返回它、不写回执；租约过期后对同一条记录
-    重发同一个编号 → 那条运行标为失败，新建运行并整理，回执出现。"""
+    """重新整理时客户有别人租约内的运行：返回它、不写回执。租约过期后，下一次读状态把它
+    标为 RUN_EXPIRED 并按第 2 次尝试重新登记；同一个编号重发仍返回进行中的运行、不写回执。"""
     world, api, model = env
     a1, a2 = world.a1, world.a2
     fair = api.exhibition(a1)
-    lead = api.lead(a1, fair["id"])
-    message = api.message(a1, lead["conversation_id"])
+    lead, message, _ = failed_lead(api, model, a1, fair["id"])
     others = uuid4()
     with world.sql(a2) as conn:
         conn.execute(
@@ -391,10 +402,9 @@ def test_process_id_retried_after_an_in_lease_run_expired(env):
             [others, a1["team_id"], a2["id"], message["id"], uuid4()],
         )
     k = new_id()
-    path = f"/messages/{message['id']}/process"
     calls = model.count
-    first = api("POST", path, a1, {"attempt_id": k})
-    assert first["id"] == str(others) and first["status"] == "running"
+    first = api.retry(a1, lead["id"], k)
+    assert first["run"]["id"] == str(others) and first["run"]["status"] == "running"
     assert model.count == calls and receipt_kind(world, a1, k) is None
     with as_admin(world.settings) as conn:
         conn.execute(
@@ -402,13 +412,16 @@ def test_process_id_retried_after_an_in_lease_run_expired(env):
             "WHERE id = %s",
             [others],
         )
-    retried = api("POST", path, a1, {"attempt_id": k})
-    assert retried["status"] == "succeeded" and retried["id"] != str(others)
-    assert model.count == calls + 1 and receipt_kind(world, a1, k) == "process"
+    resumed = api.retry(a1, lead["id"], k)
+    assert resumed["run"]["id"] != str(others) and resumed["run"]["attempt_no"] == 2
+    assert receipt_kind(world, a1, k) is None
+    api.drain()
+    assert model.count == calls + 1
     expired = admin_scalar(
         world, "SELECT error_code FROM app.processing_runs WHERE id = %s", [others]
     )
     assert expired == "RUN_EXPIRED"
+    assert api("GET", f"/leads/{lead['id']}", a1)["processing"]["state"] == "idle"
 
 
 def raw(api, method: str, path: str, user: dict, body: dict) -> tuple[int, dict]:
@@ -418,15 +431,12 @@ def raw(api, method: str, path: str, user: dict, body: dict) -> tuple[int, dict]
 
 
 def test_same_process_id_on_two_leads_concurrently(env):
-    """同一个编号同时用在两个客户的记录上：两边锁的是不同的客户行，都走到占用回执；
+    """同一个编号同时用在两位整理失败的客户上：两边锁的是不同的客户行，都走到占用回执；
     后到的停在回执主键上，先到的提交后它重新按运行判断 → 409。只建一个运行、模型调用一次。"""
     world, api, model = env
     a1 = world.a1
     fair = api.exhibition(a1)
-    messages = []
-    for content in ("甲客户", "乙客户"):
-        lead = api.lead(a1, fair["id"])
-        messages.append(api.message(a1, lead["conversation_id"], content))
+    leads = [failed_lead(api, model, a1, fair["id"], content)[0] for content in ("甲", "乙")]
     k = new_id()
     calls = model.count
     holder = psycopg.connect(admin_url(world.settings))
@@ -435,8 +445,8 @@ def test_same_process_id_on_two_leads_concurrently(env):
         holder.execute("LOCK TABLE app.processing_runs IN SHARE MODE")
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [
-                pool.submit(raw, api, "POST", f"/messages/{m['id']}/process", a1, {"attempt_id": k})
-                for m in messages
+                pool.submit(raw, api, "POST", f"/leads/{lead['id']}/process", a1, {"attempt_id": k})
+                for lead in leads
             ]
             wait_for_lock_waiters(world)
             holder.commit()
@@ -444,11 +454,12 @@ def test_same_process_id_on_two_leads_concurrently(env):
     finally:
         holder.rollback()
         holder.close()
-    assert sorted(status for status, _ in outcomes) == [200, 409]
-    winner = next(body for status, body in outcomes if status == 200)
+    assert sorted(status for status, _ in outcomes) == [202, 409]
+    winner = next(body for status, body in outcomes if status == 202)
     loser = next(body for status, body in outcomes if status == 409)
-    assert winner["status"] == "succeeded"
-    assert loser["error"]["message"] == "处理标识已用于另一条消息。"
+    assert winner["run"]["status"] == "running"
+    assert loser["error"]["message"] == "处理标识已用于另一位客户。"
+    api.drain()
     assert len(runs_with_attempt(world, k)) == 1 and model.count == calls + 1
     assert receipt_kind(world, a1, k) == "process"
 
@@ -492,7 +503,10 @@ def test_concurrent_identical_requests_take_effect_once(env, endpoint):
         body = {"request_id": same, "name": "并发改名"}
         hold, params = "SELECT 1 FROM app.exhibitions WHERE id = %s FOR UPDATE", [fair["id"]]
     else:
-        lead, message, draft = lead_with_draft(api, a1, fair["id"])
+        if endpoint == "process":
+            lead, message, _ = failed_lead(api, model, a1, fair["id"])
+        else:
+            lead, message, draft = lead_with_draft(api, a1, fair["id"])
         hold, params, status = "SELECT 1 FROM app.leads WHERE id = %s FOR UPDATE", [lead["id"]], 200
         if endpoint == "draft_edit":
             method, path = "PATCH", f"/lead-drafts/{draft['id']}"
@@ -501,8 +515,7 @@ def test_concurrent_identical_requests_take_effect_once(env, endpoint):
             method, path = "POST", f"/lead-drafts/{draft['id']}/confirm"
             body = {"request_id": same, "revision": 1, "base_version": 0}
         else:
-            message = api.message(a1, lead["conversation_id"], "并发整理")
-            method, path = "POST", f"/messages/{message['id']}/process"
+            method, path, status = "POST", f"/leads/{lead['id']}/process", 202
             body = {"attempt_id": same}
     calls = model.count
     holder = psycopg.connect(admin_url(world.settings))
@@ -531,9 +544,10 @@ def test_concurrent_identical_requests_take_effect_once(env, endpoint):
         assert first["version"] == second["version"] == 1
         assert api("GET", f"/leads/{lead['id']}", a1)["version"] == 1
     else:
-        assert first["id"] == second["id"] and model.count == calls + 1
-        sql = "SELECT count(*) FROM app.processing_runs WHERE message_id = %s"
-        assert admin_scalar(world, sql, [message["id"]]) == 1
+        api.drain()
+        assert first["run"]["id"] == second["run"]["id"] and model.count == calls + 1
+        sql = "SELECT count(*) FROM app.processing_runs WHERE attempt_id = %s"
+        assert admin_scalar(world, sql, [same]) == 1
 
 
 def test_someone_else_confirmed_the_draft(env):

@@ -82,37 +82,73 @@ def test_unhandled_failure_has_request_id_without_stack_leak(caplog) -> None:
     assert all(record.exc_info is None for record in records)
 
 
-@pytest.mark.parametrize("status,error_code", [("succeeded", None), ("failed", "MODEL_TIMEOUT")])
-def test_processing_log_links_actual_run_without_private_payload(caplog, status, error_code):
+@pytest.mark.parametrize("status,state", [("running", "processing"), ("failed", "failed")])
+def test_processing_log_links_actual_run_without_private_payload(caplog, status, state):
+    """手动重新整理（EA-05/06：POST /leads/{id}/process，202）的日志只有 ID 和状态。"""
     from app.modules.leads.presentation.router import lead_service
 
     application = create_app(Settings(app_env="test"))
-    run_id, attempt_id, message_id = uuid4(), uuid4(), uuid4()
+    run_id, attempt_id, lead_id = uuid4(), uuid4(), uuid4()
 
     class Service:
-        async def process(self, message, attempt):
-            assert message == message_id and attempt == attempt_id
+        async def retry(self, lead, attempt):
+            assert lead == lead_id and attempt == attempt_id
             return {
-                "id": str(run_id),
-                "status": status,
-                "error_code": error_code,
-                "context_snapshot": {"content": "private-customer-text"},
+                "run": {
+                    "id": str(run_id),
+                    "status": status,
+                    "context_snapshot": {"content": "private-customer-text"},
+                },
+                "processing": {"state": state},
             }
 
     application.dependency_overrides[lead_service] = lambda: Service()
     with caplog.at_level("INFO", logger="uvicorn.error"), TestClient(application) as client:
         response = client.post(
-            f"/api/v1/messages/{message_id}/process?secret=private-query",
+            f"/api/v1/leads/{lead_id}/process?secret=private-query",
             json={"attempt_id": str(attempt_id)},
             headers={"Authorization": "Bearer private-token", "X-Request-ID": "untrusted-id"},
         )
-    assert response.status_code == 200
+        removed = client.post(
+            f"/api/v1/messages/{lead_id}/process", json={"attempt_id": str(attempt_id)}
+        )
+    assert response.status_code == 202
+    assert removed.status_code == 404  # 旧的按记录整理接口已删除。
     logs = "\n".join(r.getMessage() for r in caplog.records if r.name == "uvicorn.error")
     assert f"request_id={response.headers['X-Request-ID']} run_id={run_id} status={status}" in logs
-    assert f"error_code={error_code or 'none'}" in logs
-    assert "route=/api/v1/messages/{message_id}/process" in logs
+    assert f"state={state}" in logs
+    assert "route=/api/v1/leads/{lead_id}/process" in logs
     for private in ("private-customer-text", "private-query", "private-token", "untrusted-id"):
         assert private not in logs
+
+
+def test_submit_logs_server_duration_without_content(caplog):
+    """提交记录单独记一行服务端耗时（QA 测“提交到能开始下一位” P90 时用来归因），不记原文。"""
+    from app.modules.leads.presentation.router import lead_service
+
+    application = create_app(Settings(app_env="test"))
+    conversation_id, message_id = uuid4(), uuid4()
+
+    class Service:
+        async def submit(self, conversation, client_id, content, epoch, captured_at):
+            return {
+                "id": str(message_id),
+                "content": content,
+                "processing": {"state": "processing"},
+            }
+
+    application.dependency_overrides[lead_service] = lambda: Service()
+    with caplog.at_level("INFO", logger="uvicorn.error"), TestClient(application) as client:
+        response = client.post(
+            f"/api/v1/conversations/{conversation_id}/messages",
+            json={"client_message_id": str(uuid4()), "content": "private-customer-text"},
+            headers={"X-Membership-Epoch": str(uuid4())},
+        )
+    assert response.status_code == 201
+    logs = "\n".join(r.getMessage() for r in caplog.records if r.name == "uvicorn.error")
+    assert f"submit_message request_id={response.headers['X-Request-ID']}" in logs
+    assert f"message_id={message_id} processing=processing duration_ms=" in logs
+    assert "private-customer-text" not in logs
 
 
 def test_api_docs_are_available_only_outside_production() -> None:

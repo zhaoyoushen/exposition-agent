@@ -15,6 +15,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from processing_support import run_all, unfinished
 from team_support import Api, World, as_admin, sqlstate
 from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
@@ -87,7 +88,7 @@ def test_cross_team_api_returns_404(env):
     a1, b1 = world.a1, world.b1
     fair = api.exhibition(a1)
     lead, message, draft = confirmed_lead(api, a1, fair["id"])
-    run = api("GET", f"/leads/{lead['id']}", a1)["runs"][0]
+    run = api.run_for(a1, message["id"])
     notes = api("GET", f"/exhibitions/{fair['id']}/conversation", a1)
     note = api.message(a1, notes["id"], "随手记")
     for method, path, body in [
@@ -106,7 +107,7 @@ def test_cross_team_api_returns_404(env):
             f"/conversations/{lead['conversation_id']}/messages",
             {"client_message_id": str(uuid4()), "content": "越权"},
         ),
-        ("POST", f"/messages/{message['id']}/process", {"attempt_id": str(uuid4())}),
+        ("POST", f"/leads/{lead['id']}/process", {"attempt_id": str(uuid4())}),
         ("DELETE", f"/lead-messages/{message['id']}", None),
         ("POST", f"/messages/{note['id']}/resolve", {"target": "note"}),
         ("DELETE", f"/public-messages/{note['id']}", None),
@@ -694,24 +695,35 @@ def test_deleted_last_record_sequence_is_reused_with_correct_draft_and_summary(l
                         content=f"记录{n}",
                         seq=n,
                     )
-            assert (await service.process(last["id"], uuid4()))["status"] == "succeeded"
+                # 已确认草稿包含前 11 条，只剩第 12 条要整理（EA-06b 按记录集合判断）。
+                rows = await repo.messages(lead["conversation_id"])
+                confirmed = await repo.new_draft(
+                    lead, sample_fields(), included=[str(m["id"]) for m in rows[:11]]
+                )
+                await repo.confirm(lead["id"], confirmed["id"])
+            await service.retry(lead["id"], uuid4())
+            assert (await run_all(service, unit, lead["id"]))["status"] == "succeeded"
             assert batches == [[1]]
+            details = await service.details(lead["id"])
+            assert details["messages"][-1]["delete_effect"] == "discard"
             await service.delete_lead_message(last["id"])
             async with unit() as repo:
                 assert await repo.summary(lead["conversation_id"]) is None
-            # 被删记录的运行随它级联删除，现在最新的第 11 条没有成功覆盖：
-            # 现有守卫要求先整理它（重复整理而非报错，EA-06 再细化），然后才能补记。
-            eleventh = (await service.messages(lead["conversation_id"]))[-1]
-            assert eleventh["sequence"] == 11
-            assert (await service.process(eleventh["id"], uuid4()))["status"] == "succeeded"
+            # 第 12 条只在待确认草稿里：删除后草稿作废；其余记录都在已确认资料里，不登记运行。
+            details = await service.details(lead["id"])
+            assert details["draft"] is None and details["processing"]["state"] == "idle"
+            assert await unfinished(unit, lead["id"]) is None
+            # 验收第 21 项：新记录复用第 12 号，但它是新的记录 ID，不算已整理，有自己的运行。
             reused = await service.submit(lead["conversation_id"], uuid4(), "新的第十二条")
-            assert reused["sequence"] == 12
-            run = await service.process(reused["id"], uuid4())
+            assert reused["sequence"] == 12 and reused["processing_state"] == "processing"
+            run = await run_all(service, unit, lead["id"])
             assert run["status"] == "succeeded"
+            assert run["context_snapshot"]["input_message_ids"] == [str(reused["id"])]
             details = await service.details(lead["id"])
             assert details["draft"]["trigger_message_id"] == reused["id"]
             assert details["draft"]["candidate_data"]["notes"] == "新的第十二条"
             assert [m["sequence"] for m in details["messages"]] == list(range(1, 13))
+            assert {m["processing_state"] for m in details["messages"]} == {"processed"}
             async with unit() as repo:
                 summary = await repo.summary(lead["conversation_id"])
             assert summary["through_sequence"] == 1 and summary["covered_count"] == 1
@@ -840,6 +852,13 @@ def test_malformed_confirmed_data_is_tolerated(env):
     assert load_workbook(BytesIO(response.content)).active.max_row == 2  # 表头 + 正常客户
     manual = api("POST", f"/leads/{bad_id}/drafts", a1, {"base_version": 1}, 409)
     assert manual["error"]["code"] == "STORED_DATA_INVALID"
+    # EA-05/06：建运行输入失败不让提交失败。运行在同一事务写成 failed（不调用模型），
+    # 客户显示“整理失败”，失败类型 data_invalid；手动重试同样在建输入时失败。
     message = api.message(a1, str(conversation_id), "补记")
-    processed = api.process(a1, message["id"], status=409)
-    assert processed["error"]["code"] == "STORED_DATA_INVALID"
+    assert message["processing"]["state"] == "failed"
+    assert message["processing"]["failure_kind"] == "data_invalid"
+    processed = api.process(a1, message["id"])
+    assert processed["status"] == "failed" and processed["error_code"] == "STORED_DATA_INVALID"
+    retried = api.retry(a1, str(bad_id))
+    assert retried["run"]["error_code"] == "STORED_DATA_INVALID"
+    assert retried["processing"]["failure_kind"] == "data_invalid"

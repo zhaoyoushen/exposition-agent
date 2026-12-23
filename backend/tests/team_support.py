@@ -300,10 +300,17 @@ class World:
 
 
 class Api:
-    """TestClient 的薄封装：断言状态码并返回 JSON，便于在测试里逐条写权限期望。"""
+    """TestClient 的薄封装：断言状态码并返回 JSON，便于在测试里逐条写权限期望。
+
+    EA-05：AI 整理在后台执行器里进行。构造时把执行器的等待时间缩成 0（规则里的秒数不变）；
+    ``drain`` 等执行器把手上的运行（含执行中新登记的下一批、自动重试）都做完。
+    """
 
     def __init__(self, client):
         self.client = client
+        processing = getattr(client.app.state, "processing", None)
+        if processing is not None:
+            processing.time_scale = 0
 
     def __call__(self, method: str, path: str, user: dict, json=None, status: int = 200):
         json = with_ids(method, path, json)
@@ -336,9 +343,43 @@ class Api:
             201,
         )
 
-    def process(self, user, message_id, status=200):
+    def drain(self) -> None:
+        self.client.portal.call(self.client.app.state.processing.drain)
+
+    def process(self, user, message_id):
+        """EA-05：提交记录时服务器已登记整理。等后台做完，返回最近一次覆盖这条记录的运行。
+
+        用 ``user`` 的身份读（受 RLS 约束），所以跨团队时读不到、返回 None。
+        """
+        self.drain()
+        return self.run_for(user, message_id)
+
+    def run_for(self, user, message_id) -> dict | None:
+        async def latest():
+            from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
+
+            unit = SqlLeadUnitOfWork(self.client.app.state.session_factory, UUID(user["id"]))
+            async with unit() as repo:
+                rows = await repo.rows(
+                    """SELECT * FROM app.processing_runs WHERE team_id=:team
+                       AND (message_id=:id OR jsonb_exists(
+                            context_snapshot->'input_message_ids', CAST(:id AS text)))
+                       ORDER BY finished_at DESC NULLS FIRST, started_at DESC LIMIT 1""",
+                    id=str(message_id),
+                )
+                return rows[0] if rows else None
+
+        run = self.client.portal.call(latest)
+        return {**run, "id": str(run["id"])} if run else None
+
+    def retry(self, user, lead_id, attempt_id=None, status=202):
+        """手动“重新整理”（POST /leads/{id}/process），返回 {"run", "processing"}。"""
         return self(
-            "POST", f"/messages/{message_id}/process", user, {"attempt_id": str(uuid4())}, status
+            "POST",
+            f"/leads/{lead_id}/process",
+            user,
+            {"attempt_id": str(attempt_id or uuid4())},
+            status,
         )
 
 

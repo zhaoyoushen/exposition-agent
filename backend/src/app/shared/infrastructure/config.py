@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     extraction_model: str = ""
     summary_model: str = ""
     prompt_version: Literal["lead-extraction-v1"] = "lead-extraction-v1"
+    # 后台 AI 整理（EA-05）：一个 API 进程里同时进行的模型调用上限。
+    processing_concurrency: int = Field(default=4, ge=1, le=32)
 
     @field_validator("ollama_base_url")
     @classmethod

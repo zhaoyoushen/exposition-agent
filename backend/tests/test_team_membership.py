@@ -41,9 +41,6 @@ from app.modules.identity.infrastructure.repository import (
     begin_team_change,
 )
 from app.modules.leads.application.contracts import ExtractionResult, LeadFieldsV1
-from app.modules.leads.application.service import LeadService
-from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
-from app.shared.domain.errors import Forbidden
 
 pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
 
@@ -259,13 +256,14 @@ def test_removed_member_history_transfer_and_rejoin(env):
 
 
 def test_processing_writeback_rejected_after_removal(env):
-    """第 9 项：AI 整理期间被移除，写回被拒绝，运行保持 running；租约过期后 a2 接管。"""
-    world, api, _ = env
+    """第 9 项 / EA-05 验收第 8 项：后台整理期间执行人被移除，什么都不写，运行保持 running；
+    租约过期后，同团队另一位成员读取客户状态时接手，以他的身份完成。"""
+    world, api, app = env
     a1, a2, a3 = world.a1, world.a2, world.a3
     fair = api.exhibition(a1)
     lead = api.lead(a3, fair["id"])
-    message = api.message(a3, lead["conversation_id"], "a3 的记录")
     entered, release = threading.Event(), threading.Event()
+    model = app.state.extractor
 
     class Gate:
         model_id, prompt_version = "gate", "lead-extraction-v1"
@@ -276,38 +274,43 @@ def test_processing_writeback_rejected_after_removal(env):
                 await asyncio.sleep(0.02)
             return ExtractionResult(LeadFieldsV1.model_validate(sample_fields()), "gate", {}, 1)
 
-    async def run_as_a3():
-        # 在独立线程的事件循环里运行，需要自己的连接池（asyncpg 连接绑定创建它的事件循环）。
-        engine = create_async_engine(world.settings.database_url.get_secret_value())
-        try:
-            unit = SqlLeadUnitOfWork(async_sessionmaker(engine), UUID(a3["id"]))
-            return await LeadService(unit, Gate()).process(UUID(message["id"]), uuid4())
-        finally:
-            await engine.dispose()
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(asyncio.run, run_as_a3())
-        assert entered.wait(5)
-        with world.sql(a1) as conn:
-            conn.execute("SELECT app.remove_member(%s)", [a3["id"]])
-        release.set()
-        with pytest.raises(Forbidden) as error:
-            future.result(10)
-    assert error.value.code == "TEAM_MEMBERSHIP_REVOKED"
+    app.state.extractor = Gate()
+    # 提交时登记运行，执行器以 a3 的身份执行（测试把等待时间设成 0）。
+    message = api.message(a3, lead["conversation_id"], "a3 的记录")
+    assert entered.wait(5)
+    with world.sql(a1) as conn:
+        conn.execute("SELECT app.remove_member(%s)", [a3["id"]])
+    app.state.extractor = model
+    release.set()
+    api.drain()
     with as_admin(world.settings) as conn:
         run = conn.execute(
-            "SELECT id, status FROM app.processing_runs WHERE message_id = %s", [message["id"]]
+            "SELECT id, status, created_by FROM app.processing_runs WHERE message_id = %s",
+            [message["id"]],
         ).fetchone()
-        assert run["status"] == "running"
+        assert run["status"] == "running" and str(run["created_by"]) == a3["id"]
+        assert (
+            conn.execute(
+                "SELECT count(*) AS n FROM app.lead_drafts WHERE lead_id = %s", [lead["id"]]
+            ).fetchone()["n"]
+            == 0
+        )
+    # 租约内：a2 读取不接手。
+    assert api("GET", f"/leads/{lead['id']}", a2)["processing"]["state"] == "processing"
+    api.drain()
+    with as_admin(world.settings) as conn:
         conn.execute(
             "UPDATE app.processing_runs SET started_at = now() - interval '121 seconds' "
             "WHERE id = %s",
             [run["id"]],
         )
+    api("GET", f"/leads/{lead['id']}", a2)
     taken = api.process(a2, message["id"])
-    assert taken["status"] == "succeeded" and taken["created_by"] == a2["id"]
-    draft = api("GET", f"/leads/{lead['id']}", a2)["draft"]
-    assert draft["confirmer_id"] == a3["id"] and draft["can_confirm"] is False
+    assert taken["status"] == "succeeded" and str(taken["created_by"]) == a2["id"]
+    assert taken["attempt_no"] == 2
+    detail = api("GET", f"/leads/{lead['id']}", a2)
+    assert detail["draft"]["confirmer_id"] == a3["id"] and detail["draft"]["can_confirm"] is False
+    assert detail["messages"][0]["processing_state"] == "processed"
 
 
 def test_invite_rules(env):

@@ -53,8 +53,7 @@ test("客户录音保存后自动整理一次，原文与草稿均可刷新恢�
     );
     let processCalls = 0;
     page.on("request", (request) => {
-      if (request.method() === "POST" && /\/api\/v1\/messages\/[^/]+\/process$/.test(request.url()))
-        processCalls++;
+      if (request.method() === "POST" && /\/process$/.test(request.url())) processCalls++;
     });
     await audio.getByRole("button", { name: "开始录音" }).click();
     await expect(audio.getByRole("status")).toContainText("正在录音 00:01");
@@ -63,9 +62,12 @@ test("客户录音保存后自动整理一次，原文与草稿均可刷新恢�
       "John 来自法国，需要 500 个棉布袋。",
     );
     await audio.getByRole("button", { name: "保存核对文字到会话" }).click();
-    await expect(audio.getByText("自动整理完成，请核对结果并确认。")).toBeVisible();
-    await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John");
-    expect(processCalls).toBe(1);
+    await expect(audio.getByText("文字已保存，会在后台自动整理，不用等。")).toBeVisible();
+    // EA-05：保存记录时服务器登记后台整理，页面轮询到结果；前端不再调用整理接口。
+    await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John", {
+      timeout: 20_000,
+    });
+    expect(processCalls).toBe(0);
     await page.reload();
     await expect(page.getByRole("article", { name: "第 1 条记录" })).toContainText("John 来自法国");
     await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John");

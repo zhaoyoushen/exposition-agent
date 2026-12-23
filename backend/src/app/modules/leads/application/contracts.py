@@ -89,7 +89,13 @@ class LeadPatchV1(LeadFieldsV1):
 
 @dataclass(frozen=True)
 class ExtractionInput:
-    """一次提取的快照；baseline 优先取当前草稿，否则取已确认资料。"""
+    """一次提取的快照；baseline 优先取当前草稿，否则取已确认资料。
+
+    ``inputs`` 是这次运行要整理的全部新记录（EA-05/06：一次运行可以覆盖多条，按序号从旧到新），
+    每条带 ``sequence``、``content``、``recorded_at`` 和 ``captured_at``。``content`` /
+    ``recorded_at`` 保持旧含义给现有提示词用：只有一条时就是这条记录本身；多条时 ``content``
+    按顺序拼接并标出序号和采集时间，``recorded_at`` 是最后一条（触发记录）的接收时间。
+    """
 
     content: str
     recorded_at: datetime
@@ -104,6 +110,7 @@ class ExtractionInput:
     summary_through_sequence: int = 0
     summary_version: int = 0
     unsummarized_history_count: int = 0
+    inputs: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)

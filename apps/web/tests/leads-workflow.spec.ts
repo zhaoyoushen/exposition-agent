@@ -47,14 +47,20 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await nav.getByRole("link", { name: "客户" }).click();
     await page.getByRole("button", { name: "新建客户" }).click();
     await page.getByLabel("刚才聊了什么？").fill("失败测试：这段原文需要保存。");
-    await page.getByRole("button", { name: "保存原文并整理" }).click();
-    await expect(page.getByText("AI 服务尚未配置，原文已保存。配置完成后可重试。")).toBeVisible();
+    // EA-05：保存后不等 AI，新记录带“整理中”，横幅“正在整理”；后台失败后轮询显示失败横幅。
+    await page.getByRole("button", { name: "保存原文" }).click();
+    await expect(page.getByLabel("刚才聊了什么？")).toHaveValue("");
+    await expect(page.getByRole("status").filter({ hasText: "正在整理 1 条记录" })).toBeVisible();
+    const failedBanner = page.getByRole("alert").filter({ hasText: "有 1 条记录整理失败" });
+    await expect(failedBanner).toContainText("AI 服务暂时用不了，请稍后再重新整理。", {
+      timeout: 20_000,
+    });
     await page.reload();
-    await expect(page.getByRole("article", { name: "第 1 条记录" })).toContainText(
-      "这段原文需要保存",
-    );
-    await page.getByRole("button", { name: "整理 / 重试" }).click();
-    await expect(page.getByText("AI 服务尚未配置，原文已保存。配置完成后可重试。")).toBeVisible();
+    const firstRecord = page.getByRole("article", { name: "第 1 条记录" });
+    await expect(firstRecord).toContainText("这段原文需要保存");
+    await expect(firstRecord).toContainText("整理失败");
+    await failedBanner.getByRole("button", { name: "重新整理" }).click();
+    await expect(failedBanner).toContainText("AI 服务暂时用不了", { timeout: 20_000 });
     await page.getByRole("link", { name: "客户列表" }).click();
     await expect(page.getByRole("region", { name: "客户记录" })).toBeVisible();
     await expect(page.getByRole("region", { name: "展会公共记录" })).toHaveCount(0);
@@ -73,8 +79,10 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     ).toHaveCount(2);
     await page.getByLabel("第 2 条记录归属").selectOption("new");
     await page.getByRole("button", { name: "确认记录归属" }).click();
-    await page.getByRole("button", { name: "整理 / 重试" }).click();
-    await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John");
+    // 分配到客户时服务器已登记后台整理，详情页轮询到结果。
+    await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John", {
+      timeout: 20_000,
+    });
     await page.getByLabel("数量", { exact: true }).fill("600 个");
     await page.getByRole("button", { name: "仅保存草稿" }).click();
     await page.reload();
@@ -119,8 +127,9 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
       .screenshot({ path: "../../artifacts/m3-public-mobile.png" });
     await page.getByRole("button", { name: "确认记录归属" }).click();
     await expect(page).toHaveURL(leadUrl);
-    await page.getByRole("button", { name: "整理 / 重试" }).click();
-    await expect(page.getByLabel("变更对照")).toContainText("600 个 → 800 个");
+    await expect(page.getByLabel("变更对照")).toContainText("600 个 → 800 个", {
+      timeout: 20_000,
+    });
     await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John");
     await expect(page.getByLabel("备注", { exact: true })).toHaveValue("回访确认");
     await page.screenshot({ path: "../../artifacts/m3-history-mobile.png", fullPage: true });

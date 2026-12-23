@@ -7,6 +7,7 @@
 
 import logging
 from datetime import datetime
+from time import perf_counter
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -38,6 +39,7 @@ def lead_service(
         SqlLeadUnitOfWork(request.app.state.session_factory, principal.user_id),
         request.app.state.extractor,
         request.app.state.summarizer,
+        request.app.state.processing,
     )
 
 
@@ -171,15 +173,30 @@ async def get_messages(
 
 @router.post("/conversations/{conversation_id}/messages", status_code=201)
 async def submit_message(
-    conversation_id: UUID, body: SubmitMessage, service: Service, membership_epoch: Epoch
+    conversation_id: UUID,
+    body: SubmitMessage,
+    service: Service,
+    membership_epoch: Epoch,
+    request: Request,
 ) -> dict:
-    return await service.submit(
+    """提交一条记录；客户会话里同时登记后台整理，不等待模型（EA-05）。"""
+    started = perf_counter()
+    message = await service.submit(
         conversation_id,
         body.client_message_id,
         body.content,
         membership_epoch,
         body.client_captured_at,
     )
+    # 服务端耗时单独记一行（只有 ID 和状态，不记原文），慢的提交能对上是哪一次（QA 测 P90）。
+    logger.info(
+        "submit_message request_id=%s message_id=%s processing=%s duration_ms=%.1f",
+        request.state.request_id,
+        message["id"],
+        (message.get("processing") or {}).get("state", "none"),
+        (perf_counter() - started) * 1000,
+    )
+    return message
 
 
 @router.post("/sync/receipts")
@@ -197,20 +214,23 @@ async def sync_receipts(
     return {"accepted": accepted}
 
 
-@router.post("/messages/{message_id}/process")
-async def process_message(
-    message_id: UUID, body: ProcessMessage, service: Service, request: Request
+@router.post("/leads/{lead_id}/process", status_code=202)
+async def process_lead(
+    lead_id: UUID, body: ProcessMessage, service: Service, request: Request
 ) -> dict:
-    # 运行失败也是一个已持久化的结果，前端根据 status/error_code 展示可重试状态。
-    result = await service.process(message_id, body.attempt_id)
-    # 使用实际返回的运行 ID：成功缓存/幂等重放可能返回较早的运行。
-    # 只记录诊断字段，不把包含上下文快照的整个结果写入日志。
+    """手动“重新整理”：登记一个运行处理这位客户所有未整理的记录，不等待模型（EA-05/06）。
+
+    ``POST /messages/{id}/process`` 已删除：提交记录时服务器自己登记整理。
+    """
+    result = await service.retry(lead_id, body.attempt_id)
+    run = result["run"]
+    # 只记录诊断字段，不把包含上下文快照的运行写入日志。
     logger.info(
-        "processing_result request_id=%s run_id=%s status=%s error_code=%s",
+        "processing_retry request_id=%s run_id=%s status=%s state=%s",
         request.state.request_id,
-        result["id"],
-        result["status"],
-        result.get("error_code") or "none",
+        run["id"] if run else "none",
+        run["status"] if run else "none",
+        result["processing"]["state"],
     )
     return result
 

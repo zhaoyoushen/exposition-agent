@@ -5,6 +5,7 @@
 
 ``team`` 是当前团队的公司背景和产品术语（ADR 0014 第 9 节，原来存放在个人 profile）。
 ``total_previous`` 是此前实际存在的记录条数；删除记录会留空号，不能用 ``sequence - 1``。
+``inputs`` 是本次运行的新记录（EA-05/06 起可以多条）；历史只取第一条输入之前的记录。
 """
 
 from app.modules.leads.application.contracts import ExtractionInput, LeadFieldsV1, stored_fields
@@ -16,7 +17,7 @@ class ContextBuilder:
 
     def build(
         self,
-        message: dict,
+        inputs: list[dict],
         lead: dict,
         draft: dict | None,
         exhibition: dict,
@@ -40,9 +41,10 @@ class ContextBuilder:
         if baseline is not None:
             # 已存资料不合规时给出明确的 409，而不是在模型调用前抛 500。
             baseline = stored_fields(baseline)
+        trigger = inputs[-1]
         return ExtractionInput(
-            content=message["content"],
-            recorded_at=message["recorded_at"],
+            content=combined_content(inputs),
+            recorded_at=trigger["recorded_at"],
             timezone=exhibition["timezone"],
             exhibition_name=exhibition["name"],
             company_background=team["company_background"],
@@ -51,7 +53,31 @@ class ContextBuilder:
             history=tuple(reversed(selected)),
             omitted_history_count=total_previous - len(selected),
             unsummarized_history_count=total_previous - len(selected),
+            inputs=tuple(
+                {
+                    "sequence": item["sequence"],
+                    "content": item["content"],
+                    "recorded_at": item["recorded_at"].isoformat(),
+                    "captured_at": (item.get("captured_at") or item["recorded_at"]).isoformat(),
+                }
+                for item in inputs
+            ),
         )
+
+
+def combined_content(inputs: list[dict]) -> str:
+    """一条输入时原样返回（与 EA-05 之前完全相同）；多条时按序号拼接并标出采集时间。
+
+    现有提示词说“本条 content”。多条记录一起整理时，把它们按时间顺序放进同一个
+    content，提示词不用改，prompt_version 仍然如实；每条的采集时间同时在 ``inputs`` 里。
+    """
+    if len(inputs) == 1:
+        return inputs[0]["content"]
+    return "\n\n".join(
+        f"[第 {item['sequence']} 条，"
+        f"{(item.get('captured_at') or item['recorded_at']).isoformat()}]\n{item['content']}"
+        for item in inputs
+    )
 
 
 def merge_changes(

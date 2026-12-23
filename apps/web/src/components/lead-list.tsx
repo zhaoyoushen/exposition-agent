@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
 import type { Lead } from "@/lib/lead-fields";
+import { LeadProcessingTag, useLeadProcessingPoll } from "./leads/lead-processing-tag";
 
 /** 只读取当前展会的客户；父组件用用户/展会 key 隔离账户切换时的界面状态。 */
 export function LeadList({ exhibitionId }: { exhibitionId: string }) {
@@ -31,6 +32,16 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
       active = false;
     };
   }, [exhibitionId]);
+
+  // EA-05+06：有“整理中”的客户时轮询汇总状态（只改状态，不重排、不动滚动位置）。
+  const updateStates = useCallback((states: Map<string, Lead["processing_state"]>) => {
+    setItems((old) =>
+      old.map((item) =>
+        states.has(item.id) ? { ...item, processing_state: states.get(item.id) } : item,
+      ),
+    );
+  }, []);
+  useLeadProcessingPoll(exhibitionId, items, updateStates);
 
   async function create() {
     setBusy(true);
@@ -145,62 +156,73 @@ export function LeadList({ exhibitionId }: { exhibitionId: string }) {
           </thead>
           <tbody className="lead-record-list">
             {items.map((lead) => (
-              <tr key={lead.id}>
-                <td>
-                  <span
-                    className="lead-record-text"
-                    title={lead.confirmed_data?.company || "公司未填写"}
-                  >
-                    {lead.confirmed_data?.company || "公司未填写"}
-                  </span>
-                </td>
-                <td>
-                  <span
-                    className="lead-record-text"
-                    title={lead.confirmed_data?.country || "未填写"}
-                  >
-                    {lead.confirmed_data?.country || "—"}
-                  </span>
-                </td>
-                <td>
-                  <span
-                    className="lead-record-text"
-                    title={lead.confirmed_data?.contact_name || "未填写"}
-                  >
-                    {lead.confirmed_data?.contact_name || "—"}
-                  </span>
-                </td>
-                <td className="lead-record-extra">
-                  <span
-                    className="lead-record-text"
-                    title={
-                      lead.confirmed_data?.product || lead.confirmed_data?.requirements || "未填写"
-                    }
-                  >
-                    {lead.confirmed_data?.product || lead.confirmed_data?.requirements || "—"}
-                  </span>
-                </td>
-                <td className="lead-record-extra">
-                  {lead.has_draft ? "草稿待确认" : lead.confirmed_data ? "已确认" : "待确认"}
-                </td>
-                <td>
-                  <div className="lead-record-actions">
-                    <Link
-                      href={`/leads/${lead.id}`}
-                      aria-label={`查看并编辑 ${lead.confirmed_data?.company || lead.confirmed_data?.contact_name || "未命名客户"}`}
+              <Fragment key={lead.id}>
+                <tr>
+                  <td>
+                    <span
+                      className="lead-record-text"
+                      title={lead.confirmed_data?.company || "公司未填写"}
                     >
-                      查看
-                    </Link>
-                    <button
-                      className="text-button"
-                      disabled={busy}
-                      onClick={() => setDeleteId(lead.id)}
+                      {lead.confirmed_data?.company || "公司未填写"}
+                    </span>
+                  </td>
+                  <td>
+                    <span
+                      className="lead-record-text"
+                      title={lead.confirmed_data?.country || "未填写"}
                     >
-                      删除
-                    </button>
-                  </div>
-                </td>
-              </tr>
+                      {lead.confirmed_data?.country || "—"}
+                    </span>
+                  </td>
+                  <td>
+                    <span
+                      className="lead-record-text"
+                      title={lead.confirmed_data?.contact_name || "未填写"}
+                    >
+                      {lead.confirmed_data?.contact_name || "—"}
+                    </span>
+                  </td>
+                  <td className="lead-record-extra">
+                    <span
+                      className="lead-record-text"
+                      title={
+                        lead.confirmed_data?.product ||
+                        lead.confirmed_data?.requirements ||
+                        "未填写"
+                      }
+                    >
+                      {lead.confirmed_data?.product || lead.confirmed_data?.requirements || "—"}
+                    </span>
+                  </td>
+                  <td className="lead-record-extra">
+                    {lead.has_draft ? "草稿待确认" : lead.confirmed_data ? "已确认" : "待确认"}
+                  </td>
+                  <td>
+                    <div className="lead-record-actions">
+                      <Link
+                        href={`/leads/${lead.id}`}
+                        aria-label={`查看并编辑 ${lead.confirmed_data?.company || lead.confirmed_data?.contact_name || "未命名客户"}`}
+                      >
+                        查看
+                      </Link>
+                      <button
+                        className="text-button"
+                        disabled={busy}
+                        onClick={() => setDeleteId(lead.id)}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+                {lead.processing_state && lead.processing_state !== "idle" && (
+                  <tr className="lead-record-processing">
+                    <td colSpan={6} className="text-right">
+                      <LeadProcessingTag state={lead.processing_state} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </table>
