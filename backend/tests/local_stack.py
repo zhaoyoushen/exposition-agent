@@ -61,6 +61,9 @@ PG_IGNORED_ENV = ("PGHOST", "PGHOSTADDR", "PGPORT")
 PG_REFUSED_ENV = ("PGSERVICE", "PGSERVICEFILE")
 DEFAULT_PORTS = {"http": 80, "https": 443}
 PROXY_ENV = ("http_proxy", "https_proxy", "all_proxy")
+# connect_local 只接受这些 psycopg 选项（不是 libpq 连接参数）：除了固定的 host、hostaddr、port、
+# dbname、user、password，没有别的东西能到达 libpq。
+CONNECT_OPTIONS = frozenset({"row_factory", "autocommit", "prepare_threshold", "cursor_factory"})
 
 # 已经提示过的被忽略变量组合：同一个进程里只提示一次（集成测试会开很多连接）。
 _warned_env: set[tuple[str, ...]] = set()
@@ -176,10 +179,14 @@ def verify_peer(conn: psycopg.Connection, port: int) -> None:
 def connect_local(dsn: str, **kwargs) -> psycopg.Connection:
     """打开一个只到本机栈的 psycopg 连接（规则见模块说明）。
 
-    ``kwargs`` 是 psycopg 选项，例如 row_factory、autocommit。
+    ``kwargs`` 只能是 ``CONNECT_OPTIONS`` 里的 psycopg 选项（row_factory、autocommit、
+    prepare_threshold、cursor_factory），其他关键字抛 TypeError，不会传给 libpq。
 
     返回的连接与 ``psycopg.connect`` 相同，可以用 ``with``，也可以手动 close。
     """
+    unknown = sorted(set(kwargs) - CONNECT_OPTIONS)
+    if unknown:
+        raise TypeError(f"connect_local 不接受这些参数：{', '.join(unknown)}")
     refuse_pg_service_env()
     target = require_local_dsn(dsn)
     if (target["host"], target["port"]) != stack_db_endpoint():

@@ -591,3 +591,13 @@ def test_redirect_not_followed_and_fails(db_calls, stack, status):
             code, error = run_cli(settings_for(url))
     assert (code, error) == (1, None)
     assert len(auth.requests) == 2 and elsewhere.requests == []
+
+
+@pytest.mark.parametrize("option", ["sslmode", "options", "host", "hostaddr", "service"])
+def test_connect_local_accepts_only_psycopg_options(db_calls, option):
+    """关键字参数只放行 row_factory、autocommit、prepare_threshold、cursor_factory。"""
+    from local_stack import connect_local
+
+    with pytest.raises(TypeError, match=option):
+        connect_local(LOCAL_DSN, **{option: "x"})
+    assert db_calls == []

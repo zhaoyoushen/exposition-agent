@@ -657,7 +657,11 @@ def test_tb0006_upgrade_matches_fresh_and_downgrade_rule(local_users):  # noqa: 
                     [alice["id"], uuid4(), bad],
                 )
 
-    engine = create_engine(settings.migration_database_url.get_secret_value())
+    # 迁移角色的 SQLAlchemy 引擎也只经 connect_local 拿连接（EA-SEC-05）：URL 里不带主机，
+    # 连接全部由 creator 提供，PG* 环境变量改不了目标。
+    engine = create_engine(
+        "postgresql+psycopg://", creator=lambda: connect_local(admin_url(settings))
+    )
     try:
         # 降级：有新种类的回执时拒绝，约束保持不变（事务回滚）。
         with engine.connect() as conn:

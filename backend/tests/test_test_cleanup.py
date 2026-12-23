@@ -11,8 +11,8 @@
 import os
 from uuid import uuid4
 
-import httpx
 import pytest
+from local_stack import local_http_client
 from team_support import (
     CleanupRefused,
     LocalAuth,
@@ -111,11 +111,11 @@ def test_mixed_team_refuses_and_deletes_nothing():
         return row["n"]
 
     def user_exists(user: dict) -> bool:
-        response = httpx.get(
-            f"{settings.supabase_url}/auth/v1/admin/users/{user['id']}",
-            headers=owner_auth.admin_headers,
-        )
-        return response.status_code == 200
+        # service role key 只经只连本机的客户端发送（EA-SEC-05）。
+        with local_http_client(
+            settings.supabase_url + "/auth/v1", owner_auth.admin_headers
+        ) as client:
+            return client.get(f"/admin/users/{user['id']}").status_code == 200
 
     try:
         assert team_members() == 2
