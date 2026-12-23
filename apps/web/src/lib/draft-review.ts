@@ -280,6 +280,7 @@ async function confirmStep(
   api: ReviewApi,
   submissions: ReviewSubmissions,
   saved: Draft | undefined,
+  onChecking?: (step: ReviewStep) => void,
 ): Promise<ReviewOutcome> {
   const query = api.query ?? queryReceipts;
   const outcome = await submitWithReceipt(
@@ -291,6 +292,7 @@ async function confirmStep(
         base_version: draft.base_version,
       }),
     query,
+    () => onChecking?.("confirm"),
   );
   return afterConfirm(outcome, draft, api, saved);
 }
@@ -344,8 +346,10 @@ export async function submitReview(options: {
   dirty: boolean;
   api: ReviewApi;
   submissions: ReviewSubmissions;
+  /** 结果不明确、开始按编号查询时调用：按钮换成“正在确认…”（states.md §3“存草稿失败”）。 */
+  onChecking?: (step: ReviewStep) => void;
 }): Promise<ReviewOutcome> {
-  const { mode, draft, fields, dirty, api, submissions } = options;
+  const { mode, draft, fields, dirty, api, submissions, onChecking } = options;
   let current = draft;
   let saved: Draft | undefined;
   if (mode === "save" || dirty) {
@@ -353,6 +357,7 @@ export async function submitReview(options: {
       submissions.save,
       (id) => api.save(draft.id, { request_id: id, revision: draft.revision, fields }),
       api.query ?? queryReceipts,
+      () => onChecking?.("save"),
     );
     if (outcome.status === "rejected") return rejected(outcome.error);
     if (outcome.status === "not_done") return { kind: "not_done", step: "save" };
@@ -367,7 +372,7 @@ export async function submitReview(options: {
     current = saved;
     if (mode === "save") return { kind: "saved", draft: saved };
   }
-  return confirmStep(current, api, submissions, saved);
+  return confirmStep(current, api, submissions, saved, onChecking);
 }
 
 /**

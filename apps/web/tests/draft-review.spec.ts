@@ -153,7 +153,13 @@ async function open(page: Page, body: unknown, extra?: Parameters<typeof stub>[1
   await expect(page.getByRole("heading", { name: "核对整理结果" })).toBeVisible();
 }
 
-test.use({ viewport: { width: 390, height: 844 } });
+// 中文环境：日期框按 zh-CN 显示（2026/03/17），截图和用户看到的一样（Designer 2026-12-23）。
+// 原生日期框的显示格式跟浏览器界面语言走，不跟 locale 走，所以同时用 --lang 启动浏览器。
+test.use({
+  viewport: { width: 390, height: 844 },
+  locale: "zh-CN",
+  launchOptions: { args: ["--lang=zh-CN"] },
+});
 
 test("核对页：返回条“待确认”、三组字段、原话和“记录时间已校正”、“没提到的”、只标“你改过”", async ({
   page,
@@ -441,6 +447,32 @@ test("字数超限：不发请求、焦点到超限字段；离开时提示，�
   await shoot(page, DIR, "18-leave");
   await leave.getByRole("button", { name: "留在这里" }).click();
   await expect(page).toHaveURL(new RegExp(`/leads/${LEAD_ID}$`));
+});
+
+test("存草稿没有明确结果：查询编号时按钮写“正在确认…”，第一次请求时写“正在保存…”", async ({
+  page,
+}) => {
+  let releaseSave: () => void = () => undefined;
+  let releaseQuery: () => void = () => undefined;
+  await open(page, lead(), async (route, method, p) => {
+    if (p.startsWith("/lead-drafts/") && method === "PATCH") {
+      await new Promise<void>((resolve) => (releaseSave = resolve));
+      return route.abort("connectionfailed");
+    }
+    if (p === "/sync/receipts") {
+      await new Promise<void>((resolve) => (releaseQuery = resolve));
+      return json(route, { accepted: [] });
+    }
+    return false;
+  });
+  await page.getByLabel("数量", { exact: true }).fill("每色 2500 个");
+  await page.getByRole("button", { name: "存草稿" }).click();
+  const bar = page.getByRole("region", { name: "确认操作" });
+  await expect(bar.getByRole("button", { name: "正在保存…" })).toBeVisible();
+  releaseSave();
+  await expect(bar.getByRole("button", { name: "正在确认…" }).first()).toBeVisible();
+  releaseQuery();
+  await expect(page.getByText("没存成功，请再试一次。")).toBeVisible();
 });
 
 test("确认：改过时先存再确认；确认没处理 → 横幅；查询也失败 → “重新核对”，存草稿禁用；成功到待处理", async ({

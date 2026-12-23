@@ -300,6 +300,36 @@ describe("两步确认", () => {
     expect(outcome).toEqual({ kind: "saved", draft: { ...draft, revision: 2 } });
   });
 
+  it("第一个请求没有明确结果时才通知“正在确认”，明确成功时不通知", async () => {
+    const steps: string[] = [];
+    const unclear = api({
+      save: vi.fn(async () => {
+        throw new ApiError("连接不上", 0);
+      }),
+    });
+    await submitReview({
+      mode: "save",
+      draft,
+      fields: draft.candidate_data,
+      dirty: true,
+      api: unclear,
+      submissions: submissions(),
+      onChecking: (step) => steps.push(step),
+    });
+    expect(steps).toEqual(["save"]);
+    steps.length = 0;
+    await submitReview({
+      mode: "confirm",
+      draft,
+      fields: draft.candidate_data,
+      dirty: true,
+      api: api(),
+      submissions: submissions(),
+      onChecking: (step) => steps.push(step),
+    });
+    expect(steps).toEqual([]);
+  });
+
   it("查询也失败 → unknown；“重新确认”只查询、复用同一个编号", async () => {
     const subs = submissions();
     let queried: string[] = [];

@@ -54,7 +54,7 @@ export function MultiCustomerBlock({
         </p>
       ) : null}
       <p className="m-0 mt-1.5 text-body text-ink-2">
-        一条客户资料只能记一位客户。AI 识别到：
+        一条资料只能记一位客户。AI 识别到：
         {prompt.can_decide && !prompt.can_split ? "这里面有同事录的记录，要拆分请找管理员。" : null}
         {!prompt.can_decide ? `要由 ${prompt.decider_name ?? "录入人"} 或管理员处理。` : null}
       </p>

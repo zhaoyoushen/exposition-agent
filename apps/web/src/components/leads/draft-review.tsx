@@ -264,6 +264,8 @@ export function DraftReview({
         dirty,
         api: reviewApi(lead.id),
         submissions: submissions.current,
+        // 第一个请求没有明确结果、开始按编号查询：按钮换成“正在确认…”。
+        onChecking: (step) => setPending({ mode: step, checking: true }),
       });
       apply(outcome);
     } finally {
