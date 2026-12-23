@@ -278,6 +278,32 @@ body {
 .backbar a:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
 .page-h1 { font-size: 20px; margin: 16px 4px 12px; }
 
+/* 2026-12-23：EA-19 客户列表卡片（样稿 05-01、22，states.md §4）。整张卡片是一个链接（到客户详情），可点高度 ≥ 48px。
+   三行：① 联系人（600）接公司名（400、muted），合起来最多两行，右端状态标签；② 国家 · 产品，都没有不占行；
+   ③ 录入人 · 时间，右端最多一个标签（整理中 > 整理失败 > 时间已校正）。名字太长只省略录入人名字，时间和标签完整。
+   默认不画录入人前的头像圆点（.lc-rec.with-dot 是 22-08 的对照画法）。 */
+.lead-cards { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.lead-cards > li + li { border-top: 1px solid var(--line); }
+.lead-card { display: grid; gap: 4px; min-height: 48px; padding: 14px 16px; color: inherit; text-decoration: none; }
+.lead-card:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-l); }
+.lc-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: start; }
+.lc-name { font-size: 16px; line-height: 1.5; font-weight: 400; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.lc-name b { font-weight: 600; color: var(--ink); }
+.lc-top .chip { margin-top: 0; }
+.lc-sub { font-size: 14px; line-height: 1.5; color: var(--ink-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lc-rec { display: flex; align-items: center; min-width: 0; min-height: 24px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.lc-rec .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-rec .when { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lc-rec .tag { flex-shrink: 0; margin-left: auto; padding-left: 8px; }
+.lc-rec.with-dot .who-dot { flex-shrink: 0; width: 18px; height: 18px; margin-right: 4px; border-radius: 50%; background: var(--booth-tint); color: var(--booth-deep); font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.chip-note { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; background: #e6eae7; color: var(--ink-2); font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.chip .ic { width: 14px; height: 14px; flex-shrink: 0; }
+/* 切换筛选 / 搜索时的读取中：筛选行下面 2px 的细进度条（flow），不占布局（画在筛选行下内边距里），旧列表原样留着。 */
+.chip-filters.loading { position: relative; }
+.chip-filters.loading::after { content: ""; position: absolute; left: 0; right: 0; bottom: 1px; height: 2px; border-radius: 1px;
+  background: linear-gradient(90deg, var(--flow-tint) 0 20%, var(--flow) 20% 58%, var(--flow-tint) 58% 100%); }
+.lc-rec .sep { padding: 0 0.35em; }
+
 </style>
 </head>
 <body>
@@ -305,7 +331,7 @@ body {
     <li><a href="02-recording-typing.html"><span class="n">2</span><strong>录音、打字与“已暂存”</strong><span>录完 1–3 秒内可以接待下一位</span></a></li>
     <li><a href="03-pending-review.html"><span class="n">3</span><strong>待处理列表与核对文字</strong><span>先记后核对；按“需要你做什么”分组，失败项置顶</span></a></li>
     <li><a href="04-draft-review.html"><span class="n">4</span><strong>核对并确认客户资料</strong><span>分组字段（只标“你改过”）、名片冲突、多位客户提示、只读草稿</span></a></li>
-    <li><a href="05-lead-list-sync.html"><span class="n">5</span><strong>客户列表与同步状态</strong><span>录入人、状态、手机上的内容、被移除成员无法上传</span></a></li>
+    <li><a href="05-lead-list-sync.html"><span class="n">5</span><strong>客户列表与同步状态</strong><span>客户卡片列表（EA-19 修订）、手机上的内容、被移除成员无法上传</span></a></li>
     <li><a href="06-card-capture.html"><span class="n">6</span><strong>拍名片</strong><span>取景、绑定口述、识别失败</span></a></li>
     <li><a href="07-email-draft.html"><span class="n">7</span><strong>英文跟进邮件与“我的”</strong><span>占位符、发件人资料、邀请链接（刚生成 / 已有链接）</span></a></li>
   </ol>
@@ -326,6 +352,7 @@ body {
     <li><a href="19-ea05-06-processing.html"><span class="n">19</span><strong>后台整理、重新整理、删除记录（EA-05+06、EA-06b 过渡写法）</strong><span>记录的整理中 / 整理失败标签、每位客户一条状态横幅（四种失败原因）、重新整理和轮询、草稿被新结果替换、客户列表上的标签、删除记录的五种确认和删除中</span></a></li>
     <li><a href="20-ea08-rejected-lost-interrupted.html"><span class="n">20</span><strong>无法上传、录音读不出、录音被打断（EA-08）</strong><span>同步面板里提交被明确拒绝的条目和“放弃这条”的确认、本机录音读不出的告知、录音被打断后自动存下的提示条（当场 / 下次打开才发现）</span></a></li>
     <li><a href="21-ea07-ea17-review-pick-notes-consent.html"><span class="n">21</span><strong>看修改前的文字、选择客户、展会笔记、数据去向说明（EA-07、EA-17）</strong><span>核对文字页和客户详情里的“看修改前的文字”、“选择客户”面板（最近客户 / 有结果 / 没有结果 / 读取失败）、选中后和没选就提交、待处理底部的展会笔记入口和列表、首次录音前的数据去向说明</span></a></li>
+    <li><a href="22-ea19-lead-cards.html"><span class="n">22</span><strong>客户列表卡片的其余状态（EA-19）</strong><span>向下滚动后的卡片、切换筛选时的读取中、删除后重新读取失败、导出时有被跳过的行、“待确认”为空（成员 / 管理员）、头像圆点对照、桌面 1280 和 1024 宽</span></a></li>
   </ol>
   <div class="swatches" aria-label="色板">
     <div class="sw"><i style="background:#1d6b52"></i>展位绿 #1D6B52<br>主操作、已确认</div>
