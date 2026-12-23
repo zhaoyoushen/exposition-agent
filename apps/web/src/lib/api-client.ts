@@ -6,6 +6,10 @@ export class ApiError extends Error {
     message: string,
     public readonly status: number,
     public readonly requestId?: string,
+    /** 后端错误信封里的稳定错误码（如 INVITE_INVALID、HAS_CUSTOMER_DATA），页面按它分支。 */
+    public readonly code?: string,
+    /** 给界面显示的附加字段（如切换团队被拒时的 team_name）；没有时为 undefined。 */
+    public readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -61,6 +65,13 @@ function currentMembership(token: string, userId: string): Promise<Membership> {
   return membership;
 }
 
+/**
+ * 不先读 /me 的路径。/me 自己不需要；/health 不需要登录。邀请的核对和接受（EA-03b 第 30 条）：
+ * 读 /me 时服务器会给没有团队的人自动建一个空的个人团队，新同事核对邀请前就会多出一个
+ * “加入时会被删除”的团队，确认页会错误地显示三句版。这两个接口也不需要 X-Membership-Epoch。
+ */
+const NO_MEMBERSHIP_PATHS = new Set(["/me", "/invites/preview", "/invites/accept"]);
+
 export function resetMembership(): void {
   membership = null;
   membershipUser = null;
@@ -80,7 +91,7 @@ export async function apiRequest(
       const { data, error } = await getSupabase().auth.getSession();
       if (error || !data.session) throw new ApiError("请先登录。", 401);
       headers.set("Authorization", `Bearer ${data.session.access_token}`);
-      if (path !== "/me") {
+      if (!NO_MEMBERSHIP_PATHS.has(path)) {
         const member = await currentMembership(data.session.access_token, data.session.user.id);
         if (needsEpoch(path, init)) headers.set("X-Membership-Epoch", member.epoch);
       }
@@ -102,22 +113,24 @@ export async function apiRequest(
       if (error?.code === "TEAM_MEMBERSHIP_REVOKED" || error?.code === "MEMBERSHIP_EPOCH_MISMATCH")
         resetMembership();
       const message =
-        typeof error?.message === "string"
-          ? error.message
-          : "暂时无法连接后端，请确认 Python 服务已启动后重试。";
+        typeof error?.message === "string" ? error.message : "网络不通，检查网络后再试一次。";
       throw new ApiError(
         message,
         response.status,
         response.headers.get("X-Request-ID") ?? undefined,
+        typeof error?.code === "string" ? error.code : undefined,
+        isRecord(error?.details) ? error.details : undefined,
       );
     }
     return body;
   } catch (error) {
     if (error instanceof ApiError) throw error;
+    // 两种都没有 HTTP 状态（status 0）；用 code 区分超时和完全没有回应，界面按它选通用文案
+    // （states.md 通用规则“连接出错的通用文案”）。
     if (controller.signal.aborted) {
-      throw new ApiError("连接超时，请检查后端状态后重试。", 0);
+      throw new ApiError("连接超时，请检查后端状态后重试。", 0, undefined, "TIMEOUT");
     }
-    throw new ApiError("暂时无法连接后端，请确认 Python 服务已启动后重试。", 0);
+    throw new ApiError("网络不通，检查网络后再试一次。", 0, undefined, "NETWORK");
   } finally {
     clearTimeout(timeout);
   }

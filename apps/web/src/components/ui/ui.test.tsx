@@ -40,13 +40,18 @@ describe("Button", () => {
   });
 
   it("所有变体都有 48px 触控高度、键盘焦点环、手机按下态，禁用不用透明度", () => {
-    for (const variant of ["primary", "secondary", "ghost", "danger"] as const) {
+    for (const variant of ["primary", "secondary", "ghost", "danger", "danger-solid"] as const) {
       const cls = buttonClassName({ variant }).split(" ");
       expect(cls).toContain("min-h-12");
       expect(cls).toContain("focus-visible:outline-3");
+      // 焦点环颜色常驻（不带 focus-visible 前缀）：否则 transition-colors 会让焦点环
+      // 从白色过渡到蓝色，聚焦瞬间对比度不足 3:1（QA EA-QA-09）。
+      expect(cls).toContain("outline-flow");
+      expect(cls).not.toContain("focus-visible:outline-flow");
       expect(cls.some((c) => c.startsWith("active:bg-"))).toBe(true);
-      expect(cls).toContain("disabled:bg-neutral-tint");
-      expect(cls).toContain("disabled:text-muted");
+      // 正在加载（aria-busy）的按钮在禁用的 Sheet 里保持原色，所以禁用样式排除 aria-busy。
+      expect(cls).toContain("disabled:not-aria-busy:bg-neutral-tint");
+      expect(cls).toContain("disabled:not-aria-busy:text-muted");
       expect(cls.some((c) => c.includes("opacity"))).toBe(false);
     }
     expect(buttonClassName({ variant: "danger" }).split(" ")).toContain("border-alert");
@@ -229,5 +234,55 @@ describe("Sheet", () => {
     expect(cancel.defaultPrevented).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(2);
     expect(dialog.hasAttribute("open")).toBe(true);
+  });
+
+  it("busy 时：面板内按钮全部禁用（含关闭），Esc 和点遮罩都不关闭；加载中的按钮保持忙碌", async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <Sheet open busy onClose={onClose} title="移除 李强？">
+        <Button loading>正在移除</Button>
+        <Button variant="ghost">先不移除</Button>
+      </Sheet>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "移除 李强？" });
+    const close = within(dialog).getByRole("button", { name: "关闭" }) as HTMLButtonElement;
+    const cancelButton = within(dialog).getByRole("button", {
+      name: "先不移除",
+    }) as HTMLButtonElement;
+    // 按钮本身的 disabled 属性不变，禁用来自外层 <fieldset disabled>，所以用 :disabled 判断。
+    expect(close.matches(":disabled")).toBe(true);
+    expect(cancelButton.matches(":disabled")).toBe(true);
+    expect(within(dialog).getByRole("button", { name: "正在移除" }).getAttribute("aria-busy")).toBe(
+      "true",
+    );
+    await userEvent.click(close);
+    const cancel = new Event("cancel", { cancelable: true });
+    dialog.dispatchEvent(cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    await userEvent.click(dialog); // 点遮罩：事件目标是 dialog 本身
+    expect(onClose).not.toHaveBeenCalled();
+    // 结束后恢复：同样的操作会通知调用方。
+    rerender(
+      <Sheet open onClose={onClose} title="移除 李强？">
+        <Button variant="ghost">先不移除</Button>
+      </Sheet>,
+    );
+    await userEvent.click(screen.getByRole("dialog"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("标题可以在任意位置折行，长名字不会把“关闭”挤出屏幕", () => {
+    render(
+      <Sheet open onClose={() => {}} title="averyveryverylongemailaddress@example.test">
+        正文
+      </Sheet>,
+    );
+    const heading = screen.getByRole("heading", { name: /averyvery/ });
+    expect(heading.className).toContain("[overflow-wrap:anywhere]");
+    expect(heading.className).toContain("min-w-0");
+    // 说明和内容区同样任意位置折行（Designer N2）。
+    const dialog = screen.getByRole("dialog");
+    const wrapping = dialog.querySelectorAll(".\\[overflow-wrap\\:anywhere\\]");
+    expect(wrapping.length).toBeGreaterThanOrEqual(2);
   });
 });

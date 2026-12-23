@@ -269,6 +269,15 @@ body {
 .row:has(> .chip.due, > .chip.fail) > .title, .sync-item:has(> .chip.due, > .chip.fail) > span:first-child { word-break: keep-all; overflow-wrap: anywhere; }
 .sync-pill.flow { background: var(--flow-tint); color: var(--flow-ink); } /* “上传中”：带转圈（tokens.md §6 SyncPill） */
 
+/* 2026-12-22：返回条（BackBar，tokens.md §6）。二级页面顶部，只有一个返回链接，不放标题（标题是正文 h1）。
+   底色用 paper（和页面底色相同），不用 surface 白底（UI/UX Designer 2026-12-22）；下边线、高度、文字不变。
+   用在 /team（“‹ 我的”）和已登录用户的 /join（“‹ 回到首页”，EA-03b）。 */
+.backbar { flex-shrink: 0; display: flex; align-items: center; min-height: 56px; padding: 6px 8px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.backbar a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: var(--radius-s); color: var(--booth-deep); font-weight: 600; text-decoration: none; font-size: 16px; }
+.backbar a::before { content: "‹"; font-size: 24px; line-height: 1; margin-top: -2px; }
+.backbar a:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+.page-h1 { font-size: 20px; margin: 16px 4px 12px; }
+
 </style>
 </head>
 <body>
@@ -354,7 +363,7 @@ body {
       </div>
       <div class="kbd">系统键盘</div>
     </div>
-    <p class="frame-caption">打字：只有一个输入框和一个“存下来”。字数一直可见，超出上限时明确说超了多少（EA-14 D-05）；上限以接口契约为准，样稿不写具体数字。</p>
+    <p class="frame-caption">打字：只有一个输入框和一个“存下来”。字数一直可见，超出上限时在输入时就明确说超了多少（EA-14 D-05），“存下来”禁用，删到上限内恢复（只有这一个输入框，原因看得见；tokens.md §6“表单校验 · 字数超限”）。上限 12000 字，按 Unicode 字符计，首尾的空格和换行不去掉、也算字数（Product Owner 2026-12-23，按服务器的规则；和核对资料、公司背景与术语页不同）。样稿里的“74 字”是当前字数，没画超限的样子。</p>
   </div>
 </div>
 

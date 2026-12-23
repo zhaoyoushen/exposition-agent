@@ -1,4 +1,20 @@
-"""团队 HTTP 契约：GET /me（自动建团队）、GET/PATCH /team（Q5）。"""
+"""团队 HTTP 契约：GET /me（自动建团队）、GET/PATCH /team（Q5）和 EA-03 的成员与邀请接口。
+
+EA-03 接口一览（ADR 0014 第 7、8 节，增补 B.2、B.5）：
+
+| 方法和路径 | 谁 | 依赖 |
+|---|---|---|
+| GET /team/members | 任何成员 | team_service（只读） |
+| PATCH /team/members/{user_id} | 管理员 | team_change_service |
+| DELETE /team/members/{user_id} | 管理员 | team_change_service |
+| GET /team/invite | 管理员 | team_service（只读） |
+| POST /team/invite | 管理员 | team_change_service |
+| DELETE /team/invite | 管理员 | team_change_service |
+| POST /invites/preview | 任何已登录用户 | invite_accept_service（只核对，不改数据） |
+| POST /invites/accept | 任何已登录用户 | invite_accept_service |
+
+令牌只走请求体，不进 URL（链接里的令牌在 ``#`` 片段中，前端登录后 POST 过来）。
+"""
 
 from datetime import datetime
 from typing import Annotated, Literal
@@ -8,13 +24,19 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.identity.application.service import TeamService
-from app.presentation.dependencies import me_service, team_change_service, team_service
+from app.presentation.dependencies import (
+    invite_accept_service,
+    me_service,
+    team_change_service,
+    team_service,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["team"])
 # function scope 使事务在响应发送前提交；提交失败不能先给用户一个成功响应。
 MeService = Annotated[TeamService, Depends(me_service, scope="function")]
 Service = Annotated[TeamService, Depends(team_service, scope="function")]
 ChangeService = Annotated[TeamService, Depends(team_change_service, scope="function")]
+AcceptService = Annotated[TeamService, Depends(invite_accept_service, scope="function")]
 
 
 class TeamResponse(BaseModel):
@@ -60,3 +82,104 @@ async def update_team(body: UpdateTeam, service: ChangeService) -> dict:
     values = {key: value for key, value in body.model_dump(exclude_unset=True).items()}
     # null 与“缺省”同义（不变）；数据库函数用 NULL 表示不改该项。
     return await service.update_team({k: v for k, v in values.items() if v is not None})
+
+
+class MemberResponse(BaseModel):
+    user_id: UUID
+    display_name: str
+    role: Literal["admin", "member"]
+    is_me: bool
+    customer_count: int
+    can_promote: bool
+    can_demote: bool
+    can_remove: bool
+
+
+class MemberList(BaseModel):
+    can_manage: bool
+    admin_count: int
+    items: list[MemberResponse]
+
+
+class UpdateMember(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["admin", "member"]
+
+
+class RemovedMember(BaseModel):
+    removed_user_id: UUID
+    transferred_notes: int
+
+
+class InviteStatus(BaseModel):
+    active: bool
+    expires_at: datetime | None
+
+
+class CreatedInvite(BaseModel):
+    """令牌明文只在这里出现一次；之后只能看到有效期，需要再发只能重新生成。"""
+
+    token: str
+    expires_at: datetime
+
+
+class AcceptInvite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # 不限制长度（QA EA-QA-09）：长度不对的令牌也只是“无效链接”，和过期、作废一样统一 404
+    # INVITE_INVALID，不能用 422 让人区分“格式不对”和“不存在”。服务层只对它做 SHA-256，
+    # 不存原文；请求体大小由 ASGI 服务器和网关限制。
+    token: str
+
+
+class AcceptedInvite(BaseModel):
+    team_name: str
+    status: Literal["joined", "already_member"]
+
+
+@router.get("/team/members", response_model=MemberList)
+async def list_members(service: Service) -> dict:
+    return await service.members()
+
+
+@router.patch("/team/members/{user_id}", response_model=MemberList)
+async def update_member(user_id: UUID, body: UpdateMember, service: ChangeService) -> dict:
+    return await service.set_role(user_id, body.role)
+
+
+@router.delete("/team/members/{user_id}", response_model=RemovedMember)
+async def remove_member(user_id: UUID, service: ChangeService) -> dict:
+    return await service.remove_member(user_id)
+
+
+@router.get("/team/invite", response_model=InviteStatus)
+async def invite_status(service: Service) -> dict:
+    return await service.invite_status()
+
+
+@router.post("/team/invite", response_model=CreatedInvite, status_code=201)
+async def create_invite(service: ChangeService) -> dict:
+    return await service.create_invite()
+
+
+@router.delete("/team/invite", status_code=204)
+async def revoke_invite(service: ChangeService) -> None:
+    await service.revoke_invite()
+
+
+class InvitePreview(BaseModel):
+    """接受前的核对结果（EA-03b）：恰好三项，不含团队 ID、成员、公司资料（架构师约束 4）。"""
+
+    team_name: str
+    status: Literal["can_join", "already_member"]
+    deletes_current_team: bool
+
+
+@router.post("/invites/preview", response_model=InvitePreview)
+async def preview_invite(body: AcceptInvite, service: AcceptService) -> dict:
+    """/join 打开时只调用这里；用户点“加入”才调用 /invites/accept（前端不自动接受）。"""
+    return await service.preview_invite(body.token)
+
+
+@router.post("/invites/accept", response_model=AcceptedInvite)
+async def accept_invite(body: AcceptInvite, service: AcceptService) -> dict:
+    return await service.accept_invite(body.token)

@@ -95,7 +95,7 @@ docker compose --env-file .tools/compose.env down
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -Python python
 ```
 
-脚本自动识别局域网 IP（或传 `-LanIp`），用 Caddy 本地 CA 在 `https://<局域网IP>:8443` 提供网页、API 和同域 Auth，并打印根证书下载地址 `http://<局域网IP>:8081/caddy-root.crt`。它是独立的 `exhibition-leads-lan` Compose 项目，不影响上面的 127.0.0.1 开发栈。手机首次需安装并信任根证书；不便安装证书时可加 `-Tunnel` 使用 Cloudflare 临时隧道（只用虚构数据）。启动前脚本检查本地 Supabase 端口是否暴露在局域网上，暴露且没有防火墙阻止规则时拒绝启动（处理办法见文档 2.1 节）；网关只放行登录需要的 `/auth/v1` 路径。隧道没有任何访问控制，会把整个应用公开到互联网，只在测试期间开启，用完立即 `-Down`。iOS/Android 证书安装与删除（必须核对指纹，测试后删除）、注意事项见[局域网 HTTPS 与证书](docs/真机测试/局域网HTTPS与证书.md)，真机测试项见 [EA-04 真机探测清单](docs/真机测试/EA-04真机探测清单.md)。手机上用密码登录，不需要修改 Supabase 跳转白名单。
+脚本自动识别局域网 IP（或传 `-LanIp`），用 Caddy 本地 CA 在 `https://<局域网IP>:8443` 提供网页、API 和同域 Auth，并打印根证书下载地址 `http://<局域网IP>:8081/caddy-root.crt`。它是独立的 `exhibition-leads-lan` Compose 项目，不影响上面的 127.0.0.1 开发栈。手机首次需安装并信任根证书；不便安装证书时可加 `-Tunnel` 使用 Cloudflare 临时隧道（只用虚构数据）。启动前脚本检查本地 Supabase 端口是否暴露在局域网上，暴露且没有防火墙阻止规则时拒绝启动（处理办法见文档 2.1 节）；网关只放行登录需要的 `/auth/v1` 路径。隧道没有任何访问控制，会把整个应用公开到互联网，只在测试期间开启，用完立即 `-Down`。iOS/Android 证书安装与删除（必须核对指纹，测试后删除）、注意事项见[局域网 HTTPS 与证书](docs/真机测试/局域网HTTPS与证书.md)，真机测试项见 [EA-04 真机探测清单](docs/真机测试/EA-04真机探测清单.md)。手机上用密码登录，不需要修改 Supabase 跳转白名单。注册后不点确认邮件链接，在电脑上执行 `uv run --project backend python scripts/confirm-local-user.py --email <邮箱>` 把邮箱标记为已确认（只连本机 Supabase，不登录、不发邮件），详见同一文档第 2 节“注册、确认和找回密码”。
 
 ### 可选：宿主机运行前后端
 
@@ -276,9 +276,29 @@ npm.cmd run test:e2e
 
 `test:unit` 用 Vitest + jsdom 运行 `src/**/*.test.ts(x)`：基础组件（`src/components/ui/`）的结构和可访问性，以及设计令牌的对比度守护，不需要后端。基础组件预览页在开发服务器的 `/dev/ui`（`npm.cmd run dev` 后打开 http://127.0.0.1:3000/dev/ui，生产构建返回 404）；`tests/ui-preview.spec.ts` 在 Edge 里检查它的模态焦点、Esc、焦点环和 axe 扫描。
 
-M2 页面全流程测试另外执行 `npx.cmd playwright test --config=playwright.workflow.config.ts`（同样要求 `TEST_LOCAL_SUPABASE=1`）。它在独立测试进程中替换 AI 端口，账号、数据库、确认和 Excel 仍使用实际实现；正式 `app.main` 不包含测试 AI 开关。请勿同时运行两个浏览器测试命令，它们使用相同独立端口。
+`next dev`（包括 Playwright 启动的开发服务器）会改写 `apps/web/next-env.d.ts` 和 `apps/web/AGENTS.md`，这两份改写不能提交：Playwright 跑完会自动恢复，手动开过开发服务器后执行 `npm.cmd run restore-generated`；`src/generated-files.test.ts` 在单元测试里检查它们，误提交时 CI 失败。
+
+已登录外壳（EA-16）的布局、导航、当前展会规则和跳转用 `npx.cmd playwright test -c playwright.shell.config.ts` 检查：只启动 Next.js 开发服务器（3101 端口），`/api/v1` 和 `/auth/v1` 都在浏览器里用替身数据拦截，不需要后端和 Supabase，也就不验证真实接口。加 `$env:SHELL_SCREENSHOTS='1'` 时在 `docs/ux/screenshots/ea-16/` 生成 360×640、390×844 截图供视觉验收。
+
+M2 页面全流程测试另外执行 `npx.cmd playwright test --config=playwright.workflow.config.ts`（同样要求 `TEST_LOCAL_SUPABASE=1`）。它在独立测试进程中替换 AI 端口，账号、数据库、确认和 Excel 仍使用实际实现；正式 `app.main` 不包含测试 AI 开关。两个浏览器测试命令默认使用相同的独立端口，不要同时运行；需要同时跑两套（例如两个 worktree）时，给其中一套设置 `E2E_BACKEND_PORT`、`E2E_WEB_PORT`、`E2E_SHELL_PORT`（默认 8100、3100、3101，见 [playwright.config.ts](apps/web/playwright.config.ts)）。
 
 浏览器测试使用已安装的 **Microsoft Edge**，自动在 3100/8100 启动独立前后端并在结束后关闭，不复用你的 3000/8000 服务。无需下载 Playwright Chromium。需要让 `python` 指向已安装后端依赖的 Python 3.13 环境。测试配置见 [playwright.config.ts](apps/web/playwright.config.ts)。
+
+邀请流程（EA-03、EA-03b）的端到端测试在 `apps/web/tests/team-invites*.spec.ts`（68 个，另有 3 个 `test.fixme` 标出还没决定的缺陷 D2、D4、D5），用单独的配置运行，同样要求本机 Supabase（含 Mailpit）已启动并配置好、`TEST_LOCAL_SUPABASE=1`：
+
+```powershell
+cd apps/web
+$env:TEST_LOCAL_SUPABASE='1'
+npx.cmd playwright test -c playwright.invites.config.ts --project=edge            # 桌面 Edge
+npx.cmd playwright install webkit chromium                                         # 第一次跑移动项目前下载浏览器
+npx.cmd playwright test -c playwright.invites.config.ts --project=webkit-iphone   # WebKit + iPhone 13 参数
+npx.cmd playwright test -c playwright.invites.config.ts --project=android-pixel   # Chromium + Pixel 7 参数
+```
+
+- 不加 `--project` 时三个项目都跑（Edge 单个项目本机约 8 分钟）。移动项目是引擎加设备参数的模拟，不等于真机。
+- 非默认的 Supabase 栈用 `TEST_SUPABASE_WORKDIR` 指定 `--workdir`（测试和账号清理都读它），`SUPABASE_CLI` 可指定 CLI 可执行文件；后端和前端仍读 `backend/.env`、`apps/web/.env.local`。换了 `E2E_WEB_PORT` 时，这个栈 `supabase/config.toml` 的 `additional_redirect_urls` 也要允许新端口的 `/auth/callback`，否则邮件确认用例会跳到 3000。
+- 测试账号的邮箱是 `e2e-<本次运行编号>-…@example.test`；跑完由 `tests/support/invites-teardown.ts` 按运行编号删除（先删团队再删账号，与其他 e2e 共用 `backend/tests/cleanup_test_users.py`）。
+- CI 的 `e2e-invites` 任务在 `apps/web/**`、`backend/**`、`supabase/**`、`scripts/configure-local.py`、`scripts/local_supabase.py` 或工作流变化时，用一次性的本地 Supabase 并行跑 `webkit-iphone`、`android-pixel` 两个项目；它不是必需检查。
 
 `npm run build` 构建生产版本；随后 `npm run start` 启动。生产首页不显示联调入口，`/dev/health` 返回 404。这些是本地生产构建验证，尚未部署公网服务。
 

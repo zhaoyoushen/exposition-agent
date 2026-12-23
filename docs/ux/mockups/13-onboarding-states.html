@@ -269,6 +269,15 @@ body {
 .row:has(> .chip.due, > .chip.fail) > .title, .sync-item:has(> .chip.due, > .chip.fail) > span:first-child { word-break: keep-all; overflow-wrap: anywhere; }
 .sync-pill.flow { background: var(--flow-tint); color: var(--flow-ink); } /* “上传中”：带转圈（tokens.md §6 SyncPill） */
 
+/* 2026-12-22：返回条（BackBar，tokens.md §6）。二级页面顶部，只有一个返回链接，不放标题（标题是正文 h1）。
+   底色用 paper（和页面底色相同），不用 surface 白底（UI/UX Designer 2026-12-22）；下边线、高度、文字不变。
+   用在 /team（“‹ 我的”）和已登录用户的 /join（“‹ 回到首页”，EA-03b）。 */
+.backbar { flex-shrink: 0; display: flex; align-items: center; min-height: 56px; padding: 6px 8px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.backbar a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: var(--radius-s); color: var(--booth-deep); font-weight: 600; text-decoration: none; font-size: 16px; }
+.backbar a::before { content: "‹"; font-size: 24px; line-height: 1; margin-top: -2px; }
+.backbar a:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+.page-h1 { font-size: 20px; margin: 16px 4px 12px; }
+
 </style>
 </head>
 <body>
@@ -276,7 +285,7 @@ body {
 <style>
   .ob { padding: 8px 4px 0; }
   .ob h1 { font-size: 22px; margin: 0 0 6px; }
-  .ob > p { margin: 0 0 16px; color: var(--ink-2); }
+  .ob > p:not(.err-text) { margin: 0 0 16px; color: var(--ink-2); } /* 出错说明保持 alert-ink（2026-12-23 核对出错说明时修正） */
   .lbl { display: grid; gap: 6px; margin-bottom: 14px; font-size: 15px; font-weight: 600; }
   .lbl small { font-weight: 400; color: var(--muted); font-size: 14px; }
   .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -326,15 +335,15 @@ body {
           <label class="lbl">展会名称<input class="input" value="Ambiente 2027 法兰克福消费品展"></label>
           <div class="two-col">
             <label class="lbl">开始<input class="input num" value="2027-02-10"></label>
-            <label class="lbl">结束<input class="input num error" value="2027-02-06"></label>
+            <label class="lbl">结束<input class="input num error" value="2027-02-06" aria-invalid="true" aria-describedby="f2-end-e"></label>
           </div>
-          <p class="err-text" style="margin-top:-6px;margin-bottom:12px">结束日期不能早于开始日期</p>
+          <p class="err-text" id="f2-end-e" style="margin-top:-8px;margin-bottom:12px">结束日期不能早于开始日期</p>
           <label class="lbl">展会当地时区<input class="input" value="柏林（UTC+1）"></label>
         </div>
       </div>
       <div class="actionbar"><button class="btn primary block" type="button">下一步：试录 10 秒</button></div>
     </div>
-    <p class="frame-caption">第 1 步 · 出错：错误写在出错的输入框下面，按钮不禁用；点了以后把焦点移到第一个出错项。</p>
+    <p class="frame-caption">第 1 步 · 出错：错误写在出错的输入框下面，前面带红色“!”图标，按钮不禁用；点了以后把焦点移到第一个出错项。之后输入时重新校验，失去焦点时不动出错说明（tokens.md §6“表单校验”）。</p>
   </div>
 
   <div class="frame-wrap">

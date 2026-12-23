@@ -148,7 +148,7 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
             first = await message("John 500 个", 12)
             run = await service.process(first["id"], uuid4())
             draft = (await service.details(lead_id))["draft"]
-            await service.confirm(draft["id"], draft["revision"], 0)
+            await service.confirm(draft["id"], draft["revision"], 0, uuid4())
             second = await message("改成 800 个", 13)
             await service.process(second["id"], uuid4())
             details = await service.details(lead_id)
@@ -167,8 +167,8 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
             from app.modules.leads.domain.entities import Conflict
 
             with pytest.raises(Conflict):
-                await service.confirm(updated["id"], updated["revision"], 1)
-            await service.confirm(latest["id"], latest["revision"], 1)
+                await service.confirm(updated["id"], updated["revision"], 1, uuid4())
+            await service.confirm(latest["id"], latest["revision"], 1, uuid4())
             manual = await service.manual_draft(lead_id, 2)
             fourth = await message("慢速更正", 14)
             task = asyncio.create_task(service.process(fourth["id"], uuid4()))
@@ -183,6 +183,7 @@ def test_customer_continuation_restore_and_concurrent_edit(local_users):  # noqa
                             "notes": "人工新备注",
                         }
                     ),
+                    uuid4(),
                 )
                 release.set()
                 conflict = await task

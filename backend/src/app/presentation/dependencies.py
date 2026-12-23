@@ -31,6 +31,7 @@ from app.modules.identity.infrastructure.repository import (
     begin_team_change,
     set_identity,
 )
+from app.modules.leads.infrastructure.team_data import SqlTeamData
 from app.shared.infrastructure.db_errors import translate_db_error
 
 bearer = HTTPBearer(auto_error=False)
@@ -90,7 +91,7 @@ async def team_service(
 ) -> AsyncIterator[TeamService]:
     async with transaction(request) as session:
         actor = await begin_actor(session, principal.user_id)
-        yield TeamService(SqlIdentityRepository(session), actor)
+        yield TeamService(SqlIdentityRepository(session), actor, SqlTeamData(session))
 
 
 async def team_change_service(
@@ -100,11 +101,27 @@ async def team_change_service(
 
     不能复用 team_service：它先调用 load_actor() 对本人成员行加 FOR SHARE，
     之后 definer 函数再锁团队行、升级成员行，同一用户两个并发请求会死锁。
-    EA-03 的邀请、改角色、移除接口也必须用这个依赖。
+    EA-03 的生成/撤销邀请、改角色、移除接口都用这个依赖。
     """
     async with transaction(request) as session:
         actor = await begin_team_change(session, principal.user_id)
-        yield TeamService(SqlIdentityRepository(session), actor)
+        yield TeamService(SqlIdentityRepository(session), actor, SqlTeamData(session))
+
+
+async def invite_accept_service(
+    request: Request, principal: Annotated[Principal, Depends(current_user)]
+) -> AsyncIterator[TeamService]:
+    """接受邀请和接受前的核对（/invites/preview）：只设身份，不加载 Actor，不调用 load_actor()。
+
+    为什么不用 team_change_service：要锁的目标团队只能从令牌查出来。``accept_invite_prepare``
+    在数据库里先查身份、再查令牌，然后用 ``load_actor_for_team_change(目标团队)`` 把
+    “当前团队 + 目标团队”按 id 顺序一起锁住，再锁本人成员行。如果这里先锁当前团队、
+    函数里再锁目标团队，两个方向相反的接受请求就可能互相等待（死锁）。
+    调用者可能还没有团队（新用户）或已被移除，这两种情况也必须能接受邀请。
+    """
+    async with transaction(request) as session:
+        await set_identity(session, principal.user_id)
+        yield TeamService(SqlIdentityRepository(session), team_data=SqlTeamData(session))
 
 
 async def profile_update_service(

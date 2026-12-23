@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // 根目录还有 Supabase CLI 锁文件；明确前端根目录，避免框架猜错工作区。
   turbopack: { root: __dirname },
+  // 开发模式的 Next.js 指示器默认在左下角，会盖住已登录外壳的底部导航（“记录”入口），
+  // 手机上点不到、浏览器测试也点不到；四个角都和顶部条或底部栏重叠，所以关掉。编译和运行错误仍会弹出。
+  devIndicators: false,
   // 模型用例总预算 75 秒；代理比浏览器的 90 秒预算稍短，避免默认代理提前断开。
   experimental: { proxyTimeout: 85000 },
   // 浏览器始终访问同源 /api/v1，Next.js 仅转发到 Python，不实现业务逻辑。
