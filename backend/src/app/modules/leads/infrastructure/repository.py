@@ -296,7 +296,11 @@ class SqlLeadRepository:
         status: str | None = None,
     ) -> list[dict]:
         """一页客户（展会内，``updated_at DESC``）。条件由 ``lead_conditions`` 拼出：
-        ``q`` 是搜索（EA-07 D3），``status`` 是 EA-19 要加的筛选，同时给出时取交集。"""
+        ``q`` 是搜索（EA-07 D3），``status`` 是 EA-19 要加的筛选，同时给出时取交集。
+
+        ``draft_data``：待确认草稿的字段（没有时为 NULL）。还没确认的客户在列表和“选择客户”
+        面板里显示草稿里的姓名和公司（样稿 05、21；搜索也搜草稿）。每个客户最多一份待确认草稿。
+        """
         await self.exhibition(exhibition_id)
         where, params = lead_conditions(q=q, status=status)
         return await self.rows(
@@ -304,6 +308,8 @@ class SqlLeadRepository:
             # PostgreSQL 会在排序和 OFFSET 之前为全部客户各算一次（1 万条时深分页慢 4–5 倍）。
             f"""SELECT l.*, EXISTS(SELECT 1 FROM app.lead_drafts d
                  WHERE d.team_id=:team AND d.lead_id=l.id AND d.status='pending') AS has_draft,
+                 (SELECT d.candidate_data FROM app.lead_drafts d
+                  WHERE d.team_id=:team AND d.lead_id=l.id AND d.status='pending') AS draft_data,
                  {FIRST_RECORD_COLUMNS}
                FROM (SELECT * FROM app.leads x
                      WHERE x.team_id=:team AND x.exhibition_id=:id{where}

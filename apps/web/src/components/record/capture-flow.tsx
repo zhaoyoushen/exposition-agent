@@ -248,9 +248,12 @@ function RecordingScreen({
 
 function TypingScreen({
   target,
+  replaceItemId,
   onDone,
 }: {
   target: ItemTarget;
+  /** “改为打字”：打的字代替这条录音（首次保存时间不变）。 */
+  replaceItemId?: string;
   onDone: (done: CaptureDone) => void;
 }) {
   const queue = useDeviceQueue();
@@ -265,6 +268,11 @@ function TypingScreen({
     setSaving(true);
     setFailed(false);
     try {
+      if (replaceItemId) {
+        await queue.replaceWithText(replaceItemId, text);
+        onDone({ kind: "cancelled" });
+        return;
+      }
       const item = await queue.saveTyped(text, target);
       onDone({ kind: "saved", item, interrupted: false, durationMs: null });
     } catch {
@@ -341,7 +349,9 @@ export function CaptureFlow({
   dataFlow,
   online,
   onDone,
+  replaceItemId,
 }: {
+  replaceItemId?: string;
   mode: CaptureMode | null;
   target: ItemTarget;
   exhibitionName: string;
@@ -371,7 +381,8 @@ export function CaptureFlow({
     [onDone],
   );
 
-  if (mode === "text") return <TypingScreen target={target} onDone={finish} />;
+  if (mode === "text")
+    return <TypingScreen target={target} replaceItemId={replaceItemId} onDone={finish} />;
   if (mode !== "voice") return null;
   return (
     <>

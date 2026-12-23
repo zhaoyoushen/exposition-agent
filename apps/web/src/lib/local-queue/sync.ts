@@ -184,6 +184,9 @@ export class SyncEngine {
   private async round(manual: boolean): Promise<void> {
     const owner = this.sessionUser();
     if (!owner) return;
+    // 这台手机上没有这个账号的内容：什么都不做，也不读 /me（/me 会给还没有团队的人建个人团队，
+    // 邀请页不能因为同步而多出一个团队，EA-03b 第 30 条）。
+    if ((await listItems(owner)).length === 0) return;
     let me: MeInfo | null = null;
     try {
       me = await this.api.me();

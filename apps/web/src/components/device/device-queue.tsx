@@ -55,6 +55,8 @@ export type DiscardResult =
   { ok: true; deleted: number } | { ok: false; deleted: number; remaining: number };
 
 export type DeviceQueue = {
+  /** 当前账号（没有会话时 null）。 */
+  userId: string | null;
   /** IndexedDB 不可用（例如被浏览器禁用）。 */
   unavailable: boolean;
   ready: boolean;
@@ -298,6 +300,7 @@ export function DeviceQueueProvider({
   const value = useMemo<DeviceQueue>(() => {
     const counts = countsOf(items, uploading);
     return {
+      userId,
       unavailable,
       ready,
       items,
@@ -330,6 +333,7 @@ export function DeviceQueueProvider({
       closePanel: () => setPanelOpen(false),
     };
   }, [
+    userId,
     items,
     uploading,
     unavailable,

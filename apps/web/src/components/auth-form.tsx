@@ -69,6 +69,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
       if (mode === "login") {
         const result = await auth.signInWithPassword({ email, password });
         if (result.error) throw result.error;
+        sessionStorage.removeItem("auth_expired");
       } else if (mode === "register") {
         // 从邀请页来注册时，确认邮件回到 /join 继续加入（令牌在本标签页的 sessionStorage 里）。
         const next = safeNext(new URLSearchParams(window.location.search).get("next"));

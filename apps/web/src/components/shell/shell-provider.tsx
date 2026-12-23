@@ -17,7 +17,7 @@ import { getMeta, setMeta } from "@/lib/local-queue/store";
 import { readFailureText } from "@/lib/request-failure";
 import { DeviceQueueProvider, type CaptureBase } from "../device/device-queue";
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
-import { getSupabase } from "@/lib/supabase";
+import { signOutThisDevice } from "@/lib/sign-out";
 import { useAuth } from "../auth-provider";
 import { usePendingCount } from "./use-pending-count";
 
@@ -264,10 +264,10 @@ function ShellStateProvider({
 
   const signOut = useCallback(async () => {
     signingOutRef.current = true;
-    const { error: failure } = await getSupabase().auth.signOut({ scope: "local" });
+    const failure = await signOutThisDevice();
     if (failure) {
       signingOutRef.current = false;
-      return "退出失败，请重试。";
+      return failure;
     }
     resetMembership();
     router.replace("/login");

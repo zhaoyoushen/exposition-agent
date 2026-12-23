@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { LogoutSheet, useLogoutFlow } from "../device/logout-flow";
 import { ShellGate } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
 import { Button } from "../ui/button";
@@ -11,22 +12,14 @@ import { CompanyBackgroundForm } from "./company-background-form";
 
 /**
  * “我的”首页（ia-and-flows §2）：本人和团队、展会入口、公司背景、退出登录。
- * 发件人资料（EA-10）、团队成员与邀请（EA-03）、这台手机的未上传内容（EA-08）由对应故事加入。
+ * 发件人资料（EA-10）由对应故事加入。
+ *
+ * “这台手机”（EA-08、EA-17）：已删除的内容（17-08）、数据去向说明（§1.2）。退出登录时本机有没上传的
+ * 内容先提示（§8.2，样稿 16），见 `logout-flow.tsx`。
  */
 export function MePage() {
   const { me, email, current, signOut } = useShell();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function leave() {
-    setBusy(true);
-    setError("");
-    const failure = await signOut();
-    if (failure) {
-      setError(failure);
-      setBusy(false);
-    }
-  }
+  const logout = useLogoutFlow(signOut);
 
   return (
     <ShellGate>
@@ -59,6 +52,14 @@ export function MePage() {
         </ul>
       </nav>
 
+      <nav aria-label="这台手机" className="mb-4">
+        <h2 className="m-0 mb-2 text-body font-semibold">这台手机</h2>
+        <ul className="m-0 list-none overflow-clip rounded-lg bg-surface p-0">
+          <MenuLink href="/me/device/deleted">已删除的内容</MenuLink>
+          <MenuLink href="/me/data-use">数据去向说明</MenuLink>
+        </ul>
+      </nav>
+
       <Card as="section" aria-labelledby="me-company" className="mb-4">
         <h2 id="me-company" className="m-0 mb-3 text-body font-semibold">
           公司背景
@@ -66,14 +67,22 @@ export function MePage() {
         <CompanyBackgroundForm />
       </Card>
 
-      {error ? (
+      {logout.direct.error ? (
         <p role="alert" className="m-0 mb-2 text-meta text-alert-ink">
-          {error}
+          {logout.direct.error}
         </p>
       ) : null}
-      <Button variant="ghost" block disabled={busy} onClick={() => void leave()}>
+      <Button
+        variant="ghost"
+        block
+        disabled={logout.direct.busy}
+        onClick={() => void logout.begin()}
+      >
         退出登录
       </Button>
+      {logout.open ? (
+        <LogoutSheet open variant="logout" onClose={logout.close} signOut={signOut} />
+      ) : null}
     </ShellGate>
   );
 }

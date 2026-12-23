@@ -302,6 +302,10 @@ def test_lead_search_matches_draft_and_confirmed_names(env):
         return {item["id"] for item in result["items"]} if status == 200 else result
 
     assert found("nordLICHT") == {made["nord"]}
+    rows = api("GET", f"/exhibitions/{fair['id']}/leads?q=nord", a1)["items"]
+    assert rows[0]["draft_data"]["contact_name"] == "Lena Vogt"  # 没确认的显示草稿的值
+    rows = api("GET", f"/exhibitions/{fair['id']}/leads?q=casa", a1)["items"]
+    assert rows[0]["draft_data"] is None and rows[0]["confirmed_data"]["company"]
     assert found("vogt") == {made["nord"]}
     assert found("%25") == {made["casa"]}  # "%" 是普通字符
     assert found("_") == {made["casa"]}
