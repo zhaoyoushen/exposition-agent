@@ -23,6 +23,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from local_stack import connect_local
 from psycopg.rows import dict_row
 from team_support import Api, World, as_admin, reload_actor, runtime_url, sqlstate
 from test_team_membership import Model, connect, wait_until_blocked
@@ -71,7 +72,7 @@ def accept(api, user, token, status=200):
 
 def sql_error(world, user_id, statement, params=()):
     with pytest.raises(psycopg.Error) as error:
-        with psycopg.connect(runtime_url(world.settings), row_factory=dict_row) as conn:
+        with connect_local(runtime_url(world.settings), row_factory=dict_row) as conn:
             with conn.transaction():
                 if user_id is not None:
                     conn.execute("SELECT set_config('app.user_id', %s, true)", [str(user_id)])
@@ -81,7 +82,7 @@ def sql_error(world, user_id, statement, params=()):
 
 def wait_for_blocked_query(world, fragment: str, timeout: float = 5.0) -> None:
     """API 请求跑在 TestClient 的线程里，拿不到它的 pid；按语句片段找在锁上等待的后端。"""
-    with psycopg.connect(runtime_url(world.settings), autocommit=True) as probe:
+    with connect_local(runtime_url(world.settings), autocommit=True) as probe:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             row = probe.execute(
@@ -269,7 +270,7 @@ def test_accept_checks_identity_first_and_returns_only_the_name(env):
     c = new_user(world, api, "c")
     error = sql_error(world, c["id"], "SELECT * FROM app.accept_invite_prepare(%s)", [bogus])
     assert sqlstate(error) == "EA404"
-    with psycopg.connect(runtime_url(world.settings), row_factory=dict_row) as conn:
+    with connect_local(runtime_url(world.settings), row_factory=dict_row) as conn:
         conn.execute("SELECT set_config('app.user_id', %s, false)", [c["id"]])
         row = conn.execute("SELECT * FROM app.accept_invite_prepare(%s)", [valid]).fetchone()
         conn.rollback()
@@ -468,7 +469,7 @@ def test_remove_does_not_lock_the_removed_members_notes_conversation(env):
     fair = api.exhibition(a1)
     notes = api("GET", f"/exhibitions/{fair['id']}/conversation", a3)
     api.message(a3, notes["id"], "a3 未分配")
-    holder = psycopg.connect(
+    holder = connect_local(
         world.settings.migration_database_url.get_secret_value().replace(
             "postgresql+psycopg://", "postgresql://", 1
         )
@@ -517,7 +518,7 @@ def test_member_management_is_isolated_between_teams(env):
     api("POST", "/team/invite", b1, status=201)
     api("DELETE", "/team/invite", b1, status=204)
     assert api("GET", "/team/invite", a1)["active"] is True
-    with psycopg.connect(runtime_url(world.settings), row_factory=dict_row) as conn:
+    with connect_local(runtime_url(world.settings), row_factory=dict_row) as conn:
         conn.execute("SELECT set_config('app.user_id', %s, false)", [b1["id"]])
         seen = conn.execute("SELECT team_id FROM app.team_invites").fetchall()
         members = conn.execute("SELECT user_id FROM app.team_members").fetchall()

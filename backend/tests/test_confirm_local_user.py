@@ -23,6 +23,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from local_stack import local_http_client
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/confirm-local-user.py"
@@ -473,7 +474,10 @@ def mailpit_count(status: dict[str, str], email: str) -> int | None:
     if not url:
         return None
     response = httpx.get(
-        url.rstrip("/") + "/api/v1/search", params={"query": f"to:{email}"}, timeout=10
+        url.rstrip("/") + "/api/v1/search",
+        params={"query": f"to:{email}"},
+        timeout=10,
+        trust_env=False,
     )
     response.raise_for_status()
     return response.json()["messages_count"]
@@ -485,10 +489,12 @@ def confirmation_link(status: dict[str, str], email: str) -> str | None:
     if not url:
         return None
     base = url.rstrip("/")
-    found = httpx.get(base + "/api/v1/search", params={"query": f"to:{email}"}, timeout=10)
+    found = httpx.get(
+        base + "/api/v1/search", params={"query": f"to:{email}"}, timeout=10, trust_env=False
+    )
     found.raise_for_status()
     message_id = found.json()["messages"][0]["ID"]
-    message = httpx.get(f"{base}/api/v1/message/{message_id}", timeout=10)
+    message = httpx.get(f"{base}/api/v1/message/{message_id}", timeout=10, trust_env=False)
     message.raise_for_status()
     match = re.search(r"https?://\S+/auth/v1/verify\?[^\s\")<>]+", message.json()["Text"])
     assert match, "confirmation email has no verify link"
@@ -500,10 +506,10 @@ def test_confirm_command_against_local_supabase(local_stack):
     status = local_stack
     key = status["SERVICE_ROLE_KEY"]
     admin = {"apikey": key, "Authorization": "Bearer " + key}
-    auth = httpx.Client(
-        base_url=status["API_URL"].rstrip("/") + "/auth/v1",
-        headers={"apikey": status["ANON_KEY"]},
-        timeout=30,
+    # 注册、登录和带 service role key 的管理接口都经只连本机的客户端（EA-SEC-05）：
+    # 不读代理环境变量，不跟随重定向。
+    auth = local_http_client(
+        status["API_URL"].rstrip("/") + "/auth/v1", {"apikey": status["ANON_KEY"]}
     )
     email = f"confirm-{uuid4().hex[:12]}@example.test"
     password = uuid4().hex + "Aa1!"
@@ -539,7 +545,7 @@ def test_confirm_command_against_local_supabase(local_stack):
 
         # 文档说：命令运行后，确认邮件里的链接不再有效（不会再登录任何人）。
         if link := confirmation_link(status, email):
-            clicked = httpx.get(link, follow_redirects=False, timeout=10)
+            clicked = httpx.get(link, follow_redirects=False, timeout=10, trust_env=False)
             location = clicked.headers.get("location", "")
             assert "access_token" not in location
             assert "error" in location, (clicked.status_code, location.split("#")[0])
