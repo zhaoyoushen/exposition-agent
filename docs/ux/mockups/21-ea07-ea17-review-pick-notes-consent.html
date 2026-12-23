@@ -403,6 +403,10 @@ body {
   .radio i { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--muted); flex-shrink: 0; }
   .radio[aria-checked="true"] i { border: 6px solid var(--booth); }
   .radio .swap { flex-shrink: 0; font-weight: 600; }
+  /* 选中客户后分两层：姓名 600 可折行；公司 14px muted 最多两行 */
+  .radio .lbl:has(.pk-who) { display: grid; gap: 2px; }
+  .pk-who { font-weight: 600; overflow-wrap: anywhere; }
+  .pk-co { font-size: 14px; font-weight: 400; color: var(--muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .target-pick .err-text { margin: -2px 2px 2px; }
   /* “看修改前的文字”：文字按钮 14px/600 ink-2，可点区域 ≥44×44；只读块 neutral-tint 底、ink-2 字、15px */
   .before-btn { min-height: 44px; min-width: 44px; padding: 0 10px; margin-left: -10px; border: none; background: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--ink-2); cursor: pointer; border-radius: var(--radius-s); text-align: left; }
@@ -608,7 +612,7 @@ body {
         <div class="target-pick" role="radiogroup" aria-label="这段记录属于">
           <strong style="font-size:15px">这段记录属于</strong>
           <div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">新客户</span></div>
-          <div class="radio" role="radio" aria-checked="true"><i></i><span class="lbl">补充给 Maximilian Schönberger-Hoffmann · Nordlicht Haushaltswaren GmbH &amp; Co. KG</span><button class="btn text swap" type="button" aria-label="换一位客户">换一位</button></div>
+          <div class="radio" role="radio" aria-checked="true"><i></i><span class="lbl"><span class="pk-who">补充给 Maximilian Schönberger-Hoffmann</span><span class="pk-co">Nordlicht Haushaltswaren und Wohnaccessoires Vertriebsgesellschaft GmbH &amp; Co. KG</span></span><button class="btn text swap" type="button" aria-label="换一位客户">换一位</button></div>
           <div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">只是展会笔记，不是客户</span></div>
         </div>
       </div>
@@ -616,7 +620,7 @@ body {
         <div class="two"><button class="btn secondary" type="button">稍后</button><button class="btn primary" type="button">文字没问题，开始整理</button></div>
       </div>
     </div>
-    <p class="frame-caption">选中后回到核对文字页：那一项显示“补充给 联系人 · 公司”，右边文字按钮“换一位”（重新打开“选择客户”）。名字长时在左边折行，不省略，“换一位”留在右边。截图里文字框画矮了，实际页面要往下滚到这里。</p>
+    <p class="frame-caption">选中后回到核对文字页：那一项分两层：第一层“补充给 联系人姓名”（600 字重，可以折行）；第二层公司名单独一行（14px、`muted`，最多两行，超出省略）。右边文字按钮“换一位”（重新打开“选择客户”），垂直居中。截图里文字框画矮了，实际页面要往下滚到这里。</p>
   </div>
 
   <!-- B6 核对文字 · 没选客户就提交 -->
