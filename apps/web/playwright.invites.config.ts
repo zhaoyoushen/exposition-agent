@@ -23,11 +23,14 @@ export default defineConfig({
   ...base,
   testMatch: ["team-invites*.spec.ts"],
   testIgnore: [],
+  forbidOnly: !!process.env.CI,
   globalTeardown: "./tests/support/invites-teardown.ts",
   // 真实注册、邮件确认和 8 秒超时的用例比 M0 测试慢。
   timeout: 90_000,
-  // CI 上失败时重跑一次：重跑后通过的会标成 flaky 写进报告，而不是被当成通过。
+  // CI 上失败时重跑一次，重跑后通过的标成 flaky；failOnFlakyTests 让 flaky 也算失败（架构师，EA-QA-14 P3），
+  // 重跑只用来在报告里区分“一直失败”和“时好时坏”，不会把时好时坏的用例放过去。
   retries: process.env.CI ? 1 : 0,
+  failOnFlakyTests: !!process.env.CI,
   reporter: process.env.CI ? [["list"], ["github"]] : "list",
   projects: [
     { name: "edge", use: { ...devices["Desktop Edge"], channel: "msedge" } },

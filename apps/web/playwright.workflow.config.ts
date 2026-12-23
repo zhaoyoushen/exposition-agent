@@ -6,6 +6,7 @@ export default defineConfig({
   ...base,
   testMatch: ["leads-workflow.spec.ts", "audio-auto-process.spec.ts"],
   testIgnore: [],
+  forbidOnly: !!process.env.CI,
   webServer: [
     {
       command: `python -m uvicorn browser_leads_app:app --app-dir tests --host 127.0.0.1 --port ${e2ePorts.backend}`,

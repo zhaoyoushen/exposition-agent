@@ -31,7 +31,7 @@ import {
  * - S1–S8：补做的验收条目（第 5、12、20、23、25、26、27、31 条，“登录没成功”横幅）；S7 是数据库锁时序，不在浏览器里，没有收进来；
  * - H1–H6：D1 修复（/join 监听 hashchange，cb789ad）的复查；
  * - D3-1–D3-3：D3 修复（重试移除得到 404 后刷新成员列表，403aded）的复查。
- * 还没决定的缺陷（D2、D4、D5，转到 EA-20）只写成 test.fixme，不把现在的行为断言成正确。
+ * D2、D4、D5（EA-20）是 test.fixme：写的是决定好的期望行为，现在因为功能没做会失败，所以跳过；不把现在的行为断言成正确。
  * 用 playwright.invites.config.ts 运行，前提见 support/invite-stack.ts。
  */
 requireLocalStack();
@@ -411,8 +411,8 @@ test("H2 停在链接 A 的确认页，同一标签页打开链接 B：显示 B�
 
 /*
  * H3：正在加入 A 时同一标签页打开 B。这里只断言已确定的规则“不经点击不接受”：
- * 打开 B 之后不会自动发出 B 的接受。页面怎样告诉用户“其实已经加入了 A”还没有决定（D4，转 EA-20），
- * 所以不断言页面显示什么，也不去点 B 的“加入”；见文件末尾的 test.fixme。
+ * 打开 B 之后不会自动发出 B 的接受。PO 已决定先告诉用户 A 的结果（D4，EA-20），但界面和文案还没定，
+ * 所以这里不断言页面显示什么，也不去点 B 的“加入”；见文件末尾的 test.fixme。
  */
 for (const mode of ["before-server", "after-server"] as const) {
   test(`H3 正在加入 A（接受挂起，${mode}）时同一标签页打开 B：不自动接受 B`, async ({
@@ -630,7 +630,7 @@ test("D3-1 重试移除得到 404：提示已移除、面板关闭、那一行�
 
 /*
  * D3-2：404 之后读取成员列表也失败。“已移除”的结论、不卡住、刷新后一致是确定的，断言这些；
- * 这一行在列表里还留着（D5）是否要处理还没有决定，所以不断言它在或不在，见文件末尾的 test.fixme。
+ * 这一行在列表里还留着（D5）按 PO 的决定要改（告诉用户列表没刷新并能再读一次，EA-20），见文件末尾的 test.fixme。
  */
 for (const how of ["network", "server"] as const) {
   test(`D3-2 404 之后读取成员列表也失败（${how}）：仍提示已移除、不卡住，刷新后列表一致`, async ({
@@ -680,20 +680,106 @@ test("D3-3 404 之后刷新的列表与服务器一致（背后又加了一个�
   );
 });
 
-// ======================= 还没决定的缺陷（EA-20）：不断言现在的行为 =======================
+// ======================= 还没实现的决定（EA-20）：test.fixme =======================
+/*
+ * 下面三个用例写的是已经决定（或部分决定）的期望行为，现在的页面还没实现，所以标成 test.fixme（跳过）。
+ * 不能写成空壳：去掉 fixme 后它们必须因为功能没做而失败，等 EA-20 实现后才通过（EA-QA-14 P1）。
+ */
 
-test.fixme("D2（EA-20）/join 结果页出现时读屏能知道（live 区域或把焦点移到标题）", async () => {
-  // 期望：确认页、已经是成员、两种拒绝页、加入成功、链接无效、没有找到邀请链接出现时，
-  // 用 role=status/alert 播报或把焦点移到标题。现在焦点停在 body、没有 live 区域（EA-QA-12 D2）。
-  // 用哪种方式由 Designer 决定后，在这里写断言并去掉 fixme。
+/**
+ * 结果有没有让读屏知道：焦点在这个标题上，或者标题文字出现在一个 live 区域
+ * （role=status / role=alert / aria-live 不是 off）里。两种都算，具体用哪种由 Designer 定。
+ */
+async function announced(page: Page, heading: string) {
+  return page.evaluate((text) => {
+    const h1 = [...document.querySelectorAll("h1")].find((h) => h.textContent?.trim() === text);
+    if (h1 && document.activeElement === h1) return true;
+    return [
+      ...document.querySelectorAll(
+        '[role="status"],[role="alert"],[aria-live]:not([aria-live="off"])',
+      ),
+    ].some((el) => (el.textContent ?? "").includes(text));
+  }, heading);
+}
+
+test.fixme("D2（EA-20）/join 的结果出现时读屏能知道：live 区域播报，或焦点移到结果标题", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  // 期望（PO：结果页要让读屏播报）：确认页、已经是成员、两种拒绝页、加入成功、链接无效、没有找到邀请链接
+  // 出现时，用 role=status / alert 播报，或把焦点移到结果标题。现在没有 live 区域、焦点停在 body（EA-QA-12 D2）。
+  test.setTimeout(180_000);
+  const check = async (heading: string) => {
+    await expect(firstHeading(page)).toHaveText(heading);
+    await expect.poll(() => announced(page, heading), { message: heading }).toBe(true);
+  };
+  // 确认页 → 加入成功
+  const t1 = await namedTeam(request, "d2a");
+  await signInToRecord(page, await createUser(request, "d2u1"));
+  await page.goto(linkFor(baseURL!, t1.token));
+  await check(`加入“${t1.teamName}”？`);
+  await page.getByRole("button", { name: "加入", exact: true }).click();
+  await check(`已加入“${t1.teamName}”`);
+  // 已经是成员
+  await switchUser(page, t1.admin);
+  await page.goto(linkFor(baseURL!, t1.token));
+  await check(`你已经在“${t1.teamName}”里了`);
+  // 拒绝：所在团队还有其他成员
+  const t2 = await namedTeam(request, "d2b");
+  const { admin: boss } = await teamWithMember(request, "E2E D2 其他成员");
+  await switchUser(page, boss);
+  await page.goto(linkFor(baseURL!, t2.token));
+  await check(`还不能加入“${t2.teamName}”`);
+  // 拒绝：个人团队里有客户
+  const withData = await createUser(request, "d2u2");
+  await addCustomer(request, withData);
+  await switchUser(page, withData);
+  await page.goto(linkFor(baseURL!, t2.token));
+  await check(`还不能加入“${t2.teamName}”`);
+  // 链接无效
+  await page.goto("/record");
+  await page.goto(`/join#t=${"Q".repeat(43)}`);
+  await check("这个邀请链接用不了");
+  // 没有找到邀请链接
+  await page.goto("/record");
+  await page.goto("/join");
+  await check("没有找到邀请链接");
 });
 
-test.fixme("D4（EA-20）正在加入 A 时同一标签页打开 B：告诉用户已经加入了 A", async () => {
-  // 现在：页面换成 B 的确认页或拒绝页，不提 A 已经加入（EA-QA-12 D4，见上面的 H3）。
-  // 期望的显示方式等 Designer 或架构师决定。
+test.fixme("D4（EA-20）正在加入 A 时同一标签页打开 B：先告诉用户 A 的结果", async () => {
+  // PO 决定：先告诉用户 A 的结果（包括 A 其实没加入成功的情况），再处理 B；文案由 Designer 定。
+  // 现在：页面直接换成 B 的确认页或拒绝页，不提 A（EA-QA-12 D4，构造方法见上面的 H3）。
+  // 期望的界面（在哪里、怎么告诉）还没定，写不出断言；去掉 fixme 时必须先把断言写出来。
+  throw new Error("D4: expected UI not specified yet (EA-20)");
 });
 
-test.fixme("D5（EA-20）重试移除得到 404、读取成员列表也失败时，列表和“已移除”提示一致", async () => {
-  // 现在：提示“已移除 X。”，那一行留到刷新页面，还能再移除一次（EA-QA-12 D5，见上面的 D3-2）。
-  // 是否加横幅或先从列表里去掉这一行，等 Designer 或架构师决定。
+test.fixme("D5（EA-20）重试移除得到 404、读取成员列表也失败：告诉用户列表没刷新，并能再读一次", async ({
+  page,
+  request,
+}) => {
+  // PO 决定：要告诉用户列表没有刷新，并且能再读一次。文案由 Designer 定，所以这里不断言原文，
+  // 只断言：有一条出错提示（role=alert 或 status，不是“已移除”那条），有一个再读一次的按钮，
+  // 点它（网络恢复后）会重新读取列表，那一行消失，不需要刷新整页。
+  // 现在：只提示“已移除 X。”，那一行留到刷新页面（EA-QA-12 D5，构造方法同上面的 D3-2）。
+  const { member } = await failedRemovalThenRemovedElsewhere(page, request, "D5");
+  await page.route("**/api/v1/team/members", (route) =>
+    route.request().method() === "GET" ? route.abort("internetdisconnected") : route.fallback(),
+  );
+  await page.getByRole("button", { name: "再移除一次" }).click();
+  await expect(page.locator("main [role=status]")).toContainText("已移除");
+  const notice = page
+    .locator("main")
+    .locator('[role="alert"],[role="status"]')
+    .filter({ hasNotText: "已移除" });
+  await expect(notice.first()).toBeVisible();
+  const reload = page.locator("main").getByRole("button", { name: /重新|再|刷新/ });
+  await expect(reload.first()).toBeVisible();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  const read = page.waitForRequest(
+    (r) => r.method() === "GET" && new URL(r.url()).pathname === "/api/v1/team/members",
+  );
+  await reload.first().click();
+  await read;
+  await expect(memberRow(page, member)).toHaveCount(0);
 });

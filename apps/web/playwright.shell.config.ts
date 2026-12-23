@@ -14,6 +14,7 @@ export default defineConfig({
   ...base,
   testMatch: ["app-shell.spec.ts"],
   testIgnore: [],
+  forbidOnly: !!process.env.CI,
   use: { ...base.use, baseURL: shellOrigin },
   webServer: [
     {

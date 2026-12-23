@@ -59,16 +59,27 @@ export const testEmail = (label: string) =>
   `e2e-${runId()}-${label}-${randomUUID().slice(0, 8)}@example.test`;
 export const testPassword = (suffix = "Aa1!") => `${randomUUID()}${suffix}`;
 
-/** 经 Auth 管理接口创建一个已确认邮箱的账号并登录取 token（不经过界面，用来造数据）。 */
+/**
+ * 经 Auth 管理接口创建一个已确认邮箱的账号并登录取 token（不经过界面，用来造数据）。
+ *
+ * 带 service role key 的管理接口调用一律用 Node 自带的 fetch，不用 Playwright 的 request：
+ * request 发出的请求（含请求头）会写进失败用例的 trace，CI 会把 trace 作为产物上传。
+ * 普通登录用的 publishable key 和测试账号的 token 本来就会出现在浏览器里，可以走 request。
+ */
 export async function createUser(request: APIRequestContext, label: string): Promise<User> {
   const s = stackStatus();
   const email = testEmail(label);
   const password = testPassword();
-  const created = await request.post(`${s.API_URL}/auth/v1/admin/users`, {
-    headers: { apikey: s.SERVICE_ROLE_KEY, Authorization: `Bearer ${s.SERVICE_ROLE_KEY}` },
-    data: { email, password, email_confirm: true },
+  const created = await fetch(`${s.API_URL}/auth/v1/admin/users`, {
+    method: "POST",
+    headers: {
+      apikey: s.SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${s.SERVICE_ROLE_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ email, password, email_confirm: true }),
   });
-  expect(created.ok()).toBeTruthy();
+  expect(created.ok, `create test user: HTTP ${created.status}`).toBeTruthy();
   const login = await request.post(`${s.API_URL}/auth/v1/token?grant_type=password`, {
     headers: { apikey: anonKey() },
     data: { email, password },
