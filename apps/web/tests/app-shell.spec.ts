@@ -107,9 +107,9 @@ async function stub(page: Page, state: ReturnType<typeof backend>, signedIn = tr
       },
     };
     await page.addInitScript((value) => {
-      // supabase-js 的默认存储键：sb-<Supabase 地址主机名第一段>-auth-token。
+      // 登录会话的存储键：supabase.ts 里固定的 AUTH_STORAGE_KEY（ea-auth-session）。
       if (!sessionStorage.getItem("shell-signed-out"))
-        localStorage.setItem("sb-127-auth-token", value);
+        localStorage.setItem("ea-auth-session", value);
     }, JSON.stringify(session));
   }
   await page.route("http://127.0.0.1:54399/auth/v1/**", (route) =>
@@ -134,6 +134,24 @@ async function answer(route: Route, state: ReturnType<typeof backend>) {
     if (next === "abort") return route.abort("failed");
     return json(route, next.body, next.status);
   }
+  // EA-07 待处理和 EA-17 首页三个数字：空的待处理。
+  if (p === "/me/pending")
+    return json(route, {
+      retry: [],
+      review: [],
+      confirm: [],
+      processing: [],
+      notes_count: 0,
+      needs_action: 0,
+      exhibition_timezone: "Europe/Berlin",
+    });
+  if (/^\/exhibitions\/[^/]+\/summary$/.test(p))
+    return json(route, {
+      recorded_today: 0,
+      needs_action: 0,
+      confirmed: 0,
+      exhibition_timezone: "Europe/Berlin",
+    });
   if (p === "/me")
     return json(route, {
       user_id: USER_ID,
@@ -431,7 +449,9 @@ test("已登录打开首页直接到记录页；展期内自动选中当天的�
   await expect(page.getByRole("status").filter({ hasText: "已全部上传" })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "主导航" });
   await expect(nav.getByRole("link", { name: "记录" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("region", { name: "展会公共记录" })).toBeVisible();
+  // EA-17 记录首页：“说一位客户”大按钮和“打字记录”；EA-09 之前没有“拍名片”。
+  await expect(page.getByRole("button", { name: /说一位客户/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
   await expectBottomBar(page, nav);
   await noHorizontalOverflow(page);
   const axe = await new AxeBuilder({ page }).include("header").include("nav").analyze();
@@ -441,7 +461,7 @@ test("已登录打开首页直接到记录页；展期内自动选中当天的�
   await nav.getByRole("link", { name: "待处理" }).click();
   await expect(page).toHaveURL(/\/inbox$/);
   await expect(nav.getByRole("link", { name: "待处理" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("heading", { name: "这里会出现需要你处理的记录" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "都处理完了" })).toBeVisible();
   await expectBottomBar(page, nav);
   await shoot(page, "03-inbox");
 
@@ -594,7 +614,10 @@ test("读取失败时顶部条说“没有读取到展会”，不可点，页�
   await page.goto("/record");
   await expect(page.getByRole("banner")).toContainText("没有读取到展会");
   await expect(page.getByRole("banner")).not.toContainText("还没有当前展会");
-  await expect(page.getByRole("banner").getByRole("button")).toHaveCount(0);
+  // 展会这一栏不可点（同步胶囊仍可以点开，看手机上的内容）。
+  await expect(
+    page.getByRole("banner").getByRole("button", { name: /当前展会|还没有当前展会/ }),
+  ).toHaveCount(0);
   await expect(page.getByRole("button", { name: "重新读取" })).toBeVisible();
   await expect(page.getByText("正在读取")).toHaveCount(0);
   await shoot(page, "13-load-failed");

@@ -54,3 +54,12 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# 迁移提交后按字节冻结（alembic/README.md 第 1 条），不能再改。tb0008 提交时没有用 ruff 检查迁移目录：
+# 文档字符串有一行中文超过 100 列（第 22 行），还有一处换行和 ruff format 的写法不同（第 93 行）。
+# 只对这个文件忽略行长、不做格式检查；内容和 SQL 不受影响。
+"alembic/versions/tb0008_messages_original_capture.py" = ["E501"]
+
+[tool.ruff.format]
+exclude = ["alembic/versions/tb0008_messages_original_capture.py"]

@@ -6,6 +6,7 @@ import { useAuth } from "@/components/auth-provider";
 import { setFlashNotice } from "@/lib/flash-notice";
 import { forgetJoins, pendingJoin, startJoin, type JoinResult } from "@/lib/join-in-flight";
 import { clearSignup, peekSignup, setPrefillEmail, subscribeSignup } from "@/lib/pending-signup";
+import { signOutThisDevice } from "@/lib/sign-out";
 import { getSupabase } from "@/lib/supabase";
 import {
   acceptInvite,
@@ -16,7 +17,9 @@ import {
   type InviteCheck,
   type InviteRejection,
 } from "@/lib/team-api";
-import { JoinView, type AwaitingBanner, type JoinViewState } from "./join-view";
+import { JoinView, type AwaitingBanner, type JoinLocal, type JoinViewState } from "./join-view";
+import { DeviceQueueProvider, useOptionalDeviceQueue } from "../device/device-queue";
+import { LogoutSheet } from "../device/logout-flow";
 
 /** 邀请令牌在本标签页 sessionStorage 里的键；得到最终结果或用户选“不加入”后清除（ADR 0014 第 8 节）。 */
 export const PENDING_INVITE_KEY = "pending-invite-token";
@@ -51,7 +54,25 @@ type CheckContext = "open" | "after-unclear" | "decline-after-unclear";
  * 重新核对，第 17 条）；得到最终结果（加入成功、已是成员、链接失效、两种拒绝）或用户选
  * “不加入”/“回到首页”时清除；“换一个账号”时保留。令牌只放请求体，不进地址和 localStorage。
  */
+/**
+ * 邀请页外层：登录后装上本机待上传队列（EA-08），确认页据此拦住“加入”（15-10 至 15-13）、
+ * “换一个账号”遇到本机内容时走 §8.2 的面板。队列这里只读数量和放弃，不读 `/me`
+ * （同步引擎在本机没有这个账号的内容时什么都不做；有内容的人本来就有团队）。
+ */
 export function JoinPage() {
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
+  return (
+    <DeviceQueueProvider
+      key={userId ?? "signed-out"}
+      base={userId ? { userId, teamId: "", teamName: "", epoch: "", exhibition: null } : null}
+    >
+      <JoinFlow />
+    </DeviceQueueProvider>
+  );
+}
+
+function JoinFlow() {
   const router = useRouter();
   const { session, loading } = useAuth();
   const held = useSyncExternalStore(subscribeSignup, peekSignup, () => null);
@@ -335,6 +356,25 @@ export function JoinPage() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [joining]);
 
+  // ---- 本机有没上传的内容（EA-03b 第 18、19 条，PO e661）----
+  const queue = useOptionalDeviceQueue();
+  const localCount = queue
+    ? queue.counts.pending + queue.counts.rejected + queue.counts.blocked
+    : 0;
+  const [localStep, setLocalStep] = useState<JoinLocal["step"]>("idle");
+  const [localBusy, setLocalBusy] = useState(false);
+  const [failedRemaining, setFailedRemaining] = useState<number | null>(null);
+  const [switchWithLocal, setSwitchWithLocal] = useState(false);
+  // “去同步，先不加入”之后数量变成 0：重新核对一次（同步上去的内容已经成为现在团队里的记录，
+  // 按现有流程显示拒绝页 14-05，这是预期结果），不直接放开“加入”。
+  useEffect(() => {
+    if (localStep !== "syncing" || localCount > 0 || !token) return;
+    void Promise.resolve().then(() => {
+      setLocalStep("idle");
+      void check(token, "open");
+    });
+  }, [localStep, localCount, token, check]);
+
   /**
    * 点“加入”：接受 → 结果不明确时自动重新核对（第 15 条，不重新提交）。
    *
@@ -400,6 +440,37 @@ export function JoinPage() {
     [finish, router],
   );
 
+  const local: JoinLocal | undefined = queue
+    ? {
+        count: localCount,
+        step: localStep,
+        busy: localBusy,
+        failedRemaining,
+        setStep: (step) => {
+          setFailedRemaining(null);
+          setLocalStep(step);
+        },
+        onSyncFirst: () => {
+          setLocalStep("syncing");
+          void queue.syncNow();
+        },
+        onDiscardAndJoin: () => {
+          void (async () => {
+            setLocalBusy(true);
+            const result = await queue.discard();
+            setLocalBusy(false);
+            if (!result.ok) {
+              setFailedRemaining(result.remaining);
+              return;
+            }
+            setFailedRemaining(null);
+            setLocalStep("idle");
+            await join();
+          })();
+        },
+      }
+    : undefined;
+
   const state: JoinViewState =
     loading || token === undefined
       ? { kind: "opening" }
@@ -414,71 +485,90 @@ export function JoinPage() {
           : (flow ?? { kind: "checking" });
 
   return (
-    <JoinView
-      state={state}
-      accountEmail={session?.user.email ?? null}
-      onRetryCheck={() => token && void check(token, "open")}
-      onRecheck={() => {
-        if (token && flow?.kind === "confirm") void check(token, "after-unclear", flow.teamName);
-      }}
-      onJoin={() => void join()}
-      onDecline={() => {
-        if (flow?.kind !== "confirm" || flow.phase !== "idle") return;
-        if (flow.banner?.kind === "unclear" && token) {
-          void check(token, "decline-after-unclear", flow.teamName);
-          return;
-        }
-        leave(`没有加入“${flow.teamName}”。链接在有效期内还可以再打开。`);
-      }}
-      onBack={() => leave(null)}
-      onPaste={async (text) => {
-        const value = tokenFromText(text);
-        if (!value) {
-          setFlow({ kind: "invalid" });
-          return;
-        }
-        sessionStorage.setItem(PENDING_INVITE_KEY, value);
-        generation.current += 1;
-        checkedFor.current = userId ? `${userId}:${value}` : null;
-        setToken(value);
-        await check(value, "open");
-      }}
-      joinNotice={joinNotice}
-      onDismissJoinNotice={() => setJoinNotice(null)}
-      onSwitchAccount={async () => {
-        // 只退出这个浏览器（scope: local），不让这个账号在别的设备上掉线；令牌留在 sessionStorage。
-        // TODO(EA-08)：本机待上传数量大于 0 时，这里改为打开 §8.2 的选择面板（换账号的文字）。
-        clearSignup();
-        forgetJoins();
-        setJoinNotice(null);
-        await getSupabase().auth.signOut({ scope: "local" });
-      }}
-      onConfirmedLogin={async () => {
-        if (!held || awaiting.busy) return;
-        setAwaiting({ busy: true });
-        try {
-          const { error } = await getSupabase().auth.signInWithPassword({
-            email: held.email,
-            password: held.password,
-          });
-          if (error) {
-            setAwaiting({ busy: false, banner: loginBanner(error) });
+    <>
+      <JoinView
+        state={state}
+        local={local}
+        onSwitchWithLocal={() => setSwitchWithLocal(true)}
+        accountEmail={session?.user.email ?? null}
+        onRetryCheck={() => token && void check(token, "open")}
+        onRecheck={() => {
+          if (token && flow?.kind === "confirm") void check(token, "after-unclear", flow.teamName);
+        }}
+        onJoin={() => void join()}
+        onDecline={() => {
+          if (flow?.kind !== "confirm" || flow.phase !== "idle") return;
+          if (flow.banner?.kind === "unclear" && token) {
+            void check(token, "decline-after-unclear", flow.teamName);
             return;
           }
-          // 登录成功：立即清掉内存里的邮箱和密码；会话由 AuthProvider 收到后进入核对。
+          leave(`没有加入“${flow.teamName}”。链接在有效期内还可以再打开。`);
+        }}
+        onBack={() => leave(null)}
+        onPaste={async (text) => {
+          const value = tokenFromText(text);
+          if (!value) {
+            setFlow({ kind: "invalid" });
+            return;
+          }
+          sessionStorage.setItem(PENDING_INVITE_KEY, value);
+          generation.current += 1;
+          checkedFor.current = userId ? `${userId}:${value}` : null;
+          setToken(value);
+          await check(value, "open");
+        }}
+        joinNotice={joinNotice}
+        onDismissJoinNotice={() => setJoinNotice(null)}
+        onSwitchAccount={async () => {
+          // 只退出这个浏览器（scope: local），不让这个账号在别的设备上掉线；令牌留在 sessionStorage。
+          // 本机有没上传的内容时走 §8.2 的面板（onSwitchWithLocal），不会走到这里。
           clearSignup();
-          setAwaiting({ busy: false });
-        } catch {
-          setAwaiting({ busy: false, banner: { kind: "error", reason: "network" } });
-        }
-      }}
-      onReRegister={() => {
-        if (!held) return;
-        setPrefillEmail(held.email);
-        clearSignup();
-        router.push("/register?next=/join");
-      }}
-    />
+          forgetJoins();
+          setJoinNotice(null);
+          await getSupabase().auth.signOut({ scope: "local" });
+        }}
+        onConfirmedLogin={async () => {
+          if (!held || awaiting.busy) return;
+          setAwaiting({ busy: true });
+          try {
+            const { error } = await getSupabase().auth.signInWithPassword({
+              email: held.email,
+              password: held.password,
+            });
+            if (error) {
+              setAwaiting({ busy: false, banner: loginBanner(error) });
+              return;
+            }
+            // 登录成功：立即清掉内存里的邮箱和密码；会话由 AuthProvider 收到后进入核对。
+            clearSignup();
+            setAwaiting({ busy: false });
+          } catch {
+            setAwaiting({ busy: false, banner: { kind: "error", reason: "network" } });
+          }
+        }}
+        onReRegister={() => {
+          if (!held) return;
+          setPrefillEmail(held.email);
+          clearSignup();
+          router.push("/register?next=/join");
+        }}
+      />
+      {switchWithLocal ? (
+        <LogoutSheet
+          open
+          variant="switch"
+          onClose={() => setSwitchWithLocal(false)}
+          signOut={async () => {
+            clearSignup();
+            forgetJoins();
+            setJoinNotice(null);
+            const failure = await signOutThisDevice();
+            if (!failure) setSwitchWithLocal(false);
+            return failure;
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 

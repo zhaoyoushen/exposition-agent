@@ -1,0 +1,201 @@
+/**
+ * 界面写法的规则（states.md §1.1“删除时间写在哪里”、§1.2、§1“打字 · 超长”、§8；Designer Q6）。
+ */
+import { describe, expect, it } from "vitest";
+import { chooseHomeBanner } from "@/components/record/home-banner";
+import { dataUseNotice, NOTICE_VERSION, type DataFlow } from "@/content/data-use-notice";
+import { checkRecordText, overLimitMessage, RECORD_TEXT_MAX, textLength } from "../text-limit";
+import { itemTitle, rejectReasonText, syncRow, UNUPLOADABLE_LABEL } from "./labels";
+import { recordingWriteMode } from "./recording-mode";
+import { DAY_MS } from "./time";
+import type { LocalItem } from "./types";
+
+const T0 = Date.parse("2026-03-05T15:20:00Z");
+const ZONE = "Europe/Berlin";
+
+function item(values: Partial<LocalItem> = {}): LocalItem {
+  return {
+    id: "i1",
+    ownerUserId: "alice",
+    teamId: "team-a",
+    teamName: "Nordwind 外贸",
+    membershipEpoch: "e1",
+    exhibitionId: "fair",
+    exhibitionTimeZone: ZONE,
+    target: { kind: "inbox" },
+    captureKind: "voice",
+    captureGroupId: null,
+    firstSavedAt: new Date(T0).toISOString(),
+    text: null,
+    durationMs: 42_000,
+    mime: "audio/webm",
+    chunkCount: 1,
+    state: "saved",
+    transcribeFailure: null,
+    blocked: null,
+    rejectReason: null,
+    maybeSent: false,
+    attempts: 0,
+    lastFailure: null,
+    expiry: null,
+    ...values,
+  };
+}
+
+const ctx = (now: number, extra: Partial<{ online: boolean; inFlight: string | null }> = {}) => ({
+  now,
+  online: true,
+  inFlight: null,
+  ...extra,
+});
+
+describe("同步面板每一行", () => {
+  it("第 1–4 天：标签写上传状态，小字写首次保存和删除时间", () => {
+    const row = syncRow(item(), ctx(T0 + 60_000, { online: false }), ZONE);
+    expect(row.chip).toMatchObject({ tone: "local", text: "等待网络" });
+    expect(row.detail).toBe("首次保存 今天 16:20 · 3月12日 16:20 删除");
+  });
+
+  it("第 5 天起：标签黄色写删除时间，小字写上传状态", () => {
+    const row = syncRow(item({ attempts: 3 }), ctx(T0 + 4 * DAY_MS + 1), ZONE);
+    expect(row.chip).toMatchObject({ tone: "due", text: "3月12日 16:20 删除" });
+    expect(row.detail).toContain("上传失败 3 次");
+  });
+
+  it("最后 24 小时：红色“今天 / 明天”；时区不同加“（手机时间）”", () => {
+    const now = T0 + 6.5 * DAY_MS;
+    expect(syncRow(item(), ctx(now), ZONE).chip).toMatchObject({
+      tone: "fail",
+      text: "今天 16:20 删除",
+    });
+    expect(syncRow(item(), ctx(now), "Asia/Shanghai").chip.text).toBe(
+      "今天 23:20 删除（手机时间）",
+    );
+  });
+
+  it("到期正在补传 / 已到期等待上传（最晚 30 天删除）", () => {
+    const now = T0 + 7 * DAY_MS + 1;
+    expect(syncRow(item(), ctx(now, { inFlight: "i1" }), ZONE).chip).toMatchObject({
+      text: "已到期，正在上传",
+      spinner: true,
+    });
+    const waiting = syncRow(item({ expiry: "waiting" }), ctx(now), ZONE);
+    expect(waiting.chip).toMatchObject({ tone: "due", text: "已到期，等待上传" });
+    expect(waiting.detail).toBe("首次保存 03-05 16:20 · 最晚 4月4日 17:20 删除");
+  });
+
+  it("无法上传：被移除成员的和被明确拒绝的用同一个标签；拒绝原因按 Designer Q6", () => {
+    const blocked = item({ blocked: { reason: "epoch_mismatch", rejoined: false } });
+    expect(syncRow(blocked, ctx(T0), ZONE).chip.text).toBe(UNUPLOADABLE_LABEL);
+    const rejected = item({ state: "rejected", rejectReason: "lead_deleted" });
+    expect(syncRow(rejected, ctx(T0), ZONE).chip).toMatchObject({ tone: "fail", text: "无法上传" });
+    expect(rejectReasonText(rejected)).toBe("这位客户已经被删除。");
+    expect(rejectReasonText(item({ state: "rejected", rejectReason: "exhibition_deleted" }))).toBe(
+      "这个展会已经被删除。",
+    );
+    expect(rejectReasonText(item({ state: "rejected", rejectReason: "server" }))).toBe(
+      "服务器没有接受这条内容。",
+    );
+  });
+
+  it("标题：补充一条带存下时的客户名称，新记的写“未命名客户”", () => {
+    expect(itemTitle(item())).toBe("未命名客户 · 录音");
+    const lead = item({
+      captureKind: "text",
+      target: { kind: "lead", leadId: "l", conversationId: "c", leadName: "Lena Vogt" },
+    });
+    expect(itemTitle(lead)).toBe("Lena Vogt · 文字");
+  });
+});
+
+describe("首页横幅（同一屏只一条）", () => {
+  const now = T0 + 6.5 * DAY_MS;
+  it("删除前 24 小时 > 无法上传 > 存储快满 > 第 5 天起的提醒", () => {
+    const warning = item({ id: "w" });
+    const blocked = item({ id: "b", blocked: { reason: "revoked", rejoined: false } });
+    const reminder = item({ id: "r", firstSavedAt: new Date(T0 + 2 * DAY_MS).toISOString() });
+    expect(chooseHomeBanner([warning, blocked, reminder], now, null, true, false)?.kind).toBe(
+      "warning",
+    );
+    expect(chooseHomeBanner([blocked, reminder], now, null, true, false)?.kind).toBe("blocked");
+    expect(chooseHomeBanner([reminder], now, null, true, false)?.kind).toBe("storage_low");
+    expect(chooseHomeBanner([reminder], now, null, false, false)?.kind).toBe("reminder");
+    expect(chooseHomeBanner([reminder], now, null, false, true)).toBeNull(); // 当天提醒过
+  });
+
+  it("补传期间换成“已到期，正在试着上传”；被移除成员的内容不触发 24 小时警告", () => {
+    const expired = item({ id: "x" });
+    expect(chooseHomeBanner([expired], T0 + 7 * DAY_MS, "x", false, false)?.kind).toBe(
+      "expired_uploading",
+    );
+    const blocked = item({ blocked: { reason: "revoked", rejoined: false } });
+    expect(chooseHomeBanner([blocked], now, null, false, false)?.kind).toBe("blocked");
+  });
+});
+
+describe("打字上限（12000 个码点，不去首尾空白）", () => {
+  it("emoji 按码点计；首尾空白也算；全是空白不能存", () => {
+    expect(textLength("😀a")).toBe(2);
+    expect(checkRecordText(" ".repeat(10) + "x")).toEqual({ ok: true, length: 11 });
+    expect(checkRecordText("😀".repeat(RECORD_TEXT_MAX)).ok).toBe(true);
+    expect(checkRecordText("😀".repeat(RECORD_TEXT_MAX) + " ")).toMatchObject({
+      ok: false,
+      reason: "too_long",
+      over: 1,
+    });
+    expect(checkRecordText(" \n ")).toMatchObject({ ok: false, reason: "empty" });
+    expect(overLimitMessage(3)).toBe("超出上限 3 字，请删减。");
+  });
+});
+
+describe("数据去向说明（按配置选写法，说明键）", () => {
+  const local: DataFlow = {
+    transcription: { recipient: "own_server", name: "", outside_mainland_china: false },
+    extraction: {
+      recipient: "third_party",
+      name: "OpenRouter",
+      outside_mainland_china: true,
+    },
+  };
+  it("第 1 段本机转写，第 2 段境外服务商；名字从配置来，中英之间加空格", () => {
+    const notice = dataUseNotice(local);
+    expect(notice.paragraphs[0]).toBe(
+      "录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。",
+    );
+    expect(notice.paragraphs[1]).toMatch(
+      /^文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外/,
+    );
+    expect(notice.usage).toBe("请只录你自己总结的客户要点，不要录下和客户的对话。");
+  });
+
+  it("本机模型不接第二句；兜底写法不写服务商", () => {
+    const ollama = dataUseNotice({
+      ...local,
+      extraction: { recipient: "own_server", name: "", outside_mainland_china: false },
+    });
+    expect(ollama.paragraphs[1]).toBe(
+      "文字由本应用服务器上的 AI 模型整理成客户资料，不发给别的公司。",
+    );
+    const fallback = dataUseNotice(null);
+    expect(fallback.paragraphs[0]).toContain("可能在本应用的服务器上处理，也可能发给第三方");
+    expect(fallback.key).toBe(`v${NOTICE_VERSION}|1:fallback|2:fallback`);
+  });
+
+  it("说明键：服务商变了才变，措辞不影响；兜底和实际配置不同", () => {
+    const a = dataUseNotice(local).key;
+    const b = dataUseNotice({
+      ...local,
+      extraction: { ...local.extraction, name: "Another Vendor" },
+    }).key;
+    expect(a).not.toBe(b);
+    expect(a).not.toBe(dataUseNotice(null).key);
+    expect(dataUseNotice(local).key).toBe(a);
+  });
+});
+
+describe("录音写入方式按引擎选（架构师 Q3）", () => {
+  it("支持 webm 的（Chromium）每秒一块；只有 mp4 的（WebKit）停止时写", () => {
+    expect(recordingWriteMode((mime) => mime.startsWith("audio/webm"))).toBe("chunked");
+    expect(recordingWriteMode((mime) => mime === "audio/mp4")).toBe("on_stop");
+  });
+});

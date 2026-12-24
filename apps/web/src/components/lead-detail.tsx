@@ -15,7 +15,8 @@ import { leadTitle } from "@/lib/lead-title";
 import { useAuth } from "./auth-provider";
 import { RecordTitleLine } from "./leads/record-meta";
 import { useShell } from "./shell/shell-provider";
-import { AudioRecorder } from "./audio-recorder";
+import { LeadAppend } from "./leads/lead-append";
+import { OriginalText } from "./leads/original-text";
 import {
   DeleteRecordSheet,
   type DeleteFailure,
@@ -59,9 +60,7 @@ function Editor({ leadId }: { leadId: string }) {
   const [error, setError] = useState("");
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
-  const [text, setText] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [draftDirty, setDraftDirty] = useState(false);
   // 轮询读到更新的草稿、而表单有没保存的修改：先不替换表单，存在这里（states.md §4.2 C）。
@@ -79,7 +78,6 @@ function Editor({ leadId }: { leadId: string }) {
   const draftDirtyRef = useRef(false);
   const leadRef = useRef<Lead | null>(null);
   const failures = useRef(0);
-  const messageId = useRef<string | null>(null);
   // 重新整理的提交编号绑定到客户（EA-22 修订）：没收到明确结果前重试复用同一个编号。
   const attemptId = useRef<string | null>(null);
   const alive = useRef(true);
@@ -91,8 +89,6 @@ function Editor({ leadId }: { leadId: string }) {
   const accept = useCallback((data: Lead) => {
     // 老版本服务器没有 processing 字段：按“全部整理好”处理，不让页面崩溃。
     data = { ...data, processing: data.processing ?? IDLE };
-    if (data.messages.some((item) => item.client_message_id === messageId.current))
-      messageId.current = null;
     const previous = leadRef.current;
     // 表单有没保存的修改时不弹：表单上方已经写着“你正在改的是旧的一份”（Designer 复核第 8 处）。
     if (
@@ -195,29 +191,6 @@ function Editor({ leadId }: { leadId: string }) {
       setLead(next);
     }
     void refresh().catch(() => undefined);
-  }
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!lead) return;
-    setSaving(true);
-    setError("");
-    try {
-      const key = messageId.current ?? crypto.randomUUID();
-      messageId.current = key;
-      // EA-05：服务器保存记录时就登记后台整理，这里不再调用整理接口、不等 AI。
-      await apiRequest(`/conversations/${lead.conversation_id}/messages`, {
-        method: "POST",
-        body: JSON.stringify({ content: text, client_message_id: key }),
-      });
-      messageId.current = null;
-      setText("");
-      await refresh().catch(() => undefined);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "原文没有保存，文字还在输入框里。");
-    } finally {
-      setSaving(false);
-    }
   }
 
   async function retry() {
@@ -389,13 +362,13 @@ function Editor({ leadId }: { leadId: string }) {
               <h2 ref={sourceHeading} tabIndex={-1} className="focus:outline-none">
                 交流原文
               </h2>
-              <AudioRecorder
+              <LeadAppend
+                leadId={lead.id}
                 conversationId={lead.conversation_id}
-                guide={lead.confirmed_data ? "customer_update" : "new_customer"}
-                onMessageSaved={async () => {
-                  await refresh();
-                }}
+                leadName={namedTitle(lead)}
+                exhibitionName={lead.exhibition_name}
                 blocked={busy || draftDirty}
+                onUploaded={() => void refresh().catch(() => undefined)}
               />
               {lead.messages.length ? (
                 <>
@@ -422,46 +395,30 @@ function Editor({ leadId }: { leadId: string }) {
                         <RecordStateChip state={message.processing_state} />
                       </div>
                       <pre className="source-text">{message.content}</pre>
-                      {message.can_delete && (
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            className="min-h-11 min-w-11 cursor-pointer bg-transparent px-1 text-meta font-semibold text-ink-2"
-                            aria-label={`删除第 ${message.sequence} 条记录`}
-                            onClick={() => {
-                              setDeleteFailure(null);
-                              setDeleteTarget(message);
-                            }}
-                          >
-                            删除
-                          </button>
-                        </div>
-                      )}
+                      {message.can_delete || changedText(message) ? (
+                        <OriginalText
+                          original={changedText(message) ? message.original_content! : null}
+                          id={`original-${message.id}`}
+                        >
+                          {message.can_delete ? (
+                            <button
+                              type="button"
+                              className="min-h-11 min-w-11 cursor-pointer bg-transparent px-1 text-meta font-semibold text-ink-2"
+                              aria-label={`删除第 ${message.sequence} 条记录`}
+                              onClick={() => {
+                                setDeleteFailure(null);
+                                setDeleteTarget(message);
+                              }}
+                            >
+                              删除
+                            </button>
+                          ) : null}
+                        </OriginalText>
+                      ) : null}
                     </article>
                   ))}
                 </>
               ) : null}
-              <form className="form-stack" onSubmit={submit}>
-                <label>
-                  {lead.messages.length ? "继续补充这位客户" : "刚才聊了什么？"}
-                  <textarea
-                    disabled={saving}
-                    required
-                    maxLength={12000}
-                    rows={8}
-                    value={text}
-                    onChange={(e) => setText(e.target.value)}
-                    placeholder="例如：John 来自法国，需要 500 个棉布袋，明天发送报价。"
-                  />
-                </label>
-                <button className="button primary" disabled={saving || draftDirty || !text.trim()}>
-                  {saving ? "正在保存…" : lead.messages.length ? "保存补充" : "保存原文"}
-                </button>
-                {draftDirty && (
-                  <p className="fine-print">请先保存右侧正在编辑的草稿，再追加交流。</p>
-                )}
-                <p className="m-0 text-meta text-muted">保存后会在后台自动整理，不用等。</p>
-              </form>
             </section>
             <section className="panel">
               <h2 ref={reviewHeading} tabIndex={-1} className="focus:outline-none">
@@ -480,6 +437,12 @@ function Editor({ leadId }: { leadId: string }) {
                       </Button>
                     </div>
                   )}
+                  {draftHasCorrectedTime(lead) ? (
+                    <p className="m-0 mt-3 mb-3 text-meta text-ink-2">
+                      <StatusChip tone="note">时间已校正</StatusChip>{" "}
+                      记录时间已校正，请核对跟进日期。
+                    </p>
+                  ) : null}
                   <DraftForm
                     key={`${lead.draft.id}:${lead.draft.revision}`}
                     draft={lead.draft}
@@ -727,6 +690,28 @@ function TitleText({ text }: { text: string }) {
 }
 
 /** 展会时区：详情接口带 exhibition_timezone（EA-02b）；旧响应退回外壳的当前展会。 */
+/** 这位客户已有的名称（草稿优先）；还没有名称时 null（删除后告知写“未命名客户”）。 */
+function namedTitle(lead: Lead): string | null {
+  const title = leadTitle(lead.draft?.candidate_data ?? null, lead.confirmed_data);
+  return title.startsWith("未命名客户") ? null : title;
+}
+
+/** 这条记录的文字被核对时改过（EA-07 验收第 6 条，D2）。 */
+function changedText(message: LeadMessage): boolean {
+  return message.original_content !== undefined && message.original_content !== message.content;
+}
+
+/**
+ * 草稿包含的记录里有采集时间被校正的（EA-08 验收 15，D8）：提示核对跟进日期。
+ * 相对日期（“下周三”）是按采集时间解析的，时间被校正后按服务器收到的时间解析，可能不对。
+ */
+function draftHasCorrectedTime(lead: Lead): boolean {
+  const included = new Set(lead.draft?.included_message_ids ?? []);
+  return lead.messages.some(
+    (message) => message.captured_at_corrected && (included.size === 0 || included.has(message.id)),
+  );
+}
+
 function leadTimezone(lead: Lead, current: { id: string; timezone: string } | null | undefined) {
   return (
     lead.exhibition_timezone ?? (current?.id === lead.exhibition_id ? current.timezone : undefined)

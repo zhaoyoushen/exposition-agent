@@ -57,12 +57,19 @@ export function ShellGate({ children }: { children: ReactNode }) {
  */
 export function WithCurrentExhibition({
   children,
+  notice,
 }: {
   children: (exhibition: Exhibition) => ReactNode;
+  /**
+   * 没有当前展会时放在空状态**上面**的提示（记录首页：被移除成员的“有 N 条内容无法上传”横幅，
+   * PO、Designer 2026-12-23）。空状态本身不变。
+   */
+  notice?: ReactNode;
 }) {
   const { current, exhibitions, setSwitcherOpen } = useShell();
   return (
     <ShellGate>
+      {current ? null : notice}
       {current ? (
         children(current)
       ) : exhibitions.length ? (

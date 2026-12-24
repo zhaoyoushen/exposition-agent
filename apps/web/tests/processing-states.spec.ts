@@ -116,7 +116,7 @@ async function stub(page: Page, handler: Handler) {
     user: { id: USER_ID, aud: "authenticated", role: "authenticated", email: "lena@example.test" },
   };
   await page.addInitScript((value) => {
-    localStorage.setItem("sb-127-auth-token", value);
+    localStorage.setItem("ea-auth-session", value);
   }, JSON.stringify(session));
   await page.route("http://127.0.0.1:54399/auth/v1/**", (route) =>
     route.fulfill({ status: 200, body: "" }),
@@ -175,7 +175,7 @@ async function noHorizontalOverflow(page: Page) {
 
 test.use({ viewport: { width: 390, height: 844 } });
 
-test("刚补充完：新记录“整理中”，横幅“正在整理”，输入框清空，不调用整理接口", async ({ page }) => {
+test("刚补充完：新记录“整理中”，横幅“正在整理”，不调用整理接口", async ({ page }) => {
   let current = lead();
   const calls: string[] = [];
   await stub(page, (route, method, p) => {
@@ -192,14 +192,15 @@ test("刚补充完：新记录“整理中”，横幅“正在整理”，输�
     return false;
   });
   await page.goto(`/leads/${LEAD_ID}`);
-  await page.getByLabel("继续补充这位客户").fill("样品寄汉堡仓库，下周三前发报价。");
-  await page.getByRole("button", { name: "保存补充" }).click();
-  await expect(page.getByLabel("继续补充这位客户")).toHaveValue("");
+  // EA-08：“补充一条”先存进手机，联网后自动补充给这位客户（PO Q4），提交后服务器登记整理。
+  await page.getByRole("button", { name: "打字", exact: true }).click();
+  await page.getByLabel("记录内容").fill("样品寄汉堡仓库，下周三前发报价。");
+  await page.getByRole("button", { name: "存下来" }).click();
   const banner = page.getByRole("status").filter({ hasText: "正在整理 1 条记录" });
   await expect(banner).toContainText("不用等，可以先去记下一位客户。");
   await expect(page.getByRole("article", { name: "第 3 条记录" })).toContainText("整理中");
   await expect(page.getByRole("article", { name: "第 1 条记录" })).not.toContainText("整理");
-  await expect(page.getByText("保存后会在后台自动整理，不用等。")).toBeVisible();
+  await expect(page.getByText("存到手机后自动上传，补充给这位客户，不用等。")).toBeVisible();
   expect(calls.filter((p) => p.endsWith("/process"))).toEqual([]);
   await noHorizontalOverflow(page);
   await shoot(page, "01-processing");
@@ -242,7 +243,7 @@ test("整理失败：横幅带原因句和“重新整理”，点了一次请�
   await expect(banner).toContainText("原文已保存，不会丢。这 2 条的内容还没有进到客户资料里。");
   await expect(page.getByRole("article", { name: "第 2 条记录" })).toContainText("整理失败");
   // 有失败时也能继续补充（EA-06）。
-  await expect(page.getByLabel("继续补充这位客户")).toBeEnabled();
+  await expect(page.getByRole("button", { name: "打字", exact: true })).toBeEnabled();
   await noHorizontalOverflow(page);
   await shoot(page, "02-failed-temporary");
   await page.getByRole("button", { name: "重新整理" }).click();
