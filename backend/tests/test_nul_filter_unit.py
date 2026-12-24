@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl
 
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 from sqlalchemy.exc import DBAPIError
 
 from app.presentation.errors import register_error_handlers
@@ -75,6 +76,50 @@ def test_form_fields_lose_nul():
     client = TestClient(echo_app())
     response = client.post("/form", data={"name": "Le\u0000na", "keep": KEEP})
     assert response.json()["form"] == {"name": "Lena", "keep": KEEP}
+
+
+def validated_app(with_filter: bool) -> FastAPI:
+    """真实的请求模型和 422 处理（register_error_handlers），可选装上过滤器。"""
+    app = FastAPI()
+    if with_filter:
+        app.add_middleware(NulFilterMiddleware)
+    register_error_handlers(app)
+
+    @app.middleware("http")
+    async def request_id(request: Request, call_next):
+        request.state.request_id = "test"
+        return await call_next(request)
+
+    class Body(BaseModel):
+        value: str
+
+    @app.post("/model")
+    async def model(body: Body) -> dict:
+        return {"length": len(body.value)}
+
+    return app
+
+
+def test_filter_never_turns_a_bad_body_into_500():
+    """架构师 2026-12-24：NUL 加单独的代理项（编码时失败）→ 过滤器原样放行，不是 500，
+    和没有过滤器时同一个结果。真实接口上这段请求体得到 422（test_nul_text.py 的数据库测试）。"""
+    body = b'{"value": "a\\u0000b\\ud800"}'
+    headers = {"content-type": "application/json"}
+    with_filter = TestClient(validated_app(True)).post("/model", content=body, headers=headers)
+    without = TestClient(validated_app(False)).post("/model", content=body, headers=headers)
+    assert with_filter.status_code != 500
+    assert with_filter.status_code == without.status_code
+
+
+def test_deep_nesting_gets_the_same_status_as_without_the_filter():
+    """NUL 加约 5000 层嵌套（RecursionError）→ 和没有过滤器时同一个状态码。"""
+    depth = 5000
+    body = b'{"value": ' + b"[" * depth + b'"\\u0000"' + b"]" * depth + b"}"
+    headers = {"content-type": "application/json"}
+    with_filter = TestClient(validated_app(True)).post("/model", content=body, headers=headers)
+    without = TestClient(validated_app(False)).post("/model", content=body, headers=headers)
+    assert with_filter.status_code == without.status_code
+    assert with_filter.status_code != 500
 
 
 def test_strip_nul_on_database_parameters():

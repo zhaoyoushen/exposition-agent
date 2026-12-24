@@ -30,26 +30,38 @@ _QUERY_NUL = re.compile(rb"%00|\x00")
 
 
 def _clean_query(raw: bytes) -> bytes:
-    if not _QUERY_NUL.search(raw):
+    """去掉查询串或表单里的 NUL。
+
+    任何异常都返回原样字节（架构师 2026-12-24：过滤器不能让请求失败）。
+    """
+    try:
+        if not _QUERY_NUL.search(raw):
+            return raw
+        pairs = parse_qsl(raw.decode("latin-1"), keep_blank_values=True, encoding="utf-8")
+        cleaned = [(strip_nul(k), strip_nul(v)) for k, v in pairs]
+        return urlencode(cleaned, encoding="utf-8").encode("ascii")
+    except Exception:
         return raw
-    pairs = parse_qsl(raw.decode("latin-1"), keep_blank_values=True, encoding="utf-8")
-    return urlencode([(strip_nul(k), strip_nul(v)) for k, v in pairs], encoding="utf-8").encode(
-        "ascii"
-    )
 
 
 def _clean_body(content_type: str, body: bytes) -> bytes:
-    if "json" in content_type:
-        if not _JSON_NUL.search(body):
-            return body
-        try:
+    """去掉 JSON 或表单请求体里的 NUL。
+
+    解析、清洗、序列化、编码都在一个 try 里，任何异常（解析失败、单独的代理项 ``\\ud800`` 编码失败、
+    嵌套太深的 RecursionError 等）都返回原样字节，请求按没有过滤器时一样继续，由 FastAPI 照常
+    返回 4xx——不能在中间件里变成 500，手机队列会把 500 一直重试下去（架构师 2026-12-24）。
+    """
+    try:
+        if "json" in content_type:
+            if not _JSON_NUL.search(body):
+                return body
             data = json.loads(body)
-        except ValueError:
-            return body
-        return json.dumps(strip_nul(data), ensure_ascii=False).encode("utf-8")
-    if "application/x-www-form-urlencoded" in content_type:
-        return _clean_query(body)
-    return body
+            return json.dumps(strip_nul(data), ensure_ascii=False).encode("utf-8")
+        if "application/x-www-form-urlencoded" in content_type:
+            return _clean_query(body)
+        return body
+    except Exception:
+        return body
 
 
 class NulFilterMiddleware:

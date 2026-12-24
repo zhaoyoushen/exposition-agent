@@ -153,3 +153,19 @@ def test_database_data_errors_become_invalid_text(env):
 
     with pytest.raises(InvalidText):
         api.client.portal.call(bad_json)
+
+
+def test_lone_surrogate_with_nul_is_a_clear_rejection_not_500(env):
+    """架构师 2026-12-24：NUL 加单独的代理项（"a\\u0000b\\ud800"）。过滤器原样放行这段请求体；
+    数据库不能保存单独的代理项，结果必须是明确的拒绝（422、不可重试），不能是可重试的 500。"""
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead = api.lead(a2, fair["id"])
+    response = api.client.post(
+        f"/api/v1/conversations/{lead['conversation_id']}/messages",
+        content=(f'{{"client_message_id": "{uuid4()}", "content": "a\\u0000b\\ud800"}}').encode(),
+        headers={**a2["headers"], "content-type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["retryable"] is False

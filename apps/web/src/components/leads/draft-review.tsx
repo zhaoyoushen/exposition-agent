@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import {
   useEffect,
   useLayoutEffect,
@@ -47,6 +46,7 @@ import { Sheet } from "../ui/sheet";
 import { StatusChip } from "../ui/status-chip";
 import { MultiCustomerBlock } from "./multi-customer-block";
 import { SplitSheet } from "./split-sheet";
+import { useBackGuard } from "./use-back-guard";
 
 /**
  * 核对确认页（EA-18 + EA-12，states.md §3、§3.1，样稿 04、10、23）。
@@ -132,7 +132,6 @@ export function DraftReview({
   onSaved,
   onToast,
 }: DraftReviewProps) {
-  const router = useRouter();
   const loaded = draft.candidate_data;
   const [fields, setFields] = useState<LeadFields>(loaded);
   const [emptyOpen, setEmptyOpen] = useState(false);
@@ -180,8 +179,25 @@ export function DraftReview({
   // 结果不明确、查询也失败时表单只读，直到查清（编号按“一次操作 + 一个目标”持有）。
   const locked = busy || problem?.kind === "unknown" || needsReload;
   const prompt = draft.split_prompt ?? null;
+  // 底部“存草稿”什么时候不能点（确认进行中、结果不明确、要先重新读取）。离开面板里的
+  // “存草稿再离开”用同一个条件（QA EA-QA-23）：确认没结束时存草稿会拿着旧版本发出去。
+  const saveDisabled =
+    (busy && pending?.mode !== "save") || problem?.kind === "unknown" || needsReload;
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+
+  // 有没保存的修改时拦下浏览器后退，打开和返回条同一个离开面板（D-01，QA EA-QA-23）。
+  // 面板是从哪里打开的决定离开时去哪：返回条 → 返回条的地址；浏览器后退 → 后退本来要去的地方。
+  const leaveVia = useRef<"link" | "back">("link");
+  const { leaveBack, leaveTo } = useBackGuard(dirty && editable, () => {
+    leaveVia.current = "back";
+    setLeaveOpen(true);
+  });
+  function leavePage() {
+    onDirtyChange(false);
+    if (leaveVia.current === "back") leaveBack(backHref);
+    else leaveTo(backHref);
+  }
 
   // 没保存就刷新或关闭标签页：浏览器自己的提示（D-01）。应用内返回由返回条拦下来，打开面板。
   useEffect(() => {
@@ -244,7 +260,7 @@ export function DraftReview({
           action: { href: `/leads/${lead.id}`, label: "查看" },
         });
         onDirtyChange(false);
-        router.push("/inbox");
+        leaveTo("/inbox");
         return;
       }
       case "saved":
@@ -368,6 +384,7 @@ export function DraftReview({
       onNavigate={(event) => {
         if (!dirty || !editable) return;
         event.preventDefault();
+        leaveVia.current = "link";
         setLeaveOpen(true);
       }}
     />
@@ -411,9 +428,7 @@ export function DraftReview({
         <Button
           variant="secondary"
           size="lg"
-          disabled={
-            (busy && pending?.mode !== "save") || problem?.kind === "unknown" || needsReload
-          }
+          disabled={saveDisabled}
           loading={pending?.mode === "save"}
           onClick={() => void submit("save")}
         >
@@ -619,7 +634,7 @@ export function DraftReview({
               sticky: true,
             });
             onDirtyChange(false);
-            router.push("/inbox");
+            leaveTo("/inbox");
           }}
         />
       ) : null}
@@ -628,6 +643,7 @@ export function DraftReview({
         changed={changed.length}
         overLimit={overLimit.length}
         saving={pending?.mode === "save"}
+        saveDisabled={saveDisabled}
         onStay={() => setLeaveOpen(false)}
         onTrim={() => {
           setLeaveOpen(false);
@@ -635,8 +651,7 @@ export function DraftReview({
         }}
         onLeave={() => {
           setLeaveOpen(false);
-          onDirtyChange(false);
-          router.push(backHref);
+          leavePage();
         }}
         onSaveAndLeave={async () => {
           setPending({ mode: "save", checking: false });
@@ -650,10 +665,8 @@ export function DraftReview({
               submissions: submissions.current,
             });
             setLeaveOpen(false);
-            if (outcome.kind === "saved") {
-              onDirtyChange(false);
-              router.push(backHref);
-            } else apply(outcome);
+            if (outcome.kind === "saved") leavePage();
+            else apply(outcome);
           } finally {
             setPending(null);
           }
@@ -917,6 +930,7 @@ function LeaveSheet({
   changed,
   overLimit,
   saving,
+  saveDisabled,
   onStay,
   onTrim,
   onLeave,
@@ -926,6 +940,8 @@ function LeaveSheet({
   changed: number;
   overLimit: number;
   saving: boolean;
+  /** 和底部“存草稿”同一个不可用条件。 */
+  saveDisabled: boolean;
   onStay: () => void;
   onTrim: () => void;
   onLeave: () => void;
@@ -949,7 +965,7 @@ function LeaveSheet({
             回去删减
           </Button>
         ) : (
-          <Button size="lg" block loading={saving} onClick={onSaveAndLeave}>
+          <Button size="lg" block loading={saving} disabled={saveDisabled} onClick={onSaveAndLeave}>
             {saving ? "正在保存…" : "存草稿再离开"}
           </Button>
         )}
