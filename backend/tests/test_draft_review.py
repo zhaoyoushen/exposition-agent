@@ -1044,3 +1044,41 @@ def test_g_rejected_split_can_be_repeated_with_the_same_request_id_after_reload(
     assert result["lead_deleted"] is True and len(result["copies"]) == 2
     replay = split_via(api, world, a2, prompt_id, body, draft=(seen["id"], seen["revision"]))
     assert replay["replayed"] is True
+
+
+def test_not_multiple_on_a_stale_prompt_is_rejected_and_records_nothing(env):
+    """QA EA-QA-24 之后：删除记录重建草稿后，旧提示已经不挂在当前的待确认草稿上；在它上面选
+    “不是，只有 1 位客户”得到 409 SPLIT_PROMPT_STALE，什么都不记（和拆分同一个检查）。
+    在当前提示上选“不是”和原来一样成功。"""
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, first, draft = processed_lead(api, a2, fair["id"], MULTI)
+    old_prompt = draft["split_prompt"]["id"]
+    api.process(a2, api.message(a2, lead["conversation_id"], "John 需要 500 个")["id"])
+    api("DELETE", f"/lead-messages/{first['id']}", a2, status=204)
+    api.drain()
+    rebuilt = api("GET", f"/leads/{lead['id']}", a2)["draft"]
+    assert rebuilt is not None and rebuilt["status"] == "pending"
+    assert (rebuilt["split_prompt"] or {}).get("id") != old_prompt
+
+    error = api(
+        "POST", f"/split-prompts/{old_prompt}/decision", a2, {"decision": "not_multiple"}, 409
+    )
+    assert error["error"]["code"] == "SPLIT_PROMPT_STALE"
+    with as_admin(world.settings) as conn:
+        row = conn.execute(
+            "SELECT decision, decided_by FROM app.split_prompts WHERE id = %s", [old_prompt]
+        ).fetchone()
+    assert row is None or (row["decision"] is None and row["decided_by"] is None)
+    assert api("GET", f"/leads/{lead['id']}", a2)["draft"]["id"] == rebuilt["id"]
+
+    # 当前的提示：和原来一样成功。
+    _, _, fresh = processed_lead(api, a2, fair["id"], MULTI)
+    decided = api(
+        "POST",
+        f"/split-prompts/{fresh['split_prompt']['id']}/decision",
+        a2,
+        {"decision": "not_multiple"},
+    )
+    assert decided["draft"]["split_prompt"] is None

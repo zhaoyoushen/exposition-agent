@@ -195,7 +195,12 @@ export function DraftReview({
   const busy = pending !== null;
   // 结果不明确、查询也失败时表单只读，直到查清（编号按“一次操作 + 一个目标”持有）。
   const locked = busy || problem?.kind === "unknown" || needsReload;
-  const prompt = draft.split_prompt ?? null;
+  // “不是，只有 1 位客户”成功后，这条提示在页面上就算处理完了（QA EA-QA-24）：表单可能还是旧的一份
+  // （例如拆分因同事的修改被拒绝、用户先回去看自己的修改），重新读取不会替换它，提示块却还在、确认仍被
+  // 挡住。只把这条提示藏起来，不动表单和修改；冲突那一行照旧。
+  const [decidedPromptId, setDecidedPromptId] = useState<string | null>(null);
+  const prompt =
+    draft.split_prompt && draft.split_prompt.id !== decidedPromptId ? draft.split_prompt : null;
   // 有提示时记下最新的一条；提示没了（后台读取）就保留上一条，开着的拆分面板不被卸载。
   if (prompt && prompt !== shownPrompt) setShownPrompt(prompt);
   // 底部“存草稿”什么时候不能点（确认进行中、结果不明确、要先重新读取）。离开面板里的
@@ -396,6 +401,7 @@ export function DraftReview({
     setDecideError("");
     try {
       await decideNotMultiple(prompt.id);
+      setDecidedPromptId(prompt.id);
       setSplitUndecided(false);
       onToast("已记下：只有 1 位客户。");
       await reread();

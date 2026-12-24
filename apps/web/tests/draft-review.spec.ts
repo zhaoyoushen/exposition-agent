@@ -1344,3 +1344,67 @@ test("拆分面板开着时后台读取带来同事的新草稿：拆分仍带�
   expect(sent).toEqual([1]);
   await expect(page).not.toHaveURL(/\/inbox$/);
 });
+
+/*
+ * QA EA-QA-24 之后：拆分因同事的修改被拒绝，用户先回去看自己的修改（表单还是旧的一份），再按
+ * “不是，只有 1 位客户”。服务器记下（200）后提示块消失，确认不再被它挡住；表单和修改不动。
+ */
+test("拆分被拒绝后在旧表单上选“不是”：提示块消失、确认不再被挡，表单和修改不动", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(NOW);
+  const older = multiLead();
+  const newer = {
+    ...older,
+    draft: {
+      ...(older.draft as Record<string, unknown>),
+      revision: 2,
+      candidate_data: { ...MULTI_FIELDS, moq: "陈一改的 800 个" },
+    },
+  };
+  let current: unknown = older;
+  const sent: string[] = [];
+  await open(page, older, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p === `/split-prompts/${PROMPT_ID}/split`)
+      return apiError(route, 409, "DRAFT_STATE_CHANGED", "这份资料刚被别人改过。", {
+        reason: "DRAFT_EDITED",
+        by_name: "陈一",
+        at: SAME_DAY,
+        by_me: false,
+      });
+    if (p === `/split-prompts/${PROMPT_ID}/decision`)
+      return json(route, { draft: { ...newer.draft, split_prompt: null } });
+    if (p.startsWith(`/lead-drafts/${DRAFT_ID}`)) {
+      // 改过字段时先存草稿：拿着旧 revision，服务器按版本冲突拒绝。
+      sent.push(`${method} ${route.request().postDataJSON().revision}`);
+      return apiError(route, 409, "DRAFT_STATE_CHANGED", "这份资料刚被别人改过。", {
+        reason: "DRAFT_EDITED",
+        by_name: "陈一",
+        at: SAME_DAY,
+        by_me: false,
+      });
+    }
+    return false;
+  });
+  await page.getByLabel("国家", { exact: true }).fill("Poland（华沙）"); // 用户自己的修改
+  current = newer; // 同事已经存了修改；页面还是旧的一份
+  await pressSplit(page);
+  const conflict = page.getByRole("dialog", { name: "这份资料刚被别人改过" });
+  await conflict.getByRole("button", { name: "先回去看看我改了什么" }).click();
+  await expect(conflict).toBeHidden();
+
+  const block = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
+  await block.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  await expect(page.getByText("已记下：只有 1 位客户。")).toBeVisible();
+  await expect(block).toHaveCount(0);
+  // 表单仍是旧的一份（没被换成同事的那份）。
+  await expect(page.getByLabel("国家", { exact: true })).toHaveValue("Poland（华沙）");
+  await expect(page.getByText("陈一改的 800 个")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  await expect(page.getByText("请先选一个，再确认。")).toHaveCount(0);
+  // 确认真的发出去了（先存草稿，带旧的 revision 1），由服务器按版本冲突处理。
+  await expect.poll(() => sent).toEqual(["PATCH 1"]);
+  await expect(page.getByRole("dialog", { name: "这份资料刚被别人改过" })).toBeVisible();
+});

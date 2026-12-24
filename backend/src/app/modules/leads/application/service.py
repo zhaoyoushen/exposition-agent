@@ -903,7 +903,8 @@ class LeadService:
         """“不是，只有 1 位客户”（EA-12 第 5 条）：记下选择，用来统计误报。
 
         天然幂等：已经是 ``not_multiple`` 时原样返回（同一个选择的重试），不需要回执；
-        已经拆分过 → 409。能确认这份草稿的人（确认人或管理员）才能选，触发器同样检查。
+        已经拆分过 → 409。提示已经不挂在当前的待确认草稿上 → 409 ``SPLIT_PROMPT_STALE``，
+        什么都不记（和拆分同一个检查）。能确认这份草稿的人（确认人或管理员）才能选，触发器同样检查。
         返回这位客户当前的待确认草稿（带下一条未决定的提示，没有时为 null）。
         """
         async with self.unit() as repo:
@@ -915,7 +916,11 @@ class LeadService:
             prompt = await repo.split_prompt(prompt_id)
             if prompt["decision"] is None:
                 pending = await repo.pending(lead["id"])
-                if pending is None:
+                # 和拆分同一个过期检查（QA EA-QA-24 之后）：提示必须仍挂在当前的待确认草稿上。
+                # 删除记录重建草稿、换了一条新提示之后，旧提示上的“不是”不能记下——否则误报统计
+                # 多算一次，页面还会显示“已记下”而新提示仍未决定。不核对 revision（架构师）。
+                current = await open_prompt(repo, pending)
+                if pending is None or current is None or current["id"] != prompt["id"]:
                     raise Conflict("这份草稿已有变化，请重新加载。", "SPLIT_PROMPT_STALE")
                 require_creator_or_admin(repo.actor, pending["confirmer_id"])
                 await repo.decide_split_prompt(prompt_id, "not_multiple")
