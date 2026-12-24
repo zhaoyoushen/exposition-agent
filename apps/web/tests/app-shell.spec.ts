@@ -1642,7 +1642,10 @@ async function u2Setup(
       if (i < n - 1) await page.waitForTimeout(gapMs);
     }
   };
-  return { target, others, cards, deletes, opened, tap, at };
+  const markDeleted = () => {
+    deleted = true;
+  };
+  return { target, others, cards, deletes, opened, tap, at, markDeleted };
 }
 
 async function expectStayedOnList(page: Page, u2: Awaited<ReturnType<typeof u2Setup>>) {
@@ -1718,6 +1721,47 @@ test("EA-19 U2 复验：横屏 640×360 删掉唯一一位客户后多点几下�
   await expect(page.getByRole("status").filter({ hasText: "已删除" })).toHaveCount(1);
 });
 
+test("EA-19 N1：“重新确认”查到已删除后回到列表，约 300ms 后的点按不打开别的客户（360×640）", async ({
+  page,
+}) => {
+  const u2 = await u2Setup(page);
+  // DELETE 的回应丢了，重新读取也失败 → “没能确认是否删除成功”，主按钮“重新确认”；
+  // 再读一次是 404 → 按删除成功处理，回到列表。
+  let reads = 0;
+  await page.route(`**/api/v1/leads/${u2.target.id}`, (route) => {
+    if (route.request().method() === "DELETE") {
+      u2.deletes.push(u2.target.id);
+      return route.abort("failed");
+    }
+    reads += 1;
+    if (reads > 1) u2.markDeleted();
+    return reads === 1
+      ? json(route, { error: { code: "SERVER", message: "x" } }, 503)
+      : json(route, { error: { code: "NOT_FOUND", message: "x" } }, 404);
+  });
+  await page.mouse.click(u2.at.x, u2.at.y);
+  const again = page.getByRole("dialog").getByRole("button", { name: "重新确认" });
+  await expect(again).toBeVisible();
+  await page.waitForTimeout(600); // 和第一次点按隔开，旧的保护已经结束
+  const box = (await again.boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const clickedAt = Date.now();
+  await page.mouse.click(at.x, at.y);
+  await expect(page).toHaveURL(/\/leads$/);
+  // 在列表的第一张卡片上点：第一下离点“重新确认”约 280ms（QA 复现的 275–420ms 范围），之后每 300ms 一下。
+  const card = (await u2.cards.first().boundingBox())!;
+  const onCard = { x: card.x + card.width / 2, y: card.y + card.height / 2 };
+  await page.waitForTimeout(Math.max(0, 280 - (Date.now() - clickedAt)));
+  for (let i = 0; i < 3; i += 1) {
+    await page.mouse.click(onCard.x, onCard.y);
+    await page.waitForTimeout(300);
+  }
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/leads$/);
+  expect(u2.opened).toEqual([]);
+  expect(u2.deletes).toEqual([u2.target.id]);
+});
+
 /*
  * QA 的 U-matrix（3、5 下 × 20–700ms）在替身后端上的版本，只在 EA19_U2_MATRIX=1 时跑，用来报数，
  * 不进常规套件。结果写到 test-results/u2-matrix.json。
@@ -1729,7 +1773,19 @@ test.describe("EA-19 U2 matrix（可选）", () => {
     for (const gap of [20, 80, 150, 200, 300, 400, 500, 700]) {
       test(`U-matrix ${n} taps ${gap} ms`, async ({ page }) => {
         const u2 = await u2Setup(page);
+        await page.evaluate(() => {
+          const w = window as unknown as { __downs: number[] };
+          w.__downs = [];
+          document.addEventListener(
+            "pointerdown",
+            () => w.__downs.push(Math.round(performance.now())),
+            true,
+          );
+        });
         await u2.tap(n, gap);
+        const downs = await page
+          .evaluate(() => (window as unknown as { __downs?: number[] }).__downs ?? [])
+          .catch(() => []);
         await page.waitForTimeout(2500);
         const url = new URL(page.url()).pathname;
         const notices = await page.getByRole("status").filter({ hasText: "已删除" }).count();
@@ -1749,6 +1805,7 @@ test.describe("EA-19 U2 matrix（可选）", () => {
           openedOther: url !== "/leads" || u2.opened.length > 0,
           laterOpens,
           notices,
+          downGaps: downs.slice(1).map((t: number, i: number) => t - downs[i]),
         };
         results.push(row);
         const fs = await import("node:fs");
