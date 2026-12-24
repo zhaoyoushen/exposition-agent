@@ -62,4 +62,9 @@ select = ["E", "F", "I", "UP", "B"]
 "alembic/versions/tb0008_messages_original_capture.py" = ["E501"]
 
 [tool.ruff.format]
-exclude = ["alembic/versions/tb0008_messages_original_capture.py"]
+# tb0009 同理（EA-18）：提交前只对 src、tests 跑了 ruff format，第 212 行的换行和 ruff 的写法不同；
+# 已推送、按字节冻结，不能再改，只对这个文件不做格式检查。
+exclude = [
+    "alembic/versions/tb0008_messages_original_capture.py",
+    "alembic/versions/tb0009_draft_editor_split_prompts.py",
+]
