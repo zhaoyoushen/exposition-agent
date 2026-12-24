@@ -8,7 +8,16 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from app.shared.domain.errors import Conflict
 
@@ -105,11 +114,54 @@ class CustomerMention(BaseModel):
     detail: Annotated[str, Field(max_length=200)] | None
 
 
-def _first_mentions(value: object) -> object:
-    return value[:MAX_CUSTOMER_MENTIONS] if isinstance(value, list) else value
+_MENTIONS = TypeAdapter(list[CustomerMention])
 
 
-class LeadExtractionV2(LeadFieldsV1):
+def lenient_mentions(value: object) -> list[CustomerMention] | None:
+    """把模型给的 ``customers`` 校验成名单；缺失、类型不对或任何一项不合格时返回 None。
+
+    只取前 ``MAX_CUSTOMER_MENTIONS`` 项再校验（多出的不看，也不会因为它们判为不合格）。
+    """
+    if not isinstance(value, list):
+        return None
+    try:
+        return _MENTIONS.validate_python(value[:MAX_CUSTOMER_MENTIONS])
+    except ValidationError:
+        return None
+
+
+class _CustomersOptional:
+    """v2 输出里 ``customers`` 不合格时不让整次运行失败（打开 v2 前必须修好的第 2 条）。
+
+    为什么用 wrap 校验器、不把字段改成可选：发给模型的 JSON Schema 必须保持
+    ``customers`` 必填（OpenRouter 严格模式要求所有字段必填），只有“收到之后怎么处理”放宽。
+    缺字段、null、不是列表、某一项不合格，都当作空名单（不出提示），并把
+    ``customers_invalid`` 置为 True，由 ``invoke_extraction`` 记一条不含内容的警告。
+    字段部分仍然严格：缺字段、多字段照旧走一次格式修复。
+
+    .NET 类比：像自定义 ``JsonConverter`` 只接管一个属性的反序列化，失败时给默认值；
+    不同的是这里在 Pydantic 校验管道里做，``handler`` 是“其余字段照常校验”的那一步。
+    """
+
+    _customers_invalid: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def lenient_customers(cls, data: object, handler):
+        if not isinstance(data, dict):
+            return handler(data)
+        mentions = lenient_mentions(data.get("customers"))
+        model = handler({**data, "customers": mentions or []})
+        model._customers_invalid = mentions is None
+        return model
+
+    @property
+    def customers_invalid(self) -> bool:
+        """这次输出的 ``customers`` 缺失或不合格（已按空名单处理）。"""
+        return self._customers_invalid
+
+
+class LeadExtractionV2(_CustomersOptional, LeadFieldsV1):
     """输出 schema ``lead-fields-v2``：新客户的字段 + 本次输入里出现的买方客户（EA-12）。
 
     ``customers`` 只在模型边界存在；保存前剥掉，存储和导出仍按 ``LeadFieldsV1``。
@@ -117,21 +169,11 @@ class LeadExtractionV2(LeadFieldsV1):
 
     customers: list[CustomerMention]
 
-    @field_validator("customers", mode="before")
-    @classmethod
-    def at_most_five(cls, value: object) -> object:
-        return _first_mentions(value)
 
-
-class LeadPatchV2(LeadPatchV1):
+class LeadPatchV2(_CustomersOptional, LeadPatchV1):
     """输出 schema ``lead-patch-v2``：增量字段 + 本次新输入里出现的买方客户（EA-12）。"""
 
     customers: list[CustomerMention]
-
-    @field_validator("customers", mode="before")
-    @classmethod
-    def at_most_five(cls, value: object) -> object:
-        return _first_mentions(value)
 
 
 @dataclass(frozen=True)

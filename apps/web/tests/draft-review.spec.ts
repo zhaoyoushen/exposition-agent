@@ -852,3 +852,55 @@ test("跟进日期为空：已确认客户详情页记录上仍有“时间已�
   await expect(page.getByRole("heading", { name: "核对整理结果" })).toHaveCount(0);
   await expectRecordMarkAndReloadTarget(page);
 });
+
+/*
+ * 打开 v2 前必须修好的第 4 条（QA 最终报告 4aa7082）：多位客户提示块里的长名字在 360 宽下溢出
+ * （40 个不带空格的拉丁字母、60 个带空格的、24 个汉字起，最多横向滚动 92px）。
+ * 现在名字在块里折行，页面和块都不横向滚动；普通长度的名字和说明跟原来一样排在一行。
+ */
+const LONG_NAMES = [
+  { name: "A".repeat(40), detail: "波兰 · 家居网店" },
+  { name: Array.from({ length: 20 }, () => "Ab").join(" ") + " " + "Cd ".repeat(7), detail: null },
+  { name: "王".repeat(24), detail: "超市采购" },
+  { name: "W".repeat(100), detail: "德国 · 进口批发商，主要做硅胶厨房用品和收纳" },
+  { name: "张".repeat(100), detail: null },
+];
+
+test("多位客户提示：长名字在块里折行，360、390 宽都没有横向滚动；普通名字仍和说明排在一行", async ({
+  page,
+}) => {
+  await open(page, multiLead({ mentions: [...LONG_NAMES, ...prompt().mentions] }));
+  const block = page.getByRole("region", { name: /这段记录里好像有 \d 位客户/ });
+  await expect(block).toBeVisible();
+  for (const viewport of [
+    { width: 360, height: 640 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await noHorizontalOverflow(page);
+    const fits = await block.evaluate((el) => {
+      const outer = el.getBoundingClientRect();
+      // 说明本来就会省略（truncate），只看它的框不超出块；名字和每一行还要没有被撑出的内容。
+      const lines = [...el.querySelectorAll("li")];
+      const names = lines.map((li) => li.firstElementChild as HTMLElement);
+      return (
+        el.scrollWidth <= el.clientWidth &&
+        [...lines, ...names].every((item) => item.scrollWidth <= item.clientWidth + 0.5) &&
+        [...el.querySelectorAll("li > span")].every(
+          (item) => item.getBoundingClientRect().right <= outer.right + 0.5,
+        )
+      );
+    });
+    expect(fits).toBe(true);
+    // 普通名字（Anna Nowak）只占一行，说明跟在同一行、看得见。
+    const normal = block.getByRole("listitem").filter({ hasText: "Anna Nowak" });
+    const [name, detail] = await normal
+      .locator("span")
+      .evaluateAll((spans) => spans.map((s) => s.getBoundingClientRect()));
+    expect(name.height).toBeLessThanOrEqual(26);
+    expect(detail.width).toBeGreaterThan(40);
+    expect(Math.abs(detail.bottom - name.bottom)).toBeLessThan(4);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shoot(page, DIR, "31-long-names", block);
+});

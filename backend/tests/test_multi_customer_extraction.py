@@ -202,3 +202,106 @@ def test_openrouter_v2_uses_strict_schema_with_customers():
     assert "customers" in schema["required"]
     assert captured[0]["messages"][0]["content"].startswith(SYSTEM_V1.strip()[:20])
     assert result.customers == tuple(TWO[:1])
+
+
+MISSING = object()
+INVALID_CUSTOMERS = {
+    "missing": MISSING,
+    "null": None,
+    "wrong-type-string": "Anna Nowak, Piotr",
+    "wrong-type-object": {"name": "Anna Nowak"},
+    "item-not-object": ["Anna Nowak", "Piotr"],
+    "item-extra-key": [{"name": "Anna", "detail": None, "company": "X"}],
+    "item-missing-key": [{"name": "Anna"}],
+    "item-name-too-long": [{"name": "A" * 101, "detail": None}, TWO[1]],
+    "item-wrong-type": [{"name": 7, "detail": None}, TWO[1]],
+}
+
+
+@pytest.mark.parametrize("provider", ["deepseek", "ollama", "openrouter"])
+@pytest.mark.parametrize("update", [False, True])
+@pytest.mark.parametrize("case", list(INVALID_CUSTOMERS))
+def test_v2_invalid_customers_means_no_prompt_not_a_failed_run(provider, update, case, caplog):
+    """打开 v2 前必须修好的第 2 条：customers 缺失、null、类型不对、某一项不合格时，
+    照常返回字段（和 v1 一样生成草稿），customers 为 None（不出提示），不触发格式修复，
+    记一条不含模型内容的警告。字段部分仍然严格（见下一个测试）。"""
+    captured = []
+    output = fields(company="Nordlicht Haushalt GmbH")
+    if INVALID_CUSTOMERS[case] is not MISSING:
+        output["customers"] = INVALID_CUSTOMERS[case]
+    if update:
+        output["changed_fields"] = ["company"]
+    content = json.dumps(output, ensure_ascii=False)
+
+    def respond(request):
+        captured.append(request)
+        if provider != "openrouter":
+            return json_response(provider, content)
+        return httpx.Response(
+            200,
+            json={
+                "id": "x",
+                "system_fingerprint": None,
+                "object": "chat.completion",
+                "created": 1,
+                "model": "test/model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": content},
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+            },
+        )
+
+    async def run():
+        value = source(baseline=fields() if update else None)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            if provider == "openrouter":
+                adapter = OpenRouterLeadExtractor(SecretStr("test-key"), "test/model", V2)
+                with OpenRouter(api_key="test-key", async_client=client, retry_config=None) as sdk:
+                    return await adapter.invoke_chain(
+                        adapter.build_chain(sdk, update=update), value
+                    )
+            item = json_adapter(provider, V2)
+            return await invoke_extraction(
+                item.build_chain(client, update=update), value, item.model_id, detect=True
+            )
+
+    with caplog.at_level("WARNING", logger="uvicorn.error"):
+        result = asyncio.run(run())
+    assert result.customers is None
+    assert result.fields.company == "Nordlicht Haushalt GmbH"
+    assert result.calls == 1 and len(captured) == 1
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings == ["extraction_customers_invalid treated_as=no_prompt"]
+    assert not any("Anna" in m or "Nordlicht" in m for m in warnings)
+
+
+def test_v2_valid_customers_do_not_warn_and_bad_fields_still_repair(caplog):
+    """合格名单不记警告；字段部分不合格（缺字段）仍按原来的规则修复一次，
+    再失败就 INVALID_MODEL_OUTPUT。"""
+    replies = [fields(customers=TWO), {"customers": TWO}, {"customers": TWO}]
+    captured = []
+
+    def respond(request):
+        captured.append(request)
+        return json_response("deepseek", json.dumps(replies[min(len(captured), 3) - 1]))
+
+    async def run():
+        item = json_adapter("deepseek", V2)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            return await invoke_extraction(
+                item.build_chain(client), source(), item.model_id, detect=True
+            )
+
+    with caplog.at_level("WARNING", logger="uvicorn.error"):
+        assert asyncio.run(run()).customers == tuple(TWO)
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    replies.pop(0)
+    captured.clear()
+    with pytest.raises(ExtractionFailed, match="INVALID_MODEL_OUTPUT"):
+        asyncio.run(run())
+    assert len(captured) == 2

@@ -63,12 +63,17 @@ export function MultiCustomerBlock({
       <p className="m-0 mt-1.5 text-body text-ink-2">一条资料只能记一位客户。AI 识别到：</p>
       <ul className="m-0 mt-1 list-none p-0">
         {prompt.mentions.map((mention, index) => (
+          // 长名字（没有空格的拉丁字母、很长的中文）在块里折行，不撑出横向滚动（打开 v2 前必须
+          // 修好的第 4 条）。说明只占名字剩下的宽度（basis-0 grow），太长照旧省略；名字占满一行时
+          // 说明宽度为 0。名字不长时和原来一样：名字完整，说明跟在后面。
           <li key={index} className="flex min-w-0 items-baseline gap-2 leading-6">
-            <span className="shrink-0 text-[15px] font-semibold text-ink">
+            <span className="min-w-0 text-[15px] font-semibold text-ink [overflow-wrap:anywhere]">
               {mention.name ?? "未说姓名"}
             </span>
             {mention.detail ? (
-              <span className="min-w-0 truncate text-meta text-muted">{mention.detail}</span>
+              <span className="min-w-0 grow basis-0 truncate text-meta text-muted">
+                {mention.detail}
+              </span>
             ) : null}
           </li>
         ))}
