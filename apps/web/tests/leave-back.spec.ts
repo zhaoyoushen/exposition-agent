@@ -88,15 +88,18 @@ async function openFromList(page: Page, extra?: Extra) {
   await stub(page, async (route, method, p) => {
     if (extra && (await extra(route, method, p)) !== false) return;
     if (p === `/exhibitions/${FAIR}/leads`)
-      return json(route, { items: [row], next_offset: null, exhibition_timezone: "Europe/Berlin" });
+      return json(route, {
+        items: [row],
+        next_offset: null,
+        exhibition_timezone: "Europe/Berlin",
+        counts: { pending: 1 },
+        filter: "all",
+      });
     if (p === `/leads/${LEAD_ID}`) return json(route, lead);
     return false;
   });
   await page.goto("/leads");
-  await page
-    .getByRole("region", { name: "客户记录" })
-    .getByRole("link", { name: /查看并编辑/ })
-    .click();
+  await page.getByTestId("lead-card").first().click();
   await expect(page.getByRole("heading", { name: "核对整理结果" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/leads/${LEAD_ID}$`));
 }
@@ -125,7 +128,7 @@ test("有修改时后退：打开离开面板；留在这里后地址不变，�
 
   await leaveSheet(page).getByRole("button", { name: "不保存，离开" }).click();
   await expect(page).toHaveURL(/\/leads$/);
-  await expect(page.getByRole("region", { name: "客户记录" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "客户列表" })).toBeVisible();
 });
 
 test("有修改时后退，存草稿再离开：存成功后回到列表", async ({ page }) => {
@@ -151,10 +154,7 @@ test("没有修改时一次后退就离开；修改又改回原值后也一样",
   await expect(page).toHaveURL(/\/leads$/);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  await page
-    .getByRole("region", { name: "客户记录" })
-    .getByRole("link", { name: /查看并编辑/ })
-    .click();
+  await page.getByTestId("lead-card").first().click();
   await expect(page.getByRole("heading", { name: "核对整理结果" })).toBeVisible();
   const quantity = page.getByLabel("数量", { exact: true });
   await quantity.fill("每色 3000 个");
