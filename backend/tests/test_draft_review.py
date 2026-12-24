@@ -490,3 +490,44 @@ def test_split_prompt_table_rules(env):
             ).fetchall()
         }
     assert ids == {prompt_id}
+
+
+# ---- Designer 验收的问题：确认结果不明确或正在确认时“存草稿再离开” ----
+
+
+def test_late_save_never_turns_confirmed_data_back_into_a_draft(env):
+    """确认已经在服务器上成功（客户端还不知道），之后到的保存只能被拒绝，不会把已确认的改回草稿。
+
+    反过来的顺序（保存先拿到客户锁、确认后到）：保存成功（草稿仍待确认），确认被拒
+    （DRAFT_EDITED，by_me），客户没被确认——两种顺序都不丢已确认的资料，也不丢用户的修改。
+    """
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, _, draft = processed_lead(api, a2, fair["id"])
+    confirm(api, a2, draft)
+    before = api("GET", f"/leads/{lead['id']}", a2)
+    assert before["version"] == 1 and before["draft"] is None
+    edited = {**draft["candidate_data"], "quantity": "离开前想存的数量"}
+    error = save(api, a2, {**draft, "candidate_data": edited}, status=409)
+    assert error["error"]["code"] == "DRAFT_STATE_CHANGED"
+    assert details(error)["reason"] == "LEAD_CONFIRMED" and details(error)["by_me"] is True
+    after = api("GET", f"/leads/{lead['id']}", a2)
+    assert after["version"] == 1 and after["confirmed_data"] == before["confirmed_data"]
+    assert after["draft"] is None  # 没有新的待确认草稿
+    # 数据库兜底：直接改已确认的草稿也被触发器拒绝。
+    with pytest.raises(psycopg.Error) as failure:
+        with world.sql(a2) as conn:
+            conn.execute(
+                "UPDATE app.lead_drafts SET candidate_data = candidate_data WHERE id = %s",
+                [draft["id"]],
+            )
+    assert sqlstate(failure.value) in {"EA409", "42501"}
+
+    # 反过来：保存先到，确认拿着旧 revision 后到。
+    other, _, pending = processed_lead(api, a2, fair["id"])
+    save(api, a2, {**pending, "candidate_data": {**pending["candidate_data"], "moq": "300"}})
+    error = confirm(api, a2, pending, status=409)
+    assert details(error)["reason"] == "DRAFT_EDITED"
+    still = api("GET", f"/leads/{other['id']}", a2)
+    assert still["version"] == 0 and still["draft"]["candidate_data"]["moq"] == "300"

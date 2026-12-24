@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import path from "node:path";
 import { cleanupTestUsers } from "./support/cleanup-users";
+import { stackStatus } from "./support/invite-stack";
+import { requireSameStack } from "./support/isolated-stack";
 
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase Auth and AI double");
 test.use({
@@ -13,14 +13,9 @@ test("补充一条的录音存进手机，联网后转写、补充给这位客�
   page,
   request,
 }) => {
-  const root = path.resolve(__dirname, "../../..");
-  const local = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [path.join(root, "node_modules/supabase/dist/supabase.js"), "status", "-o", "json"],
-      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-    ),
-  );
+  // 同 leads-workflow.spec.ts：只用隔离的测试栈，并且和后端是同一个（tests/support/isolated-stack.ts）。
+  const local = stackStatus();
+  requireSameStack(local);
   const admin = {
     apikey: local.SERVICE_ROLE_KEY,
     Authorization: `Bearer ${local.SERVICE_ROLE_KEY}`,

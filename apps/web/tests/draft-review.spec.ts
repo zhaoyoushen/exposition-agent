@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { NOT_MULTIPLE_NOTE } from "../src/components/leads/multi-customer-block";
 import { FAIR, apiError, json, noHorizontalOverflow, shoot, stub } from "./support/shell-stub";
@@ -144,6 +144,16 @@ function multiLead(promptOverrides: Record<string, unknown> = {}, draftOverrides
   });
 }
 
+/** 名单（ul）在附加句所在的段落之前，并且附加句不和“AI 识别到：”在同一段。 */
+function namesBeforeSentence(block: Locator, sentence: string) {
+  return block.evaluate((el, text) => {
+    const list = el.querySelector("ul");
+    const line = [...el.querySelectorAll("p")].find((p) => p.textContent?.includes(text));
+    if (!list || !line || line.textContent?.includes("AI 识别到")) return false;
+    return Boolean(list.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }, sentence);
+}
+
 async function open(page: Page, body: unknown, extra?: Parameters<typeof stub>[1]) {
   await stub(page, async (route, method, p) => {
     if (extra && (await extra(route, method, p)) !== false) return;
@@ -248,6 +258,8 @@ test("多位客户的三种看法：补充引起、只能选“不是”、只�
   const block = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
   await expect(block).toContainText("这里面有同事录的记录，要拆分请找管理员。");
   await expect(block.getByRole("button")).toHaveCount(1);
+  // 附加句在名单后面单独一行（样稿 23-04）。
+  expect(await namesBeforeSentence(block, "这里面有同事录的记录")).toBe(true);
   await shoot(page, DIR, "07-multi-decide-only", block);
 
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -260,6 +272,7 @@ test("多位客户的三种看法：补充引起、只能选“不是”、只�
   );
   const readOnly = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
   await expect(readOnly).toContainText("要由 李强 或管理员处理。");
+  expect(await namesBeforeSentence(readOnly, "要由 李强")).toBe(true);
   await expect(readOnly.getByRole("button")).toHaveCount(0);
   await expect(readOnly).not.toContainText(NOT_MULTIPLE_NOTE);
   await expect(page.getByText("这份草稿由 李强 整理，只有 李强 或管理员可以确认。")).toBeVisible();
@@ -519,4 +532,260 @@ test("确认：改过时先存再确认；确认没处理 → 横幅；查询也
   await expect(
     page.getByRole("status").filter({ hasText: "已确认。会出现在导出的 Excel 里。" }),
   ).toBeVisible();
+});
+
+// ---- Designer 验收（29699a5）必须改的几条 ----
+
+const CONFLICT_AT = "2026-03-12T09:32:00Z";
+
+function conflict(reason: string, byName = "陈一") {
+  return { reason, by_name: byName, at: CONFLICT_AT, by_me: false };
+}
+
+test("没改字段就确认、已被别人确认：面板留着，表单不换，按按钮后才看已确认的资料", async ({
+  page,
+}) => {
+  let current: unknown = lead();
+  await open(page, current, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p.endsWith("/confirm")) {
+      current = lead({
+        version: 1,
+        confirmed_data: FIELDS,
+        confirmed_by_name: "陈一",
+        confirmed_at: CONFLICT_AT,
+        draft: null,
+      });
+      return apiError(route, 409, "DRAFT_STATE_CHANGED", "已确认", conflict("LEAD_CONFIRMED"));
+    }
+    return false;
+  });
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  const sheet = page.getByRole("dialog", { name: "这位客户已经被确认了" });
+  await expect(sheet).toContainText("陈一 在 10:32 确认了这位客户。");
+  // 重新读取完成之后面板仍在，背后仍是核对页（不是“已确认资料”）。
+  await page.waitForTimeout(1500);
+  await expect(sheet).toBeVisible();
+  await expect(page.getByRole("heading", { name: "已确认资料" })).toHaveCount(0);
+  await shoot(page, DIR, "21-clean-confirmed");
+  await sheet.getByRole("button", { name: "放弃我的修改，看已确认的资料" }).click();
+  await expect(page.getByRole("heading", { name: "已确认资料" })).toBeVisible();
+});
+
+test("没改字段就确认、有新的整理结果：表单不换，操作栏那一行带谁和何时，按按钮才载入", async ({
+  page,
+}) => {
+  let current = lead();
+  const confirms: number[] = [];
+  await open(page, current, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p.endsWith("/confirm")) {
+      confirms.push(1);
+      current = lead({
+        draft: draft({
+          id: "d0000000-0000-4000-8000-000000000019",
+          candidate_data: { ...FIELDS, quantity: "每色 3000 个" },
+        }),
+      });
+      return apiError(
+        route,
+        409,
+        "DRAFT_STATE_CHANGED",
+        "有新结果",
+        conflict("DRAFT_SUPERSEDED", "王小雨"),
+      );
+    }
+    return false;
+  });
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  const bar = page.getByRole("region", { name: "确认操作" });
+  await expect(bar.getByRole("alert")).toContainText("有新的整理结果（王小雨，10:32）");
+  await page.waitForTimeout(1500);
+  await expect(page.getByLabel("数量", { exact: true })).toHaveValue("每色 2000 个");
+  await expect(page.getByText("你正在改的是旧的一份，保存不了。")).toBeVisible();
+  await shoot(page, DIR, "22-clean-superseded");
+  await bar.getByRole("button", { name: "放弃我的修改，载入新结果" }).click();
+  await expect(page.getByLabel("数量", { exact: true })).toHaveValue("每色 3000 个");
+  expect(confirms).toHaveLength(1);
+});
+
+test("没改字段就确认、被别人改过：面板列出改了哪几项，“先回去看看”时表单仍是原来的", async ({
+  page,
+}) => {
+  let current = lead();
+  await open(page, current, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p.endsWith("/confirm")) {
+      current = lead({
+        draft: draft({
+          revision: 2,
+          candidate_data: { ...FIELDS, quantity: "每色 3000 个", follow_up_date: "2026-03-18" },
+        }),
+      });
+      return apiError(route, 409, "DRAFT_STATE_CHANGED", "改过", conflict("DRAFT_EDITED"));
+    }
+    return false;
+  });
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  const sheet = page.getByRole("dialog", { name: "这份资料刚被别人改过" });
+  await expect(sheet).toContainText("陈一 在 10:32 改了“数量”和“跟进日期”。");
+  await shoot(page, DIR, "23-clean-edited");
+  await sheet.getByRole("button", { name: "先回去看看我改了什么" }).click();
+  await expect(page.getByLabel("数量", { exact: true })).toHaveValue("每色 2000 个");
+});
+
+test("服务器返回 SPLIT_UNDECIDED、页面上还没有提示块：重新读取，块出现、红字、焦点到标题", async ({
+  page,
+}) => {
+  let current = lead();
+  await open(page, current, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p.endsWith("/confirm")) {
+      current = multiLead();
+      return apiError(route, 409, "SPLIT_UNDECIDED", "请先选择");
+    }
+    return false;
+  });
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  const block = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
+  await expect(block.getByRole("alert")).toHaveText("请先选一个，再确认。");
+  await expect(page.getByRole("heading", { name: "这段记录里好像有 2 位客户" })).toBeFocused();
+  await shoot(page, DIR, "24-split-undecided-server", block);
+});
+
+test("提交之后重新读取失败：结果照常显示，读取失败另给“再试一次”；存成功后再存不当成冲突", async ({
+  page,
+}) => {
+  let reads = 0;
+  let readFails = false;
+  let receipts = false;
+  const revisions: number[] = [];
+  await open(page, lead(), async (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) {
+      reads += 1;
+      if (readFails && reads > 1) return route.abort("connectionfailed");
+      return json(route, lead());
+    }
+    if (p.endsWith("/confirm")) return route.abort("connectionfailed");
+    if (p === "/sync/receipts")
+      return json(route, { accepted: receipts ? route.request().postDataJSON().client_ids : [] });
+    if (p.startsWith("/lead-drafts/") && method === "PATCH") {
+      const body = route.request().postDataJSON();
+      revisions.push(body.revision);
+      return json(route, draft({ revision: body.revision + 1, candidate_data: body.fields }));
+    }
+    return false;
+  });
+  readFails = true;
+  // 确认没有回应、查询说没处理、读取也失败：“没确认成功”，加上读取失败的一行和“再试一次”。
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  const bar = page.getByRole("region", { name: "确认操作" });
+  await expect(bar).toContainText("没确认成功，请再试一次。");
+  await expect(bar).toContainText("连接不上，请检查网络后再试一次。");
+  await expect(bar.getByRole("button", { name: "再试一次" })).toBeVisible();
+  await expect(page.getByLabel("数量", { exact: true })).toHaveValue("每色 2000 个");
+  await shoot(page, DIR, "25-read-fail-not-done");
+  // 存草稿成功、读取失败：再存一次用存好的 revision（2），不弹“被别人改过”。
+  await page.getByLabel("数量", { exact: true }).fill("每色 2500 个");
+  await page.getByRole("button", { name: "存草稿" }).click();
+  await expect(bar.getByRole("button", { name: "存草稿" })).toBeEnabled();
+  await page.getByLabel("数量", { exact: true }).fill("每色 2600 个");
+  await page.getByRole("button", { name: "存草稿" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect.poll(() => revisions).toEqual([1, 2]);
+  // 确认没有回应、查询说已处理、读取失败：照样回到待处理并提示。
+  receipts = true;
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page.getByRole("status").filter({ hasText: "已确认。" })).toBeVisible();
+});
+
+test("存草稿成功后马上接着改：之后回来的重新读取不覆盖输入", async ({ page }) => {
+  let release: () => void = () => undefined;
+  let reads = 0;
+  let saved = false;
+  await open(page, lead(), async (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) {
+      if (saved) {
+        reads += 1;
+        await new Promise<void>((resolve) => (release = resolve));
+      }
+      return json(
+        route,
+        lead({
+          draft: draft({ revision: 2, candidate_data: { ...FIELDS, quantity: "每色 2500 个" } }),
+        }),
+      );
+    }
+    if (p.startsWith("/lead-drafts/") && method === "PATCH") {
+      const body = route.request().postDataJSON();
+      saved = true;
+      return json(route, draft({ revision: 2, candidate_data: body.fields }));
+    }
+    return false;
+  });
+  await page.getByLabel("数量", { exact: true }).fill("每色 2500 个");
+  await page.getByRole("button", { name: "存草稿" }).click();
+  await expect(page.getByRole("button", { name: "存草稿" })).toBeEnabled();
+  await page.getByLabel("产品", { exact: true }).fill("存完之后马上改的内容");
+  await expect.poll(() => reads).toBe(1);
+  release();
+  await page.waitForTimeout(500);
+  await expect(page.getByLabel("产品", { exact: true })).toHaveValue("存完之后马上改的内容");
+});
+
+test("长内容：每个文字字段折行、高度跟着内容（包括换行），超过约 8 行在框里滚动", async ({
+  page,
+}) => {
+  const longCompany = "Nordlicht Haushalt und Wohnaccessoires Import und Großhandel GmbH & Co. KG";
+  const contact =
+    "lena.vogt@nordlicht-haushalt.example.com · +49 421 000 0000 · WeChat lena_vogt_nordlicht";
+  await open(
+    page,
+    lead({
+      draft: draft({
+        candidate_data: {
+          ...FIELDS,
+          company: longCompany,
+          contact_details: contact,
+          requirements: "第一行：三种颜色\n第二行：外箱印 logo\n第三行：每色单独装箱",
+        },
+      }),
+    }),
+  );
+  for (const name of ["公司", "联系方式", "需求"]) {
+    const field = page.getByLabel(name, { exact: true });
+    // 内容全部可见：没有被截在框外（scrollHeight 不超过可见高度）。
+    expect(await field.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  }
+  const lines = await page
+    .getByLabel("需求", { exact: true })
+    .evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight));
+  expect(lines).toBeGreaterThanOrEqual(2.9);
+  await shoot(page, DIR, "26-long", page.getByLabel("联系方式", { exact: true }));
+  await page
+    .getByLabel("需求", { exact: true })
+    .fill(Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 行`).join("\n"));
+  const capped = await page.getByLabel("需求", { exact: true }).evaluate((el) => ({
+    scroll: el.scrollHeight > el.clientHeight,
+    lines: el.clientHeight / parseFloat(getComputedStyle(el).lineHeight),
+  }));
+  expect(capped.scroll).toBe(true);
+  expect(capped.lines).toBeLessThanOrEqual(8.5);
+  await noHorizontalOverflow(page);
+});
+
+test("读取客户失败：原因句下面有“再试一次”，点了重新读取", async ({ page }) => {
+  let fail = true;
+  await stub(page, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return fail ? route.abort("timedout") : json(route, lead());
+    return false;
+  });
+  await page.goto(`/leads/${LEAD_ID}`);
+  const retry = page.getByRole("button", { name: "再试一次" });
+  await expect(retry).toBeVisible({ timeout: 20_000 });
+  await shoot(page, DIR, "27-load-failed");
+  fail = false;
+  await retry.click();
+  await expect(page.getByRole("heading", { name: "核对整理结果" })).toBeVisible();
 });

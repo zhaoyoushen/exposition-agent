@@ -1,7 +1,16 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+  type TextareaHTMLAttributes,
+} from "react";
 import { ApiError } from "@/lib/api-client";
 import {
   DATE_CORRECTED_HINT,
@@ -30,7 +39,7 @@ import type { Draft, Lead, LeadFields } from "@/lib/lead-fields";
 import { createSubmission, type QueryFailure } from "@/lib/submission";
 import { AppPage, BackBar } from "../shell/app-page";
 import { ActionBar } from "../ui/action-bar";
-import { Banner } from "../ui/banner";
+import { Banner, BannerAction } from "../ui/banner";
 import { Button } from "../ui/button";
 import { FieldError } from "../ui/field";
 import { cx, focusRing } from "../ui/cx";
@@ -70,8 +79,10 @@ export type DraftReviewProps = {
   onLoadNewer: () => void;
   /** 重新读取客户（409、拆分失败后）。 */
   refresh: () => Promise<Lead>;
-  /** 存草稿成功：父组件标记干净并重新读取。 */
-  onSaved: () => Promise<void>;
+  /** 收到 409：父组件在用户按面板或那一行上的按钮之前不替换表单（Designer 验收必须改 1）。 */
+  onHold: () => void;
+  /** 存草稿成功：父组件标记干净，并用保存请求返回的那一份（有的话）更新表单。 */
+  onSaved: (saved?: Draft) => void;
   onToast: (text: string) => void;
 };
 
@@ -117,6 +128,7 @@ export function DraftReview({
   onDirtyChange,
   onLoadNewer,
   refresh,
+  onHold,
   onSaved,
   onToast,
 }: DraftReviewProps) {
@@ -135,6 +147,13 @@ export function DraftReview({
   const [decideError, setDecideError] = useState("");
   const [splitOpen, setSplitOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
+  // 提交之后的重新读取失败（Designer 验收必须改 3）：单独一句“连接不上……”和“再试一次”，页面内容保留。
+  const [readFailed, setReadFailed] = useState(false);
+  const [rereading, setRereading] = useState(false);
+  // 存草稿查询确认“已处理”、但没读到新的 revision：重新读取成功之前表单只读，不能再提交。
+  const [needsReload, setNeedsReload] = useState(false);
+  // 服务器返回 SPLIT_UNDECIDED 而页面上还没有提示块：重新读取，块出现后再滚过去、聚焦（必须改 2）。
+  const focusMultiWhenShown = useRef(false);
   const submissions = useRef({ save: createSubmission(), confirm: createSubmission() });
   // 目标变了（新的 revision）：下一次存草稿和确认是新的操作，换新编号。
   useEffect(() => {
@@ -159,7 +178,7 @@ export function DraftReview({
   const edited = editedByMe(fields, draft.ai_candidate_data);
   const busy = pending !== null;
   // 结果不明确、查询也失败时表单只读，直到查清（编号按“一次操作 + 一个目标”持有）。
-  const locked = busy || problem?.kind === "unknown";
+  const locked = busy || problem?.kind === "unknown" || needsReload;
   const prompt = draft.split_prompt ?? null;
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
@@ -197,6 +216,26 @@ export function DraftReview({
     multiTitle.current?.focus();
   }
 
+  useEffect(() => {
+    if (!focusMultiWhenShown.current || !prompt) return;
+    focusMultiWhenShown.current = false;
+    focusMultiBlock();
+  }, [prompt]);
+
+  /** 重新读取客户；失败时显示“连接不上……再试一次”，不抛出、不清掉页面内容。 */
+  async function reread() {
+    setRereading(true);
+    try {
+      await refresh();
+      setReadFailed(false);
+      setNeedsReload(false);
+    } catch {
+      setReadFailed(true);
+    } finally {
+      setRereading(false);
+    }
+  }
+
   function apply(outcome: ReviewOutcome) {
     switch (outcome.kind) {
       case "confirmed": {
@@ -210,30 +249,38 @@ export function DraftReview({
       }
       case "saved":
         saved.current = undefined;
-        void onSaved();
+        onSaved(outcome.draft);
+        if (outcome.readFailed) {
+          setNeedsReload(true);
+          setReadFailed(true);
+        } else void reread();
         return;
       case "conflict":
+        // 编辑过和没编辑过一样：先让父组件停住表单，再读取最新的（面板要列出改了哪几项）。
+        onHold();
         if (
           outcome.conflict.reason === "DRAFT_SUPERSEDED" ||
           outcome.conflict.reason === "RECORD_DELETED"
-        ) {
+        )
           setStale(outcome.conflict);
-          void refresh().catch(() => undefined);
-        } else {
-          setPanel(outcome.conflict);
-          void refresh().catch(() => undefined);
-        }
+        else setPanel(outcome.conflict);
+        void reread();
         return;
       case "split_undecided":
         setSplitUndecided(true);
-        focusMultiBlock();
+        if (prompt) focusMultiBlock();
+        else {
+          focusMultiWhenShown.current = true;
+          void reread();
+        }
         return;
       case "rejected":
         setProblem({ kind: "rejected", message: outcome.error.message });
         return;
       case "not_done":
-        // 第一步存成功、第二步没成功：停在“已存草稿、未确认”，重新读取拿到新的 revision。
-        if (outcome.saved) void onSaved();
+        // 第一步存成功、第二步没成功：停在“已存草稿、未确认”，表单用存好的那一份。
+        if (outcome.saved) onSaved(outcome.saved);
+        if (outcome.readFailed) setReadFailed(true);
         setProblem({ kind: "not_done", step: outcome.step });
         return;
       case "unknown":
@@ -299,7 +346,7 @@ export function DraftReview({
       await decideNotMultiple(prompt.id);
       setSplitUndecided(false);
       onToast("已记下：只有 1 位客户。");
-      await refresh();
+      await reread();
     } catch (error) {
       setDecideError(error instanceof ApiError ? error.message : "没有记下，请再试一次。");
     } finally {
@@ -343,11 +390,30 @@ export function DraftReview({
         </div>
       ) : null}
       {problem ? <ProblemBanner problem={problem} /> : null}
+      {readFailed ? (
+        <Banner
+          tone="alert"
+          title="连接不上，请检查网络后再试一次。"
+          actionPlacement="below"
+          action={
+            <BannerAction
+              placement="below"
+              disabled={rereading}
+              aria-busy={rereading || undefined}
+              onClick={() => void reread()}
+            >
+              {rereading ? "正在读取…" : "再试一次"}
+            </BannerAction>
+          }
+        />
+      ) : null}
       <div className="grid grid-cols-[8rem_1fr] gap-2">
         <Button
           variant="secondary"
           size="lg"
-          disabled={(busy && pending?.mode !== "save") || problem?.kind === "unknown"}
+          disabled={
+            (busy && pending?.mode !== "save") || problem?.kind === "unknown" || needsReload
+          }
           loading={pending?.mode === "save"}
           onClick={() => void submit("save")}
         >
@@ -365,7 +431,7 @@ export function DraftReview({
         ) : (
           <Button
             size="lg"
-            disabled={busy && pending?.mode !== "confirm"}
+            disabled={(busy && pending?.mode !== "confirm") || needsReload}
             loading={pending?.mode === "confirm"}
             onClick={() => void submit("confirm")}
           >
@@ -398,7 +464,8 @@ export function DraftReview({
         核对整理结果
       </h2>
       <p className="m-0 mt-0.5 text-meta text-muted">以下由 AI 整理，请逐项看一遍。</p>
-      {newerDraft && dirty ? (
+      {/* 父组件只在表单有修改或 409 之后停住表单时才给 newerDraft（§4.2 C、必须改 1）。 */}
+      {newerDraft ? (
         <div className="mt-4 text-body text-ink">
           <p className="m-0">
             <span className="font-semibold">有新的整理结果{bracket}。</span>
@@ -664,22 +731,12 @@ function FieldRow({
         {label}
         {field === "follow_up_date" ? (
           <DateInput id={id} nameId={nameId} value={value} onChange={(v) => onChange(field, v)} />
-        ) : LONG_FIELDS.has(field) ? (
-          <textarea
-            id={id}
-            rows={Math.min(6, Math.max(1, Math.ceil(charCount(value) / 24)))}
-            className={cx(inputClass, "resize-none")}
-            value={value}
-            aria-labelledby={nameId}
-            aria-invalid={over || undefined}
-            aria-describedby={over ? hintId : undefined}
-            onChange={(event) => onChange(field, event.target.value)}
-          />
         ) : (
-          <input
+          <AutoTextarea
             id={id}
             className={inputClass}
             value={value}
+            singleLine={!LONG_FIELDS.has(field)}
             aria-labelledby={nameId}
             aria-invalid={over || undefined}
             aria-describedby={over ? hintId : undefined}
@@ -690,6 +747,56 @@ function FieldRow({
       </label>
       {error}
     </div>
+  );
+}
+
+/**
+ * 随内容长高的输入框（Designer 验收必须改 5）：所有文字字段都折行、显示全部内容，高度按实际内容算
+ * （包括换行），最多约 8 行，再长就在框里滚动（和字数超限时一样）。
+ *
+ * 用 textarea 而不是 input：input 只有一行，长的公司名、联系方式会被截在框外。
+ * `singleLine`：公司、联系人这类字段按回车不插入换行（内容本来就是一行，只是放不下时折行显示）。
+ * 高度在每次内容变化和输入框宽度变化时按 scrollHeight 重算；CSS 的 `field-sizing: content`
+ * 更简单，但 Safari 还不支持。
+ */
+function AutoTextarea({
+  singleLine,
+  className,
+  value,
+  ...rest
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & { singleLine: boolean; value: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const fit = () => {
+      element.style.height = "auto";
+      // scrollHeight 不含边框；box-sizing 是 border-box，要把上下边框加回去，否则最后一行被裁掉。
+      const border = element.offsetHeight - element.clientHeight;
+      element.style.height = `${element.scrollHeight + border}px`;
+    };
+    fit();
+    // 宽度变了（首次排版、窗口或字体变化）才重算；只改高度不会再次触发，不会循环。
+    let width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth === width) return;
+      width = element.clientWidth;
+      fit();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      className={cx(className, "max-h-[12.5rem] resize-none overflow-y-auto")}
+      onKeyDown={(event) => {
+        if (singleLine && event.key === "Enter") event.preventDefault();
+      }}
+      {...rest}
+    />
   );
 }
 

@@ -3,16 +3,18 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { cleanupTestUsers } from "./support/cleanup-users";
 import { stackStatus } from "./support/invite-stack";
+import { requireSameStack } from "./support/isolated-stack";
 
 // 必须使用 playwright.workflow.config.ts：模型为替身，其他链路是真实本地服务。
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires explicit local Supabase opt-in");
 
 test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI 替身）", async ({ page, request }) => {
   test.setTimeout(180_000);
-  // 本机 Supabase（只允许 127.0.0.1）。设置 TEST_SUPABASE_WORKDIR 时用那个隔离的测试栈，
-  // 不碰开发者自己的栈（EA-18：worker 只能用自己的测试栈）。
+  // 只用隔离的测试栈，不碰开发者自己的栈（54321/54322）：TEST_SUPABASE_WORKDIR 指定的栈，
+  // 并且和后端用的 DATABASE_URL、SUPABASE_URL 是同一个（tests/support/isolated-stack.ts）。
   const root = path.resolve(__dirname, "../../..");
   const status = stackStatus();
+  requireSameStack(status);
   const admin = {
     apikey: status.SERVICE_ROLE_KEY,
     Authorization: `Bearer ${status.SERVICE_ROLE_KEY}`,

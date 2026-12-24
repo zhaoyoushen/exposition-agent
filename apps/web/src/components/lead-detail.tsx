@@ -3,7 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
-import { leadFields, type Lead, type LeadMessage, type Processing } from "@/lib/lead-fields";
+import {
+  leadFields,
+  type Draft,
+  type Lead,
+  type LeadMessage,
+  type Processing,
+} from "@/lib/lead-fields";
 import { leadTitle } from "@/lib/lead-title";
 import { useAuth } from "./auth-provider";
 import { RecordTitleLine } from "./leads/record-meta";
@@ -22,6 +28,7 @@ import { LeadMoreActions } from "./leads/lead-more-actions";
 import { ProcessingBanner } from "./leads/processing-banner";
 import { AppPage, BackBar } from "./shell/app-page";
 import { DraftReview } from "./leads/draft-review";
+import { Button } from "./ui/button";
 import { FloatingToast } from "./ui/floating-toast";
 import { StatusChip } from "./ui/status-chip";
 
@@ -74,6 +81,7 @@ function Editor({ leadId }: { leadId: string }) {
   // 只为在读取完成后再渲染一次、让上面的焦点 effect 运行（值本身不用）。
   const [, setFocusTick] = useState(0);
   const draftDirtyRef = useRef(false);
+  const heldRef = useRef(false);
   const leadRef = useRef<Lead | null>(null);
   const failures = useRef(0);
   // 重新整理的提交编号绑定到客户（EA-22 修订）：没收到明确结果前重试复用同一个编号。
@@ -99,8 +107,10 @@ function Editor({ leadId }: { leadId: string }) {
     const formDraft = previous?.draft;
     const changed =
       formDraft && (data.draft?.id !== formDraft.id || data.draft?.revision !== formDraft.revision);
-    if (draftDirtyRef.current && changed) {
-      if (data.draft) setNewerLead(data);
+    // 表单有没保存的修改，或刚收到 409、用户还没在面板或那一行上按按钮（heldRef）：不替换表单，
+    // 新的状态（新草稿，或已确认、没有草稿）先存起来，由“放弃我的修改，……”载入（Designer 验收必须改 1）。
+    if ((draftDirtyRef.current || heldRef.current) && changed) {
+      setNewerLead(data);
       data = { ...data, draft: formDraft };
     } else {
       setNewerLead(null);
@@ -175,7 +185,27 @@ function Editor({ leadId }: { leadId: string }) {
 
   function markClean() {
     draftDirtyRef.current = false;
+    heldRef.current = false;
     setDraftDirty(false);
+  }
+
+  /** 收到 409：在用户按面板或那一行上的按钮之前，读取到的新数据不替换表单。 */
+  const holdForm = useCallback(() => {
+    heldRef.current = true;
+  }, []);
+
+  /**
+   * 存草稿成功：用保存请求返回的那一份更新表单（revision 跟着变），不依赖之后的重新读取——
+   * 读取失败或比用户接着输入还晚回来，都不会覆盖输入，也不会让下一次保存拿着旧版本被当成冲突
+   * （Designer 验收必须改 3、4）。重新读取由核对页自己发起并提示失败。
+   */
+  function savedDraft(saved?: Draft) {
+    markClean();
+    if (!saved || !leadRef.current) return;
+    const next = { ...leadRef.current, draft: saved };
+    leadRef.current = next;
+    setNewerLead(null);
+    setLead(next);
   }
 
   // 核对页报告“表单有没保存的修改”：轮询来了新草稿时不替换表单（§4.2 C），补充和重新整理禁用。
@@ -459,10 +489,8 @@ function Editor({ leadId }: { leadId: string }) {
         onDirtyChange={onDirtyChange}
         onLoadNewer={loadNewer}
         refresh={refresh}
-        onSaved={async () => {
-          markClean();
-          await refresh();
-        }}
+        onHold={holdForm}
+        onSaved={savedDraft}
         onToast={setToast}
       />
     );
@@ -476,9 +504,21 @@ function Editor({ leadId }: { leadId: string }) {
       {banner}
       {!lead ? (
         error ? (
-          <p role="alert" className="error-message">
-            {error}
-          </p>
+          // 读取失败：原因句下面一个“再试一次”（Designer 验收必须改 6；main 在这里有“重新加载记录”）。
+          <div className="grid justify-items-start gap-2">
+            <p role="alert" className="error-message m-0">
+              {error}
+            </p>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setError("");
+                setReload((v) => v + 1);
+              }}
+            >
+              再试一次
+            </Button>
+          </div>
         ) : (
           <p>正在加载…</p>
         )

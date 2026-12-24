@@ -60,11 +60,7 @@ export function MultiCustomerBlock({
           请先选一个，再确认。
         </p>
       ) : null}
-      <p className="m-0 mt-1.5 text-body text-ink-2">
-        一条资料只能记一位客户。AI 识别到：
-        {prompt.can_decide && !prompt.can_split ? "这里面有同事录的记录，要拆分请找管理员。" : null}
-        {!prompt.can_decide ? `要由 ${prompt.decider_name ?? "录入人"} 或管理员处理。` : null}
-      </p>
+      <p className="m-0 mt-1.5 text-body text-ink-2">一条资料只能记一位客户。AI 识别到：</p>
       <ul className="m-0 mt-1 list-none p-0">
         {prompt.mentions.map((mention, index) => (
           <li key={index} className="flex min-w-0 items-baseline gap-2 leading-6">
@@ -77,6 +73,15 @@ export function MultiCustomerBlock({
           </li>
         ))}
       </ul>
+      {/* 附加句在名单后面单独一行（样稿 23-04、23-06，Designer 验收必须改 8）。 */}
+      {prompt.can_decide && !prompt.can_split ? (
+        <p className="m-0 mt-1 text-body text-ink-2">这里面有同事录的记录，要拆分请找管理员。</p>
+      ) : null}
+      {!prompt.can_decide ? (
+        <p className="m-0 mt-1 text-body text-ink-2">
+          要由 {prompt.decider_name ?? "录入人"} 或管理员处理。
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="m-0 mt-2 text-meta text-alert-ink">
           {error}

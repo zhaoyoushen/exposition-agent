@@ -19,6 +19,7 @@ import path from "node:path";
 
 type Status = {
   API_URL: string;
+  DB_URL: string;
   ANON_KEY: string;
   SERVICE_ROLE_KEY: string;
   MAILPIT_URL?: string;

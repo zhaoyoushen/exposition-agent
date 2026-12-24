@@ -330,6 +330,66 @@ describe("两步确认", () => {
     expect(steps).toEqual([]);
   });
 
+  it("结果不依赖之后的重新读取：已确认不读取；没处理、存成功时读取失败只标 readFailed", async () => {
+    const readFails = vi.fn(async () => {
+      throw new ApiError("连接不上", 0);
+    });
+    // 确认没有回应、查询说“已处理”：直接按确认成功，不读取。
+    const done = api({
+      confirm: vi.fn(async () => {
+        throw new ApiError("连接不上", 0);
+      }),
+      query: vi.fn(async (ids: string[]) => ({ accepted: ids })),
+      readLead: readFails,
+    });
+    expect(
+      await submitReview({
+        mode: "confirm",
+        draft,
+        fields: draft.candidate_data,
+        dirty: false,
+        api: done,
+        submissions: submissions(),
+      }),
+    ).toEqual({ kind: "confirmed" });
+    expect(readFails).not.toHaveBeenCalled();
+    // 查询说“没处理”、读取失败：仍是“没确认成功”，另标 readFailed。
+    const notDone = api({
+      confirm: vi.fn(async () => {
+        throw new ApiError("连接不上", 0);
+      }),
+      readLead: readFails,
+    });
+    expect(
+      await submitReview({
+        mode: "confirm",
+        draft,
+        fields: draft.candidate_data,
+        dirty: false,
+        api: notDone,
+        submissions: submissions(),
+      }),
+    ).toEqual({ kind: "not_done", step: "confirm", saved: undefined, readFailed: true });
+    // 存草稿查询确认“已处理”、读取失败：算存成功，没有新的 revision。
+    const saved = api({
+      save: vi.fn(async () => {
+        throw new ApiError("服务器出错", 502);
+      }),
+      query: vi.fn(async (ids: string[]) => ({ accepted: ids })),
+      readLead: readFails,
+    });
+    expect(
+      await submitReview({
+        mode: "save",
+        draft,
+        fields: draft.candidate_data,
+        dirty: true,
+        api: saved,
+        submissions: submissions(),
+      }),
+    ).toEqual({ kind: "saved", readFailed: true });
+  });
+
   it("查询也失败 → unknown；“重新确认”只查询、复用同一个编号", async () => {
     const subs = submissions();
     let queried: string[] = [];

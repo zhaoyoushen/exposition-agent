@@ -246,14 +246,19 @@ export type ReviewSubmissions = { save: Submission; confirm: Submission };
 
 export type ReviewStep = "save" | "confirm";
 
+/**
+ * 提交的结果。结果本身由提交请求（或按编号查询）决定，不依赖之后的重新读取
+ * （Designer 验收必须改 3）：读取失败只在 `readFailed` 里说明，由页面另给一个“再试一次”。
+ */
 export type ReviewOutcome =
-  | { kind: "saved"; draft: Draft }
-  | { kind: "confirmed"; lead: Lead }
+  /** 存成功。`draft` 是存好的那一份；查询确认“已处理”后重新读取失败时没有它（`readFailed`）。 */
+  | { kind: "saved"; draft?: Draft; readFailed?: boolean }
+  | { kind: "confirmed" }
   | { kind: "conflict"; conflict: DraftConflict }
   | { kind: "split_undecided" }
   | { kind: "rejected"; error: ApiError }
   /** 确认没有处理：横幅“没 X 成功，请再试一次”；第一步已经存成功时带上存好的草稿。 */
-  | { kind: "not_done"; step: ReviewStep; saved?: Draft }
+  | { kind: "not_done"; step: ReviewStep; saved?: Draft; readFailed?: boolean }
   /** 查询也失败：主按钮换成“重新核对/重新确认”，只查询、不重新提交（`recheckReview`）。 */
   | { kind: "unknown"; step: ReviewStep; reason: QueryFailure; saved?: Draft };
 
@@ -305,13 +310,19 @@ async function afterConfirm(
 ): Promise<ReviewOutcome> {
   switch (outcome.status) {
     case "succeeded":
-      return { kind: "confirmed", lead: outcome.result };
     case "confirmed":
-      return { kind: "confirmed", lead: await api.readLead() };
+      // 已经确认：回到待处理，不需要再读取（读取失败也不影响结果）。
+      return { kind: "confirmed" };
     case "rejected":
       return rejected(outcome.error);
     case "not_done": {
-      const lead = await api.readLead();
+      // 读一次看是不是别人这段时间确认了；读不到时按“没确认成功”处理，另外说明读取失败。
+      let lead: Lead;
+      try {
+        lead = await api.readLead();
+      } catch {
+        return { kind: "not_done", step: "confirm", saved, readFailed: true };
+      }
       const other = confirmedByOther(lead, draft);
       return other
         ? { kind: "conflict", conflict: other }
@@ -322,9 +333,18 @@ async function afterConfirm(
   }
 }
 
-/** 第一步（存草稿）的编号查询确认“已处理”时，重新读取拿到新的 revision。 */
+/**
+ * 第一步（存草稿）的编号查询确认“已处理”时，重新读取拿到新的 revision。
+ * 读取失败：仍然算存成功，但没有新的 revision——页面要先重新读取成功，才能再提交
+ * （否则下一次保存会因为手里是旧版本而被当成“被别人改过”）。
+ */
 async function reloadSaved(api: ReviewApi, draft: Draft): Promise<Draft | ReviewOutcome> {
-  const lead = await api.readLead();
+  let lead: Lead;
+  try {
+    lead = await api.readLead();
+  } catch {
+    return { kind: "saved", readFailed: true };
+  }
   if (lead.draft && lead.draft.id === draft.id) return lead.draft;
   return { kind: "not_done", step: "save" };
 }
