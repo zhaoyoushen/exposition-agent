@@ -1408,3 +1408,104 @@ test("拆分被拒绝后在旧表单上选“不是”：提示块消失、确�
   await expect.poll(() => sent).toEqual(["PATCH 1"]);
   await expect(page.getByRole("dialog", { name: "这份资料刚被别人改过" })).toBeVisible();
 });
+
+/*
+ * Designer 复核 e58133a：“不是”得到 SPLIT_PROMPT_STALE（提示已经不挂在当前的待确认草稿上）时，
+ * 不写“请重新加载”，重新读取，走“有新的整理结果”的处理。红字只属于出错的那条提示。
+ */
+const NEW_PROMPT_ID = "5b1e0000-0000-4000-8000-000000000002";
+const REBUILT = () =>
+  multiLead(
+    {
+      id: NEW_PROMPT_ID,
+      mentions: [
+        { name: "Jan Kowalski", detail: "波兰 · 五金批发" },
+        { name: "Ewa", detail: "网店" },
+      ],
+    },
+    { id: "d0000000-0000-4000-8000-000000000077" },
+  );
+
+const REBUILT_SAME_DRAFT = () =>
+  multiLead({
+    id: NEW_PROMPT_ID,
+    mentions: [
+      { name: "Jan Kowalski", detail: "波兰 · 五金批发" },
+      { name: "Ewa", detail: "网店" },
+    ],
+  });
+
+async function openStale(page: Page, after: () => unknown) {
+  let stale = false;
+  await open(page, multiLead(), (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, stale ? after() : multiLead());
+    if (p === `/split-prompts/${PROMPT_ID}/decision`) {
+      stale = true;
+      return apiError(route, 409, "SPLIT_PROMPT_STALE", "这份草稿已有变化，请重新加载。");
+    }
+    return false;
+  });
+}
+
+test("“不是”遇到过期提示、没有修改：直接换成最新内容，新提示照常出现，没有红字", async ({
+  page,
+}) => {
+  await openStale(page, REBUILT);
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  const block = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
+  await expect(block).toContainText("Jan Kowalski");
+  await expect(block).not.toContainText("Anna Nowak");
+  await expect(page.getByText("这份草稿已有变化，请重新加载。")).toHaveCount(0);
+  await expect(block.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByText(/有新的整理结果/)).toHaveCount(0);
+});
+
+test("“不是”遇到过期提示、有修改：显示“有新的整理结果”和按钮，修改不丢", async ({ page }) => {
+  await openStale(page, REBUILT);
+  await page.getByLabel("国家", { exact: true }).fill("Poland（华沙）");
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  await expect(page.getByText(/有新的整理结果/).first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "放弃我的修改，载入新结果" }).first(),
+  ).toBeVisible();
+  await expect(page.getByLabel("国家", { exact: true })).toHaveValue("Poland（华沙）");
+  await expect(page.getByText("这份草稿已有变化，请重新加载。")).toHaveCount(0);
+  await page.getByRole("button", { name: "放弃我的修改，载入新结果" }).first().click();
+  await expect(page.getByRole("region", { name: "这段记录里好像有 2 位客户" })).toContainText(
+    "Jan Kowalski",
+  );
+});
+
+test("“不是”的红字不跟到另一条提示上（后台读取换了提示）", async ({ page }) => {
+  const processing = {
+    state: "processing",
+    count: 1,
+    run_id: null,
+    error_code: null,
+    failure_kind: null,
+    has_pending_draft: true,
+  };
+  let swapped = false;
+  let reads = 0;
+  await open(page, { ...multiLead(), processing }, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) {
+      reads += 1;
+      // 同一份草稿上换了一条提示（草稿 ID 不变，核对页不会重新挂载）。
+      return json(
+        route,
+        swapped ? { ...REBUILT_SAME_DRAFT(), processing } : { ...multiLead(), processing },
+      );
+    }
+    if (p === `/split-prompts/${PROMPT_ID}/decision`)
+      return apiError(route, 403, "FORBIDDEN", "只有录入人或管理员能处理。");
+    return false;
+  });
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  const block = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
+  await expect(block.getByText("只有录入人或管理员能处理。")).toBeVisible();
+  swapped = true;
+  const before = reads;
+  await expect.poll(() => reads, { timeout: 12_000 }).toBeGreaterThan(before);
+  await expect(block).toContainText("Jan Kowalski");
+  await expect(page.getByText("只有录入人或管理员能处理。")).toHaveCount(0);
+});

@@ -152,7 +152,8 @@ export function DraftReview({
   const [panel, setPanel] = useState<DraftConflict | null>(null);
   const [splitUndecided, setSplitUndecided] = useState(false);
   const [deciding, setDeciding] = useState(false);
-  const [decideError, setDecideError] = useState("");
+  // “不是”失败的红字记着是哪条提示的：显示的提示换了（重新读取带来新提示），旧红字不跟过去。
+  const [decideError, setDecideError] = useState<{ promptId: string; text: string } | null>(null);
   // “不是，只有 1 位客户”时服务器说别人已经处理过：另开“已经被拆分了”面板。
   const [decidedByOther, setDecidedByOther] = useState<DecidedSnapshot | null>(null);
   // 拆分面板打开期间提示被后台读取拿掉时，面板仍用打开时的那条提示（内容不变）。
@@ -398,7 +399,7 @@ export function DraftReview({
   async function notMultiple() {
     if (!prompt) return;
     setDeciding(true);
-    setDecideError("");
+    setDecideError(null);
     try {
       await decideNotMultiple(prompt.id);
       setDecidedPromptId(prompt.id);
@@ -418,7 +419,17 @@ export function DraftReview({
         onHold();
         return;
       }
-      setDecideError(error instanceof ApiError ? error.message : "没有记下，请再试一次。");
+      if (error instanceof ApiError && error.code === "SPLIT_PROMPT_STALE") {
+        // 提示已经不挂在当前的待确认草稿上（Designer 复核 e58133a）：不写“请重新加载”，重新读取，
+        // 走“有新的整理结果”的处理——没有修改时直接换成最新内容（新提示照常出现），有修改时显示
+        // 那一行和“放弃我的修改，载入新结果”，修改不丢。
+        await reread();
+        return;
+      }
+      setDecideError({
+        promptId: prompt.id,
+        text: error instanceof ApiError ? error.message : "没有记下，请再试一次。",
+      });
     } finally {
       setDeciding(false);
     }
@@ -558,7 +569,7 @@ export function DraftReview({
           titleRef={multiTitle}
           undecided={splitUndecided}
           deciding={deciding}
-          error={decideError}
+          error={decideError?.promptId === prompt.id ? decideError.text : ""}
           onSplit={() => {
             setSplitShown({ id: draft.id, revision: draft.revision });
             setSplitOpen(true);
