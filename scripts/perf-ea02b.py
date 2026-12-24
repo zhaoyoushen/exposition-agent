@@ -171,9 +171,11 @@ def seed_team(runtime: str, user_id: str, team_id: str, start: int, count: int) 
         )
         conn.execute(
             """INSERT INTO app.messages(id,team_id,created_by,conversation_id,conversation_kind,
-                                        client_message_id,content,sequence,captured_at)
+                                        client_message_id,content,original_content,capture_kind,
+                                        sequence,captured_at)
                SELECT md5(%(t)s||'M'||i||'-'||s)::uuid,%(t)s::uuid,%(u)s::uuid,md5(%(t)s||'C'||i)::uuid,'lead',
-                      md5(%(t)s||'K'||i||'-'||s)::uuid,'虚构客户记录 '||i||'-'||s,s,
+                      md5(%(t)s||'K'||i||'-'||s)::uuid,'虚构客户记录 '||i||'-'||s,
+                      '虚构客户记录 '||i||'-'||s,'text',s,
                       now() - make_interval(mins => i) + make_interval(secs => s)
                FROM generate_series(%(a)s::int,%(b)s::int) i, generate_series(1,3) s""",
             p,
@@ -245,10 +247,10 @@ def seed_notes(runtime: str, user_id: str, team_id: str, leads: int) -> None:
         )
         conn.execute(
             """INSERT INTO app.messages(id,team_id,created_by,conversation_id,conversation_kind,
-                                        notes_holder_id,client_message_id,content,sequence,
-                                        captured_at,resolution,routed_message_id)
+                                        notes_holder_id,client_message_id,content,original_content,
+                                        capture_kind,sequence,captured_at,resolution,routed_message_id)
                SELECT md5(%(t)s||'P'||j)::uuid,%(t)s::uuid,%(u)s::uuid,md5(%(t)s||'N')::uuid,'notes',%(u)s::uuid,
-                      md5(%(t)s||'Q'||j)::uuid,'虚构随手记 '||j,j,now(),
+                      md5(%(t)s||'Q'||j)::uuid,'虚构随手记 '||j,'虚构随手记 '||j,'text',j,now(),
                       CASE WHEN j <= %(half)s::int THEN 'customer' ELSE 'needs_selection' END,
                       CASE WHEN j <= %(half)s::int THEN md5(%(t)s||'M'||j||'-1')::uuid END
                FROM generate_series(1,%(n)s::int) j""",

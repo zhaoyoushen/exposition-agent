@@ -130,7 +130,7 @@ def test_submit_logs_server_duration_without_content(caplog):
     conversation_id, message_id = uuid4(), uuid4()
 
     class Service:
-        async def submit(self, conversation, client_id, content, epoch, captured_at):
+        async def submit(self, conversation, client_id, content, epoch, captured_at, **capture):
             return {
                 "id": str(message_id),
                 "content": content,

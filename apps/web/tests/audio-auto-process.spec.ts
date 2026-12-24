@@ -10,7 +10,10 @@ test.use({
   launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
 });
 
-test("客户录音保存后自动整理一次，原文与草稿均可刷新恢复", async ({ page, request }) => {
+test("补充一条的录音存进手机，联网后转写、补充给这位客户并自动整理一次", async ({
+  page,
+  request,
+}) => {
   const root = path.resolve(__dirname, "../../..");
   const local = JSON.parse(
     execFileSync(
@@ -46,26 +49,32 @@ test("客户录音保存后自动整理一次，原文与草稿均可刷新恢�
     // EA-19：客户列表没有“新建客户”按钮（PO），经接口建一位空客户再用 URL 打开客户页。
     const leadId = await createEmptyLead(request, local, email, password);
     await page.goto(`/leads/${leadId}`);
-    const audio = page.getByRole("region", { name: "录音" });
-    await page.route("**/api/v1/conversations/*/transient-transcription?stream=true", (route) =>
+    // EA-08：“补充一条”的录音先存进手机，联网后同步引擎转写（一次性转写，非流式）并直接提交到这位客户
+    // （PO Q4），服务器登记后台整理；前端不调用整理接口。
+    await page.route("**/api/v1/conversations/*/transient-transcription", (route) =>
       route.fulfill({
-        contentType: "text/event-stream",
-        body: `data: ${JSON.stringify({ status: "succeeded", original_text: "John 来自法国，需要 500 个棉布袋。" })}\n\n`,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "succeeded",
+          original_text: "John 来自法国，需要 500 个棉布袋。",
+        }),
       }),
     );
     let processCalls = 0;
     page.on("request", (request) => {
       if (request.method() === "POST" && /\/process$/.test(request.url())) processCalls++;
     });
-    await audio.getByRole("button", { name: "开始录音" }).click();
-    await expect(audio.getByRole("status")).toContainText("正在录音 00:01");
-    await audio.getByRole("button", { name: "停止录音" }).click();
-    await expect(audio.getByLabel("核对转写文字")).toHaveValue(
-      "John 来自法国，需要 500 个棉布袋。",
+    await page.getByRole("button", { name: "录音", exact: true }).click();
+    // 第一次录音前的数据去向说明（EA-17 验收 8）。
+    await page.getByRole("button", { name: "知道了，开始录音" }).click();
+    const recording = page.getByRole("dialog", { name: "正在录音" });
+    await expect(recording.getByText("00:01")).toBeVisible({ timeout: 10_000 });
+    await recording.getByRole("button", { name: "说完了" }).click();
+    await expect(page.getByText("已存到手机，联网后自动补充给这位客户。")).toBeVisible();
+    await expect(page.getByRole("article", { name: "第 1 条记录" })).toContainText(
+      "John 来自法国",
+      { timeout: 20_000 },
     );
-    await audio.getByRole("button", { name: "保存核对文字到会话" }).click();
-    await expect(audio.getByText("文字已保存，会在后台自动整理，不用等。")).toBeVisible();
-    // EA-05：保存记录时服务器登记后台整理，页面轮询到结果；前端不再调用整理接口。
     await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("John", {
       timeout: 20_000,
     });

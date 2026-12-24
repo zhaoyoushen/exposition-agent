@@ -40,7 +40,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     }
     void init();
+    // 登录过期（被动退出）：只退出登录，**不清**手机上没上传的内容和已删除清单（EA-08 验收 13）；
+    // 记下标记，登录页显示“登录已过期”和本机还有几条（states.md 通用规则“登录过期”）。
     const expired = () => {
+      try {
+        sessionStorage.setItem("auth_expired", "1");
+      } catch {
+        // 无痕模式等写不了 sessionStorage：只是少一条横幅。
+      }
       void getSupabase().auth.signOut({ scope: "local" });
     };
     window.addEventListener("auth-expired", expired);

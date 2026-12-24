@@ -13,6 +13,8 @@ const pathname = { value: "/record" };
 const shell = { pendingCount: null as number | null };
 vi.mock("next/navigation", () => ({ usePathname: () => pathname.value }));
 vi.mock("./shell-provider", () => ({ useShell: () => shell }));
+// 底部导航也读本机队列（本机的转写失败算进角标、24 小时警告的“记录”红点）：这里给一个空队列。
+vi.mock("../device/device-queue", () => ({ useDeviceQueue: () => ({ items: [] }) }));
 const { BottomNav, isActive } = await import("./bottom-nav");
 
 afterEach(() => {
@@ -96,7 +98,7 @@ describe("SyncPill", () => {
     const { rerender } = render(<SyncPill status={{ kind: "synced" }} />);
     expect(screen.queryByRole("button")).toBeNull();
     rerender(<SyncPill status={{ kind: "synced" }} onOpen={() => {}} />);
-    expect(screen.getByRole("button", { name: "已全部上传" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "已全部上传，查看手机上的内容" })).toBeTruthy();
   });
 });
 

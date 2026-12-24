@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.modules.identity.domain.actor import Actor
 from app.modules.identity.infrastructure.repository import begin_actor, set_identity
 from app.modules.leads.application.contracts import stored_fields
-from app.modules.leads.domain.capture_time import resolve_captured_at
+from app.modules.leads.domain.capture_time import MAX_FUTURE, resolve_captured_at
 from app.modules.leads.domain.entities import Conflict
 from app.shared.domain.errors import NotFound
 from app.shared.domain.receipts import ReceiptKind
@@ -107,8 +107,7 @@ def lead_conditions(
       ``mine`` 卡片上显示的录入人是调用者（``FIRST_RECORDER_OF_X``）；``all``/None 不加条件。
       未知值直接报错（接口层已用 Literal 返回 422，这里是防御）。
 
-    与 EA-08 分支（``zhaoyoushen/ea-08-local-holding``）里的同名函数同一形状；两边后合并的一方
-    把两份合成一份。
+    EA-07（“选择客户”面板）和 EA-19（客户列表）共用这一个（两个分支合并后合成一份）。
     """
     parts, params = [], {}
     if q is not None:
@@ -149,8 +148,9 @@ def normalized(fields: dict) -> dict:
 
 
 class SqlLeadRepository:
-    def __init__(self, session: AsyncSession, actor: Actor):
+    def __init__(self, session: AsyncSession, actor: Actor, max_future: timedelta = MAX_FUTURE):
         self.session, self.actor = session, actor
+        self.max_future = max_future
 
     async def rows(self, sql: str, **params) -> list[dict]:
         result = await self.session.execute(
@@ -353,6 +353,7 @@ class SqlLeadRepository:
 
         每行另带这位客户的待确认草稿的 ``pending_candidate``、``pending_confirmer_id``
         （没有草稿时为 NULL），由服务层算成卡片的 ``display`` 和 ``can_confirm`` 后去掉。
+        ``draft_data``（同一份草稿的字段）留在行里：EA-07 的“选择客户”面板用它显示没确认的客户。
         """
         await self.exhibition(exhibition_id)
         where, params = lead_conditions(q=q, status=status, is_admin=self.actor.is_admin)
@@ -361,6 +362,7 @@ class SqlLeadRepository:
             # PostgreSQL 会在排序和 OFFSET 之前为全部客户各算一次（1 万条时深分页慢 4–5 倍）。
             f"""SELECT l.*, pd.id IS NOT NULL AS has_draft,
                  pd.candidate_data AS pending_candidate, pd.confirmer_id AS pending_confirmer_id,
+                 pd.candidate_data AS draft_data,
                  {FIRST_RECORD_COLUMNS}
                FROM (SELECT * FROM app.leads x
                      WHERE x.team_id=:team AND x.exhibition_id=:id{where}
@@ -372,6 +374,81 @@ class SqlLeadRepository:
             limit=limit,
             offset=offset,
             **params,
+        )
+
+    async def pending_notes(self, exhibition_id: UUID, resolution: str) -> list[dict]:
+        """本人持有的、这个展会的随手记（待处理 ``needs_selection`` 或展会笔记 ``note``）。
+
+        走 tb0008 的部分索引（needs_selection）；转交来的随手记 ``notes_holder_id`` 已经是本人，
+        录入人 ``created_by`` 仍是原作者（PO D4）。
+        """
+        return await self.rows(
+            """SELECT m.*,c.exhibition_id FROM app.messages m
+               JOIN app.conversations c ON c.team_id=m.team_id AND c.id=m.conversation_id
+               WHERE m.team_id=:team AND m.conversation_kind='notes'
+               AND m.notes_holder_id=:me AND m.resolution=:resolution
+               AND c.exhibition_id=:exhibition
+               ORDER BY m.captured_at, m.sequence""",
+            exhibition=exhibition_id,
+            resolution=resolution,
+        )
+
+    async def my_pending_drafts(self, exhibition_id: UUID) -> list[dict]:
+        """轮到本人确认的待确认草稿（这个展会）。"""
+        return await self.rows(
+            """SELECT d.*,l.exhibition_id FROM app.lead_drafts d
+               JOIN app.leads l ON l.team_id=d.team_id AND l.id=d.lead_id
+               WHERE d.team_id=:team AND d.status='pending' AND d.confirmer_id=:me
+               AND l.exhibition_id=:exhibition
+               ORDER BY d.created_at""",
+            exhibition=exhibition_id,
+        )
+
+    async def leads_with_my_unprocessed(self, exhibition_id: UUID) -> list[UUID]:
+        """有本人录入、还没进到基线草稿里的记录的客户（“需要重试”和“处理中”的候选）。
+
+        基线草稿的取法和 ``processing_states`` 相同；客户会话记录对全队可见，所以显式写
+        ``created_by = :me``（增补 A.6）。
+        """
+        rows = await self.rows(
+            """SELECT l.id FROM app.leads l
+               JOIN app.conversations c ON c.team_id=l.team_id AND c.lead_id=l.id
+               WHERE l.team_id=:team AND l.exhibition_id=:exhibition
+               AND EXISTS(SELECT 1 FROM app.messages m
+                 WHERE m.team_id=:team AND m.conversation_id=c.id AND m.created_by=:me
+                 AND NOT (m.id = ANY(COALESCE(
+                   (SELECT d.included_message_ids FROM app.lead_drafts d
+                    WHERE d.team_id=:team AND d.lead_id=l.id AND d.status='pending'),
+                   (SELECT d.included_message_ids FROM app.lead_drafts d
+                    WHERE d.team_id=:team AND d.id=l.confirmed_draft_id),
+                   '{}'::uuid[]))))
+               ORDER BY l.updated_at DESC,l.id""",
+            exhibition=exhibition_id,
+        )
+        return [row["id"] for row in rows]
+
+    async def summary_counts(self, exhibition_id: UUID) -> dict:
+        """首页“今天已记”（EA-17 验收 1，PO D9）：只算本人、这个展会。
+
+        “已确认”见 ``count_confirmed``。
+
+        - ``recorded_today``：本人录入、已经在服务器上的记录中，``captured_at`` 按展会时区落在
+          “今天”的条数。“今天”用数据库时钟在展会时区里判断。分配给客户的随手记有两条记录
+          （随手记里的原文和客户会话里的副本，作者和时间相同），副本只算一次：被某条随手记的
+          ``routed_message_id`` 指向的记录不算。
+        """
+        return await self.one(
+            """SELECT
+                 (SELECT count(*) FROM app.messages m
+                  JOIN app.conversations c ON c.team_id=m.team_id AND c.id=m.conversation_id
+                  WHERE m.team_id=:team AND m.created_by=:me AND c.exhibition_id=e.id
+                  AND (m.captured_at AT TIME ZONE e.timezone)::date
+                      = (now() AT TIME ZONE e.timezone)::date
+                  AND NOT EXISTS(SELECT 1 FROM app.messages n
+                    WHERE n.team_id=m.team_id AND n.routed_message_id=m.id)) AS recorded_today,
+                 e.timezone AS exhibition_timezone
+               FROM app.exhibitions e WHERE e.team_id=:team AND e.id=:id""",
+            id=exhibition_id,
         )
 
     async def count_leads(self, exhibition_id: UUID, *, status: str) -> int:
@@ -392,7 +469,7 @@ class SqlLeadRepository:
         首页“已确认”（``confirmed_by`` = 本人，EA-08 PO D9）和 EA-19 导出前的“可导出”都调用它
         （架构师 Q11：两处是同一个数，不能各写一份）。
 
-        ``confirmed_by`` 记的是最后一次确认的人（PO Q20）。与 EA-08 分支同名函数一致。
+        ``confirmed_by`` 记的是最后一次确认的人（PO Q20）。
         """
         row = await self.one(
             """SELECT count(*) AS count FROM app.leads
@@ -520,13 +597,20 @@ class SqlLeadRepository:
         content: str,
         client_captured_at: datetime | None = None,
         copy_from: dict | None = None,
+        *,
+        capture_kind: str = "text",
+        capture_group_id: UUID | None = None,
     ) -> dict:
         """幂等提交一条记录。
 
-        ``copy_from`` 只用于分配随手记：复制出的记录直接带上原文的录入人、接收时间和
-        采集时间三列（INSERT 时写好，客户会话里的记录不需要任何 UPDATE 权限）。
-        原文录入人不是本人时（管理员分配转交来的随手记），数据库 INSERT 策略要求
-        调用者是管理员且原作者曾被本团队移除。
+        ``copy_from`` 只用于分配随手记：复制出的记录直接带上原文的录入人、接收时间、
+        采集时间三列、首次提交的原文（``original_content``）、采集方式和同组编号
+        （INSERT 时写好，客户会话里的记录不需要任何 UPDATE 权限）。``content`` 是分配那一刻
+        持有人改过的文字（ADR 0014 增补 A.2）。原文录入人不是本人时（管理员分配转交来的随手记），
+        数据库 INSERT 策略要求调用者是管理员且原作者曾被本团队移除。
+
+        幂等比较 ``original_content``（增补 A.2）：手机重试带的是首次提交的文字，
+        服务器上的 ``content`` 可能已经被持有人改过，比较它会把合法的重试误判为冲突。
         """
         conversation = await self.conversation(conversation_id)
         rows = await self.rows(
@@ -534,7 +618,10 @@ class SqlLeadRepository:
             key=client_id,
         )
         if rows:
-            if rows[0]["conversation_id"] != conversation_id or rows[0]["content"] != content:
+            if (
+                rows[0]["conversation_id"] != conversation_id
+                or rows[0]["original_content"] != content
+            ):
                 raise Conflict("消息标识已用于不同内容，原消息保持不变。")
             return rows[0]
         # EA-06：上一条记录整理失败时也能继续追加；未整理的记录由 processing.reconcile 一起登记。
@@ -546,24 +633,32 @@ class SqlLeadRepository:
                 "client_captured": copy_from["client_captured_at"],
                 "captured": copy_from["captured_at"],
                 "corrected": copy_from["captured_at_corrected"],
+                "original": copy_from["original_content"],
+                "capture_kind": copy_from["capture_kind"],
+                "group": copy_from["capture_group_id"],
             }
         else:
             received = (await self.one("SELECT now() AS now"))["now"]
-            captured, corrected = resolve_captured_at(client_captured_at, received)
+            captured, corrected = resolve_captured_at(client_captured_at, received, self.max_future)
             times = {
                 "author": self.actor.user_id,
                 "received": received,
                 "client_captured": client_captured_at,
                 "captured": captured,
                 "corrected": corrected,
+                "original": content,
+                "capture_kind": capture_kind,
+                "group": capture_group_id,
             }
         message = await self.one(
             """INSERT INTO app.messages
                (id,team_id,created_by,conversation_id,conversation_kind,notes_holder_id,
-                client_message_id,content,sequence,resolution,recorded_at,
-                client_captured_at,captured_at,captured_at_corrected)
-               VALUES(:id,:team,:author,:conversation,:kind,:holder,:key,:content,:sequence,
-                      :resolution,:received,:client_captured,:captured,:corrected)
+                client_message_id,content,original_content,capture_kind,capture_group_id,
+                sequence,resolution,recorded_at,client_captured_at,captured_at,
+                captured_at_corrected)
+               VALUES(:id,:team,:author,:conversation,:kind,:holder,:key,:content,:original,
+                      :capture_kind,:group,:sequence,:resolution,:received,:client_captured,
+                      :captured,:corrected)
                RETURNING *""",
             id=uuid4(),
             conversation=conversation_id,
@@ -578,6 +673,23 @@ class SqlLeadRepository:
         if copy_from is None:
             await self.receipt(client_id, ReceiptKind.MESSAGE)
         return message
+
+    async def update_content(self, message_id: UUID, content: str) -> dict:
+        """改一条待处理项的文字（EA-07）。调用方先锁随手记会话（增补 A.3 的锁顺序）。
+
+        数据库只允许持有人改没分配给客户的随手记（tb0008 的策略），这里再写一遍条件，
+        让 0 行时报 409 而不是静默成功。``original_content`` 不在 UPDATE 授权里，永远不变。
+        """
+        rows = await self.rows(
+            """UPDATE app.messages SET content=:content
+               WHERE team_id=:team AND id=:id AND conversation_kind='notes'
+               AND resolution IS DISTINCT FROM 'customer' RETURNING *""",
+            id=message_id,
+            content=content,
+        )
+        if not rows:
+            raise Conflict("这条记录已分配或已删除，请重新加载核对。")
+        return rows[0]
 
     async def resolve_message(
         self, message_id: UUID, resolution: str, routed_id: UUID | None
@@ -910,15 +1022,18 @@ class SqlLeadUnitOfWork:
     被移除或没有团队的用户在 ``load_actor`` 处得到 403，不会执行任何业务语句。
     """
 
-    def __init__(self, factory: async_sessionmaker, user_id: UUID):
+    def __init__(
+        self, factory: async_sessionmaker, user_id: UUID, *, max_future: timedelta = MAX_FUTURE
+    ):
         self.factory, self.user_id = factory, user_id
+        self.max_future = max_future
 
     @asynccontextmanager
     async def __call__(self) -> AsyncIterator[SqlLeadRepository]:
         try:
             async with self.factory() as session, session.begin():
                 actor = await begin_actor(session, self.user_id)
-                yield SqlLeadRepository(session, actor)
+                yield SqlLeadRepository(session, actor, self.max_future)
         except DBAPIError as exc:
             translated = translate_db_error(exc)
             if translated is None:

@@ -81,8 +81,28 @@ export type JoinHandlers = {
   onReRegister?: () => void;
 };
 
+/**
+ * 本机有没上传的内容时拦住“加入”（EA-03b 第 18、19 条，PO e661；states.md §8.1 15-10 至 15-13）。
+ * 由 EA-08 的本地队列给出数量和“放弃本机内容”；不传时（没有队列）按没有本机内容处理。
+ */
+export type JoinLocal = {
+  /** 这台手机上这个账号没上传的条数（含无法上传的）。 */
+  count: number;
+  /** idle：确认页（15-10）；choose：选择面板（15-12）；confirm：二次确认（15-13）；syncing：正在上传（15-11）。 */
+  step: "idle" | "choose" | "confirm" | "syncing";
+  busy: boolean;
+  /** 放弃失败时剩下的条数（15-13 失败，横幅里的 N 用它）。 */
+  failedRemaining: number | null;
+  setStep: (step: JoinLocal["step"]) => void;
+  onSyncFirst: () => void;
+  onDiscardAndJoin: () => void;
+};
+
 type Props = JoinHandlers & {
   state: JoinViewState;
+  local?: JoinLocal;
+  /** 本机有没上传的内容时，“换一个账号”换成 §8.2 的面板（由调用方渲染）。 */
+  onSwitchWithLocal?: () => void;
   /** D4：同一标签页里先前加入另一个团队（A）的结果，浮动提示条显示。 */
   joinNotice?: JoinResult | null;
   onDismissJoinNotice?: () => void;
@@ -205,7 +225,15 @@ function SignedIn(props: Props) {
       state.kind === "has_customer_data" ||
       state.kind === "has_other_members");
   const account = showAccount ? (
-    <AccountLine email={accountEmail} disabled={inFlight} onSwitch={() => setSwitchOpen(true)} />
+    <AccountLine
+      email={accountEmail}
+      disabled={inFlight || props.local?.step === "syncing" || props.local?.busy === true}
+      onSwitch={() => {
+        // 本机有没上传的内容：走 §8.2 的面板（“去同步，先不换账号”“放弃这 N 条并换账号”），不是 15-12。
+        if ((props.local?.count ?? 0) > 0 && props.onSwitchWithLocal) props.onSwitchWithLocal();
+        else setSwitchOpen(true);
+      }}
+    />
   ) : null;
 
   return (
@@ -259,7 +287,8 @@ function SignedIn(props: Props) {
   );
 }
 
-function SignedInBody({ state, onPaste, onRetryCheck }: Props) {
+function SignedInBody(props: Props) {
+  const { state, onPaste, onRetryCheck } = props;
   switch (state.kind) {
     case "checking":
       return (
@@ -365,6 +394,7 @@ function SignedInBody({ state, onPaste, onRetryCheck }: Props) {
           >
             加入“{state.teamName}”？
           </h1>
+          <LocalBanner {...props} />
           <ol className="m-0 grid list-decimal gap-2 pl-5">
             <li>加入后，团队成员能看到你之后记录的全部客户。</li>
             {state.deletesCurrentTeam ? (
@@ -374,12 +404,7 @@ function SignedInBody({ state, onPaste, onRetryCheck }: Props) {
             ) : null}
             <li>加入后不能自己退出，需要管理员把你移出。</li>
           </ol>
-          {/*
-           * TODO(EA-08，较晚完成者实现，第 18、19 条和 PO e661)：本机待上传数量大于 0 时
-           * 显示 15-10 黄色横幅“这台手机上还有 N 条没上传的内容”，主按钮换成“处理这 N 条内容”
-           * （打开 15-12 选择面板、15-13 二次确认）；数量从 >0 变为 0 时重新调用预览，
-           * 不直接放开“加入”。这里需要 EA-08 的本地队列和“放弃本机内容”操作，现在还没有。
-           */}
+          <LocalSheets {...props} state={state} />
         </>
       );
     default:
@@ -388,14 +413,122 @@ function SignedInBody({ state, onPaste, onRetryCheck }: Props) {
 }
 
 /** 确认页底部操作栏：左“不加入”（secondary，8rem），右“加入”/“重新确认”（primary lg）。 */
+/** 15-10 黄色横幅（没有动作）/ 15-11 信息横幅“正在上传，还剩 N 条”。 */
+function LocalBanner({ local }: Props) {
+  if (!local) return null;
+  if (local.step === "syncing")
+    return <Banner tone="info" title={`正在上传，还剩 ${local.count} 条`} />;
+  if (local.count === 0) return null;
+  return (
+    <Banner tone="warn" title={`这台手机上还有 ${local.count} 条没上传的内容`}>
+      加入时带不过去，请先处理。
+    </Banner>
+  );
+}
+
+/** 15-12 选择面板、15-13 放弃前二次确认（同一个 Sheet 换内容）。 */
+function LocalSheets({
+  local,
+  state,
+}: Props & { state: Extract<JoinViewState, { kind: "confirm" }> }) {
+  if (!local) return null;
+  const open = local.step === "choose" || local.step === "confirm";
+  const n = local.failedRemaining ?? local.count;
+  const close = () => !local.busy && local.setStep("idle");
+  if (local.step === "confirm")
+    return (
+      <Sheet
+        open={open}
+        onClose={close}
+        busy={local.busy}
+        title={`放弃这 ${n} 条内容并加入“${state.teamName}”？`}
+        description={
+          <>
+            这 {n} 条录音和记录会从这台手机上删除，不能恢复。
+            {state.deletesCurrentTeam ? "加入后，你现在的个人团队也会被删除。" : null}
+          </>
+        }
+      >
+        {local.failedRemaining !== null ? (
+          <Banner
+            tone="alert"
+            title={`没能放弃这 ${n} 条内容，还没有加入。请再试一次。`}
+            className="mb-3"
+          />
+        ) : null}
+        <div className="grid gap-2">
+          <Button
+            variant="danger-solid"
+            size="lg"
+            block
+            loading={local.busy}
+            onClick={local.onDiscardAndJoin}
+          >
+            {local.busy ? "正在加入" : local.failedRemaining !== null ? "再试一次" : "放弃并加入"}
+          </Button>
+          <Button
+            variant="ghost"
+            block
+            disabled={local.busy}
+            onClick={() => local.setStep("choose")}
+          >
+            先不放弃
+          </Button>
+        </div>
+      </Sheet>
+    );
+  return (
+    <Sheet open={open} onClose={close} title={`这 ${n} 条内容怎么办？`}>
+      <div className="grid gap-4">
+        <div className="grid gap-1">
+          <Button variant="secondary" block onClick={local.onSyncFirst}>
+            去同步，先不加入
+          </Button>
+          <p className="m-0 text-meta text-muted">
+            内容会存进你现在的团队，之后不能直接加入“{state.teamName}
+            ”。还想加入的话，要先在原团队导出 Excel 留底，再删除这些客户和记录。
+          </p>
+        </div>
+        <div className="grid gap-1">
+          <Button variant="danger" block onClick={() => local.setStep("confirm")}>
+            放弃这 {n} 条并加入
+          </Button>
+          <p className="m-0 text-meta text-muted">
+            这 {n} 条录音和记录会从这台手机上删除，不能恢复。
+          </p>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
 function ConfirmBar({
   state,
   onJoin,
   onDecline,
   onRecheck,
+  ...props
 }: Props & { state: Extract<JoinViewState, { kind: "confirm" }> }) {
   const busy = state.phase !== "idle";
   const unclear = state.banner?.kind === "unclear";
+  const local = props.local;
+  if (local && (local.count > 0 || local.step === "syncing")) {
+    // 15-10 / 15-11：不显示“加入”，主按钮“处理这 N 条内容”；上传中禁用。
+    return (
+      <ActionBar label="加入团队" className="[&>div]:grid-cols-[8rem_1fr]">
+        <Button variant="secondary" disabled={local.busy} onClick={onDecline}>
+          不加入
+        </Button>
+        <Button
+          size="lg"
+          disabled={local.step === "syncing" || local.busy}
+          onClick={() => local.setStep("choose")}
+        >
+          处理这 {local.count} 条内容
+        </Button>
+      </ActionBar>
+    );
+  }
   const primaryLabel =
     state.phase === "joining"
       ? "正在加入"

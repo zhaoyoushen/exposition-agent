@@ -10,7 +10,10 @@ test.use({
   launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
 });
 
-test("客户录音一次性转写，失败可重录，核对文字保存后刷新可见", async ({ page, request }) => {
+test("补充一条的录音存进手机，转写暂时失败后自动再试，成功后进客户；打字记录进待处理", async ({
+  page,
+  request,
+}) => {
   const root = path.resolve(__dirname, "../../..");
   const status = JSON.parse(
     execFileSync(
@@ -47,8 +50,6 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
     // EA-19：客户列表没有“新建客户”按钮（PO），经接口建一位空客户再用 URL 打开客户页。
     const leadId = await createEmptyLead(request, status, email, password);
     await page.goto(`/leads/${leadId}`);
-    await page.getByLabel("刚才聊了什么？").waitFor();
-    const panel = page.getByRole("region", { name: "录音" });
     let calls = 0;
     let processCalls = 0;
     // EA-05：保存记录后前端不再调用整理接口（服务器在后台整理）；有调用就算错。
@@ -56,62 +57,52 @@ test("客户录音一次性转写，失败可重录，核对文字保存后刷�
       processCalls++;
       await route.abort();
     });
-    await page.route(
-      "**/api/v1/conversations/*/transient-transcription?stream=true",
-      async (route) => {
-        calls++;
-        expect(route.request().method()).toBe("POST");
-        expect(route.request().headers()["content-type"]).toMatch(/^audio\/(webm|mp4|ogg)/);
-        const events =
+    // EA-08：同步引擎用一次性转写（非流式）。第一次转写服务暂时不可用：录音留在手机上，稍后自动再试；
+    // 第二次成功后，文字和删录音在同一个事务里写进手机，再提交到这位客户（服务器不保存录音）。
+    await page.route("**/api/v1/conversations/*/transient-transcription", async (route) => {
+      calls++;
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().headers()["content-type"]).toMatch(/^audio\/(webm|mp4|ogg)/);
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify(
           calls === 1
-            ? [
-                { status: "partial", text: "未完成" },
-                { status: "failed", original_text: null, error_code: "TRANSCRIPTION_UNAVAILABLE" },
-              ]
-            : [
-                { status: "partial", text: "John 要棉布" },
-                { status: "succeeded", original_text: "John 要棉布袋。" },
-              ];
-        await route.fulfill({
-          contentType: "text/event-stream",
-          body: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
-        });
-      },
-    );
-    await panel.getByRole("button", { name: "开始录音" }).click();
-    await expect(panel.getByRole("status")).toContainText("正在录音 00:01");
-    await panel.getByRole("button", { name: "停止录音" }).click();
-    await expect(panel.getByRole("alert")).toContainText("录音未保存");
-    await expect(panel.getByRole("button", { name: "开始录音" })).toBeEnabled();
-    await panel.getByRole("button", { name: "开始录音" }).click();
-    await expect(panel.getByRole("status")).toContainText("正在录音 00:01");
-    await panel.getByRole("button", { name: "停止录音" }).click();
-    await expect(panel.getByLabel("核对转写文字")).toHaveValue("John 要棉布袋。");
-    await panel.getByLabel("核对转写文字").fill("John 要有机棉袋。");
-    await panel.getByRole("button", { name: "保存核对文字到会话" }).click();
-    await expect(panel.getByText("核对文字已保存到会话，原录音没有保留。")).toBeVisible();
-    await expect(panel.getByText("文字已保存，会在后台自动整理，不用等。")).toBeVisible();
+            ? { status: "failed", original_text: null, error_code: "TRANSCRIPTION_UNAVAILABLE" }
+            : { status: "succeeded", original_text: "John 要棉布袋。" },
+        ),
+      });
+    });
+    await page.getByRole("button", { name: "录音", exact: true }).click();
+    await page.getByRole("button", { name: "知道了，开始录音" }).click();
+    const recording = page.getByRole("dialog", { name: "正在录音" });
+    await expect(recording.getByText("00:01")).toBeVisible({ timeout: 10_000 });
+    await recording.getByRole("button", { name: "说完了" }).click();
+    await expect(page.getByText("已存到手机，联网后自动补充给这位客户。")).toBeVisible();
+    // 第一次失败后退避 5 秒再试（同步引擎），成功后这条记录出现在客户里。
+    await expect(page.getByText("John 要棉布袋。", { exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    expect(calls).toBe(2);
     expect(processCalls).toBe(0);
     await page.reload();
-    await expect(page.getByText("John 要有机棉袋。", { exact: true })).toBeVisible();
-    expect(calls).toBe(2);
-    await expect(panel.getByLabel("录音回听")).toHaveCount(0);
-    await expect(panel.getByRole("link", { name: "下载录音备份" })).toHaveCount(0);
+    await expect(page.getByText("John 要棉布袋。", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("录音回听")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "下载录音备份" })).toHaveCount(0);
+    // 记录首页打字：存进手机、上传后进“待处理 › 核对文字”。
+    const nav = page.getByRole("navigation", { name: "主导航" });
     await page.getByRole("link", { name: "客户列表" }).click();
-    await page
-      .getByRole("navigation", { name: "主导航" })
-      .getByRole("link", { name: "记录" })
-      .click();
-    const publicPanel = page.getByRole("region", { name: "展会公共记录" });
-    await publicPanel.getByLabel("展会交流原文").fill("暂记：展台有人问样品。");
-    await publicPanel.getByRole("button", { name: "保存到展会记录" }).click();
-    const entry = publicPanel.getByText("暂记：展台有人问样品。", { exact: true });
-    await expect(entry).toBeVisible();
-    await publicPanel.getByRole("button", { name: "删除这条记录" }).click();
-    await publicPanel.getByRole("button", { name: "确认删除记录" }).click();
-    await expect(entry).toHaveCount(0);
-    await page.reload();
-    await expect(entry).toHaveCount(0);
+    await nav.getByRole("link", { name: "记录" }).click();
+    await page.getByRole("button", { name: /打字记录/ }).click();
+    await page.getByLabel("记录内容").fill("暂记：展台有人问样品。");
+    await page.getByRole("button", { name: "存下来" }).click();
+    await expect(page.getByText("已存到手机，可以接待下一位了。")).toBeVisible();
+    await nav.getByRole("link", { name: /待处理/ }).click();
+    await expect(page).toHaveURL(/\/inbox$/);
+    // 待处理只在打开时读一次：上传完成前打开的要刷新。
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByText("暂记：展台有人问样品。")).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
   } finally {
     // 先删团队再删账号（见 support/cleanup-users.ts）；失败会让测试失败。
     cleanupTestUsers([user.id]);

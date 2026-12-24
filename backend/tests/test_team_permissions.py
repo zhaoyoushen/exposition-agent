@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from processing_support import run_all, unfinished
+from submission_ids import REVIEW, review_body
 from team_support import Api, World, as_admin, sqlstate
 from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
@@ -109,7 +110,7 @@ def test_cross_team_api_returns_404(env):
         ),
         ("POST", f"/leads/{lead['id']}/process", {"attempt_id": str(uuid4())}),
         ("DELETE", f"/lead-messages/{message['id']}", None),
-        ("POST", f"/messages/{note['id']}/resolve", {"target": "note"}),
+        ("POST", REVIEW, review_body(note, "note")),
         ("DELETE", f"/public-messages/{note['id']}", None),
         ("GET", f"/processing-runs/{run['id']}", None),
         ("PATCH", f"/lead-drafts/{draft['id']}", {"revision": 2, "fields": sample_fields()}),
@@ -463,19 +464,14 @@ def test_private_notes_and_assignment(env):
             world,
             a2,
             "INSERT INTO app.messages(id,team_id,created_by,conversation_id,conversation_kind,"
-            "notes_holder_id,client_message_id,content,sequence,captured_at) "
-            "VALUES (%s,%s,%s,%s,'notes',%s,%s,'x',9,now())",
+            "notes_holder_id,client_message_id,content,original_content,capture_kind,sequence,"
+            "captured_at) VALUES (%s,%s,%s,%s,'notes',%s,%s,'x','x','text',9,now())",
             [uuid4(), a1["team_id"], a2["id"], notes["id"], holder, uuid4()],
         )
     a2_lead = api.lead(a2, fair["id"])
-    routed = api(
-        "POST",
-        f"/messages/{note['id']}/resolve",
-        a1,
-        {"target": "existing", "lead_id": a2_lead["id"]},
-    )
+    routed = api.review(a1, note, "existing", a2_lead["id"])
     copy = api("GET", f"/leads/{a2_lead['id']}", a2)["messages"][0]
-    assert copy["id"] == routed["routed_message_id"]
+    assert copy["id"] == routed["records"][0]["routed_message_id"]
     assert copy["created_by"] == a1["id"] and copy["recorded_at"] == note["recorded_at"]
     for key in ("client_captured_at", "captured_at", "captured_at_corrected"):
         assert copy[key] == note[key], key
@@ -689,8 +685,9 @@ def test_deleted_last_record_sequence_is_reused_with_correct_draft_and_summary(l
                 for n in range(1, 13):
                     last = await repo.one(
                         "INSERT INTO app.messages(id,team_id,created_by,conversation_id,"
-                        "conversation_kind,client_message_id,content,sequence,captured_at) "
-                        "VALUES(:id,:team,:me,:conv,'lead',:key,:content,:seq,now()) RETURNING *",
+                        "conversation_kind,client_message_id,content,original_content,capture_kind,"
+                        "sequence,captured_at) VALUES(:id,:team,:me,:conv,'lead',:key,:content,"
+                        ":content,'text',:seq,now()) RETURNING *",
                         id=uuid4(),
                         conv=lead["conversation_id"],
                         key=uuid4(),

@@ -5,6 +5,9 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { cx, focusRing } from "../ui/cx";
 import { InboxIcon, MicIcon, PeopleIcon, PersonIcon } from "./nav-icons";
+import { useDeviceQueue } from "../device/device-queue";
+import { useMinuteClock } from "../device/sync-panel";
+import { isUnuploadable, stageOf } from "@/lib/local-queue/time";
 import { useShell } from "./shell-provider";
 
 type NavItem = { href: string; label: string; icon: ReactNode; badge?: boolean };
@@ -32,7 +35,18 @@ export function isActive(pathname: string, href: string): boolean {
  */
 export function BottomNav() {
   const pathname = usePathname();
-  const { pendingCount } = useShell();
+  const { pendingCount, current } = useShell();
+  const queue = useDeviceQueue();
+  // 本机的转写失败也属于“需要重试”，算进角标（Designer 界面 6）。
+  const localRetry = queue.items.filter(
+    (item) => item.state === "transcribe_failed" && item.exhibitionId === current?.id,
+  ).length;
+  const badgeCount = (pendingCount ?? 0) + localRetry;
+  // 有内容 24 小时内删除时，别的标签页上“记录”带红点（17-04；被移除成员的内容不触发）。
+  const now = useMinuteClock();
+  const urgent = queue.items.some(
+    (item) => !isUnuploadable(item) && stageOf(item, now) === "warning",
+  );
   return (
     <nav
       aria-label="主导航"
@@ -41,7 +55,8 @@ export function BottomNav() {
       <ul className="m-0 mx-auto grid w-full max-w-xl list-none grid-cols-4 p-0">
         {items.map((item) => {
           const active = isActive(pathname, item.href);
-          const count = item.badge && pendingCount ? pendingCount : 0;
+          const count = item.badge ? badgeCount : 0;
+          const dot = item.href === "/record" && urgent && !active;
           return (
             <li key={item.href}>
               <Link
@@ -64,6 +79,12 @@ export function BottomNav() {
                 ) : null}
                 <span className="relative">
                   {item.icon}
+                  {dot ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-1 size-2.5 rounded-full border-2 border-surface bg-alert"
+                    />
+                  ) : null}
                   {count > 0 ? (
                     <span
                       aria-hidden="true"
@@ -76,6 +97,7 @@ export function BottomNav() {
                 <span>
                   {item.label}
                   {count > 0 ? <span className="sr-only">，{count} 条</span> : null}
+                  {dot ? <span className="sr-only">，有内容 24 小时内删除</span> : null}
                 </span>
               </Link>
             </li>

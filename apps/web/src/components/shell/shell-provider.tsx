@@ -11,13 +11,19 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { apiRequest, resetMembership } from "@/lib/api-client";
+import type { DataFlow } from "@/content/data-use-notice";
+import { ApiError, apiRequest, resetMembership } from "@/lib/api-client";
 import { forgetJoins } from "@/lib/join-in-flight";
+import { getMeta, setMeta } from "@/lib/local-queue/store";
+import { readFailureText } from "@/lib/request-failure";
+import { DeviceQueueProvider, forgetDeviceSession, type CaptureBase } from "../device/device-queue";
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
-import { getSupabase } from "@/lib/supabase";
+import { takeFlashNotice } from "@/lib/flash-notice";
+import { clearSignup } from "@/lib/pending-signup";
+import { loginReachable, shellSnapshotKey, signOutWithStatus } from "@/lib/sign-out";
+import { Button } from "../ui/button";
 import { useOnForeground } from "@/lib/use-on-foreground";
 import { useAuth } from "../auth-provider";
-import type { SyncStatus } from "../ui/sync-pill";
 import { usePendingCount } from "./use-pending-count";
 
 /** GET /api/v1/me 的响应（EA-02a）。外壳只用到身份和团队名，其余字段由各页面按需读取。 */
@@ -25,24 +31,27 @@ export type Me = {
   user_id: string;
   display_name: string;
   role: "admin" | "member";
+  /** 存下内容时记下它（EA-08）：上传时原样放进 X-Membership-Epoch。 */
+  membership_epoch: string;
   team: { id: string; name: string; company_name: string; can_edit: boolean };
+  /** 录音和文字会发给谁（架构师 Q21）：数据去向说明按它选写法。 */
+  data_flow?: DataFlow;
 };
+
+/** 外壳最后一次读到的数据，按账号存在手机上：离线打开时用它，录音和打字照常可用（EA-08）。 */
+type ShellSnapshot = { me: Me; exhibitions: Exhibition[]; currentId: string | null };
+
+const snapshotKey = shellSnapshotKey;
+
+/** 没有回应或超时（不是服务器明确的回答）：可以退回手机上存的外壳数据。 */
+function offlineFailure(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 0;
+}
 
 type ExhibitionPage = { items: Exhibition[]; next_offset: number | null };
 
 /** 外壳一次读取的展会数量：后端单页上限 100，足够覆盖切换列表；更多的在“我的展会”分页查看。 */
 const SHELL_EXHIBITION_LIMIT = 100;
-
-/** 同步状态：EA-08 的本地队列上线前固定为“已全部上传”，接口见 SyncStatus。 */
-const SYNC_STATUS: SyncStatus = { kind: "synced" };
-
-/**
- * 待处理数量的读取函数。“本人待办”汇总接口随 EA-07 的待处理项一起做，在那之前返回 null（不显示角标）。
- * 刷新机制（回到前台 + 定时）已经接好，EA-07 只需要把这里换成真实请求。
- */
-async function loadPendingCount(): Promise<number | null> {
-  return null;
-}
 
 export type ShellState = {
   /** loading：首次读取中；ready：可用；error：读取失败，可 reload 重试。 */
@@ -61,8 +70,10 @@ export type ShellState = {
   switchExhibition: (id: string) => Promise<boolean>;
   /** 新建或修改展会后更新外壳里的列表和当前展会，不必重新读取全部数据。 */
   upsertExhibition: (row: Exhibition) => void;
-  sync: SyncStatus;
+  /** 服务器上的“等你处理”（`GET /me/pending` 的 needs_action，EA-07）；本机的转写失败另算。 */
   pendingCount: number | null;
+  /** 外壳数据来自手机上存的副本（离线打开）。 */
+  offline: boolean;
   /** 切换/选择展会面板是否打开。放在外壳里：顶部条和页面正文的“选择展会”按钮打开的是同一个面板。 */
   switcherOpen: boolean;
   setSwitcherOpen: (open: boolean) => void;
@@ -89,17 +100,63 @@ export function useShell(): ShellState {
  *
  * 用户隔离：按用户 id 作为 key 重建状态，换账号时上一个账号的展会不会短暂显示给新账号。
  */
+/**
+ * 这个页面里已经离线退出过（模块变量）：之后在这个页面里怎么点“返回”，外壳都只显示“已退出登录”，
+ * 不再画任何需要登录的页面。整页重新加载（转到登录页、刷新）后自然清掉。
+ */
+let signedOutHere = false;
+
+/** 只在测试里用：把“已离线退出”的标记清掉。 */
+export function resetSignedOutForTests(): void {
+  signedOutHere = false;
+}
+
+/**
+ * 退出成功后，把内存里还记着的上一个账号都清掉（离线时页面不整页跳转，这些不会自己消失）：
+ * 成员身份缓存、正在路上的加入团队结果、跨页提示、注册中的邮箱、同步引擎。外壳的展会、本人和
+ * 团队数据在 `ShellStateProvider` 里，会话一没有它就整个卸载。手机上的副本 `signOutThisDevice` 已删。
+ */
+function forgetAccountInMemory(): void {
+  resetMembership();
+  // 正在路上的加入团队结果属于这个账号，退出后不能显示给下一个登录的人（D4 条件 2）。
+  forgetJoins();
+  takeFlashNotice();
+  clearSignup();
+  forgetDeviceSession();
+}
+
 export function AppShellRoot({ children }: { children: ReactNode }) {
   const { session, loading, error } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const signingOutRef = useRef(false);
+  const [signedOut, setSignedOut] = useState(signedOutHere);
 
   useEffect(() => {
-    if (loading || session || error || signingOutRef.current) return;
+    if (loading || session || error || signingOutRef.current || signedOut) return;
     router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-  }, [loading, session, error, pathname, router]);
+  }, [loading, session, error, pathname, router, signedOut]);
 
+  /**
+   * 退出已经完成（本机内容、清单、会话和手机上的账号数据都清了）之后去哪（PO 验收 8）：
+   * 在线 → 和以前一样立刻转到 `/login`，前面不加任何检查；离线（`offline`：`navigator.onLine` 为 false，
+   * 或退出请求没有回应）→ 不跳转，就在这一页显示“已退出登录”。历史记录的处理见 `trapHistory`。
+   */
+  const afterSignOut = useCallback(
+    async (offline: boolean) => {
+      forgetAccountInMemory();
+      if (!offline) {
+        router.replace("/login");
+        return;
+      }
+      signedOutHere = true;
+      trapHistory();
+      setSignedOut(true);
+    },
+    [router],
+  );
+
+  if (signedOut) return <SignedOutScreen />;
   if (loading || !session)
     return (
       <main className="grid min-h-dvh place-items-center bg-paper px-4 font-sans text-body text-ink-2">
@@ -114,9 +171,128 @@ export function AppShellRoot({ children }: { children: ReactNode }) {
       userId={session.user.id}
       email={session.user.email ?? ""}
       signingOutRef={signingOutRef}
+      afterSignOut={afterSignOut}
     >
       {children}
     </ShellStateProvider>
+  );
+}
+
+/**
+ * “已退出登录”显示期间，“返回”（按一次或几次）都留在这一页（PO 验收 8；QA EA-QA-21 第 3 次中期）。
+ *
+ * 为什么要这样：上一条历史记录可能属于**别的文档**——例如整页打开的 `/me` 上直接退出，再往前是上一次
+ * 整页加载的页面。“返回”到那里要从服务器取页面，离线时只会落到浏览器的离线页；而从记录页点进“我的”
+ * 再“放弃并退出”时，上一条是同一个文档里的应用内页面，“返回”由外壳接住，所以两条路以前不一样。
+ *
+ * 做法：把当前记录换成 `/login`（刷新时打开的是登录页），再压一条同网址的记录；“返回”只会退到刚才那条
+ * （同一个文档，不离开页面），`popstate` 时再压一条。真正去登录页时先 `releaseHistory()` 拆掉。
+ */
+let trapListener: (() => void) | null = null;
+
+function trapHistory(): void {
+  window.history.replaceState(window.history.state, "", "/login");
+  window.history.pushState(window.history.state, "", "/login");
+  if (trapListener) return;
+  trapListener = () => window.history.pushState(window.history.state, "", "/login");
+  window.addEventListener("popstate", trapListener);
+}
+
+/**
+ * 拆掉“返回”陷阱，整页换成登录页：先退掉多压的那条记录，再替换剩下的那条，历史里只留一条登录页，
+ * 之后在登录页“返回”一切照常（回到退出之前更早的页面）。
+ */
+function leaveToLogin(): void {
+  if (trapListener) window.removeEventListener("popstate", trapListener);
+  const hadTrap = trapListener !== null;
+  trapListener = null;
+  signedOutHere = false;
+  if (!hadTrap) {
+    window.location.replace("/login");
+    return;
+  }
+  let gone = false;
+  const go = () => {
+    if (gone) return;
+    gone = true;
+    window.removeEventListener("popstate", go);
+    window.location.replace("/login");
+  };
+  window.addEventListener("popstate", go);
+  window.history.back();
+  // 万一浏览器没有发 popstate：稍后照样替换。
+  window.setTimeout(go, 400);
+}
+
+/**
+ * 离线退出后的整页（Designer 2026-12-23）：和“先建一个展会”空状态一样居中——标题、正文、一个按钮；
+ * 没有顶部条、底部导航，没有上一个账号的任何东西（这里根本不画外壳，旧的页面已经卸载）。
+ * 出现时焦点到标题，读屏先读“已退出登录”。
+ *
+ * 去登录页：自动（`online` 事件）和“去登录”按钮走同一个条件——先确认 `/login` 打得开
+ * （`loginReachable`）才整页转过去，绝不把人送到浏览器的离线页。按钮点了还是打不开：页面不动，
+ * 正文下面一行“还是连接不上，请检查网络后再试一次。”，按钮可以再点。
+ */
+function SignedOutScreen() {
+  const title = useRef<HTMLHeadingElement>(null);
+  const [retryFailed, setRetryFailed] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    title.current?.focus();
+    const tryLeave = () => {
+      void loginReachable().then((ok) => {
+        if (ok) leaveToLogin();
+      });
+    };
+    window.addEventListener("online", tryLeave);
+    // 每 30 秒真的试一次（不看 navigator.onLine，它可能误报离线；QA ③）。页面在后台时不试。
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void loginReachable(fetch, undefined, true).then((ok) => {
+        if (ok) leaveToLogin();
+      });
+    }, 30_000);
+    return () => {
+      window.removeEventListener("online", tryLeave);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  async function goToLogin() {
+    if (checking) return;
+    setChecking(true);
+    // 按钮不看 navigator.onLine，一定真的试一次（QA ③）。
+    const ok = await loginReachable(fetch, undefined, true);
+    if (ok) {
+      leaveToLogin();
+      return;
+    }
+    setChecking(false);
+    setRetryFailed(true);
+  }
+
+  return (
+    <main className="grid min-h-dvh place-items-center bg-paper px-4 font-sans text-body text-ink">
+      <div className="grid justify-items-center gap-3 px-4 py-10 text-center">
+        <h1 ref={title} tabIndex={-1} className="m-0 text-title font-bold text-ink outline-none">
+          已退出登录
+        </h1>
+        <p className="m-0 max-w-xs text-meta text-muted">
+          现在连接不上，登录页暂时打不开。连上后会自动转到登录页。
+        </p>
+        {retryFailed ? (
+          <p role="alert" className="m-0 max-w-xs text-meta text-alert-ink">
+            还是连接不上，请检查网络后再试一次。
+          </p>
+        ) : null}
+        <div className="mt-1">
+          <Button size="lg" loading={checking} onClick={() => void goToLogin()}>
+            去登录
+          </Button>
+        </div>
+      </div>
+    </main>
   );
 }
 
@@ -124,14 +300,16 @@ function ShellStateProvider({
   userId,
   email,
   signingOutRef,
+  afterSignOut,
   children,
 }: {
   userId: string;
   email: string;
   signingOutRef: React.RefObject<boolean>;
+  /** 退出成功之后：转到登录页，或离线时在原地显示“已退出登录”（`AppShellRoot`）。 */
+  afterSignOut: (offline: boolean) => Promise<void>;
   children: ReactNode;
 }) {
-  const router = useRouter();
   const [status, setStatus] = useState<ShellState["status"]>("loading");
   const [error, setError] = useState("");
   const [me, setMe] = useState<Me | null>(null);
@@ -140,11 +318,12 @@ function ShellStateProvider({
   const [attempt, setAttempt] = useState(0);
   // 回到前台时的重新读取是“安静的”：读取失败不把整页换成出错（页面上已有可用的数据），下次回来再读。
   const silent = useRef(false);
-  const currentId = useRef<string | null>(null);
+  const currentIdRef = useRef<string | null>(null);
   useEffect(() => {
-    currentId.current = current?.id ?? null;
+    currentIdRef.current = current?.id ?? null;
   }, [current]);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [offline, setOffline] = useState(false);
   // 递增的“票号”：只接受最后一次读取或切换的结果，旧响应晚到时丢弃。
   const generation = useRef(0);
   // 切换展会单独计票：切换不能作废正在进行的首次读取，反之亦然。
@@ -165,7 +344,7 @@ function ShellStateProvider({
         if (stale()) return;
         // 回到前台的重新读取：用户在本次使用中选的展会不能被选择规则改掉（规则只在外壳加载时用一次），
         // 所以以界面上的当前展会为准，只更新它的资料；它已被删除或没有权限时才重新按规则选。
-        const lastId = (quiet && currentId.current) || profile.last_exhibition_id;
+        const lastId = (quiet && currentIdRef.current) || profile.last_exhibition_id;
         let candidates = page.items;
         if (lastId && !candidates.some((item) => item.id === lastId)) {
           // “最近打开”的展会不在第一页：先单独读取，选择规则第 1 条要看它是否在展期内。
@@ -176,7 +355,9 @@ function ShellStateProvider({
           if (stale()) return;
           if (last) candidates = [...candidates, last];
         }
-        const kept = quiet ? candidates.find((item) => item.id === currentId.current) : undefined;
+        const kept = quiet
+          ? candidates.find((item) => item.id === currentIdRef.current)
+          : undefined;
         const choice = kept
           ? { id: kept.id, changed: false }
           : chooseCurrentExhibition(
@@ -196,10 +377,30 @@ function ShellStateProvider({
         setExhibitions(candidates);
         setCurrent(chosen);
         setError("");
+        setOffline(false);
         setStatus("ready");
+        void setMeta<ShellSnapshot>(snapshotKey(userId), {
+          me: meBody,
+          exhibitions: candidates,
+          currentId: chosen?.id ?? null,
+        }).catch(() => undefined);
       } catch (err) {
         if (stale() || quiet) return;
-        setError(err instanceof Error ? err.message : "加载失败。");
+        // 离线打开：用手机上存的外壳数据，记录照常可用；内容存在手机上，联网后上传（EA-08）。
+        if (offlineFailure(err)) {
+          const cached = await getMeta<ShellSnapshot>(snapshotKey(userId)).catch(() => null);
+          if (stale()) return;
+          if (cached) {
+            setMe(cached.me);
+            setExhibitions(cached.exhibitions);
+            setCurrent(cached.exhibitions.find((item) => item.id === cached.currentId) ?? null);
+            setError("");
+            setOffline(true);
+            setStatus("ready");
+            return;
+          }
+        }
+        setError(readFailureText(err));
         setStatus("error");
       }
     })();
@@ -242,8 +443,7 @@ function ShellStateProvider({
         setError("");
         return true;
       } catch (err) {
-        if (ticket === switchGeneration.current)
-          setError(err instanceof Error ? err.message : "切换展会失败。");
+        if (ticket === switchGeneration.current) setError(readFailureText(err));
         return false;
       }
     },
@@ -261,19 +461,38 @@ function ShellStateProvider({
 
   const signOut = useCallback(async () => {
     signingOutRef.current = true;
-    const { error: failure } = await getSupabase().auth.signOut({ scope: "local" });
+    const { failure, offline } = await signOutWithStatus();
     if (failure) {
       signingOutRef.current = false;
-      return "退出失败，请重试。";
+      return failure;
     }
-    resetMembership();
-    // 正在路上的加入团队结果属于这个账号，退出后不能显示给下一个登录的人（D4 条件 2）。
-    forgetJoins();
-    router.replace("/login");
+    await afterSignOut(offline);
     return null;
-  }, [router, signingOutRef]);
+  }, [afterSignOut, signingOutRef]);
 
+  const currentId = current?.id ?? null;
+  const loadPendingCount = useCallback(async () => {
+    if (!currentId) return null;
+    const body = (await apiRequest(`/me/pending?exhibition_id=${currentId}`)) as {
+      needs_action: number;
+    };
+    return body.needs_action;
+  }, [currentId]);
   const pendingCount = usePendingCount(loadPendingCount);
+
+  const base = useMemo<CaptureBase | null>(
+    () =>
+      me
+        ? {
+            userId: me.user_id,
+            teamId: me.team.id,
+            teamName: me.team.name,
+            epoch: me.membership_epoch,
+            exhibition: current ? { id: current.id, timezone: current.timezone } : null,
+          }
+        : null,
+    [me, current],
+  );
 
   const value = useMemo<ShellState>(
     () => ({
@@ -286,8 +505,8 @@ function ShellStateProvider({
       current,
       switchExhibition,
       upsertExhibition,
-      sync: SYNC_STATUS,
       pendingCount,
+      offline,
       switcherOpen,
       setSwitcherOpen,
       signOut,
@@ -303,9 +522,14 @@ function ShellStateProvider({
       switchExhibition,
       upsertExhibition,
       pendingCount,
+      offline,
       switcherOpen,
       signOut,
     ],
   );
-  return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;
+  return (
+    <ShellContext.Provider value={value}>
+      <DeviceQueueProvider base={base}>{children}</DeviceQueueProvider>
+    </ShellContext.Provider>
+  );
 }

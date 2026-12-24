@@ -30,6 +30,13 @@ export type SheetProps = {
    * 焦点留在原来的按钮上，失败后仍在主按钮上。
    */
   busy?: boolean;
+  /**
+   * 不放右上“关闭”（数据去向说明 21-12、写入失败 08-05）：只能用面板里的按钮离开。
+   * Esc 和点遮罩仍调用 onClose，由调用方决定它们等于哪个按钮。
+   */
+  hideClose?: boolean;
+  /** 阻断型面板（`alertdialog`，例如 08-05 写入失败）：读屏立即朗读。 */
+  alert?: boolean;
   className?: string;
 };
 
@@ -53,6 +60,8 @@ export function Sheet({
   children,
   closeLabel = "关闭",
   busy = false,
+  hideClose = false,
+  alert = false,
   className,
 }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -100,6 +109,7 @@ export function Sheet({
   return (
     <dialog
       ref={ref}
+      role={alert ? "alertdialog" : undefined}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       // Esc：阻止浏览器自行关闭，改为通知调用方，保证 DOM 状态和 React 状态不分叉。
@@ -156,9 +166,11 @@ export function Sheet({
           >
             {title}
           </h2>
-          <Button ref={closeRef} variant="ghost" onClick={onClose} className="-mr-2 shrink-0">
-            {closeLabel}
-          </Button>
+          {hideClose ? null : (
+            <Button ref={closeRef} variant="ghost" onClick={onClose} className="-mr-2 shrink-0">
+              {closeLabel}
+            </Button>
+          )}
         </div>
         {description ? (
           <div

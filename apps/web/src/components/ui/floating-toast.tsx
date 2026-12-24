@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { cx, focusRing } from "./cx";
 import { AlertIcon, InfoIcon } from "./icons";
+import { KeepTogether } from "./keep-together";
 
 export type FloatingToastProps = {
   /** 一句话；null 或空串时不显示。 */
@@ -69,7 +70,7 @@ export function FloatingToast({
           {tone === "fail" ? <AlertIcon /> : <InfoIcon />}
         </span>
         <p className={cx("m-0 min-w-0 flex-1 [overflow-wrap:anywhere]", action && "py-2")}>
-          {text}
+          <KeepTogether text={text} />
         </p>
         {action ? (
           <button

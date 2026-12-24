@@ -198,62 +198,85 @@ class LeadService:
                 "messages": [message_view(repo.actor, r) for r in rows],
             }
 
-    async def resolve(
-        self, message_id: UUID, target: str, lead_id: UUID | None, epoch: UUID | None = None
+    async def review(
+        self,
+        request_id: UUID,
+        records: list[tuple[UUID, str]],
+        target: str,
+        lead_id: UUID | None,
+        epoch: UUID | None = None,
     ) -> dict:
-        """显式分配公共原文；同一短事务内复制原文并记录分配结果。
+        """提交核对后的文字（EA-07，架构师 Q14）：一个请求、一个编号、一张回执、一个事务。
 
-        不让模型猜客户。先锁公共会话，再锁目标客户；重复选择返回原结果，
-        不同选择返回冲突。类似 .NET 的事务用例，await 不表示另开事务。
-        新客户 ID 由客户端生成，网络重试复用；分配失败连新建客户一起回滚。
+        ``records``：这一项包含的记录和各自核对后的文字（M1 只有一条；同组时每条带自己的文字）。
+        ``target``：``new``（``lead_id`` 是前端生成的新客户 ID）/ ``existing`` / ``note``。
 
-        复制出的记录保留原文的录入人和时间（ADR 0014 第 5 节）：Excel 的记录时间、录入人
-        和“谁能确认这条记录触发的草稿”都不因分配而改变。原文录入人不是本人时
-        （管理员分配从被移除成员转交来的随手记），数据库只允许管理员这样写。
+        事务内的顺序：加载 Actor 并比较 epoch → **先占回执**（加载 Actor 之后的第一条业务语句，
+        EA-22 第 3 条：两个相同的请求在回执主键上排队，不在行锁上）→ 锁本人的随手记会话
+        （增补 A.3：改文字和分配用同一把锁）→ 校验 → 改 ``content`` → 分配 → 客户会话里
+        同一事务登记整理（PR #41 的 ``reconcile``，运行编号由服务器生成）。
+
+        重放（回执已存在）：只读这些记录的当前状态返回，什么都不改。
+        ``original_content`` 永不改。失败（校验、冲突、权限）整个事务回滚，回执一起消失。
         """
         dispatch = Dispatch()
         async with self.unit() as repo:
-            resolved = await self._resolve(repo, message_id, target, lead_id, epoch, dispatch)
+            require_epoch(repo.actor, epoch)
+            if not await repo.claim(request_id, ReceiptKind.REVIEW_SUBMIT):
+                return await self._review_state(repo, [message_id for message_id, _ in records])
+            ids = [message_id for message_id, _ in records]
+            sources = [await repo.message(message_id) for message_id in ids]
+            conversations = {source["conversation_id"] for source in sources}
+            if len(conversations) != 1 or any(s["lead_id"] is not None for s in sources):
+                raise Conflict("只能提交同一个随手记里的待处理项。")
+            await repo.conversation(conversations.pop(), lock=True)
+            sources = [await repo.message(message_id) for message_id in ids]
+            for source in sources:
+                if source["notes_holder_id"] != repo.actor.user_id:
+                    raise Forbidden()
+                if source["resolution"] not in ("needs_selection", "note"):
+                    raise Conflict("这条记录已分配或目标客户已删除，请重新加载核对。")
+            texts = dict(records)
+            for source in sources:
+                if source["content"] != texts[source["id"]]:
+                    await repo.update_content(source["id"], texts[source["id"]])
+            sources = sorted(
+                [await repo.message(message_id) for message_id in ids],
+                key=lambda row: row["sequence"],
+            )
+            if target == "note":
+                for source in sources:
+                    if source["resolution"] != "note":
+                        await repo.resolve_message(source["id"], "note", None)
+            else:
+                exhibition_id = sources[0]["exhibition_id"]
+                if target == "new":
+                    await repo.create(exhibition_id, lead_id)
+                lead = await repo.lead(lead_id, lock=True)
+                if lead["exhibition_id"] != exhibition_id:
+                    raise Conflict("请选择当前展会的客户。")
+                for source in sources:
+                    routed = await repo.submit(
+                        lead["conversation_id"], uuid4(), source["content"], copy_from=source
+                    )
+                    await repo.resolve_message(source["id"], "customer", routed["id"])
+                # 整组只登记一次整理（触发记录是组里最后复制的那条，增补 A.4）。
+                await self._reconcile(repo, lead, dispatch)
+            view = await self._review_state(repo, ids)
         self._dispatch(dispatch)
-        return resolved
+        return view
 
-    async def _resolve(
-        self,
-        repo,
-        message_id: UUID,
-        target: str,
-        lead_id: UUID | None,
-        epoch: UUID | None,
-        dispatch: Dispatch,
-    ) -> dict:
-        require_epoch(repo.actor, epoch)
-        source = await repo.message(message_id)
-        if source["lead_id"] is not None:
-            raise Conflict("只有展会公共记录需要选择客户。")
-        await repo.conversation(source["conversation_id"], lock=True)
-        source = await repo.message(message_id)
-        if source["resolution"] != "needs_selection":
-            if source["resolution"] == "note" and target == "note":
-                return source
-            if source["resolution"] == "customer" and source["routed_message_id"]:
-                routed = await repo.message(source["routed_message_id"])
-                if target != "note" and routed["lead_id"] == lead_id:
-                    return {**source, "routed_lead_id": lead_id}
-            raise Conflict("这条记录已分配或目标客户已删除，请重新加载核对。")
-        if target == "note":
-            return await repo.resolve_message(message_id, "note", None)
-        if target == "new":
-            await repo.create(source["exhibition_id"], lead_id)
-        lead = await repo.lead(lead_id, lock=True)
-        if lead["exhibition_id"] != source["exhibition_id"]:
-            raise Conflict("请选择当前展会的客户。")
-        routed = await repo.submit(
-            lead["conversation_id"], uuid4(), source["content"], copy_from=source
-        )
-        resolved = await repo.resolve_message(message_id, "customer", routed["id"])
-        # 分配到客户也在同一事务登记整理（触发记录是刚复制的这条，即会话里最新的一条）。
-        await self._reconcile(repo, lead, dispatch)
-        return {**resolved, "routed_lead_id": lead["id"]}
+    @staticmethod
+    async def _review_state(repo, ids: list[UUID]) -> dict:
+        """提交核对后的文字的响应：这些记录的当前状态（重放时也是这个，只读）。"""
+        items = []
+        for message_id in ids:
+            row = await repo.message(message_id)
+            routed_lead = None
+            if row["routed_message_id"] is not None:
+                routed_lead = (await repo.message(row["routed_message_id"]))["lead_id"]
+            items.append({**message_view(repo.actor, row), "routed_lead_id": routed_lead})
+        return {"records": items}
 
     async def delete_public_message(self, message_id: UUID) -> None:
         """锁公共会话后删除展会原文，避免与并发分配交错；客户副本不受影响。"""
@@ -306,6 +329,9 @@ class LeadService:
         content: str,
         epoch: UUID | None = None,
         client_captured_at: datetime | None = None,
+        *,
+        capture_kind: str = "text",
+        capture_group_id: UUID | None = None,
     ) -> dict:
         """提交一条记录。客户会话：同一事务登记（或更新）整理运行，提交后交给执行器就返回。
 
@@ -318,10 +344,24 @@ class LeadService:
             conversation = await repo.conversation(conversation_id)
             if conversation["lead_id"] is None:
                 await repo.conversation(conversation_id, lock=True)
-                message = await repo.submit(conversation_id, client_id, content, client_captured_at)
+                message = await repo.submit(
+                    conversation_id,
+                    client_id,
+                    content,
+                    client_captured_at,
+                    capture_kind=capture_kind,
+                    capture_group_id=capture_group_id,
+                )
                 return message_view(repo.actor, message, names=await repo.member_names())
             lead = await repo.lead(conversation["lead_id"], lock=True)
-            message = await repo.submit(conversation_id, client_id, content, client_captured_at)
+            message = await repo.submit(
+                conversation_id,
+                client_id,
+                content,
+                client_captured_at,
+                capture_kind=capture_kind,
+                capture_group_id=capture_group_id,
+            )
             await self._reconcile(repo, lead, dispatch)
             state = await customer_processing(repo, lead)
             view = {
@@ -329,6 +369,113 @@ class LeadService:
                 "processing": state.summary(),
             }
         self._dispatch(dispatch)
+        return view
+
+    async def pending(self, exhibition_id: UUID) -> dict:
+        """“我的待处理”（EA-07，增补 A.6、B.3，ADR 0017）：本人、这个展会。
+
+        分组（states.md §2）：
+        - ``review``：核对文字，本人持有的未分配随手记（含转交来的，PO D4；录入人仍是原作者）；
+        - ``confirm``：轮到本人确认的待确认草稿；
+        - ``retry`` / ``processing``：本人录入的记录还没进到客户资料里的客户，按客户合成一项
+          （“重新整理”是每位客户一个动作，states.md §4.2）；状态和客户详情同一个函数
+          （``customer_processing``）；
+        - ``notes_count``：本人持有的展会笔记条数（入口“展会笔记（N）”，不算角标）。
+
+        ``needs_action`` = 需要动手的项数（需要重试 + 核对文字 + 确认资料），不含处理中；
+        和首页 ``summary`` 用同一个函数（``_needs_action``），两边不会不一致。
+        会返回整理状态，所以先接手本团队中断的运行（ADR 0017）。
+        """
+        await self._resume_stale()
+        async with self.unit() as repo:
+            exhibition = await repo.exhibition(exhibition_id)
+            names = await repo.member_names()
+            groups = await self._pending_groups(repo, exhibition_id, names)
+            view = {
+                **groups,
+                "needs_action": _needs_action(groups),
+                "exhibition_timezone": exhibition["timezone"],
+            }
+        return view
+
+    async def summary(self, exhibition_id: UUID) -> dict:
+        """首页三个数字（EA-17 验收 1，PO D9，架构师）：都只算本人、这个展会。
+
+        ``needs_action`` 和待处理角标同一个函数；``recorded_today``、``confirmed`` 的口径见
+        ``repo.summary_counts``。会返回整理状态，所以先接手中断的运行。
+        """
+        await self._resume_stale()
+        async with self.unit() as repo:
+            counts = await repo.summary_counts(exhibition_id)
+            groups = await self._pending_groups(repo, exhibition_id, None)
+            view = {
+                "recorded_today": counts["recorded_today"],
+                "needs_action": _needs_action(groups),
+                "confirmed": await repo.count_confirmed(
+                    exhibition_id, confirmed_by=repo.actor.user_id
+                ),
+                "exhibition_timezone": counts["exhibition_timezone"],
+            }
+        return view
+
+    @staticmethod
+    async def _pending_groups(repo, exhibition_id: UUID, names: dict[UUID, str] | None) -> dict:
+        await repo.exhibition(exhibition_id)
+        names = names or {}
+        review = [
+            {
+                **message_view(repo.actor, row, names=names),
+                "is_mine": row["created_by"] == repo.actor.user_id,
+            }
+            for row in await repo.pending_notes(exhibition_id, "needs_selection")
+        ]
+        notes = await repo.pending_notes(exhibition_id, "note")
+        confirm = [
+            {
+                "draft_id": draft["id"],
+                "lead_id": draft["lead_id"],
+                "company": (draft["candidate_data"] or {}).get("company"),
+                "contact_name": (draft["candidate_data"] or {}).get("contact_name"),
+                "created_at": draft["created_at"],
+            }
+            for draft in await repo.my_pending_drafts(exhibition_id)
+        ]
+        retry, processing = [], []
+        for lead_id in await repo.leads_with_my_unprocessed(exhibition_id):
+            lead = await repo.lead(lead_id)
+            state = (await customer_processing(repo, lead)).summary()
+            data = lead["confirmed_data"] or {}
+            pending = await repo.pending(lead_id)
+            shown = (pending["candidate_data"] if pending else None) or data
+            item = {
+                "lead_id": lead_id,
+                "company": shown.get("company"),
+                "contact_name": shown.get("contact_name"),
+                "count": state["count"],
+                "failure_kind": state["failure_kind"],
+            }
+            if state["state"] == "processing":
+                processing.append(item)
+            elif state["state"] == "failed":
+                retry.append(item)
+        return {
+            "retry": retry,
+            "review": review,
+            "confirm": confirm,
+            "processing": processing,
+            "notes_count": len(notes),
+        }
+
+    async def notes(self, exhibition_id: UUID) -> dict:
+        """本人持有的、这个展会的展会笔记（D3b：“待处理 › 展会笔记（N）”），从新到旧。"""
+        async with self.unit() as repo:
+            exhibition = await repo.exhibition(exhibition_id)
+            names = await repo.member_names()
+            rows = await repo.pending_notes(exhibition_id, "note")
+            view = {
+                "items": [message_view(repo.actor, row, names=names) for row in reversed(rows)],
+                "exhibition_timezone": exhibition["timezone"],
+            }
         return view
 
     async def run(self, run_id: UUID) -> dict:
@@ -745,6 +892,11 @@ class LeadService:
                     "export_row_skipped lead_id=%s error_type=%s", row["id"], type(exc).__name__
                 )
         return exported, skipped, exhibition["timezone"]
+
+
+def _needs_action(groups: dict) -> int:
+    """角标和首页“等你处理”：需要重试 + 核对文字 + 确认资料，不含处理中（PO 2026-12-22）。"""
+    return len(groups["retry"]) + len(groups["review"]) + len(groups["confirm"])
 
 
 def lead_view(actor: Actor, lead: dict, names: dict[UUID, str] | None = None) -> dict:

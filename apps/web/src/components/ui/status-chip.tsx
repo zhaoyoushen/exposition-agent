@@ -9,12 +9,14 @@ import { AlertIcon, CheckIcon, DotIcon, RingIcon, SpinnerIcon } from "./icons";
  * - review：待核对文字 / 待确认（白底黄框 + 空心圈）；
  * - confirmed：已确认（展位绿 + 对勾）；
  * - failed：转写失败 · 整理失败 · 明天删除 · 无法上传（警示红 + 感叹号）；
- * - note：时间已校正等只提示、不需要操作的灰色标签（无图形）。
+ * - note：时间已校正等只提示、不需要操作的灰色标签（无图形）；
+ * - due：第 5 天起写删除时间、“已到期，等待上传”（黄底、signal-ink 字、不带实心点，states.md §1.1）。
  *
  * 后端状态到这组语气和用词的映射不在这里做，留给 lib/record-status.ts（visual-direction §4.5），
  * 这样组件只关心“怎么显示”，文案集中在一处。
  */
-export type StatusTone = "local" | "processing" | "review" | "confirmed" | "failed" | "note";
+export type StatusTone =
+  "local" | "processing" | "review" | "confirmed" | "failed" | "note" | "due";
 
 // 外观已由 Designer 确认。文字色一律用对应的 *-ink 令牌保证对比度。
 // 所有语气都有 1.5px 边框（多数透明），这样带黄框的“待确认”和其他标签在同一行里一样高。
@@ -25,6 +27,7 @@ const toneClass: Record<StatusTone, string> = {
   confirmed: "border-transparent bg-booth-tint text-booth-deep",
   failed: "border-transparent bg-alert-tint text-alert-ink",
   note: "border-transparent bg-neutral-tint text-ink-2",
+  due: "border-transparent bg-signal-tint text-signal-ink",
 };
 
 const toneIcon: Record<StatusTone, ReactNode> = {
@@ -34,6 +37,7 @@ const toneIcon: Record<StatusTone, ReactNode> = {
   confirmed: <CheckIcon />,
   failed: <AlertIcon />,
   note: null,
+  due: null,
 };
 
 export type StatusChipProps = {
