@@ -158,6 +158,10 @@ export function DraftReview({
   // 拆分面板打开期间提示被后台读取拿掉时，面板仍用打开时的那条提示（内容不变）。
   const [shownPrompt, setShownPrompt] = useState(draft.split_prompt ?? null);
   const [splitOpen, setSplitOpen] = useState(false);
+  // 拆分面板打开那一刻页面显示的草稿（Designer 复核 1f44ebc）：拆分请求只带这一份。面板开着时后台读取
+  // （整理中每 4 秒）可能把表单换成同事刚存的新草稿，带新的 revision 发出去服务器就会接受，同事的修改
+  // 悄悄丢掉；带打开时的那一份，服务器拒绝，照常走冲突处理。和“已经被拆分了”面板定住内容是同一条规则。
+  const [splitShown, setSplitShown] = useState({ id: draft.id, revision: draft.revision });
   const [leaveOpen, setLeaveOpen] = useState(false);
   // 提交之后的重新读取失败（Designer 验收必须改 3）：单独一句“连接不上……”和“再试一次”，页面内容保留。
   const [readFailed, setReadFailed] = useState(false);
@@ -549,7 +553,10 @@ export function DraftReview({
           undecided={splitUndecided}
           deciding={deciding}
           error={decideError}
-          onSplit={() => setSplitOpen(true)}
+          onSplit={() => {
+            setSplitShown({ id: draft.id, revision: draft.revision });
+            setSplitOpen(true);
+          }}
           onNotMultiple={() => void notMultiple()}
         />
       ) : null}
@@ -671,7 +678,7 @@ export function DraftReview({
           open={splitOpen}
           prompt={shownPrompt}
           manuallyEdited={draft.revision > 1 || dirty}
-          shown={{ id: draft.id, revision: draft.revision }}
+          shown={splitShown}
           unsaved={dirty}
           onDecided={onHold}
           onConflict={(conflict) => {

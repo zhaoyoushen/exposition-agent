@@ -1281,3 +1281,66 @@ test("别人刚存了修改、我再拆分：冲突面板；载入最新的之�
     { draft_id: DRAFT_ID, revision: 2 },
   ]);
 });
+
+/*
+ * Designer 复核 1f44ebc：整理还在进行（页面每 4 秒读一次），拆分面板开着、没有本地修改时，后台读取
+ * 可能把表单换成同事刚存的新草稿。拆分仍要带面板打开时那一份的 revision，服务器拒绝，走冲突处理。
+ */
+test("拆分面板开着时后台读取带来同事的新草稿：拆分仍带打开时的 revision，出现冲突面板", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(NOW);
+  const processing = {
+    state: "processing",
+    count: 1,
+    run_id: null,
+    error_code: null,
+    failure_kind: null,
+    has_pending_draft: true,
+  };
+  const older = { ...multiLead(), processing };
+  const newer = {
+    ...older,
+    draft: {
+      ...(older.draft as Record<string, unknown>),
+      revision: 2,
+      candidate_data: { ...MULTI_FIELDS, moq: "陈一改的 800 个" },
+      updated_by_name: "陈一",
+      updated_at: SAME_DAY,
+    },
+  };
+  let current: unknown = older;
+  let reads = 0;
+  const sent: number[] = [];
+  await open(page, older, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) {
+      reads += 1;
+      return json(route, current);
+    }
+    if (p === `/split-prompts/${PROMPT_ID}/split`) {
+      const body = route.request().postDataJSON();
+      sent.push(body.revision);
+      if (body.revision !== 2)
+        return apiError(route, 409, "DRAFT_STATE_CHANGED", "这份资料刚被别人改过。", {
+          reason: "DRAFT_EDITED",
+          by_name: "陈一",
+          at: SAME_DAY,
+          by_me: false,
+        });
+      return json(route, { copies: [{ id: "c1" }, { id: "c2" }], lead_deleted: false });
+    }
+    return false;
+  });
+  await page.getByRole("button", { name: "拆成 2 条，我来分文字" }).click();
+  const splitSheet = page.getByRole("dialog", { name: "拆成 2 条？" });
+  await expect(splitSheet).toBeVisible();
+  // 同事存了修改；等后台读取把新草稿带回来（表单没有修改，会被换成新的一份）。
+  current = newer;
+  const before = reads;
+  await expect.poll(() => reads, { timeout: 12_000 }).toBeGreaterThan(before);
+  await expect(page.getByLabel("起订量", { exact: true })).toHaveValue("陈一改的 800 个");
+  await splitSheet.getByRole("button", { name: "拆成 2 条", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "这份资料刚被别人改过" })).toBeVisible();
+  expect(sent).toEqual([1]);
+  await expect(page).not.toHaveURL(/\/inbox$/);
+});
