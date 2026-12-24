@@ -47,6 +47,13 @@ from app.modules.leads.application.processing import (
     reconcile,
     same_fingerprint,
 )
+from app.modules.leads.application.review import (
+    attach_split_prompt,
+    draft_conflict,
+    draft_view,
+    open_prompt,
+    split_plan,
+)
 from app.modules.leads.application.summaries import HistorySummarizer, update_summary
 from app.modules.leads.domain.entities import Conflict, LeadVersion
 from app.shared.domain.errors import Forbidden, NotFound
@@ -165,7 +172,9 @@ class LeadService:
                 "messages": [
                     message_view(repo.actor, row, state, names) for row in details["messages"]
                 ],
-                "draft": draft_view(repo.actor, details["draft"], names),
+                "draft": await attach_split_prompt(
+                    repo, lead, draft_view(repo.actor, details["draft"], names), names
+                ),
                 "processing": state.summary(),
             }
         return view
@@ -307,20 +316,28 @@ class LeadService:
                 raise Conflict("这条是随手记原文，请在展会随手记中删除。")
             lead = await repo.lead(message["lead_id"], lock=True)
             require_creator_or_admin(repo.actor, message["created_by"])
-            baseline = await load_baseline(repo, lead)
-            key = str(message_id)
-            if (
-                baseline.pending
-                and key in {str(i) for i in baseline.pending["included_message_ids"] or []}
-                and key not in baseline.confirmed_ids
-            ):
-                await repo.supersede(baseline.pending["id"])
-            # 手工草稿等没有列出这条记录、却以它为触发记录的待确认草稿（只剩 status='pending' 的）。
-            await repo.supersede_for_message(message_id)
-            await repo.delete_lead_message(message_id)
-            await repo.delete_summary(message["conversation_id"])
+            await self._delete_record(repo, lead, message)
             await self._reconcile(repo, lead, dispatch, deleted=True)
         self._dispatch(dispatch)
+
+    @staticmethod
+    async def _delete_record(repo, lead: dict, message: dict) -> None:
+        """删除客户里的一条记录的第 1–4 步（调用方已锁客户、检查过权限，之后自己调 reconcile）。
+
+        删除单条记录和拆分（EA-12）共用，所以两处的草稿规则（EA-06b）完全一样。
+        """
+        baseline = await load_baseline(repo, lead)
+        key = str(message["id"])
+        if (
+            baseline.pending
+            and key in {str(i) for i in baseline.pending["included_message_ids"] or []}
+            and key not in baseline.confirmed_ids
+        ):
+            await repo.supersede(baseline.pending["id"])
+        # 手工草稿等没有列出这条记录、却以它为触发记录的待确认草稿（只剩 status='pending' 的）。
+        await repo.supersede_for_message(message["id"])
+        await repo.delete_lead_message(message["id"])
+        await repo.delete_summary(message["conversation_id"])
 
     async def submit(
         self,
@@ -668,8 +685,19 @@ class LeadService:
                             fields,
                             trigger=trigger,
                             included=[*baseline.included_ids, *input_ids(run)],
+                            ai=True,
                         )
                         values.update(status="succeeded", error_code=None, draft_id=draft["id"])
+                        # EA-12：v2 输出识别到两位及以上买方客户时，在保存草稿的同一事务里
+                        # 记下提示（运行代表的成员是 created_by）。v1 输出 customers 为 None。
+                        if result.customers is not None and len(result.customers) >= 2:
+                            await repo.insert_split_prompt(
+                                current["id"],
+                                run["id"],
+                                input_ids(run),
+                                list(result.customers),
+                                run["prompt_version"],
+                            )
             await repo.finish_run(run["id"], values)
             if values["status"] == "succeeded":
                 await self._reconcile(repo, current, dispatch)
@@ -760,7 +788,9 @@ class LeadService:
             LeadVersion(lead_id, lead["version"]).require_version(base_version)
             names = await repo.member_names()
             if pending := await repo.pending(lead_id):
-                return draft_view(repo.actor, pending, names)
+                return await attach_split_prompt(
+                    repo, lead, draft_view(repo.actor, pending, names), names
+                )
             if lead["confirmed_data"] is None:
                 raise Conflict("尚无已确认记录，请先完成原文整理。")
             # 手工草稿包含的记录 = 已确认草稿包含的记录（EA-06b）。
@@ -768,29 +798,45 @@ class LeadService:
             draft = await repo.new_draft(
                 lead, lead["confirmed_data"], included=sorted(baseline.confirmed_ids)
             )
-            return draft_view(repo.actor, draft, names)
+            return await attach_split_prompt(
+                repo, lead, draft_view(repo.actor, draft, names), names
+            )
 
     async def edit(
         self, draft_id: UUID, revision: int, fields: LeadFieldsV1, request_id: UUID
     ) -> dict:
         """编辑草稿：草稿的确认人或管理员（Q2）；其他成员要更正就补记。
 
-        ``request_id`` 是提交回执 ID（EA-22）：重放时返回草稿当前状态，不再检查 revision、
-        不再递增 revision；草稿已删除或不可见 → 404。
+        ``request_id`` 是提交回执 ID（EA-22）。重放（回执已存在）时返回草稿当前状态，
+        不递增 revision，但先核对（EA-18 第 9 条，架构师 Q11）：草稿的 revision 必须已经大于
+        请求里的值，否则 409 ``RECEIPT_MISMATCH``。真正的重放一定满足——回执和修改在同一个事务里
+        提交，revision 只增不减；不满足只可能是同一个编号被用在了另一份草稿上。回执不记目标，
+        所以“另一份草稿的 revision 恰好更大”查不出来（M1 之后在回执里记目标）。
+        草稿已删除或不可见 → 404。
+
+        冲突按 ``review.draft_conflict`` 判定（先看状态，再比 revision），409 带原因和“谁、何时”。
         """
         async with self.unit() as repo:
             if not await repo.claim(request_id, ReceiptKind.DRAFT_EDIT):
-                return draft_view(repo.actor, await repo.draft(draft_id), await repo.member_names())
+                draft = await repo.draft(draft_id)
+                if draft["revision"] <= revision:
+                    raise receipt_mismatch()
+                lead = await repo.lead(draft["lead_id"])
+                names = await repo.member_names()
+                return await attach_split_prompt(
+                    repo, lead, draft_view(repo.actor, draft, names), names
+                )
             draft = await repo.draft(draft_id)
-            await repo.lead(draft["lead_id"], lock=True)
+            lead = await repo.lead(draft["lead_id"], lock=True)
             draft = await repo.draft(draft_id)
             require_creator_or_admin(repo.actor, draft["confirmer_id"])
-            if draft["status"] == "superseded":
-                raise await superseded_conflict(repo, draft)
-            if draft["status"] != "pending" or draft["revision"] != revision:
-                raise Conflict("草稿已变化，请重新加载后核对；你的输入仍保留在页面。")
+            if conflict := await draft_conflict(repo, draft, lead, revision=revision):
+                raise conflict
             saved = await repo.edit_draft(draft_id, fields.model_dump(mode="json"))
-            return draft_view(repo.actor, saved, await repo.member_names())
+            names = await repo.member_names()
+            return await attach_split_prompt(
+                repo, lead, draft_view(repo.actor, saved, names), names
+            )
 
     async def confirm(
         self, draft_id: UUID, revision: int, base_version: int, request_id: UUID
@@ -799,29 +845,140 @@ class LeadService:
 
         ``request_id`` 是提交回执 ID（EA-22）。回执检查必须在任何版本检查之前：第一次确认
         成功后客户版本已经 +1，重放如果先比版本就会误报 409。重放返回客户当前状态，
-        不递增版本；草稿或客户已删除/不可见 → 404。
+        不递增版本，但先核对草稿已经是“已确认”（EA-18 第 9 条），否则 409 ``RECEIPT_MISMATCH``；
+        已确认是终态，真正的重放一定满足。草稿或客户已删除/不可见 → 404。
 
-        不是重放、草稿却已确认（别人或我用另一个 ID 确认过）：返回 409，而不是成功——
-        网络重试已经由回执处理，这里返回成功会让“别人确认的”被当成“我确认的”，并给我写下回执。
+        不是重放、草稿却已确认（别人或我用另一个 ID 确认过）：409 ``LEAD_CONFIRMED``，而不是
+        成功——网络重试已经由回执处理，这里返回成功会让“别人确认的”被当成“我确认的”。
+
+        多位客户提示没处理（EA-12）：409 ``SPLIT_UNDECIDED``，在客户锁内判定；存草稿不挡。
         """
         async with self.unit() as repo:
             if not await repo.claim(request_id, ReceiptKind.DRAFT_CONFIRM):
                 draft = await repo.draft(draft_id)
-                return lead_view(repo.actor, await repo.lead(draft["lead_id"]))
+                if draft["status"] != "confirmed":
+                    raise receipt_mismatch()
+                return await self._lead_view(repo, await repo.lead(draft["lead_id"]))
             draft = await repo.draft(draft_id)
             lead = await repo.lead(draft["lead_id"], lock=True)
             draft = await repo.draft(draft_id)
             require_creator_or_admin(repo.actor, draft["confirmer_id"])
-            if draft["status"] == "superseded":
-                raise await superseded_conflict(repo, draft)
-            if draft["revision"] != revision or draft["base_version"] != base_version:
-                raise Conflict("草稿版本已变化，请重新加载核对。")
-            if draft["status"] == "confirmed":
-                raise Conflict("草稿已被确认或替代，请重新加载最新草稿。", "DRAFT_STATE_CHANGED")
-            if draft["status"] != "pending":
-                raise Conflict("此草稿已被后续记录替代，请重新加载最新草稿。")
+            conflict = await draft_conflict(
+                repo, draft, lead, revision=revision, base_version=base_version
+            )
+            if conflict:
+                raise conflict
+            if await open_prompt(repo, draft) is not None:
+                raise Conflict(
+                    "这段记录里好像有多位客户，请先选择拆分或“不是，只有 1 位客户”，再确认。",
+                    "SPLIT_UNDECIDED",
+                )
             LeadVersion(lead["id"], lead["version"]).require_version(base_version)
-            return lead_view(repo.actor, await repo.confirm(lead["id"], draft_id))
+            return await self._lead_view(repo, await repo.confirm(lead["id"], draft_id))
+
+    @staticmethod
+    async def _lead_view(repo, lead: dict) -> dict:
+        return lead_view(repo.actor, lead, await repo.member_names())
+
+    async def decide_split(self, prompt_id: UUID) -> dict:
+        """“不是，只有 1 位客户”（EA-12 第 5 条）：记下选择，用来统计误报。
+
+        天然幂等：已经是 ``not_multiple`` 时原样返回（同一个选择的重试），不需要回执；
+        已经拆分过 → 409。能确认这份草稿的人（确认人或管理员）才能选，触发器同样检查。
+        返回这位客户当前的待确认草稿（带下一条未决定的提示，没有时为 null）。
+        """
+        async with self.unit() as repo:
+            prompt = await repo.split_prompt(prompt_id)
+            lead = await repo.lead(prompt["lead_id"], lock=True)
+            prompt = await repo.split_prompt(prompt_id)
+            if prompt["decision"] is None:
+                pending = await repo.pending(lead["id"])
+                if pending is None:
+                    raise Conflict("这份草稿已有变化，请重新加载。", "SPLIT_PROMPT_STALE")
+                require_creator_or_admin(repo.actor, pending["confirmer_id"])
+                await repo.decide_split_prompt(prompt_id, "not_multiple")
+            elif prompt["decision"] != "not_multiple":
+                raise Conflict("这条提示已经处理过了，请重新加载。", "SPLIT_PROMPT_DECIDED")
+            names = await repo.member_names()
+            return {
+                "draft": await attach_split_prompt(
+                    repo, lead, draft_view(repo.actor, await repo.pending(lead["id"]), names), names
+                )
+            }
+
+    async def split(self, prompt_id: UUID, request_id: UUID) -> dict:
+        """拆分多位客户的记录（EA-12 第 4 条，架构师 Q6–Q8）：一个事务，顺序固定。
+
+        1. 占用回执（重放：提示必须已经是 ``split``，否则 409 ``RECEIPT_MISMATCH``）；
+        2. 锁拆分人自己在这个展会的随手记会话，再锁客户（和分配随手记同一个加锁顺序）；
+        3. 检查提示未决定、仍挂在待确认草稿上、``can_split``（这一批每条记录都能删）；
+        4. 每条记录复制 N 份（N = 识别到的客户数，至少 2，在写选择之前从 mentions 读出——
+           触发器写选择时会清空 mentions）进拆分人的随手记：拆分人录入，记录时间不变，
+           状态“需要选择客户”；
+        5. 写选择 ``split``：触发器要求调用者能确认这位客户的待确认草稿，所以必须在删除原记录、
+           草稿作废之前写；
+        6. 按删除单条记录的规则（EA-06b）删除这一批原记录；
+        7. 客户没有记录了、从没确认过、拆分人能删除它：删除客户（连同未决定的提示）；
+           否则调用 ``reconcile`` 按剩下的记录重新整理。
+
+        返回 ``{"copies": [...], "lead_deleted": bool, "holder_name": 拆分人显示名}``。
+        """
+        dispatch = Dispatch()
+        async with self.unit() as repo:
+            if not await repo.claim(request_id, ReceiptKind.LEAD_SPLIT):
+                prompt = await repo.split_prompt(prompt_id)
+                if prompt["decision"] != "split":
+                    raise receipt_mismatch()
+                return {"copies": None, "lead_deleted": None, "replayed": True}
+            prompt = await repo.split_prompt(prompt_id)
+            lead = await repo.lead(prompt["lead_id"])
+            notes = await repo.public_conversation(lead["exhibition_id"])
+            await repo.conversation(notes["id"], lock=True)
+            lead = await repo.lead(prompt["lead_id"], lock=True)
+            prompt = await repo.split_prompt(prompt_id)
+            if prompt["decision"] is not None:
+                raise Conflict("这条提示已经处理过了，请重新加载。", "SPLIT_PROMPT_DECIDED")
+            pending = await repo.pending(lead["id"])
+            current = await open_prompt(repo, pending)
+            if pending is None or current is None or current["id"] != prompt["id"]:
+                raise Conflict("这份草稿已有变化，请重新加载。", "SPLIT_PROMPT_STALE")
+            plan = await split_plan(repo, lead, pending, prompt)
+            if not plan["can_split"]:
+                raise Forbidden(
+                    "FORBIDDEN_NOT_CREATOR", "这一批里有同事录的记录，要拆分请找管理员。"
+                )
+            # 从 mentions 取的东西必须在写选择之前读：守卫触发器写选择时会清空 mentions。
+            customers = max(2, len(prompt["mentions"] or []))
+            copies = []
+            for record in plan["records"]:
+                for _ in range(customers):
+                    copies.append(
+                        await repo.submit(
+                            notes["id"],
+                            uuid4(),
+                            record["content"],
+                            copy_from=record,
+                            split_copy=True,
+                        )
+                    )
+            # 写选择必须在删除原记录之前：守卫触发器要求调用者能确认这位客户的待确认草稿，
+            # 删除原记录会让它作废（架构师 2026-12-23 接受这个顺序，ADR 0014 增补 C.5）。
+            await repo.decide_split_prompt(prompt_id, "split")
+            for record in plan["records"]:
+                await self._delete_record(repo, lead, record)
+            lead_deleted = plan["deletes_customer"]
+            if lead_deleted:
+                await repo.delete(lead["id"])
+            else:
+                await self._reconcile(repo, lead, dispatch, deleted=True)
+            names = await repo.member_names()
+            view = {
+                "copies": [message_view(repo.actor, copy, names=names) for copy in copies],
+                "lead_deleted": lead_deleted,
+                "holder_name": names.get(repo.actor.user_id, ""),
+            }
+        self._dispatch(dispatch)
+        return view
 
     async def delete_preview(self, lead_id: UUID) -> dict:
         """删除客户前给确认面板的数字（EA-20 C17，架构师 2026-12-23 定的形状）。只读。
@@ -910,6 +1067,11 @@ def lead_view(actor: Actor, lead: dict, names: dict[UUID, str] | None = None) ->
     """
     can_manage = actor.can_act_for(lead["created_by"])
     view = {**lead, "can_delete": can_manage, "can_start_manual_draft": can_manage}
+    if names is not None and "confirmed_by" in view:
+        # 确认结果不明确、查询后发现已被别人确认时，冲突面板写“谁、何时”（EA-18 第 5 条）。
+        view["confirmed_by_name"] = (
+            names.get(view["confirmed_by"]) if view["confirmed_by"] else None
+        )
     if "recorder_id" in view:
         view["recorder_name"] = (names or {}).get(view.pop("recorder_id"), "")
     return view
@@ -991,34 +1153,6 @@ def message_view(
     return view
 
 
-async def superseded_conflict(repo, draft: dict) -> Conflict:
-    """保存/确认一份已被替代的草稿：409，``details.reason`` 说明原因（客户锁内判断）。
-
-    - ``DRAFT_SUPERSEDED``：客户已有更新的草稿（界面提示有新结果并载入）；
-    - ``RECORD_DELETED``：草稿作废了但还没有新草稿（例如删除记录后正在重建）。
-    用户输入保留在页面；数据库触发器的 DRAFT_STATE_CHANGED 仍是第二道防线。
-    """
-    if await repo.newer_draft_exists(draft):
-        return Conflict(
-            "这份草稿已有更新的整理结果，你的输入仍保留在页面。",
-            "DRAFT_STATE_CHANGED",
-            {"reason": "DRAFT_SUPERSEDED"},
-        )
-    return Conflict(
-        "这份草稿已作废，正在按剩下的记录重新整理；你的输入仍保留在页面。",
-        "DRAFT_STATE_CHANGED",
-        {"reason": "RECORD_DELETED"},
-    )
-
-
-def draft_view(actor: Actor, draft: dict | None, names: dict[UUID, str]) -> dict | None:
-    """草稿响应附带 can_edit/can_confirm 和确认人当前显示名（Q1、Q2、Q12）。"""
-    if draft is None:
-        return None
-    allowed = draft["status"] == "pending" and actor.can_act_for(draft["confirmer_id"])
-    return {
-        **draft,
-        "can_edit": allowed,
-        "can_confirm": allowed,
-        "confirmer_name": names.get(draft["confirmer_id"]),
-    }
+def receipt_mismatch() -> Conflict:
+    """重放核对不满足（EA-18 第 9 条，架构师 Q11）：同一个提交编号被用在了另一个目标上。"""
+    return Conflict("这个提交编号已经用于另一次操作，请重新加载后再试。", "RECEIPT_MISMATCH")

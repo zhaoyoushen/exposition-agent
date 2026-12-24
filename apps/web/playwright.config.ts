@@ -23,6 +23,9 @@ export default defineConfig({
     "audio-auto-process.spec.ts",
     "app-shell.spec.ts",
     "processing-states.spec.ts",
+    "draft-review.spec.ts",
+    "queue-nul.spec.ts",
+    "leave-back.spec.ts",
     // 邀请流程的端到端测试由 playwright.invites.config.ts 单独运行（多浏览器项目、测试账号清理）。
     "team-invites*.spec.ts",
     // EA-08 手机本地队列的替身测试由 playwright.ea08.config.ts 单独运行（两个手机项目）。

@@ -87,6 +87,101 @@ class LeadPatchV1(LeadFieldsV1):
         return value
 
 
+#: EA-12：每次识别最多保留几位客户。列表长度不写进 JSON Schema（部分供应商的严格模式不支持
+#: ``maxItems``），超过时在这里截断而不是判为格式错误——多于 2 位已经足够触发提示，
+#: 不值得为此多花一次格式修复调用。
+MAX_CUSTOMER_MENTIONS = 5
+
+
+class CustomerMention(BaseModel):
+    """EA-12：模型识别到的一位买方客户，只用于提示里显示“AI 识别到：”。
+
+    ``name`` 是原文里的称呼（可能只有名或职务），``detail`` 是一句区分说明（国家、公司类型等）。
+    不是客户资料字段，不进入草稿、确认资料和导出。
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: Annotated[str, Field(max_length=100)] | None
+    detail: Annotated[str, Field(max_length=200)] | None
+
+
+def _first_mentions(value: object) -> object:
+    return value[:MAX_CUSTOMER_MENTIONS] if isinstance(value, list) else value
+
+
+class LeadExtractionV2(LeadFieldsV1):
+    """输出 schema ``lead-fields-v2``：新客户的字段 + 本次输入里出现的买方客户（EA-12）。
+
+    ``customers`` 只在模型边界存在；保存前剥掉，存储和导出仍按 ``LeadFieldsV1``。
+    """
+
+    customers: list[CustomerMention]
+
+    @field_validator("customers", mode="before")
+    @classmethod
+    def at_most_five(cls, value: object) -> object:
+        return _first_mentions(value)
+
+
+class LeadPatchV2(LeadPatchV1):
+    """输出 schema ``lead-patch-v2``：增量字段 + 本次新输入里出现的买方客户（EA-12）。"""
+
+    customers: list[CustomerMention]
+
+    @field_validator("customers", mode="before")
+    @classmethod
+    def at_most_five(cls, value: object) -> object:
+        return _first_mentions(value)
+
+
+@dataclass(frozen=True)
+class VersionFamily:
+    """一组提示词和输出 schema 的版本号；运行行上如实记录（ADR 0017、技术方案）。
+
+    ``detects_customers``：这一组的输出带 ``customers``（EA-12）。配置项 ``PROMPT_VERSION``
+    选组：v1 不检测多位客户；v2 检测。默认 v1，真实模型语料验证通过、owner 批准后才改默认。
+    """
+
+    new: str
+    update: str
+    update_summary: str
+    new_schema: str
+    patch_schema: str
+    detects_customers: bool
+
+
+VERSION_FAMILIES: dict[str, VersionFamily] = {
+    "lead-extraction-v1": VersionFamily(
+        "lead-extraction-v1",
+        "lead-update-v1",
+        "lead-update-summary-v2",
+        "lead-fields-v1",
+        "lead-patch-v1",
+        False,
+    ),
+    "lead-extraction-v2": VersionFamily(
+        "lead-extraction-v2",
+        "lead-update-v2",
+        "lead-update-summary-v3",
+        "lead-fields-v2",
+        "lead-patch-v2",
+        True,
+    ),
+}
+
+
+def version_family(prompt_version: str) -> VersionFamily:
+    """按提取器配置的 ``prompt_version`` 找版本组；未知版本按 v1（测试替身用自定义名字）。"""
+    return VERSION_FAMILIES.get(prompt_version, VERSION_FAMILIES["lead-extraction-v1"])
+
+
+def output_model(detect: bool, update: bool) -> type[BaseModel]:
+    """结构化输出的 Pydantic 类型：三家适配器共用，避免各写一份选择逻辑。"""
+    if detect:
+        return LeadPatchV2 if update else LeadExtractionV2
+    return LeadPatchV1 if update else LeadFieldsV1
+
+
 @dataclass(frozen=True)
 class ExportRow:
     """Excel 的一行（EA-02b）：已确认资料加三列。
@@ -140,6 +235,8 @@ class ExtractionResult:
     token_usage: dict
     calls: int
     changed_fields: tuple[str, ...] | None = None
+    #: EA-12：v2 输出识别到的买方客户（``{"name", "detail"}``）；v1 输出为 None（没检测）。
+    customers: tuple[dict, ...] | None = None
 
 
 class ExtractionFailed(Exception):

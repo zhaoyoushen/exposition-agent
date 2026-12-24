@@ -105,6 +105,8 @@ export async function submitWithReceipt<T>(
   submission: Submission,
   send: (id: string) => Promise<T>,
   query: ReceiptQuery = queryReceipts,
+  /** 结果不明确、开始按编号查询时调用（按钮从“正在保存…”换成“正在确认…”）。 */
+  onChecking?: () => void,
 ): Promise<SubmitOutcome<T>> {
   const id = submission.id();
   try {
@@ -117,6 +119,7 @@ export async function submitWithReceipt<T>(
       return { status: "rejected", error: error as ApiError };
     }
   }
+  onChecking?.();
   const check = await checkReceipt(id, query);
   if (check.status === "done") {
     submission.finish();

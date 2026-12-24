@@ -56,13 +56,18 @@ def load_migration(name: str):
 IDENTITY = load_migration("tb0001_identity")
 RLS = load_migration("tb0003_rls_grants_triggers")
 # tb0008（EA-07，ADR 0014 增补 A.2）改了 messages 的 UPDATE 策略并给 content 加了列级 UPDATE。
+# tb0009（EA-18、EA-12，增补 C）新建 split_prompts，带自己的矩阵。
 # 期望值是“迁移到 head 之后”的矩阵（增补 A.7）：tb0003 的矩阵加上之后各迁移的增量。
 EA07 = load_migration("tb0008_messages_original_capture")
+LATER = (load_migration("tb0009_draft_editor_split_prompts"),)
+FORCED_TABLES = {*RLS.BUSINESS_TABLES, *(t for mod in LATER for t in mod.POLICY_MATRIX)}
 
 
 def head_policy_matrix() -> dict[str, dict[str, tuple[str | None, str | None]]]:
     matrix = {table: dict(commands) for table, commands in RLS.POLICY_MATRIX.items()}
     matrix["messages"]["UPDATE"] = (EA07.NEW_UPDATE_USING, EA07.UPDATE_CHECK)
+    for mod in LATER:
+        matrix.update({table: dict(commands) for table, commands in mod.POLICY_MATRIX.items()})
     return matrix
 
 
@@ -70,6 +75,8 @@ def head_grant_matrix() -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
     matrix = dict(RLS.GRANT_MATRIX)
     commands, columns = matrix["messages"]
     matrix["messages"] = (commands, (*columns, "content"))
+    for mod in LATER:
+        matrix.update(mod.GRANT_MATRIX)
     return matrix
 
 
@@ -100,7 +107,7 @@ def test_rls_policies_and_grants_match_matrix(local_users):  # noqa: F811
         assert {row["relname"] for row in tables} == set(expected)
         for row in tables:
             assert row["relrowsecurity"], row["relname"]
-            assert row["relforcerowsecurity"] == (row["relname"] in RLS.BUSINESS_TABLES)
+            assert row["relforcerowsecurity"] == (row["relname"] in FORCED_TABLES)
 
         # 在会回滚的副本 schema 里按矩阵原文建策略，取 PostgreSQL 规范化后的文本作为期望值。
         conn.execute("CREATE SCHEMA _expect")
@@ -233,7 +240,7 @@ def test_fk_cascades_bypass_force_rls(local_users):  # noqa: F811
                 assert count == 0, table
             team = world.a1["team_id"]
             conn.execute("DELETE FROM app.teams WHERE id = %s", [team])
-            for table in RLS.BUSINESS_TABLES:
+            for table in sorted(FORCED_TABLES):
                 if table == "sync_receipts":
                     continue  # 个人回执不按团队隔离，账号删除时才级联
                 count = conn.execute(

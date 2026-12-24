@@ -306,7 +306,7 @@ describe("点“加入”（第 9、12、15、16 条）", () => {
     await screen.findByText("没能确认是否加入成功");
     await userEvent.click(screen.getByRole("button", { name: "不加入" }));
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/record"));
-    expect(takeFlashNotice()).toBe(`没有加入“${TEAM}”。链接在有效期内还可以再打开。`);
+    expect(takeFlashNotice()?.text).toBe(`没有加入“${TEAM}”。链接在有效期内还可以再打开。`);
     expect(count("/invites/accept")).toBe(1);
   });
 
@@ -333,7 +333,7 @@ describe("不加入、回到首页（第 10、31 条）", () => {
     expect(count("/invites/preview")).toBe(1);
     expect(sessionStorage.getItem(PENDING_INVITE_KEY)).toBeNull();
     expect(router.push).toHaveBeenCalledWith("/record");
-    expect(takeFlashNotice()).toBe(`没有加入“${TEAM}”。链接在有效期内还可以再打开。`);
+    expect(takeFlashNotice()?.text).toBe(`没有加入“${TEAM}”。链接在有效期内还可以再打开。`);
   });
 
   it("返回条“回到首页”：同“不加入”但没有提示条，不发出预览和接受请求", async () => {

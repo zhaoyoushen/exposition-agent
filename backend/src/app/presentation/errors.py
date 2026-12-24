@@ -1,13 +1,19 @@
 """将 HTTP/输入异常统一为前端可识别的结构，不把原始输入或堆栈返回浏览器。"""
 
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException
 
 from app.modules.capture.application.contracts import InspectionUnavailable
-from app.shared.domain.errors import Conflict, Forbidden, InvalidInput, NotFound
+from app.shared.domain.errors import Conflict, Forbidden, InvalidInput, InvalidText, NotFound
+from app.shared.infrastructure.db_errors import translate_db_error
 from app.shared.infrastructure.role_check import DatabaseNotServable
+
+logger = logging.getLogger("uvicorn.error")
 
 
 def error_response(
@@ -31,6 +37,16 @@ def error_response(
         status_code=status_code,
         content={"error": error, "request_id": request.state.request_id},
         headers=headers,
+    )
+
+
+def invalid_text(request: Request) -> JSONResponse:
+    """数据库不接受的文字（QA EA-QA-23）：明确的拒绝，不可重试。"""
+    return error_response(
+        request,
+        status_code=422,
+        code="INVALID_TEXT",
+        message="内容里有无法保存的特殊字符，请删掉后再试。",
     )
 
 
@@ -106,6 +122,26 @@ def register_error_handlers(app: FastAPI) -> None:
         # 不原样返回 exc.errors()，其中可能包含未来的客户输入或密码。
         return error_response(
             request, status_code=422, code="VALIDATION_ERROR", message="请求格式不正确。"
+        )
+
+    @app.exception_handler(InvalidText)
+    async def handle_invalid_text(request: Request, exc: InvalidText) -> JSONResponse:
+        return invalid_text(request)
+
+    @app.exception_handler(DBAPIError)
+    async def handle_database_error(request: Request, exc: DBAPIError) -> JSONResponse:
+        # 安全网：没经过 translate_db_error 的数据库错误。
+        # 无法保存的字符（22021、22P05）→ 422、不可重试；
+        # 其他（连不上、服务器错误等）仍按 500、可重试处理（日志只记异常类型）。
+        if isinstance(translate_db_error(exc), InvalidText):
+            return invalid_text(request)
+        logger.error("database_error exception_type=%s", type(exc).__name__)
+        return error_response(
+            request,
+            status_code=500,
+            code="INTERNAL_ERROR",
+            message="服务暂时遇到问题，请稍后重试。",
+            retryable=True,
         )
 
     @app.exception_handler(InvalidInput)

@@ -35,6 +35,7 @@ def test_receipt_kinds_are_the_agreed_set():
         "draft_edit",
         "draft_confirm",
         "process",
+        "lead_split",
         "review_submit",
         "team_update",
     }
@@ -63,6 +64,8 @@ def test_test_helper_adds_ids_only_to_the_five_endpoints():
     assert id_field("PATCH", "/lead-drafts/x") == "request_id"
     assert id_field("POST", "/lead-drafts/x/confirm") == "request_id"
     assert id_field("POST", "/leads/x/process") == "attempt_id"
+    assert id_field("POST", "/split-prompts/x/split") == "request_id"
+    assert id_field("POST", "/split-prompts/x/decision") is None  # 天然幂等，不需要回执
     assert id_field("POST", "/messages/x/process") is None  # EA-05/06 删除的旧接口
     assert id_field("POST", "/exhibitions/x/leads") is None
     assert id_field("GET", "/exhibitions") is None
@@ -82,6 +85,7 @@ def test_all_five_submission_endpoints_require_their_id():
         "EditDraft": "request_id",
         "ConfirmDraft": "request_id",
         "ProcessMessage": "attempt_id",
+        "SplitRecords": "request_id",
     }
     for schema, field in required.items():
         assert field in schemas[schema]["required"], schema

@@ -1,9 +1,10 @@
-"""测试辅助：六个带提交回执的写接口必须带前端生成的 ID（EA-22），这里默认补一个新的 UUID。
+"""测试辅助：带提交回执的写接口必须带前端生成的 ID（EA-22），这里默认补一个新的 UUID。
 
 - ``POST /exhibitions`` → ``id``（直接作为展会 id）
 - ``PATCH /exhibitions/{id}``、``PATCH /lead-drafts/{id}``、``POST /lead-drafts/{id}/confirm``
   → ``request_id``
 - ``POST /leads/{id}/process`` → ``attempt_id``（EA-05/06 起按客户重新整理）
+- ``POST /split-prompts/{id}/split`` → ``request_id``（EA-12 拆分）
 - ``POST /me/pending/review`` → ``request_id``（EA-07 提交核对后的文字）
 - ``PATCH /team``（EA-20 团队设置）→ ``request_id``
 
@@ -22,6 +23,7 @@ _ID_FIELDS = (
     ("PATCH", re.compile(r"^/lead-drafts/[^/]+$"), "request_id"),
     ("POST", re.compile(r"^/lead-drafts/[^/]+/confirm$"), "request_id"),
     ("POST", re.compile(r"^/leads/[^/]+/process$"), "attempt_id"),
+    ("POST", re.compile(r"^/split-prompts/[^/]+/split$"), "request_id"),
     ("POST", re.compile(r"^/me/pending/review$"), "request_id"),
     ("PATCH", re.compile(r"^/team$"), "request_id"),
 )
@@ -30,7 +32,7 @@ REVIEW = "/me/pending/review"
 
 
 def id_field(method: str, path: str) -> str | None:
-    """返回这个接口要求的 ID 字段名；不是这六个接口时返回 None。``path`` 不含 /api/v1。"""
+    """返回这个接口要求的 ID 字段名；不是这些接口时返回 None。``path`` 不含 /api/v1。"""
     path = path.removeprefix("/api/v1").split("?", 1)[0]
     for verb, pattern, field in _ID_FIELDS:
         if method.upper() == verb and pattern.match(path):

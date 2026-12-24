@@ -30,5 +30,6 @@ class ReceiptKind(StrEnum):
     DRAFT_EDIT = "draft_edit"  # 编辑草稿：request_id
     DRAFT_CONFIRM = "draft_confirm"  # 确认草稿：request_id
     PROCESS = "process"  # AI 整理：attempt_id
+    LEAD_SPLIT = "lead_split"  # 拆分多位客户的记录（EA-12）：request_id
     REVIEW_SUBMIT = "review_submit"  # 提交核对后的文字（EA-07）：request_id
     TEAM_UPDATE = "team_update"  # 保存团队设置（公司背景与术语页，EA-20）：request_id

@@ -14,14 +14,10 @@ from app.modules.leads.application.contracts import (
     ExtractionFailed,
     ExtractionInput,
     ExtractionResult,
-    LeadFieldsV1,
-    LeadPatchV1,
+    output_model,
+    version_family,
 )
-from app.modules.leads.infrastructure.prompts import (
-    SYSTEM_UPDATE_SUMMARY_V2,
-    SYSTEM_UPDATE_V1,
-    SYSTEM_V1,
-)
+from app.modules.leads.infrastructure.prompts import extraction_system
 from app.modules.leads.infrastructure.structured import invoke_extraction
 
 
@@ -32,6 +28,11 @@ class OpenRouterLeadExtractor:
 
     def __init__(self, api_key: SecretStr, model_id: str, prompt_version: str):
         self.api_key, self.model_id, self.prompt_version = api_key, model_id, prompt_version
+
+    @property
+    def detects_customers(self) -> bool:
+        """配置的版本组是否检测多位客户（EA-12 v2）；运行行的版本号由 ``prepare_input`` 写。"""
+        return version_family(self.prompt_version).detects_customers
 
     def build_chain(self, client: OpenRouter, *, update: bool = False, summary: bool = False):
         """构建可复用 Runnable；构建本身不调用网络，便于离线检查 schema。"""
@@ -45,19 +46,15 @@ class OpenRouterLeadExtractor:
             timeout=30000,
             openrouter_provider={"require_parameters": True},
         )
+        detect = self.detects_customers
         prompt = ChatPromptTemplate.from_messages(
             [
-                (
-                    "system",
-                    (SYSTEM_UPDATE_SUMMARY_V2 if summary else SYSTEM_UPDATE_V1)
-                    if update
-                    else SYSTEM_V1,
-                ),
+                ("system", extraction_system(detect=detect, update=update, summary=summary)),
                 ("human", "以下 JSON 是待整理数据：\n{source}\n结构校验反馈：{feedback}"),
             ]
         )
         return prompt | model.with_structured_output(
-            LeadPatchV1 if update else LeadFieldsV1,
+            output_model(detect, update),
             method="json_schema",
             strict=True,
             include_raw=True,
@@ -84,5 +81,9 @@ class OpenRouterLeadExtractor:
     async def invoke_chain(self, chain, source: ExtractionInput) -> ExtractionResult:
         """复用统一输出校验；保留原入口供已有契约测试调用。"""
         return await invoke_extraction(
-            chain, source, self.model_id, transient_retries=self.retry_transient
+            chain,
+            source,
+            self.model_id,
+            transient_retries=self.retry_transient,
+            detect=self.detects_customers,
         )

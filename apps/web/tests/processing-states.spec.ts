@@ -320,7 +320,7 @@ test("表单有没保存的修改时来了新结果：不替换表单，提示�
     return false;
   });
   await page.goto(`/leads/${LEAD_ID}`);
-  await page.getByLabel("备注", { exact: true }).fill("我手动写的备注");
+  await page.getByLabel("目标价格", { exact: true }).fill("我手动写的价格");
   // 后台整理完成：新草稿出现（轮询约 4 秒一次）。
   current = lead({
     draft: draft("d0000000-0000-4000-8000-000000000002", 1, "每色 3000 个"),
@@ -331,17 +331,17 @@ test("表单有没保存的修改时来了新结果：不替换表单，提示�
   });
   const notice = page.getByText("你正在改的是旧的一份，保存不了。");
   await expect(notice).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByLabel("备注", { exact: true })).toHaveValue("我手动写的备注");
+  await expect(page.getByLabel("目标价格", { exact: true })).toHaveValue("我手动写的价格");
   await shoot(page, "07-newer-result", notice);
-  await page.getByRole("button", { name: "仅保存草稿" }).click();
+  await page.getByRole("button", { name: "存草稿" }).click();
   const conflict = page.getByRole("alert").filter({ hasText: "这次没有保存。有新的整理结果" });
   await expect(conflict).toBeVisible();
-  await expect(page.getByLabel("备注", { exact: true })).toHaveValue("我手动写的备注");
+  await expect(page.getByLabel("目标价格", { exact: true })).toHaveValue("我手动写的价格");
   await shoot(page, "16-draft-superseded", conflict);
   expect(saves).toBe(1);
   await conflict.getByRole("button", { name: "放弃我的修改，载入新结果" }).click();
   await expect(page.getByLabel("数量", { exact: true })).toHaveValue("每色 3000 个");
-  await expect(page.getByLabel("备注", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("目标价格", { exact: true })).toHaveValue("1.8 欧");
   await expect(notice).toHaveCount(0);
   // PO 决定：焦点落到“核对整理结果”标题（tabindex=-1）。
   await expect(page.getByRole("heading", { name: "核对整理结果" })).toBeFocused();
@@ -374,12 +374,12 @@ test("保存返回 RECORD_DELETED：按钮上方红色提示，没有按钮", as
     return false;
   });
   await page.goto(`/leads/${LEAD_ID}`);
-  await page.getByLabel("备注", { exact: true }).fill("我的修改");
-  await page.getByRole("button", { name: "仅保存草稿" }).click();
+  await page.getByLabel("目标价格", { exact: true }).fill("我的修改");
+  await page.getByRole("button", { name: "存草稿" }).click();
   const conflict = page.getByRole("alert").filter({ hasText: "有记录被删除，资料正在重新整理。" });
   await expect(conflict).toBeVisible();
   await expect(conflict.getByRole("button")).toHaveCount(0);
-  await expect(page.getByLabel("备注", { exact: true })).toHaveValue("我的修改");
+  await expect(page.getByLabel("目标价格", { exact: true })).toHaveValue("我的修改");
   await shoot(page, "08-record-deleted", conflict);
 });
 
