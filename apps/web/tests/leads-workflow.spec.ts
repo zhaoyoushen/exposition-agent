@@ -1,27 +1,18 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { cleanupTestUsers } from "./support/cleanup-users";
+import { stackStatus } from "./support/invite-stack";
 
 // 必须使用 playwright.workflow.config.ts：模型为替身，其他链路是真实本地服务。
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires explicit local Supabase opt-in");
 
 test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI 替身）", async ({ page, request }) => {
   test.setTimeout(180_000);
+  // 本机 Supabase（只允许 127.0.0.1）。设置 TEST_SUPABASE_WORKDIR 时用那个隔离的测试栈，
+  // 不碰开发者自己的栈（EA-18：worker 只能用自己的测试栈）。
   const root = path.resolve(__dirname, "../../..");
-  const status = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [path.join(root, "node_modules/supabase/dist/supabase.js"), "status", "-o", "json"],
-      {
-        cwd: root,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    ),
-  );
-  expect(status.API_URL).toBe("http://127.0.0.1:54321");
+  const status = stackStatus();
   const admin = {
     apikey: status.SERVICE_ROLE_KEY,
     Authorization: `Bearer ${status.SERVICE_ROLE_KEY}`,
@@ -137,7 +128,7 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await stale.reload();
     await expect(stale.getByRole("definition").filter({ hasText: "800 个" })).toBeVisible();
     await stale.close();
-    await page.getByRole("link", { name: "客户列表" }).click();
+    // 确认成功后已经在待处理页（EA-18），直接用底部导航。
     await nav.getByRole("link", { name: "我的" }).click();
     await page.getByRole("button", { name: "退出登录" }).click();
     await page.goto(leadUrl);
