@@ -449,7 +449,11 @@ def test_split_prompt_table_rules(env):
     prompt_id = draft["split_prompt"]["id"]
 
     # 跨团队：看不到、改不了（404）。
-    api("POST", f"/split-prompts/{prompt_id}/decision", b1, {"decision": "not_multiple"}, 404)
+    # 别的团队看不到（RLS），和作废、不存在的提示一样回答 SPLIT_PROMPT_STALE，不泄露什么、不改什么。
+    error = api(
+        "POST", f"/split-prompts/{prompt_id}/decision", b1, {"decision": "not_multiple"}, 409
+    )
+    assert error["error"]["code"] == "SPLIT_PROMPT_STALE"
     with world.sql(b1) as conn:
         assert conn.execute("SELECT * FROM app.split_prompts").fetchall() == []
 
@@ -1082,3 +1086,129 @@ def test_not_multiple_on_a_stale_prompt_is_rejected_and_records_nothing(env):
         {"decision": "not_multiple"},
     )
     assert decided["draft"]["split_prompt"] is None
+
+
+# ---- QA EA-QA-24（05d0ee4）：同一条记录上两条没决定的提示（PO 2026-12-24） ----
+
+
+def prompts_on(world, record_id) -> list[dict]:
+    """这条记录上的全部提示（管理员视角），按创建时间。"""
+    with as_admin(world.settings) as conn:
+        return conn.execute(
+            """SELECT id, decision FROM app.split_prompts
+               WHERE %s = ANY(message_ids) ORDER BY created_at, id""",
+            [record_id],
+        ).fetchall()
+
+
+def lead_with_supplement_prompt(api, user, fair_id):
+    """两条记录、第二条带提示：返回 (客户, 第一条, 第二条, 第二条上的提示 ID)。"""
+    lead, first, _ = processed_lead(api, user, fair_id)
+    second = api.message(user, lead["conversation_id"], MULTI)
+    api.process(user, second["id"])
+    prompt = api("GET", f"/leads/{lead['id']}", user)["draft"]["split_prompt"]
+    assert prompt["kind"] == "supplement"
+    return lead, first, second, prompt["id"]
+
+
+def test_rebuild_voids_the_old_prompt_and_the_record_ends_with_one_decision(env):
+    """QA 的路径：删掉第一条、重新整理给第二条生成新提示时，第二条上没决定的旧提示作废（不显示、
+    不能回答）。回答新提示“不是”以后，对旧提示拆分被拒绝（SPLIT_PROMPT_STALE，页面走“有新的
+    整理结果”）；这条记录最后只有一个决定。"""
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, first, second, old = lead_with_supplement_prompt(api, a2, fair["id"])
+    api("DELETE", f"/lead-messages/{first['id']}", a2, status=204)
+    api.drain()
+    on_second = prompts_on(world, second["id"])
+    assert len(on_second) == 1 and str(on_second[0]["id"]) != old  # 旧的作废，只剩新的
+    new = api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]
+    assert new["id"] == str(on_second[0]["id"])
+
+    api("POST", f"/split-prompts/{new['id']}/decision", a2, {"decision": "not_multiple"})
+    error = split_via(api, world, a2, old, {}, 409)
+    assert error["error"]["code"] == "SPLIT_PROMPT_STALE"
+    error = api("POST", f"/split-prompts/{old}/decision", a2, {"decision": "not_multiple"}, 409)
+    assert error["error"]["code"] == "SPLIT_PROMPT_STALE"
+    assert [row["decision"] for row in prompts_on(world, second["id"])] == ["not_multiple"]
+    assert api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"] is None
+
+
+def test_a_record_answered_before_the_rebuild_is_not_asked_again(env):
+    """先对第二条回答“不是”，再删掉第一条、重新整理：模型又识别到两位，但这条记录已经有决定，
+    不再出现提示（否则还能再拆，同一条记录会有两个相反的决定）。"""
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, first, second, old = lead_with_supplement_prompt(api, a2, fair["id"])
+    api("POST", f"/split-prompts/{old}/decision", a2, {"decision": "not_multiple"})
+    api("DELETE", f"/lead-messages/{first['id']}", a2, status=204)
+    api.drain()
+    assert api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"] is None
+    assert [row["decision"] for row in prompts_on(world, second["id"])] == ["not_multiple"]
+
+
+def test_two_people_answering_two_prompts_on_one_record_leave_one_decision(env, monkeypatch):
+    """同一条记录上有两条没决定的提示（旧数据）。两个人同时回答：一个“不是”新的那条（拿着客户锁），
+    另一个拆分旧的那条（等锁）。回答一条以后同一批记录上其余没决定的作废，后到的拆分得到
+    SPLIT_PROMPT_STALE；这条记录最后只有一个决定，也没有副本。"""
+    import asyncio
+
+    from app.modules.leads.application import service as service_module
+    from app.modules.leads.domain.entities import Conflict
+
+    world, api, app = env
+    a1, a2 = world.a1, world.a2
+    fair = api.exhibition(a2)
+    lead, record, draft = processed_lead(api, a2, fair["id"], MULTI)
+    older = draft["split_prompt"]["id"]
+    with world.sql(a2) as conn:  # 另一个事务：created_at 更晚，成为“当前”提示
+        newer = str(uuid4())
+        conn.execute(
+            """INSERT INTO app.split_prompts
+               (id, team_id, created_by, lead_id, run_id, message_ids, mentions, prompt_version)
+               VALUES (%s, %s, %s, %s, %s, %s::uuid[], %s::jsonb, 'lead-extraction-v2')""",
+            [
+                newer,
+                a2["team_id"],
+                a2["id"],
+                lead["id"],
+                str(uuid4()),
+                [record["id"]],
+                '[{"name": "Anna", "detail": null}, {"name": "Piotr", "detail": null}]',
+            ],
+        )
+    assert api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]["id"] == newer
+    factory = app.state.session_factory
+
+    def service(user):
+        return LeadService(SqlLeadUnitOfWork(factory, UUID(user["id"])), Model())
+
+    original = service_module.open_prompt
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def held(*args, **kwargs):
+        if not reached.is_set():
+            reached.set()
+            await release.wait()
+        return await original(*args, **kwargs)
+
+    shown_draft = shown(world, older)
+
+    async def race():
+        decide = asyncio.create_task(service(a2).decide_split(UUID(newer)))
+        await reached.wait()
+        split = asyncio.create_task(service(a1).split(UUID(older), uuid4(), *shown_draft))
+        await asyncio.sleep(0.5)
+        assert not split.done()  # 在等客户锁
+        release.set()
+        await decide
+        return await asyncio.gather(split, return_exceptions=True)
+
+    monkeypatch.setattr(service_module, "open_prompt", held)
+    (answer,) = api.client.portal.call(race)
+    monkeypatch.undo()
+    assert isinstance(answer, Conflict) and answer.code == "SPLIT_PROMPT_STALE"
+    assert [row["decision"] for row in prompts_on(world, record["id"])] == ["not_multiple"]
+    assert notes_of(api, a1, fair["id"]) == []

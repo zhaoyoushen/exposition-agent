@@ -1103,6 +1103,39 @@ class SqlLeadRepository:
             decision=decision,
         )
 
+    async def delete_open_prompts_on(
+        self, lead_id: UUID, message_ids: list[str], *, keep: UUID | None = None
+    ) -> None:
+        """作废这些记录上没决定的提示（直接删除，QA EA-QA-24、PO 2026-12-24）。
+
+        一条记录同时只能有一条没决定的提示，最后只能有一个决定：重新整理给记录生成新提示时，
+        旧的没决定的作废；回答一条提示后，同一批记录上其余没决定的作废（``keep`` 是刚回答的那条）。
+        没决定的行没有统计价值（误报统计只看有决定的行），删除不丢统计；tb0009 的 DELETE 策略
+        正好只允许删 ``decision IS NULL`` 的行，不需要迁移。
+        """
+        if not message_ids:
+            return
+        await self.rows(
+            """DELETE FROM app.split_prompts WHERE team_id=:team AND lead_id=:lead
+               AND decision IS NULL AND message_ids && CAST(:ids AS uuid[])
+               AND (CAST(:keep AS uuid) IS NULL OR id <> CAST(:keep AS uuid)) RETURNING id""",
+            lead=lead_id,
+            ids=sorted({str(i) for i in message_ids}),
+            keep=str(keep) if keep else None,
+        )
+
+    async def decided_prompt_on(self, lead_id: UUID, message_ids: list[str]) -> bool:
+        """这些记录里有没有已经被决定过（“不是”或拆分）的提示。"""
+        if not message_ids:
+            return False
+        rows = await self.rows(
+            """SELECT 1 FROM app.split_prompts WHERE team_id=:team AND lead_id=:lead
+               AND decision IS NOT NULL AND message_ids && CAST(:ids AS uuid[]) LIMIT 1""",
+            lead=lead_id,
+            ids=sorted({str(i) for i in message_ids}),
+        )
+        return bool(rows)
+
     async def delete_open_split_prompts(self, lead_id: UUID) -> None:
         await self.rows(
             """DELETE FROM app.split_prompts WHERE team_id=:team AND lead_id=:lead

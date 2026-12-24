@@ -692,7 +692,15 @@ class LeadService:
                         values.update(status="succeeded", error_code=None, draft_id=draft["id"])
                         # EA-12：v2 输出识别到两位及以上买方客户时，在保存草稿的同一事务里
                         # 记下提示（运行代表的成员是 created_by）。v1 输出 customers 为 None。
-                        if result.customers is not None and len(result.customers) >= 2:
+                        # 一条记录最后只能有一个决定（QA EA-QA-24、PO 2026-12-24）：这批记录里
+                        # 只要有一条已经被决定过，就不再提示（否则可以先“不是”、再拆分）；否则
+                        # 先作废这批记录上没决定的旧提示，同一条记录同时只有一条没决定的提示。
+                        if (
+                            result.customers is not None
+                            and len(result.customers) >= 2
+                            and not await repo.decided_prompt_on(current["id"], input_ids(run))
+                        ):
+                            await repo.delete_open_prompts_on(current["id"], input_ids(run))
                             await repo.insert_split_prompt(
                                 current["id"],
                                 run["id"],
@@ -883,6 +891,19 @@ class LeadService:
         return lead_view(repo.actor, lead, await repo.member_names())
 
     @staticmethod
+    async def _prompt_or_stale(repo, prompt_id: UUID) -> dict:
+        """读提示；读不到时按“提示已经不是当前的”拒绝（409 ``SPLIT_PROMPT_STALE``）。
+
+        没决定的提示会被作废（直接删除）：重新整理生成了新提示，或同一批记录上别的提示被回答了。
+        页面还停在旧提示上的人去回答时应该得到“已有变化”，页面走“有新的整理结果”的处理，
+        而不是 404“请求的资源不存在。”。别的团队的提示 RLS 看不到，同样是这个回答，不泄露什么。
+        """
+        try:
+            return await repo.split_prompt(prompt_id)
+        except NotFound:
+            raise Conflict("这份草稿已有变化，请重新加载。", "SPLIT_PROMPT_STALE") from None
+
+    @staticmethod
     async def _prompt_lead_locked(repo, prompt_id: UUID, lead_id: UUID) -> dict:
         """锁住提示所属的客户；客户已经不在时，看是不是别人的拆分刚把它删了（架构师复核 PR #53）。
 
@@ -908,12 +929,12 @@ class LeadService:
         返回这位客户当前的待确认草稿（带下一条未决定的提示，没有时为 null）。
         """
         async with self.unit() as repo:
-            prompt = await repo.split_prompt(prompt_id)
+            prompt = await self._prompt_or_stale(repo, prompt_id)
             # 别人已经拆分过：先于读客户回答（拆分可能连客户一起删了，读客户会是 404）。
             if prompt["decision"] == "split":
                 raise await prompt_decided(repo, prompt)
             lead = await self._prompt_lead_locked(repo, prompt_id, prompt["lead_id"])
-            prompt = await repo.split_prompt(prompt_id)
+            prompt = await self._prompt_or_stale(repo, prompt_id)
             if prompt["decision"] is None:
                 pending = await repo.pending(lead["id"])
                 # 和拆分同一个过期检查（QA EA-QA-24 之后）：提示必须仍挂在当前的待确认草稿上。
@@ -924,6 +945,10 @@ class LeadService:
                     raise Conflict("这份草稿已有变化，请重新加载。", "SPLIT_PROMPT_STALE")
                 require_creator_or_admin(repo.actor, pending["confirmer_id"])
                 await repo.decide_split_prompt(prompt_id, "not_multiple")
+                # 同一批记录上其余没决定的提示作废：一条记录最后只有一个决定。
+                await repo.delete_open_prompts_on(
+                    lead["id"], [str(i) for i in prompt["message_ids"]], keep=prompt_id
+                )
             elif prompt["decision"] != "not_multiple":
                 raise await prompt_decided(repo, prompt)
             names = await repo.member_names()
@@ -963,7 +988,7 @@ class LeadService:
                 if prompt["decision"] != "split":
                     raise receipt_mismatch()
                 return {"copies": None, "lead_deleted": None, "replayed": True}
-            prompt = await repo.split_prompt(prompt_id)
+            prompt = await self._prompt_or_stale(repo, prompt_id)
             # 已经有人决定过：先于读客户回答（别人的拆分可能连客户一起删了，读客户会是 404，
             # 界面只能显示“请求的资源不存在。”）。锁住之后还会再查一次。
             if prompt["decision"] is not None:
@@ -972,7 +997,7 @@ class LeadService:
             notes = await repo.public_conversation(lead["exhibition_id"])
             await repo.conversation(notes["id"], lock=True)
             lead = await self._prompt_lead_locked(repo, prompt_id, prompt["lead_id"])
-            prompt = await repo.split_prompt(prompt_id)
+            prompt = await self._prompt_or_stale(repo, prompt_id)
             if prompt["decision"] is not None:
                 raise await prompt_decided(repo, prompt)
             # 页面显示的那份草稿（QA EA-QA-24，ADR 0014 增补 C.9）：在客户锁下按编辑、确认同一个
@@ -1012,6 +1037,9 @@ class LeadService:
             # 写选择必须在删除原记录之前：守卫触发器要求调用者能确认这位客户的待确认草稿，
             # 删除原记录会让它作废（架构师 2026-12-23 接受这个顺序，ADR 0014 增补 C.5）。
             await repo.decide_split_prompt(prompt_id, "split")
+            await repo.delete_open_prompts_on(
+                lead["id"], [str(i) for i in prompt["message_ids"]], keep=prompt_id
+            )
             for record in plan["records"]:
                 await self._delete_record(repo, lead, record)
             # 真正的决定在删完原记录之后、仍在同一把客户锁下重新数（架构师 2026-12-24）：

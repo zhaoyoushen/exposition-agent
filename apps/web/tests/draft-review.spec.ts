@@ -1509,3 +1509,23 @@ test("“不是”的红字不跟到另一条提示上（后台读取换了提�
   await expect(block).toContainText("Jan Kowalski");
   await expect(page.getByText("只有录入人或管理员能处理。")).toHaveCount(0);
 });
+
+test("拆分遇到已作废的提示（SPLIT_PROMPT_STALE）：拆分面板关上、重新读取，新提示照常出现，没有红字", async ({
+  page,
+}) => {
+  let stale = false;
+  await open(page, multiLead(), (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, stale ? REBUILT() : multiLead());
+    if (p === `/split-prompts/${PROMPT_ID}/split`) {
+      stale = true;
+      return apiError(route, 409, "SPLIT_PROMPT_STALE", "这份草稿已有变化，请重新加载。");
+    }
+    return false;
+  });
+  await pressSplit(page);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const block = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
+  await expect(block).toContainText("Jan Kowalski");
+  await expect(page.getByText("这份草稿已有变化，请重新加载。")).toHaveCount(0);
+  await expect(block.getByRole("alert")).toHaveCount(0);
+});

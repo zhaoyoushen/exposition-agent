@@ -698,6 +698,10 @@ export function DraftReview({
           shown={splitShown}
           unsaved={dirty}
           onDecided={onHold}
+          onStale={() => {
+            setSplitOpen(false);
+            void reread();
+          }}
           onConflict={(conflict) => {
             // 和确认被版本冲突拒绝一样处理（增补 C.9，不加新文字）。先关拆分面板，下一轮再打开冲突
             // 面板：同时关一个、开一个时，关掉的那个会把焦点还给背后的按钮。

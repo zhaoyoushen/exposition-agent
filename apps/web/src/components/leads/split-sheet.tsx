@@ -45,6 +45,7 @@ export function SplitSheet({
   onDone,
   onDecided,
   onConflict,
+  onStale,
   onReload,
   onDeleted,
 }: {
@@ -66,6 +67,11 @@ export function SplitSheet({
    * 同样的办法处理（冲突面板，或操作栏里那一行和按钮）。
    */
   onConflict: (conflict: DraftConflict) => void;
+  /**
+   * 提示已经不是当前的（409 SPLIT_PROMPT_STALE：重新整理换了提示，或同一条记录上别的提示被回答了）：
+   * 调用方关掉面板、重新读取，走“有新的整理结果”的处理，和“不是”遇到过期提示同一条路。
+   */
+  onStale: () => void;
   timezone: string;
   /** “看最新的资料”：放弃修改、重新读取客户（见 prompt-decided.tsx）。 */
   onReload: () => Promise<void>;
@@ -103,6 +109,11 @@ export function SplitSheet({
       if (changed) {
         setPhase({ kind: "idle" });
         onConflict(changed);
+        return;
+      }
+      if (error instanceof ApiError && error.code === "SPLIT_PROMPT_STALE") {
+        setPhase({ kind: "idle" });
+        onStale();
         return;
       }
       const other = promptDecided(error);
