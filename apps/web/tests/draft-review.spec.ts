@@ -789,3 +789,66 @@ test("读取客户失败：原因句下面有“再试一次”，点了重新�
   await retry.click();
   await expect(page.getByRole("heading", { name: "核对整理结果" })).toBeVisible();
 });
+
+/*
+ * PO 验收（2026-12-24）：跟进日期为空时，记录上的“时间已校正”标签在核对页和客户详情页都照样显示；
+ * 跟进日期下面的“记录时间已校正，请核对这个日期。”只在日期有值时出现。
+ * 总体验收 1：“重新加载记录”的点击区域至少 44px 高，两个页面都量。
+ */
+const NO_DATE = { ...FIELDS, follow_up_date: null, follow_up_date_raw: null };
+const CORRECTED_MESSAGES = [MESSAGES[0], message(2, MESSAGES[1].content, true)];
+
+async function expectRecordMarkAndReloadTarget(page: Page) {
+  const titles = page.getByTestId("record-title-line");
+  await expect(titles).toHaveCount(2);
+  await expect(titles.nth(0).getByText("时间已校正")).toHaveCount(0);
+  await expect(titles.nth(1).getByText("时间已校正")).toBeVisible();
+  await expect(page.getByText("记录时间已校正，请核对这个日期。")).toHaveCount(0);
+  const reload = page.getByRole("button", { name: "重新加载记录" });
+  await reload.scrollIntoViewIfNeeded();
+  const box = await reload.boundingBox();
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+}
+
+test("跟进日期为空：核对页记录上仍有“时间已校正”；“重新加载记录”至少 44px 高", async ({ page }) => {
+  await open(
+    page,
+    lead({
+      messages: CORRECTED_MESSAGES,
+      draft: draft({ candidate_data: NO_DATE, ai_candidate_data: NO_DATE }),
+    }),
+  );
+  // 日期和原话都空：跟进日期收进“没提到的”，记录上的标签不受影响。
+  await expect(page.getByRole("region", { name: "没提到的" })).toContainText("跟进日期");
+  await expectRecordMarkAndReloadTarget(page);
+});
+
+test("跟进日期为空：已确认客户详情页记录上仍有“时间已校正”；“重新加载记录”至少 44px 高", async ({
+  page,
+}) => {
+  await stub(page, (route, _method, p) =>
+    p === `/leads/${LEAD_ID}`
+      ? json(
+          route,
+          lead({
+            version: 1,
+            confirmed_data: NO_DATE,
+            draft: null,
+            messages: CORRECTED_MESSAGES,
+            processing: {
+              state: "idle",
+              count: 0,
+              run_id: null,
+              error_code: null,
+              failure_kind: null,
+              has_pending_draft: false,
+            },
+          }),
+        )
+      : false,
+  );
+  await page.goto(`/leads/${LEAD_ID}`);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Lena Vogt");
+  await expect(page.getByRole("heading", { name: "核对整理结果" })).toHaveCount(0);
+  await expectRecordMarkAndReloadTarget(page);
+});

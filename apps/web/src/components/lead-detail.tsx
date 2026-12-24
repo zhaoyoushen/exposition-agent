@@ -428,8 +428,10 @@ function Editor({ leadId }: { leadId: string }) {
           </>
         ) : null}
       </section>
+      {/* 触控区至少 44px（总体验收 1）：min-h-11 撑高点击区域，上下负外边距抵消多出的高度，
+          文字位置和前后元素都不动。 */}
       <button
-        className="text-button"
+        className="text-button inline-flex min-h-11 items-center self-start my-[-3.6px]"
         disabled={busy}
         onClick={() => {
           setError("");

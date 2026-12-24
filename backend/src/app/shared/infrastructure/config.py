@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     #:    点返回再“存草稿再离开”，也是同样的问题。
     #: 2. 打开 v2 后，模型输出缺少 customers 字段或类型不对，整次运行按 INVALID_MODEL_OUTPUT 失败；
     #:    应该是没有提示、照常生成草稿。
+    #: 3. 成员拆分别人建的客户后，留下一个空客户：卡片显示“未命名客户”，详情显示“等待整理结果”，
+    #:    没有任何说明。导出摘要把它算作未确认，待处理数却不算。（QA，4aa7082）
+    #: 4. 多位客户提示块里的长名字在 360 宽下溢出：40 个不带空格的拉丁字母、60 个带空格的，
+    #:    或 24 个汉字起就溢出，最多横向滚动 92px。（QA，4aa7082）
+    #: 5. 两人同时拆分同一条记录，后一个人看到“请求的资源不存在。”，按钮和提示块还是旧的，
+    #:    没有说明这条已经被拆分过。（QA，4aa7082）
     prompt_version: Literal["lead-extraction-v1", "lead-extraction-v2"] = "lead-extraction-v1"
     # 后台 AI 整理（EA-05）：一个 API 进程里同时进行的模型调用上限。
     processing_concurrency: int = Field(default=4, ge=1, le=32)
