@@ -373,7 +373,23 @@ test("拆分进行中按后退、两个面板叠在一起：拆分成功到待�
 
 test("删除客户进行中按后退、两个面板叠在一起：删除成功回到列表后页面能滚动", async ({ page }) => {
   let release: () => void = () => undefined;
+  // 删除成功后回到的列表要比视口高，“能滚动”才有意义（Designer 复核：WebKit 上列表还没读到、
+  // 页面还不够高时就去滚，偶尔失败）。
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    ...row,
+    id: `1ead0000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
+    conversation_id: `c0000000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
+  }));
+  let deleted = false;
   await openFromList(page, async (route, method, p) => {
+    if (p === `/exhibitions/${FAIR}/leads` && deleted)
+      return json(route, {
+        items: rows,
+        next_offset: null,
+        exhibition_timezone: "Europe/Berlin",
+        counts: { pending: rows.length },
+        filter: "all",
+      });
     if (p === `/leads/${LEAD_ID}/delete-summary`)
       return json(route, {
         record_count: 0,
@@ -383,6 +399,7 @@ test("删除客户进行中按后退、两个面板叠在一起：删除成功�
       });
     if (p === `/leads/${LEAD_ID}` && method === "DELETE") {
       await new Promise<void>((resolve) => (release = resolve));
+      deleted = true;
       return route.fulfill({ status: 204, body: "" });
     }
     return false;
@@ -394,7 +411,20 @@ test("删除客户进行中按后退、两个面板叠在一起：删除成功�
   await expect(leaveSheet(page)).toBeVisible();
   release();
   await expect(page).toHaveURL(/\/leads$/);
+  // 先等列表内容：卡片都出来了、页面比视口高，再看能不能滚。
+  await expect(page.getByTestId("lead-card")).toHaveCount(rows.length);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollHeight > innerHeight + 200))
+    .toBe(true);
   expect(await canScroll(page)).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        window.scrollTo(0, 200);
+        return window.scrollY;
+      }),
+    )
+    .toBeGreaterThan(0);
 });
 
 test("确认进行中按后退，再出现“已被别人确认”面板，点按钮两个面板一起关：页面能滚动", async ({
