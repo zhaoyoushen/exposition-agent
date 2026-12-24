@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     #: 3. 成员拆空同事建的客户：从没确认过、没有记录、没有待确认草稿时随拆分删除（tb0010）——已修。
     #: 4. 多位客户提示块里的长名字在块里折行，360 宽不横向滚动——已修。
     #: 5. 两人同时拆分：后到的人看到“这条记录已经被拆分了”面板（409 SPLIT_PROMPT_DECIDED）——已修。
+    #:    后到的请求在锁前或锁后读到“已决定”都一样：锁后客户已随拆分删除时重新读提示，
+    #:    已决定 → 409，仍未决定 → 404（LeadService._prompt_lead_locked）。
     prompt_version: Literal["lead-extraction-v1", "lead-extraction-v2"] = "lead-extraction-v1"
     # 后台 AI 整理（EA-05）：一个 API 进程里同时进行的模型调用上限。
     processing_concurrency: int = Field(default=4, ge=1, le=32)

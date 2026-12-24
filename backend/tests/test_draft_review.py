@@ -770,3 +770,55 @@ def test_e_record_submitted_during_split_and_the_other_order(env, monkeypatch):
     api.drain()
     kept = api("GET", f"/leads/{lead['id']}", a2)
     assert "John 又来了" in [m["content"] for m in kept["messages"]]
+
+
+def test_split_and_decision_waiting_on_a_running_split_get_409_not_404(env, monkeypatch):
+    """架构师复核 PR #53：第二个请求在第一次拆分还没提交时到达——读到的提示还是未决定，在客户锁上
+    等；第一次拆分提交、客户随拆分删除后，加锁读取拿不到客户。这时重新读提示（客户删了它还在），
+    已经决定过 → 409 ``SPLIT_PROMPT_DECIDED`` 带谁、何时、决定、记录条数，而不是 404。"""
+    import asyncio
+
+    from app.modules.leads.domain.entities import Conflict
+
+    world, api, app = env
+    a1, a2 = world.a1, world.a2
+    fair = api.exhibition(a2)
+    lead, _, draft = processed_lead(api, a2, fair["id"], MULTI)
+    prompt_id = UUID(draft["split_prompt"]["id"])
+    factory = app.state.session_factory
+
+    def service(user):
+        return LeadService(SqlLeadUnitOfWork(factory, UUID(user["id"])), Model())
+
+    original_delete = LeadService._delete_record
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def held_delete(repo, lead_row, message):
+        # 只停住第一次拆分（它拿着客户锁、还没提交）；第二个请求走不到这里。
+        if not reached.is_set():
+            reached.set()
+            await release.wait()
+        await original_delete(repo, lead_row, message)
+
+    async def race():
+        first = asyncio.create_task(service(a2).split(prompt_id, uuid4()))
+        await reached.wait()
+        second = asyncio.create_task(service(a1).split(prompt_id, uuid4()))
+        decide = asyncio.create_task(service(a1).decide_split(prompt_id))
+        await asyncio.sleep(0.5)
+        assert not second.done() and not decide.done()  # 都在等客户锁
+        release.set()
+        return await first, await asyncio.gather(second, decide, return_exceptions=True)
+
+    monkeypatch.setattr(LeadService, "_delete_record", staticmethod(held_delete))
+    result, answers = api.client.portal.call(race)
+    monkeypatch.undo()
+    assert result["lead_deleted"] is True
+    api("GET", f"/leads/{lead['id']}", a2, status=404)
+    for answer in answers:
+        assert isinstance(answer, Conflict), answer
+        assert answer.code == "SPLIT_PROMPT_DECIDED"
+        assert answer.details["decision"] == "split"
+        assert answer.details["by_name"] == name_of(api, a2)
+        assert answer.details["at"] is not None and answer.details["by_me"] is False
+        assert answer.details["record_count"] == 1

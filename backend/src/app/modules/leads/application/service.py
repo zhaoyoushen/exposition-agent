@@ -882,6 +882,23 @@ class LeadService:
     async def _lead_view(repo, lead: dict) -> dict:
         return lead_view(repo.actor, lead, await repo.member_names())
 
+    @staticmethod
+    async def _prompt_lead_locked(repo, prompt_id: UUID, lead_id: UUID) -> dict:
+        """锁住提示所属的客户；客户已经不在时，看是不是别人的拆分刚把它删了（架构师复核 PR #53）。
+
+        锁之前读到的提示可能还是“未决定”：另一个拆分正拿着客户锁、还没提交。等它提交、客户随拆分
+        删除后，这里的加锁读取拿不到行。提示行没有外键，客户删了它还在，所以重新读一次（READ
+        COMMITTED 下新语句看得到刚提交的选择）：已经有人决定过 → 409 ``SPLIT_PROMPT_DECIDED``
+        （带决定、谁、何时、记录条数）；仍是未决定 → 原样 404（客户是被别的方式删除的）。
+        """
+        try:
+            return await repo.lead(lead_id, lock=True)
+        except NotFound:
+            prompt = await repo.split_prompt(prompt_id)
+            if prompt["decision"] is not None:
+                raise await prompt_decided(repo, prompt) from None
+            raise
+
     async def decide_split(self, prompt_id: UUID) -> dict:
         """“不是，只有 1 位客户”（EA-12 第 5 条）：记下选择，用来统计误报。
 
@@ -894,7 +911,7 @@ class LeadService:
             # 别人已经拆分过：先于读客户回答（拆分可能连客户一起删了，读客户会是 404）。
             if prompt["decision"] == "split":
                 raise await prompt_decided(repo, prompt)
-            lead = await repo.lead(prompt["lead_id"], lock=True)
+            lead = await self._prompt_lead_locked(repo, prompt_id, prompt["lead_id"])
             prompt = await repo.split_prompt(prompt_id)
             if prompt["decision"] is None:
                 pending = await repo.pending(lead["id"])
@@ -947,7 +964,7 @@ class LeadService:
             lead = await repo.lead(prompt["lead_id"])
             notes = await repo.public_conversation(lead["exhibition_id"])
             await repo.conversation(notes["id"], lock=True)
-            lead = await repo.lead(prompt["lead_id"], lock=True)
+            lead = await self._prompt_lead_locked(repo, prompt_id, prompt["lead_id"])
             prompt = await repo.split_prompt(prompt_id)
             if prompt["decision"] is not None:
                 raise await prompt_decided(repo, prompt)
