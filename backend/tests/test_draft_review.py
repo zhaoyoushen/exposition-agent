@@ -1212,3 +1212,66 @@ def test_two_people_answering_two_prompts_on_one_record_leave_one_decision(env, 
     assert isinstance(answer, Conflict) and answer.code == "SPLIT_PROMPT_STALE"
     assert [row["decision"] for row in prompts_on(world, record["id"])] == ["not_multiple"]
     assert notes_of(api, a1, fair["id"]) == []
+
+
+def a_answered_then_x_then_c(api, user, fair_id, *, process_c: bool):
+    """QA a01-b1：A（两位客户）回答“不是”；补 X（一位客户）；再补 C（两位客户）。
+
+    ``process_c``：C 自己的整理先做完（C 已经有一条没决定的提示），还是没做完就删 X。
+    返回 (客户, A, X, C)。
+    """
+    lead, a, draft = processed_lead(api, user, fair_id, MULTI)
+    api(
+        "POST",
+        f"/split-prompts/{draft['split_prompt']['id']}/decision",
+        user,
+        {"decision": "not_multiple"},
+    )
+    x = api.message(user, lead["conversation_id"], "John 需要 500 个")
+    api.process(user, x["id"])
+    if process_c:
+        c = api.message(user, lead["conversation_id"], "两位客户：Ewa 和 Jan 都要五金报价")
+        api.process(user, c["id"])
+        return lead, a, x, c
+    # C 自己的整理还没做完：执行器按真实的 3 秒起始等待登记 C 的运行，趁它还在等就删 X
+    # （删除会作废 C 的运行，重新整理覆盖 A 和 C）。
+    processing = api.client.app.state.processing
+    processing.time_scale = 1.0
+    try:
+        c = api.message(user, lead["conversation_id"], "两位客户：Ewa 和 Jan 都要五金报价")
+    finally:
+        processing.time_scale = 0
+    return lead, a, x, c
+
+
+@pytest.mark.parametrize("process_c", [False, True])
+def test_a_record_never_asked_is_not_suppressed_by_a_decided_one_in_the_batch(env, process_c):
+    """QA 在 a019e81 上的发现：删掉 X、整份重新整理覆盖 A 和 C 时，新提示只挂在还没决定的 C 上——
+    C 一定被问到（没做完时新生成；已有提示时被同样内容的新提示替换，不会消失），已答“不是”的
+    A 不再被问、也不会被拆；每条记录最后只有一个决定。"""
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, a, x, c = a_answered_then_x_then_c(api, a2, fair["id"], process_c=process_c)
+    api("DELETE", f"/lead-messages/{x['id']}", a2, status=204)
+    api.drain()
+
+    on_c = [row for row in prompts_on(world, c["id"]) if row["decision"] is None]
+    assert len(on_c) == 1
+    with as_admin(world.settings) as conn:
+        ids = conn.execute(
+            "SELECT message_ids FROM app.split_prompts WHERE id = %s", [on_c[0]["id"]]
+        ).fetchone()["message_ids"]
+    assert [str(i) for i in ids] == [c["id"]]  # 没有挂到已答“不是”的 A 上
+    shown_prompt = api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]
+    assert shown_prompt["id"] == str(on_c[0]["id"]) and shown_prompt["record_count"] == 1
+    assert [row["decision"] for row in prompts_on(world, a["id"])] == ["not_multiple"]
+
+    # 拆分只拆 C：副本都是 C 的文字，A 留在客户里；A、C 各只有一个决定。
+    result = split_via(api, world, a2, shown_prompt["id"], {})
+    assert {copy["content"] for copy in result["copies"]} == {c["content"]}
+    assert result["lead_deleted"] is False
+    remaining = [m["id"] for m in api("GET", f"/leads/{lead['id']}", a2)["messages"]]
+    assert a["id"] in remaining and c["id"] not in remaining
+    assert [row["decision"] for row in prompts_on(world, a["id"])] == ["not_multiple"]
+    assert [row["decision"] for row in prompts_on(world, c["id"])] == ["split"]

@@ -692,22 +692,23 @@ class LeadService:
                         values.update(status="succeeded", error_code=None, draft_id=draft["id"])
                         # EA-12：v2 输出识别到两位及以上买方客户时，在保存草稿的同一事务里
                         # 记下提示（运行代表的成员是 created_by）。v1 输出 customers 为 None。
-                        # 一条记录最后只能有一个决定（QA EA-QA-24、PO 2026-12-24）：这批记录里
-                        # 只要有一条已经被决定过，就不再提示（否则可以先“不是”、再拆分）；否则
-                        # 先作废这批记录上没决定的旧提示，同一条记录同时只有一条没决定的提示。
-                        if (
-                            result.customers is not None
-                            and len(result.customers) >= 2
-                            and not await repo.decided_prompt_on(current["id"], input_ids(run))
-                        ):
-                            await repo.delete_open_prompts_on(current["id"], input_ids(run))
-                            await repo.insert_split_prompt(
-                                current["id"],
-                                run["id"],
-                                input_ids(run),
-                                list(result.customers),
-                                run["prompt_version"],
-                            )
+                        # 一条记录最后只能有一个决定（QA EA-QA-24、PO 2026-12-24）：新提示只挂在
+                        # 这一批里还没有决定的记录上（已经“不是”或拆分过的不再问，也不会被拆），
+                        # 一条都不剩才不插；挂之前作废这些记录上没决定的旧提示，同一条记录同时只有
+                        # 一条没决定的提示。从没被问过的记录不会因为同批里有已决定的记录而被压掉。
+                        if result.customers is not None and len(result.customers) >= 2:
+                            ids = input_ids(run)
+                            decided = await repo.decided_records(current["id"], ids)
+                            undecided = [i for i in ids if i not in decided]
+                            if undecided:
+                                await repo.delete_open_prompts_on(current["id"], undecided)
+                                await repo.insert_split_prompt(
+                                    current["id"],
+                                    run["id"],
+                                    undecided,
+                                    list(result.customers),
+                                    run["prompt_version"],
+                                )
             await repo.finish_run(run["id"], values)
             if values["status"] == "succeeded":
                 await self._reconcile(repo, current, dispatch)

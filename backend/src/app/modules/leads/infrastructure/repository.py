@@ -1124,17 +1124,19 @@ class SqlLeadRepository:
             keep=str(keep) if keep else None,
         )
 
-    async def decided_prompt_on(self, lead_id: UUID, message_ids: list[str]) -> bool:
-        """这些记录里有没有已经被决定过（“不是”或拆分）的提示。"""
+    async def decided_records(self, lead_id: UUID, message_ids: list[str]) -> set[str]:
+        """这些记录里已经有决定（“不是”或拆分）的那几条。"""
         if not message_ids:
-            return False
+            return set()
+        wanted = {str(i) for i in message_ids}
         rows = await self.rows(
-            """SELECT 1 FROM app.split_prompts WHERE team_id=:team AND lead_id=:lead
-               AND decision IS NOT NULL AND message_ids && CAST(:ids AS uuid[]) LIMIT 1""",
+            """SELECT DISTINCT CAST(unnest(message_ids) AS text) AS id FROM app.split_prompts
+               WHERE team_id=:team AND lead_id=:lead
+               AND decision IS NOT NULL AND message_ids && CAST(:ids AS uuid[])""",
             lead=lead_id,
-            ids=sorted({str(i) for i in message_ids}),
+            ids=sorted(wanted),
         )
-        return bool(rows)
+        return {row["id"] for row in rows} & wanted
 
     async def delete_open_split_prompts(self, lead_id: UUID) -> None:
         await self.rows(
