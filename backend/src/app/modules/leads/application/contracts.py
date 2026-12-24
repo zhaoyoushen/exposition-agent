@@ -207,7 +207,9 @@ class ExtractionInput:
     ``inputs`` 是这次运行要整理的全部新记录（EA-05/06：一次运行可以覆盖多条，按序号从旧到新），
     每条带 ``sequence``、``content``、``recorded_at`` 和 ``captured_at``。``content`` /
     ``recorded_at`` 保持旧含义给现有提示词用：只有一条时就是这条记录本身；多条时 ``content``
-    按顺序拼接并标出序号和采集时间，``recorded_at`` 是最后一条（触发记录）的接收时间。
+    按顺序拼接并标出序号和采集时间，``recorded_at`` 是最后一条（触发记录）的**采集时间**
+    （``captured_at``，EA-08：相对日期按采集时间解析；没有采集时间的旧数据退回接收时间）。
+    字段名不改，提示词里“本条 recorded_at”说的就是这一刻。
     """
 
     content: str

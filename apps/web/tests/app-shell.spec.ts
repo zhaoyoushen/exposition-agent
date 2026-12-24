@@ -107,9 +107,9 @@ async function stub(page: Page, state: ReturnType<typeof backend>, signedIn = tr
       },
     };
     await page.addInitScript((value) => {
-      // supabase-js 的默认存储键：sb-<Supabase 地址主机名第一段>-auth-token。
+      // 登录会话的存储键：supabase.ts 里固定的 AUTH_STORAGE_KEY（ea-auth-session）。
       if (!sessionStorage.getItem("shell-signed-out"))
-        localStorage.setItem("sb-127-auth-token", value);
+        localStorage.setItem("ea-auth-session", value);
     }, JSON.stringify(session));
   }
   await page.route("http://127.0.0.1:54399/auth/v1/**", (route) =>
@@ -134,6 +134,24 @@ async function answer(route: Route, state: ReturnType<typeof backend>) {
     if (next === "abort") return route.abort("failed");
     return json(route, next.body, next.status);
   }
+  // EA-07 待处理和 EA-17 首页三个数字：空的待处理。
+  if (p === "/me/pending")
+    return json(route, {
+      retry: [],
+      review: [],
+      confirm: [],
+      processing: [],
+      notes_count: 0,
+      needs_action: 0,
+      exhibition_timezone: "Europe/Berlin",
+    });
+  if (/^\/exhibitions\/[^/]+\/summary$/.test(p))
+    return json(route, {
+      recorded_today: 0,
+      needs_action: 0,
+      confirmed: 0,
+      exhibition_timezone: "Europe/Berlin",
+    });
   if (p === "/me")
     return json(route, {
       user_id: USER_ID,
@@ -431,7 +449,9 @@ test("已登录打开首页直接到记录页；展期内自动选中当天的�
   await expect(page.getByRole("status").filter({ hasText: "已全部上传" })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "主导航" });
   await expect(nav.getByRole("link", { name: "记录" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("region", { name: "展会公共记录" })).toBeVisible();
+  // EA-17 记录首页：“说一位客户”大按钮和“打字记录”；EA-09 之前没有“拍名片”。
+  await expect(page.getByRole("button", { name: /说一位客户/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
   await expectBottomBar(page, nav);
   await noHorizontalOverflow(page);
   const axe = await new AxeBuilder({ page }).include("header").include("nav").analyze();
@@ -441,7 +461,7 @@ test("已登录打开首页直接到记录页；展期内自动选中当天的�
   await nav.getByRole("link", { name: "待处理" }).click();
   await expect(page).toHaveURL(/\/inbox$/);
   await expect(nav.getByRole("link", { name: "待处理" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("heading", { name: "这里会出现需要你处理的记录" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "都处理完了" })).toBeVisible();
   await expectBottomBar(page, nav);
   await shoot(page, "03-inbox");
 
@@ -594,7 +614,10 @@ test("读取失败时顶部条说“没有读取到展会”，不可点，页�
   await page.goto("/record");
   await expect(page.getByRole("banner")).toContainText("没有读取到展会");
   await expect(page.getByRole("banner")).not.toContainText("还没有当前展会");
-  await expect(page.getByRole("banner").getByRole("button")).toHaveCount(0);
+  // 展会这一栏不可点（同步胶囊仍可以点开，看手机上的内容）。
+  await expect(
+    page.getByRole("banner").getByRole("button", { name: /当前展会|还没有当前展会/ }),
+  ).toHaveCount(0);
   await expect(page.getByRole("button", { name: "重新读取" })).toBeVisible();
   await expect(page.getByText("正在读取")).toHaveCount(0);
   await shoot(page, "13-load-failed");
@@ -1577,4 +1600,204 @@ test("EA-20 D4 提示条（FloatingToast 不自动消失的变体）：A 被拒�
   await shoot20(page, "19-join-d4-refused-toast");
   await toast.getByRole("button", { name: "知道了" }).click();
   await expect(toast).toHaveCount(0);
+});
+
+/*
+ * EA-20 C 组 F2（通用验收 E10 第 1 条）：登录、注册、找回密码、设置新密码页的尺寸。
+ * 文字至少 13px，输入框 16px（iPhone 不放大），可点区域（链接、按钮、输入框）至少 44px 高。
+ * SHELL_SCREENSHOTS=1 时截图写到 docs/ux/screenshots/ea-20-c-review/。
+ */
+const EA20C_DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/ea-20-c-review");
+
+async function shoot20c(page: Page, name: string, prepare?: () => Promise<void>) {
+  if (process.env.SHELL_SCREENSHOTS !== "1") return;
+  const original = page.viewportSize();
+  for (const viewport of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await prepare?.();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({
+      path: `${EA20C_DIR}/${name}-${viewport.width}x${viewport.height}.png`,
+    });
+  }
+  if (original) await page.setViewportSize(original);
+}
+
+for (const path of ["/login", "/register", "/forgot-password", "/reset-password"] as const) {
+  test(`EA-20 F2：${path} 文字 ≥13px、输入框 16px、可点区域 ≥44px`, async ({ page }) => {
+    await stub(page, backend(), false);
+    for (const viewport of VIEWPORTS) {
+      await page.setViewportSize(viewport);
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      const facts = await page.evaluate(() => {
+        const visible = (el: Element) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const small: string[] = [];
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const el = node.parentElement;
+          if (!el || !node.textContent?.trim() || !visible(el)) continue;
+          if (el.closest("[aria-hidden='true'], script, style, nextjs-portal")) continue;
+          const size = parseFloat(getComputedStyle(el).fontSize);
+          if (size < 13) small.push(`${node.textContent.trim().slice(0, 20)}:${size}`);
+        }
+        const inputs = [...document.querySelectorAll("main input")].map(
+          (el) =>
+            `${parseFloat(getComputedStyle(el).fontSize)}/${Math.round(el.getBoundingClientRect().height)}`,
+        );
+        const targets = [...document.querySelectorAll("main a, main button, header a")]
+          .filter(visible)
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return { text: el.textContent?.trim(), h: r.height, w: r.width };
+          })
+          .filter((t) => t.h < 44 || t.w < 44);
+        return { small, inputs, targets };
+      });
+      expect(facts.small).toEqual([]);
+      for (const input of facts.inputs) {
+        const [size, height] = input.split("/").map(Number);
+        expect(size).toBeGreaterThanOrEqual(16);
+        expect(height).toBeGreaterThanOrEqual(44);
+      }
+      expect(facts.targets).toEqual([]);
+    }
+    await shoot20c(page, `01-auth${path.replace("/", "-")}`);
+  });
+}
+
+/*
+ * EA-20 C17：删除客户在详情页“更多操作”里（样稿 11-06），确认面板（Designer 2026-12-23 文案）
+ * 打开时读 GET /leads/{id}/delete-summary。截图写到 docs/ux/screenshots/ea-20-c-review/。
+ */
+async function stubLeadForDelete(
+  page: Page,
+  options: { canDelete?: boolean; summary?: unknown; summaryStatus?: number } = {},
+) {
+  const deleted: string[] = [];
+  await page.route(`**/api/v1/leads/${LEAD_ID}`, (route) => {
+    if (route.request().method() === "DELETE") {
+      deleted.push(route.request().url());
+      return route.fulfill({ status: 204, body: "" });
+    }
+    return json(route, {
+      ...lead(),
+      can_delete: options.canDelete ?? true,
+      confirmed_data: {
+        contact_name: "Lena Vogt",
+        company: "Nordwind Trading",
+        country: "Germany",
+      },
+    });
+  });
+  await page.route(`**/api/v1/leads/${LEAD_ID}/delete-summary`, (route) =>
+    json(
+      route,
+      options.summary ?? {
+        record_count: 5,
+        others_record_count: 2,
+        other_recorder_count: 2,
+        other_recorders: ["王小雨", "李强"],
+      },
+      options.summaryStatus ?? 200,
+    ),
+  );
+  return deleted;
+}
+
+test("EA-20 C17：“更多操作”里删除这位客户，确认面板写记录数、别人录的和随手记；确认后才删除，回到列表", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  await stub(page, state);
+  const deleted = await stubLeadForDelete(page);
+  await page.goto(`/leads/${LEAD_ID}`);
+  const more = page.getByRole("region", { name: "更多操作" });
+  const row = more.getByRole("button", { name: "删除这位客户" });
+  await expect(row).toBeVisible();
+  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(56);
+  await shoot20c(page, "02-detail-more-actions", () =>
+    page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)),
+  );
+  await row.click();
+  const sheet = page.getByRole("dialog", { name: "删除 Lena Vogt？" });
+  await expect(sheet).toContainText("这位客户的资料和 5 条记录会一起删除，不能恢复。");
+  await expect(sheet).toContainText(
+    "从随手记分配来的记录，原文还留在录入人各自的展会记录里，不会回到“待处理”。",
+  );
+  await expect(sheet.getByRole("status").filter({ hasText: "其中 2 条是别人录的" })).toContainText(
+    "录入人：王小雨、李强。",
+  );
+  await expect(sheet.getByRole("button", { name: "关闭" })).toBeFocused();
+  // 360×640 下两句正文、黄色提醒和两个按钮都在面板里，没有横向溢出。
+  await noHorizontalOverflow(page);
+  await shoot20c(page, "03-delete-sheet-others");
+  expect(deleted).toEqual([]); // 打开面板不删除
+  // “先不删除”：关上面板，焦点回到那一行。
+  await sheet.getByRole("button", { name: "先不删除" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(row).toBeFocused();
+  expect(deleted).toEqual([]);
+  await row.click();
+  await sheet.getByRole("button", { name: "仍然删除" }).click();
+  await expect(page).toHaveURL(/\/leads$/);
+  await expect(page.getByRole("status").filter({ hasText: "已删除 Lena Vogt" })).toBeVisible();
+  expect(deleted).toHaveLength(1);
+  await shoot20c(page, "05-deleted-toast");
+});
+
+test("EA-20 C17：没有别人的记录时主操作“删除客户”；读取失败写原因和“重新读取”；没有权限时那一行变灰", async ({
+  page,
+}) => {
+  const state = backend({ last: FRANKFURT });
+  await stub(page, state);
+  await stubLeadForDelete(page, {
+    summary: {
+      record_count: 1,
+      others_record_count: 0,
+      other_recorder_count: 0,
+      other_recorders: [],
+    },
+  });
+  await page.goto(`/leads/${LEAD_ID}`);
+  await page.getByRole("button", { name: "删除这位客户" }).click();
+  const sheet = page.getByRole("dialog", { name: "删除 Lena Vogt？" });
+  await expect(sheet.getByRole("button", { name: "删除客户", exact: true })).toBeEnabled();
+  await expect(sheet).not.toContainText("别人录的");
+  // 主按钮从禁用（读取中）变成可用有颜色过渡：等过渡结束再截图（Designer PR #50 复核）。
+  await shoot20c(page, "04-delete-sheet-own", () =>
+    sheet
+      .getByRole("button", { name: "删除客户", exact: true })
+      .evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => {})),
+  );
+  await sheet.getByRole("button", { name: "关闭" }).click();
+
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await stub(page, state);
+  await stubLeadForDelete(page, {
+    summaryStatus: 503,
+    summary: { error: { code: "X", message: "x" } },
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "删除这位客户" }).click();
+  const failed = page.getByRole("dialog");
+  await expect(failed.getByRole("alert")).toContainText("读取不到这位客户的记录情况。");
+  await expect(failed.getByRole("button", { name: "重新读取" })).toBeVisible();
+  await expect(failed.getByRole("button", { name: "删除客户", exact: true })).toBeDisabled();
+  await shoot20c(page, "06-delete-sheet-read-failed");
+  await failed.getByRole("button", { name: "关闭" }).click();
+
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await stub(page, state);
+  await stubLeadForDelete(page, { canDelete: false });
+  await page.reload();
+  const more = page.getByRole("region", { name: "更多操作" });
+  await expect(more.getByRole("button", { name: "删除这位客户" })).toHaveCount(0);
+  await expect(more).toContainText("只有录入人或管理员");
+  await shoot20c(page, "07-detail-cannot-delete", () =>
+    page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)),
+  );
 });

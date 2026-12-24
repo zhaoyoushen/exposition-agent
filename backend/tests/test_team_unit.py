@@ -192,3 +192,45 @@ def test_stale_schema_reasons_are_specific(revisions, fragment):
     with pytest.raises(StaleSchema) as error:
         _raise_if_stale(revisions)
     assert fragment in error.value.reason_zh
+
+
+def test_delete_preview_caps_names_at_five_and_orders_by_count():
+    """EA-20 C17：删除客户前的录入人最多 5 个，按条数从多到少；人数单独给出。"""
+    import asyncio
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+
+    from app.modules.identity.domain.actor import Actor
+    from app.modules.leads.application.service import LeadService
+
+    me = uuid4()
+    others = [uuid4() for _ in range(7)]
+    actor = Actor(
+        user_id=me, team_id=uuid4(), role="admin", membership_epoch=uuid4(), display_name="我"
+    )
+
+    class Repo:
+        def __init__(self):
+            self.actor = actor
+
+        async def lead(self, lead_id, lock=False):
+            return {"id": lead_id, "created_by": me}
+
+        async def record_counts_by_author(self, lead_id):
+            return {me: 2, **{user: i + 1 for i, user in enumerate(others)}}
+
+        async def member_names(self):
+            return {user: f"成员{i + 1}" for i, user in enumerate(others)}
+
+    service = LeadService.__new__(LeadService)
+
+    @asynccontextmanager
+    async def unit():
+        yield Repo()
+
+    service.unit = unit
+    summary = asyncio.run(service.delete_preview(uuid4()))
+    assert summary["record_count"] == 2 + sum(range(1, 8))
+    assert summary["others_record_count"] == sum(range(1, 8))
+    assert summary["other_recorder_count"] == 7
+    assert summary["other_recorders"] == ["成员7", "成员6", "成员5", "成员4", "成员3"]

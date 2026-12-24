@@ -94,6 +94,9 @@ export function SyncPill({ status, onOpen, className }: SyncPillProps) {
     <button
       type="button"
       data-sync={status.kind}
+      // 状态文字在 role="status" 里，按钮本身拿不到名称：显式给出，读屏读“3 条未上传，查看手机上的内容”。
+      aria-label={`${syncLabel(status)}，查看手机上的内容`}
+      aria-haspopup="dialog"
       onClick={onOpen}
       className={cx(classes, "cursor-pointer", focusRing)}
     >

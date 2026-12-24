@@ -8,13 +8,17 @@ import { leadTitle } from "@/lib/lead-title";
 import { useAuth } from "./auth-provider";
 import { RecordTitleLine } from "./leads/record-meta";
 import { useShell } from "./shell/shell-provider";
-import { AudioRecorder } from "./audio-recorder";
+import { LeadAppend } from "./leads/lead-append";
+import { OriginalText } from "./leads/original-text";
 import {
   DeleteRecordSheet,
   type DeleteFailure,
   type DeletePhase,
 } from "./leads/delete-record-sheet";
 import { failureCause, isRejection, retryUnclearReason } from "@/lib/request-failure";
+import { setFlashNotice } from "@/lib/flash-notice";
+import { DeleteLeadSheet } from "./leads/delete-lead-sheet";
+import { LeadMoreActions } from "./leads/lead-more-actions";
 import { ProcessingBanner } from "./leads/processing-banner";
 import { AppPage, BackBar } from "./shell/app-page";
 import { DraftReview } from "./leads/draft-review";
@@ -52,9 +56,7 @@ function Editor({ leadId }: { leadId: string }) {
   const [error, setError] = useState("");
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
-  const [text, setText] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [draftDirty, setDraftDirty] = useState(false);
   // 轮询读到更新的草稿、而表单有没保存的修改：先不替换表单，存在这里（states.md §4.2 C）。
@@ -74,7 +76,6 @@ function Editor({ leadId }: { leadId: string }) {
   const draftDirtyRef = useRef(false);
   const leadRef = useRef<Lead | null>(null);
   const failures = useRef(0);
-  const messageId = useRef<string | null>(null);
   // 重新整理的提交编号绑定到客户（EA-22 修订）：没收到明确结果前重试复用同一个编号。
   const attemptId = useRef<string | null>(null);
   const alive = useRef(true);
@@ -86,8 +87,6 @@ function Editor({ leadId }: { leadId: string }) {
   const accept = useCallback((data: Lead) => {
     // 老版本服务器没有 processing 字段：按“全部整理好”处理，不让页面崩溃。
     data = { ...data, processing: data.processing ?? IDLE };
-    if (data.messages.some((item) => item.client_message_id === messageId.current))
-      messageId.current = null;
     const previous = leadRef.current;
     // 表单有没保存的修改时不弹：表单上方已经写着“你正在改的是旧的一份”（Designer 复核第 8 处）。
     if (
@@ -196,29 +195,6 @@ function Editor({ leadId }: { leadId: string }) {
       setLead(next);
     }
     void refresh().catch(() => undefined);
-  }
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!lead) return;
-    setSaving(true);
-    setError("");
-    try {
-      const key = messageId.current ?? crypto.randomUUID();
-      messageId.current = key;
-      // EA-05：服务器保存记录时就登记后台整理，这里不再调用整理接口、不等 AI。
-      await apiRequest(`/conversations/${lead.conversation_id}/messages`, {
-        method: "POST",
-        body: JSON.stringify({ content: text, client_message_id: key }),
-      });
-      messageId.current = null;
-      setText("");
-      await refresh().catch(() => undefined);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "原文没有保存，文字还在输入框里。");
-    } finally {
-      setSaving(false);
-    }
   }
 
   async function retry() {
@@ -339,19 +315,6 @@ function Editor({ leadId }: { leadId: string }) {
     }
   }
 
-  async function remove() {
-    if (!lead) return;
-    setBusy(true);
-    setError("");
-    try {
-      await apiRequest(`/leads/${lead.id}`, { method: "DELETE" });
-      router.replace("/leads");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "删除失败。");
-      setBusy(false);
-    }
-  }
-
   const edited = !!lead?.draft && (lead.draft.revision > 1 || draftDirty);
   const timezone = lead ? leadTimezone(lead, current) : undefined;
   const title = lead
@@ -369,20 +332,20 @@ function Editor({ leadId }: { leadId: string }) {
     />
   ) : null;
 
-  // 记录时间线和补充输入框（states.md §4.2 A、D）：核对页放在字段组之后，详情页照旧。
+  // 记录时间线和补充（states.md §4.2 A、D，EA-07 的 LeadAppend）：核对页放在字段组之后，详情页照旧。
   const records = lead ? (
     <>
       <section className="panel mt-6">
         <h2 ref={sourceHeading} tabIndex={-1} className="focus:outline-none">
           交流原文
         </h2>
-        <AudioRecorder
+        <LeadAppend
+          leadId={lead.id}
           conversationId={lead.conversation_id}
-          guide={lead.confirmed_data ? "customer_update" : "new_customer"}
-          onMessageSaved={async () => {
-            await refresh();
-          }}
+          leadName={namedTitle(lead)}
+          exhibitionName={lead.exhibition_name}
           blocked={busy || draftDirty}
+          onUploaded={() => void refresh().catch(() => undefined)}
         />
         {lead.messages.length ? (
           <>
@@ -409,72 +372,55 @@ function Editor({ leadId }: { leadId: string }) {
                   <RecordStateChip state={message.processing_state} />
                 </div>
                 <pre className="source-text">{message.content}</pre>
-                {message.can_delete && (
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      className="min-h-11 min-w-11 cursor-pointer bg-transparent px-1 text-meta font-semibold text-ink-2"
-                      aria-label={`删除第 ${message.sequence} 条记录`}
-                      onClick={() => {
-                        setDeleteFailure(null);
-                        setDeleteTarget(message);
-                      }}
-                    >
-                      删除
-                    </button>
-                  </div>
-                )}
+                {message.can_delete || changedText(message) ? (
+                  <OriginalText
+                    original={changedText(message) ? message.original_content! : null}
+                    id={`original-${message.id}`}
+                  >
+                    {message.can_delete ? (
+                      <button
+                        type="button"
+                        className="min-h-11 min-w-11 cursor-pointer bg-transparent px-1 text-meta font-semibold text-ink-2"
+                        aria-label={`删除第 ${message.sequence} 条记录`}
+                        onClick={() => {
+                          setDeleteFailure(null);
+                          setDeleteTarget(message);
+                        }}
+                      >
+                        删除
+                      </button>
+                    ) : null}
+                  </OriginalText>
+                ) : null}
               </article>
             ))}
           </>
         ) : null}
-        <form className="form-stack" onSubmit={submit}>
-          <label>
-            {lead.messages.length ? "继续补充这位客户" : "刚才聊了什么？"}
-            <textarea
-              disabled={saving}
-              required
-              maxLength={12000}
-              rows={8}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="例如：John 来自法国，需要 500 个棉布袋，明天发送报价。"
-            />
-          </label>
-          <button className="button primary" disabled={saving || draftDirty || !text.trim()}>
-            {saving ? "正在保存…" : lead.messages.length ? "保存补充" : "保存原文"}
-          </button>
-          {draftDirty && <p className="fine-print">请先保存正在编辑的资料，再追加交流。</p>}
-          <p className="m-0 text-meta text-muted">保存后会在后台自动整理，不用等。</p>
-        </form>
       </section>
-      <div className="lead-actions">
-        <button
-          className="text-button"
-          disabled={busy}
-          onClick={() => {
-            setError("");
-            setReload((v) => v + 1);
-          }}
-        >
-          重新加载记录
-        </button>
-        {!deleting ? (
-          <button className="text-button" disabled={busy} onClick={() => setDeleting(true)}>
-            删除客户
-          </button>
-        ) : (
-          <>
-            <p>删除这位客户及其原文、草稿和处理记录？</p>
-            <button className="button secondary" disabled={busy} onClick={remove}>
-              确定删除
-            </button>
-            <button className="text-button" onClick={() => setDeleting(false)}>
-              取消
-            </button>
-          </>
-        )}
-      </div>
+      <button
+        className="text-button"
+        disabled={busy}
+        onClick={() => {
+          setError("");
+          setReload((v) => v + 1);
+        }}
+      >
+        重新加载记录
+      </button>
+      {/* EA-20 C17：删除客户在“更多操作”里，先确认（delete-lead-sheet.tsx）。 */}
+      <LeadMoreActions canDelete={lead.can_delete !== false} onDelete={() => setDeleting(true)} />
+      <DeleteLeadSheet
+        leadId={lead.id}
+        name={leadName(lead)}
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        onDeleted={() => {
+          const name = leadName(lead);
+          onDirtyChange(false);
+          setFlashNotice(name ? `已删除 ${name}` : "已删除这位客户");
+          router.replace("/leads");
+        }}
+      />
       <DeleteRecordSheet
         sequence={deleteTarget?.sequence ?? null}
         effect={deleteTarget?.delete_effect ?? "none"}
@@ -597,8 +543,31 @@ function TitleText({ text }: { text: string }) {
 }
 
 /** 展会时区：详情接口带 exhibition_timezone（EA-02b）；旧响应退回外壳的当前展会。 */
+/** 这位客户已有的名称（草稿优先）；还没有名称时 null（删除后告知写“未命名客户”）。 */
+function namedTitle(lead: Lead): string | null {
+  const title = leadTitle(lead.draft?.candidate_data ?? null, lead.confirmed_data);
+  return title.startsWith("未命名客户") ? null : title;
+}
+
+/** 这条记录的文字被核对时改过（EA-07 验收第 6 条，D2）。 */
+function changedText(message: LeadMessage): boolean {
+  return message.original_content !== undefined && message.original_content !== message.content;
+}
+
 function leadTimezone(lead: Lead, current: { id: string; timezone: string } | null | undefined) {
   return (
     lead.exhibition_timezone ?? (current?.id === lead.exhibition_id ? current.timezone : undefined)
   );
+}
+
+/** 删除确认面板标题用的名字：草稿或已确认资料里的联系人，没有时用公司；都没有返回 null。 */
+function leadName(lead: { draft?: { candidate_data?: unknown } | null; confirmed_data?: unknown }) {
+  for (const source of [lead.draft?.candidate_data, lead.confirmed_data]) {
+    const data = (source ?? {}) as Record<string, unknown>;
+    for (const key of ["contact_name", "company"]) {
+      const value = data[key];
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+  }
+  return null;
 }

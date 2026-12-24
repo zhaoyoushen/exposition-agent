@@ -242,8 +242,10 @@ def test_rolling_summary_reuse_failure_and_stale_result(local_users):  # noqa: F
                     latest = await repo.one(
                         "INSERT INTO app.messages"
                         "(id,team_id,created_by,conversation_id,conversation_kind,"
-                        "client_message_id,content,sequence,captured_at) "
-                        "VALUES(:id,:team,:me,:conversation,'lead',:key,:content,:sequence,now())"
+                        "client_message_id,content,original_content,capture_kind,"
+                        "sequence,captured_at) "
+                        "VALUES(:id,:team,:me,:conversation,'lead',:key,:content,:content,'text',"
+                        ":sequence,now())"
                         " RETURNING *",
                         id=uuid4(),
                         conversation=lead["conversation_id"],

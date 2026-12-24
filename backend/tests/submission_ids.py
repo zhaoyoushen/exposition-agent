@@ -5,6 +5,7 @@
   → ``request_id``
 - ``POST /leads/{id}/process`` → ``attempt_id``（EA-05/06 起按客户重新整理）
 - ``POST /split-prompts/{id}/split`` → ``request_id``（EA-12 拆分）
+- ``POST /me/pending/review`` → ``request_id``（EA-07 提交核对后的文字）
 - ``PATCH /team``（EA-20 团队设置）→ ``request_id``
 
 调用方已经写了这个字段（例如测试重放时故意复用同一个 ID）就原样保留。
@@ -23,8 +24,11 @@ _ID_FIELDS = (
     ("POST", re.compile(r"^/lead-drafts/[^/]+/confirm$"), "request_id"),
     ("POST", re.compile(r"^/leads/[^/]+/process$"), "attempt_id"),
     ("POST", re.compile(r"^/split-prompts/[^/]+/split$"), "request_id"),
+    ("POST", re.compile(r"^/me/pending/review$"), "request_id"),
     ("PATCH", re.compile(r"^/team$"), "request_id"),
 )
+
+REVIEW = "/me/pending/review"
 
 
 def id_field(method: str, path: str) -> str | None:
@@ -42,3 +46,22 @@ def with_ids(method: str, path: str, body):
     if field is None or not isinstance(body, dict) or field in body:
         return body
     return {**body, field: str(uuid4())}
+
+
+def review_body(
+    message: dict, target: str, lead_id=None, *, content: str | None = None, request_id=None
+) -> dict:
+    """``POST /me/pending/review`` 的请求体（替代已删除的 ``/messages/{id}/resolve``）。
+
+    ``content`` 缺省用这条记录现在的文字（等于“没改文字就开始整理”）。``request_id`` 缺省不写，
+    由 ``with_ids`` 补新的；测试重放时传同一个。
+    """
+    body: dict = {
+        "records": [{"message_id": str(message["id"]), "content": content or message["content"]}],
+        "target": target,
+    }
+    if lead_id is not None:
+        body["lead_id"] = str(lead_id)
+    if request_id is not None:
+        body["request_id"] = str(request_id)
+    return body

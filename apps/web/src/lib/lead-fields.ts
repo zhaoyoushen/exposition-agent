@@ -84,6 +84,9 @@ export type LeadMessage = {
   id: string;
   client_message_id: string;
   content: string;
+  /** 首次提交的文字（EA-07，tb0008）：和 content 不同时显示“看修改前的文字”。 */
+  original_content?: string;
+  capture_kind?: "voice" | "text" | "card";
   recorded_at: string;
   /** 记录时间：手机首次保存的时间（EA-08 之前等于服务器接收时间）。 */
   captured_at?: string;

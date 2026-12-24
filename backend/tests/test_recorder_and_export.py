@@ -160,12 +160,7 @@ def test_admin_assigning_removed_members_note_shows_original_recorder(env):  # n
     removed = api("DELETE", f"/team/members/{a3['id']}", a1)
     assert removed["transferred_notes"] == 1
     target = api.lead(a1, fair["id"])
-    api(
-        "POST",
-        f"/messages/{note['id']}/resolve",
-        a1,
-        {"target": "existing", "lead_id": target["id"]},
-    )
+    api.review(a1, note, "existing", target["id"])
     _, item = list_row(api, a1, fair["id"], target["id"])
     assert item["recorder_name"] == "赵敏"
     assert item["created_by"] == a1["id"] and item["can_delete"] is True

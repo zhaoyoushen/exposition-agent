@@ -44,7 +44,10 @@ class ContextBuilder:
         trigger = inputs[-1]
         return ExtractionInput(
             content=combined_content(inputs),
-            recorded_at=trigger["recorded_at"],
+            # 相对日期（“明天”“下周三”）按记录的采集时间解析（EA-08 验收 14）：
+            # 断网几天后才同步的记录，日期也不能算错。采集时间被校正过（手机时钟错乱）时
+            # 它就是服务器收到的时间（验收 15）。
+            recorded_at=trigger.get("captured_at") or trigger["recorded_at"],
             timezone=exhibition["timezone"],
             exhibition_name=exhibition["name"],
             company_background=team["company_background"],

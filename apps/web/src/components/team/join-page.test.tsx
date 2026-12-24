@@ -715,12 +715,39 @@ describe("加入结果不明确后按团队 id 判断（F1）", () => {
     expect(screen.getByRole("button", { name: "重新确认" })).toBeTruthy();
   });
 
-  it("新的预览说得清时不用团队读取：可以加入 → 没加入；已是成员 → 已加入", async () => {
+  it("新的预览说得清时以预览为准：可以加入 → 没加入（同时读到的团队变了也不用）", async () => {
     reply("/invites/preview", canJoin(false), canJoin(false));
-    reply("/team", OLD);
+    // 预览和团队读取同时发；预览说得清时不看团队读取的结果。
+    reply("/team", OLD, NEW);
     await joinWithLostResponse({ status: 502 });
     expect(await screen.findByText("没加入成功，请再试一次。")).toBeTruthy();
-    expect(count("/team")).toBe(1); // 只有确认页出现时那一次
+    expect(screen.queryByRole("heading", { name: /已加入/ })).toBeNull();
+  });
+
+  it("确认页的团队读取还没回来就点了“加入”：接受不等它；之后回来的读取不算“加入之前”→ 没能确认（架构师规则）", async () => {
+    let releaseRead!: () => void;
+    const lateRead = new Promise<Response>((r) => {
+      // 读取在接受落地之后才回来，读到的已经是加入后的团队 A。
+      releaseRead = () =>
+        r(
+          new Response(JSON.stringify(NEW.body), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+    });
+    reply("/invites/preview", canJoin(false), invalid);
+    reply("/team", lateRead as unknown as Promise<never>, NEW);
+    reply("/invites/accept", { status: 502 });
+    openWithToken();
+    await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
+    await userEvent.click(joinButton());
+    // 接受已经发出，没有等那次团队读取。
+    await waitFor(() => expect(count("/invites/accept")).toBe(1));
+    await act(async () => releaseRead());
+    expect(await screen.findByText("没能确认是否加入成功")).toBeTruthy();
+    expect(screen.queryByText(/没有加入“|这个邀请链接用不了/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: /已加入/ })).toBeNull();
   });
 
   it("D4：A 的回应丢失时打开了 B，链接已被重新生成：提示条说“你已加入 A”", async () => {

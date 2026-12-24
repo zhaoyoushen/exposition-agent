@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     prompt_version: Literal["lead-extraction-v1", "lead-extraction-v2"] = "lead-extraction-v1"
     # 后台 AI 整理（EA-05）：一个 API 进程里同时进行的模型调用上限。
     processing_concurrency: int = Field(default=4, ge=1, le=32)
+    # 只用于测试（EA-08 验收 16，架构师 Q15）：手机上报的采集时间最多可以比服务器收到时间
+    # 晚这么多天而不被校正，供基准日期在未来的 QA 语料使用。0 = 正常的 5 分钟上限。
+    # 只放宽未来上限，不平移时钟。
+    # 非 0 时只允许 APP_ENV=development/test，否则拒绝启动（enforce_startup_policies）。
+    capture_max_future_days: int = Field(default=0, ge=0, le=3650)
 
     @field_validator("ollama_base_url")
     @classmethod
@@ -65,3 +70,30 @@ class Settings(BaseSettings):
         ):
             raise ValueError("OLLAMA_BASE_URL 必须是不含凭证或路径的 HTTP(S) 服务地址")
         return value.rstrip("/")
+
+
+#: 允许 CAPTURE_MAX_FUTURE_DAYS 不为 0 的环境（白名单：写错的环境名也不会放行）。
+TEST_CLOCK_ENVIRONMENTS = frozenset({"development", "test"})
+#: 生产环境允许的转写服务（transient-transcription 只服务这两种；数据去向说明也只有这两种写法）。
+PRODUCTION_STT_PROVIDERS = frozenset({"local_whisper", "dashscope_fun_asr"})
+
+
+class UnsafeConfiguration(RuntimeError):
+    """配置不允许在当前环境启动。"""
+
+
+def enforce_startup_policies(settings: Settings) -> None:
+    """启动前的配置检查（架构师 Q15、Q21）。不通过就抛异常，API 不启动。
+
+    - ``CAPTURE_MAX_FUTURE_DAYS`` 不为 0 时 ``APP_ENV`` 必须正好是 development 或 test；
+    - ``APP_ENV=production`` 时 ``STT_PROVIDER`` 只能是 local_whisper 或 dashscope_fun_asr。
+    """
+    if settings.capture_max_future_days and settings.app_env not in TEST_CLOCK_ENVIRONMENTS:
+        raise UnsafeConfiguration(
+            "CAPTURE_MAX_FUTURE_DAYS is test-only; it must be 0 unless APP_ENV is "
+            "development or test."
+        )
+    if settings.app_env == "production" and settings.stt_provider not in PRODUCTION_STT_PROVIDERS:
+        raise UnsafeConfiguration(
+            "STT_PROVIDER must be local_whisper or dashscope_fun_asr when APP_ENV is production."
+        )

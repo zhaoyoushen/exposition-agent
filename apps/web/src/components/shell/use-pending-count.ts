@@ -13,17 +13,17 @@ export const PENDING_REFRESH_MS = 60_000;
  *    用户从相机、微信切回来时看到的就是新数字；
  * 3. 页面在前台时每 `intervalMs` 读一次；在后台时不读，省电也省流量。
  *
- * `load` 返回 null 表示“没有数字可显示”（例如接口还没上线），角标隐藏。
+ * 也用于首页三个数字（EA-17）：`load` 返回任意值。`load` 返回 null 表示“没有数字可显示”（例如接口还没上线），角标隐藏。
  * 读取失败时保留上一次的数字，不清零：角标是提示，不是权威数据，闪成 0 反而误导。
  *
  * .NET 类比：像在 ViewModel 里挂一个 DispatcherTimer 再订阅 Application.Activated；
  * 区别是 React 的 effect 必须在清理函数里自己解除订阅和定时器，否则组件卸载后仍在回调。
  */
-export function usePendingCount(
-  load: () => Promise<number | null>,
+export function usePendingCount<T = number>(
+  load: () => Promise<T | null>,
   intervalMs: number = PENDING_REFRESH_MS,
-): number | null {
-  const [count, setCount] = useState<number | null>(null);
+): T | null {
+  const [count, setCount] = useState<T | null>(null);
   // 用 ref 持有最新的 load，避免调用方每次渲染传入新函数时重建定时器。
   const loadRef = useRef(load);
   useEffect(() => {

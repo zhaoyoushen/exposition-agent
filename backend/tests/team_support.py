@@ -32,7 +32,7 @@ from local_stack import (
     stack_status,
 )
 from psycopg.rows import dict_row
-from submission_ids import with_ids
+from submission_ids import REVIEW, review_body, with_ids
 
 # 供测试导入：CleanupRefused、local_supabase_status、require_local_dsn 原来定义在这里。
 __all__ = ["CleanupRefused", "local_supabase_status", "require_local_dsn", "require_local_url"]
@@ -293,6 +293,10 @@ class Api:
             {"client_message_id": str(uuid4()), "content": content, **extra},
             201,
         )
+
+    def review(self, user, message, target, lead_id=None, status=202, **extra):
+        """提交核对后的文字（EA-07）：替代已删除的 ``/messages/{id}/resolve``。"""
+        return self("POST", REVIEW, user, review_body(message, target, lead_id, **extra), status)
 
     def drain(self) -> None:
         self.client.portal.call(self.client.app.state.processing.drain)

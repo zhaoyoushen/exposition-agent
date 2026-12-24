@@ -26,6 +26,8 @@ export default defineConfig({
     "draft-review.spec.ts",
     // 邀请流程的端到端测试由 playwright.invites.config.ts 单独运行（多浏览器项目、测试账号清理）。
     "team-invites*.spec.ts",
+    // EA-08 手机本地队列的替身测试由 playwright.ea08.config.ts 单独运行（两个手机项目）。
+    "ea08-*.spec.ts",
   ],
   // 开发服务器会改写 next-env.d.ts 和 AGENTS.md；跑完后恢复，防止误提交（scripts/restore-generated.mjs）。
   globalTeardown: "./scripts/restore-generated.mjs",

@@ -902,8 +902,13 @@ for (const withB of [false, true]) {
     const b = withB ? await namedTeam(request, "f1b") : null;
     const user = await createUser(request, `f1u${withB ? "b" : ""}`);
     await signInToRecord(page, user);
+    // 等确认页的团队读取完成（“加入之前的团队”），再点加入；还没读到就点，按规则只能说“没能确认”。
+    const teamRead = page.waitForResponse(
+      (r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/v1/team",
+    );
     await page.goto(linkFor(baseURL!, a.token));
     await expect(confirmHeading(page, a.teamName)).toBeVisible();
+    await teamRead;
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => (release = r));
     await page.route("**/api/v1/invites/accept", async (route) => {
@@ -928,6 +933,36 @@ for (const withB of [false, true]) {
     expect((await me(request, user)).team.name).toBe(a.teamName);
   });
 }
+
+test("F1 竞态（EA-20，架构师）：确认页的团队读取挂着时就点了加入；读取在接受落地后才返回新团队 → 没能确认，不说没加入", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const a = await namedTeam(request, "f1r");
+  const user = await createUser(request, "f1ur");
+  await signInToRecord(page, user);
+  // 挂住确认页的团队读取，等接受在服务器上落地之后才放行（那时读到的已经是团队 A）。
+  let releaseRead: () => void = () => {};
+  const readGate = new Promise<void>((r) => (releaseRead = r));
+  await page.route("**/api/v1/team", async (route) => {
+    await readGate;
+    await route.continue().catch(() => {});
+  });
+  await page.goto(linkFor(baseURL!, a.token));
+  await expect(confirmHeading(page, a.teamName)).toBeVisible();
+  await page.route("**/api/v1/invites/accept", async (route) => {
+    expect((await route.fetch()).status()).toBe(200); // 接受落地
+    releaseRead(); // 挂着的读取现在回来，读到团队 A
+    await page.waitForTimeout(500);
+    await newInvite(request, a.admin); // 旧链接失效，预览说不了话
+    await route.fulfill(lost(502)); // 回应丢了
+  });
+  await page.getByRole("button", { name: "加入", exact: true }).click();
+  await expect(page.getByText("没能确认是否加入成功")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/没有加入“|没加入成功/)).toHaveCount(0);
+  expect((await me(request, user)).team.name).toBe(a.teamName);
+});
 
 test("F1（EA-20）接受结果不明确、链接已失效、当前团队也读不到 → 没能确认，不说没加入", async ({
   page,

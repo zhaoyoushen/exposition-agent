@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from submission_ids import with_ids
+from submission_ids import REVIEW, review_body, with_ids
 from test_lead_contracts import sample_fields
 from test_workspace_integration import local_users  # noqa: F401
 
@@ -70,24 +70,27 @@ def test_public_selection_replay_isolation_and_deleted_target(local_users):  # n
         assert get(f"/exhibitions/{fair}/leads")["items"] == []
 
         note = post(messages, {"client_message_id": str(uuid4()), "content": "展会笔记：午休"}, 201)
-        resolve = f"/messages/{first['id']}/resolve"
-        note_path = f"/messages/{note['id']}/resolve"
-        assert post(note_path, {"target": "note"})["resolution"] == "note"
-        assert post(note_path, {"target": "note"})["resolution"] == "note"
-        post(resolve, {"target": "existing"}, 422)
+
+        def routed(response):
+            return response["records"][0]
+
+        assert routed(post(REVIEW, review_body(note, "note"), 202))["resolution"] == "note"
+        # 展会笔记可以再“标为笔记”（增补 A.1），只是没有变化。
+        assert routed(post(REVIEW, review_body(note, "note"), 202))["resolution"] == "note"
+        post(REVIEW, review_body(first, "existing"), 422)
         lead_id = str(uuid4())
-        selection = {"target": "new", "lead_id": lead_id}
-        post(resolve, selection, 404, bob)
-        # 两个页面重复分配必须只创建一条客户消息。
+        selection = review_body(first, "new", lead_id, request_id=uuid4())
+        post(REVIEW, {**selection, "request_id": str(uuid4())}, 404, bob)
+        # 同一次提交（同一个 request_id）在两个请求里同时到达，只生效一次（EA-22 先占回执）。
         with ThreadPoolExecutor(max_workers=2) as pool:
-            responses = list(pool.map(lambda _: post(resolve, selection), range(2)))
-        assert responses[0]["routed_message_id"] == responses[1]["routed_message_id"]
+            responses = list(pool.map(lambda _: post(REVIEW, selection, 202), range(2)))
+        copies = {routed(response)["routed_message_id"] for response in responses}
+        assert len(copies) == 1
         details = get(f"/leads/{lead_id}")
         assert len(details["messages"]) == 1
         assert details["messages"][0]["recorded_at"] == first["recorded_at"]
         assert details["messages"][0]["content"] == payload["content"]
-        post(resolve, {"target": "new", "lead_id": str(uuid4())}, 409)
-        post(note_path, selection, 409)
+        post(REVIEW, review_body(first, "new", uuid4()), 409)
 
         # 分配到客户时同一事务登记了整理；后台做完后这条记录已整理。
         drain()
@@ -97,19 +100,20 @@ def test_public_selection_replay_isolation_and_deleted_target(local_users):  # n
         assert seen[0].content == payload["content"] and seen[0].history == ()
         assert seen[0].baseline is None  # 未把公共笔记或其他客户送入模型。
         third = post(messages, {"client_message_id": str(uuid4()), "content": "再补充"}, 201)
-        third_path = f"/messages/{third['id']}/resolve"
         foreign = post(f"/exhibitions/{other}/leads", {"client_lead_id": str(uuid4())}, 201)
-        post(third_path, {"target": "existing", "lead_id": foreign["id"]}, 409)
+        post(REVIEW, review_body(third, "existing", foreign["id"]), 409)
         assert get(path)["messages"][-1]["resolution"] == "needs_selection"
         # EA-06：客户的上一条记录整理失败或还在整理，也能继续分配；运行覆盖所有未整理的记录。
-        post(third_path, {"target": "existing", "lead_id": lead_id})
+        third_selection = review_body(third, "existing", lead_id, request_id=uuid4())
+        post(REVIEW, third_selection, 202)
         drain()
         details = get(f"/leads/{lead_id}")
         assert [m["processing_state"] for m in details["messages"]] == ["processed"] * 2
         assert details["processing"]["state"] == "idle"
         assert [item["content"] for item in seen[1].inputs] == ["再补充"]
         assert seen[1].baseline is not None
-        post(third_path, {"target": "existing", "lead_id": lead_id})
+        post(REVIEW, third_selection, 202)  # 网络重放：同一个编号只读当前状态，不再复制。
+        post(REVIEW, review_body(third, "existing", lead_id), 409)  # 新的提交：已经分配过了。
         assert len(get(f"/leads/{lead_id}")["messages"]) == 2
         older = get(messages + "?before=3")
         assert [item["sequence"] for item in older["items"]] == [1, 2]
@@ -119,7 +123,9 @@ def test_public_selection_replay_isolation_and_deleted_target(local_users):  # n
         history = get(path)["messages"]
         assert len(history) == 3 and history[0]["resolution"] == "customer"
         assert history[0]["routed_message_id"] is None
-        post(resolve, selection, 409)  # 删除目标后不因网络重放重新创建客户。
+        # 删除目标后网络重放：只读当前状态，不会重新创建客户。
+        assert routed(post(REVIEW, selection, 202))["routed_message_id"] is None
+        get(f"/leads/{lead_id}", 404)
 
     with TestClient(create_app(settings)) as restored:
         history = restored.get("/api/v1" + path, headers=alice["headers"]).json()["messages"]
@@ -146,9 +152,9 @@ def test_public_record_delete_keeps_routed_customer_copy(local_users):  # noqa: 
         ).json()
         lead_id = str(uuid4())
         client.post(
-            f"/api/v1/messages/{source['id']}/resolve",
+            "/api/v1" + REVIEW,
             headers=alice["headers"],
-            json={"target": "new", "lead_id": lead_id},
+            json={**review_body(source, "new", lead_id), "request_id": str(uuid4())},
         ).raise_for_status()
         path = f"/api/v1/public-messages/{source['id']}"
         assert client.delete(path, headers=bob["headers"]).status_code == 404

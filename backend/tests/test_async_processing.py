@@ -448,8 +448,13 @@ def test_assignment_registers_one_run_triggered_by_the_last_record(env):
         notes = await service.public_conversation(env["fair"]["id"])
         first = await service.submit(notes["id"], uuid4(), "名片：John")
         second = await service.submit(notes["id"], uuid4(), "录音：要 500 个")
-        one = await service.resolve(first["id"], "existing", lead["id"])
-        two = await service.resolve(second["id"], "existing", lead["id"])
+        one = await service.review(
+            uuid4(), [(first["id"], first["content"])], "existing", lead["id"]
+        )
+        two = await service.review(
+            uuid4(), [(second["id"], second["content"])], "existing", lead["id"]
+        )
+        one, two = one["records"][0], two["records"][0]
         runs = [r for r in await runs_of(env, lead) if r["status"] == "running"]
         assert len(runs) == 1
         assert runs[0]["message_id"] == two["routed_message_id"]
@@ -862,8 +867,9 @@ def test_long_history_attempts_make_at_most_two_requests_each(env):
                 rows.append(
                     await repo.one(
                         "INSERT INTO app.messages(id,team_id,created_by,conversation_id,"
-                        "conversation_kind,client_message_id,content,sequence,captured_at) "
-                        "VALUES(:id,:team,:me,:c,'lead',:key,:content,:seq,now()) RETURNING *",
+                        "conversation_kind,client_message_id,content,original_content,capture_kind,"
+                        "sequence,captured_at) VALUES(:id,:team,:me,:c,'lead',:key,:content,"
+                        ":content,'text',:seq,now()) RETURNING *",
                         id=uuid4(),
                         c=lead["conversation_id"],
                         key=uuid4(),

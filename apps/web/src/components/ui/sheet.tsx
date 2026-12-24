@@ -21,11 +21,6 @@ export type SheetProps = {
   /** “关闭”按钮文字，默认“关闭”。 */
   closeLabel?: string;
   /**
-   * 不显示右上“关闭”，Esc 和点遮罩也不关闭：只能用面板里的按钮离开（核对页“已被别人确认”，
-   * states.md §3.1，只有一个按钮“放弃我的修改，看已确认的资料”）。
-   */
-  hideClose?: boolean;
-  /**
    * 面板里的主操作正在进行（tokens.md 第 6 节加载规则）：面板内其他按钮全部不可用（含“关闭”），
    * Esc 和点遮罩都不关闭。正在加载的那个按钮保持原色（Button 的 loading），只是点不动。
    * 这样请求完成前面板一定还开着，不会出现“关掉之后结果面板又突然弹出来”。
@@ -35,6 +30,13 @@ export type SheetProps = {
    * 焦点留在原来的按钮上，失败后仍在主按钮上。
    */
   busy?: boolean;
+  /**
+   * 不放右上“关闭”（数据去向说明 21-12、写入失败 08-05）：只能用面板里的按钮离开。
+   * Esc 和点遮罩仍调用 onClose，由调用方决定它们等于哪个按钮。
+   */
+  hideClose?: boolean;
+  /** 阻断型面板（`alertdialog`，例如 08-05 写入失败）：读屏立即朗读。 */
+  alert?: boolean;
   className?: string;
 };
 
@@ -57,8 +59,9 @@ export function Sheet({
   description,
   children,
   closeLabel = "关闭",
-  hideClose = false,
   busy = false,
+  hideClose = false,
+  alert = false,
   className,
 }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -108,12 +111,13 @@ export function Sheet({
   return (
     <dialog
       ref={ref}
+      role={alert ? "alertdialog" : undefined}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       // Esc：阻止浏览器自行关闭，改为通知调用方，保证 DOM 状态和 React 状态不分叉。
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy && !hideClose) onClose();
+        if (!busy) onClose();
       }}
       // 面板被其他方式关闭（例如内部 <form method="dialog"> 提交）时也通知调用方；
       // 我们自己在 effect 里 close() 时 open 已是 false，不会重复通知。
@@ -122,7 +126,7 @@ export function Sheet({
       }}
       // 点击遮罩：showModal 打开时，点在 ::backdrop 上的事件 target 是 dialog 本身。
       onClick={(event) => {
-        if (event.target === event.currentTarget && !busy && !hideClose) onClose();
+        if (event.target === event.currentTarget && !busy) onClose();
       }}
       className={cx(
         // dialog 本身不是可操作控件，不画焦点框（面板里的按钮仍各自有焦点环）。

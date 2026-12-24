@@ -36,6 +36,7 @@ def test_receipt_kinds_are_the_agreed_set():
         "draft_confirm",
         "process",
         "lead_split",
+        "review_submit",
         "team_update",
     }
 

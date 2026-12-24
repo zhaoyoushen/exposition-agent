@@ -1,6 +1,6 @@
 """客户 HTTP 边界：验证 DTO 并装配用例，处理期间没有请求级长事务。
 
-创建内容的写接口（新建客户、提交记录、分配随手记）必须带 ``X-Membership-Epoch``：
+创建内容的写接口（新建客户、提交记录、提交核对后的文字）必须带 ``X-Membership-Epoch``：
 手机暂存内容时记下的 /me epoch；与本事务加锁后读到的 epoch 不一致时返回
 409 ``MEMBERSHIP_EPOCH_MISMATCH``（ADR 0014 第 7 节）。
 """
@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from app.modules.identity.application.ports import Principal
 from app.modules.leads.application.contracts import LeadFieldsV1
 from app.modules.leads.application.service import LeadService
+from app.modules.leads.domain.capture_time import capture_max_future
 from app.modules.leads.infrastructure.export import export_workbook
 from app.modules.leads.infrastructure.repository import (
     MAX_RECEIPT_IDS,
@@ -36,7 +37,11 @@ def lead_service(
     if request.app.state.session_factory is None:
         raise HTTPException(503)
     return LeadService(
-        SqlLeadUnitOfWork(request.app.state.session_factory, principal.user_id),
+        SqlLeadUnitOfWork(
+            request.app.state.session_factory,
+            principal.user_id,
+            max_future=capture_max_future(request.app.state.settings),
+        ),
         request.app.state.extractor,
         request.app.state.summarizer,
         request.app.state.processing,
@@ -55,15 +60,25 @@ class CreateLead(RequestBody):
     client_lead_id: UUID
 
 
-class SubmitMessage(RequestBody):
-    """client_captured_at：手机首次暂存的时间（带时区）；超出 [-90 天, +5 分钟] 时服务端校正。
+#: 记录文字的规则（打字记录、转写、核对后的文字都一样，EA-17 / 架构师 e1043）：
+#: 1–12000 个码点（Python ``len`` 按码点计，和前端 ``Array.from(text).length`` 一致），
+#: 至少一个非空白字符，**不去首尾空白**。
+RecordText = Annotated[str, Field(min_length=1, max_length=12000, pattern=r"\S")]
 
-    EA-08 之前前端不发送，记录时间就是服务器接收时间。
+
+class SubmitMessage(RequestBody):
+    """client_captured_at：手机首次存下的时间（带时区）；超出 [-90 天, +5 分钟] 时服务端校正。
+
+    手机本地队列（EA-08）上传时总是带上它；没有时记录时间就是服务器接收时间。
+    ``capture_kind``：采集方式（ADR 0014 增补 A.4），缺省为 ``text``；手机队列总是显式给出。
+    ``capture_group_id``：录音和一起拍的名片同组（EA-09 之前一直为空）。
     """
 
     client_message_id: UUID
-    content: str = Field(min_length=1, max_length=12000, pattern=r"\S")
+    content: RecordText
     client_captured_at: datetime | None = None
+    capture_kind: Literal["voice", "text", "card"] = "text"
+    capture_group_id: UUID | None = None
 
     @model_validator(mode="after")
     def aware_capture_time(self):
@@ -80,9 +95,20 @@ class ProcessMessage(RequestBody):
     attempt_id: UUID
 
 
-class ResolveMessage(RequestBody):
-    """客户 ID 对 new 表示客户端生成的新 ID，对 existing 表示已选客户。"""
+class ReviewRecord(RequestBody):
+    message_id: UUID
+    content: RecordText
 
+
+class ReviewPending(RequestBody):
+    """提交核对后的文字（EA-07，架构师 Q14）。``request_id`` 是提交回执 ID（重试复用）。
+
+    ``lead_id`` 对 new 表示客户端生成的新客户 ID，对 existing 表示已选客户，note 时不带。
+    ``records`` 是这一项包含的记录（M1 只有一条；同组时每条带自己的文字），不能重复。
+    """
+
+    request_id: UUID
+    records: list[ReviewRecord] = Field(min_length=1, max_length=10)
     target: Literal["note", "new", "existing"]
     lead_id: UUID | None = None
 
@@ -90,7 +116,19 @@ class ResolveMessage(RequestBody):
     def valid_target(self):
         if (self.target == "note") != (self.lead_id is None):
             raise ValueError("笔记不能携带客户 ID；分配客户必须提供客户 ID。")
+        if len({record.message_id for record in self.records}) != len(self.records):
+            raise ValueError("同一条记录不能出现两次。")
         return self
+
+
+def search_text(q: str | None = Query(None)) -> str | None:
+    """客户搜索词（D3）：去掉首尾空白后 1–100 个码点，否则 422；不带时为 None。"""
+    if q is None:
+        return None
+    value = q.strip()
+    if not 1 <= len(value) <= 100:
+        raise HTTPException(422, "搜索词需要 1 到 100 个字。")
+    return value
 
 
 class EditDraft(RequestBody):
@@ -137,20 +175,48 @@ async def list_leads(
     service: Service,
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
+    q: Annotated[str | None, Depends(search_text)] = None,
 ) -> dict:
-    return await service.list(exhibition_id, offset, limit)
+    """客户列表；带 ``q`` 时按公司名和联系人搜索（EA-07 D3，EA-19 复用），行和分页不变。"""
+    return await service.list(exhibition_id, offset, limit, q)
+
+
+@router.get("/exhibitions/{exhibition_id}/summary")
+async def exhibition_summary(exhibition_id: UUID, service: Service) -> dict:
+    """首页三个数字：今天已记、等你处理、已确认，都只算本人和这个展会（EA-17，PO D9）。"""
+    return await service.summary(exhibition_id)
+
+
+@router.get("/exhibitions/{exhibition_id}/notes")
+async def exhibition_notes(exhibition_id: UUID, service: Service) -> dict:
+    """本人持有的展会笔记（D3b），从新到旧；再分配走 ``POST /me/pending/review``。"""
+    return await service.notes(exhibition_id)
+
+
+@router.get("/me/pending")
+async def my_pending(exhibition_id: UUID, service: Service) -> dict:
+    """我的待处理（EA-07）：需要重试、核对文字、确认资料、处理中，和角标 ``needs_action``。"""
+    return await service.pending(exhibition_id)
+
+
+@router.post("/me/pending/review", status_code=202)
+async def review_pending(body: ReviewPending, service: Service, membership_epoch: Epoch) -> dict:
+    """提交核对后的文字：改文字 + 分配 + 登记整理，一个请求、一个事务、一张回执（EA-07）。
+
+    ``POST /messages/{id}/resolve`` 已删除：分配待处理项只有这一条写路径（架构师 Q14）。
+    """
+    return await service.review(
+        body.request_id,
+        [(record.message_id, record.content) for record in body.records],
+        body.target,
+        body.lead_id,
+        membership_epoch,
+    )
 
 
 @router.get("/exhibitions/{exhibition_id}/conversation")
 async def public_conversation(exhibition_id: UUID, service: Service) -> dict:
     return await service.public_conversation(exhibition_id)
-
-
-@router.post("/messages/{message_id}/resolve")
-async def resolve_message(
-    message_id: UUID, body: ResolveMessage, service: Service, membership_epoch: Epoch
-) -> dict:
-    return await service.resolve(message_id, body.target, body.lead_id, membership_epoch)
 
 
 @router.delete("/public-messages/{message_id}", status_code=204)
@@ -169,6 +235,12 @@ async def delete_lead_message(message_id: UUID, service: Service) -> Response:
 @router.get("/leads/{lead_id}")
 async def get_lead(lead_id: UUID, service: Service) -> dict:
     return await service.details(lead_id)
+
+
+@router.get("/leads/{lead_id}/delete-summary")
+async def delete_summary(lead_id: UUID, service: Service) -> dict:
+    """删除客户的确认面板打开时读取（EA-20 C17）：记录数、别人录的条数和录入人。权限同删除。"""
+    return await service.delete_preview(lead_id)
 
 
 @router.delete("/leads/{lead_id}", status_code=204)
@@ -202,6 +274,8 @@ async def submit_message(
         body.content,
         membership_epoch,
         body.client_captured_at,
+        capture_kind=body.capture_kind,
+        capture_group_id=body.capture_group_id,
     )
     # 服务端耗时单独记一行（只有 ID 和状态，不记原文），慢的提交能对上是哪一次（QA 测 P90）。
     logger.info(
