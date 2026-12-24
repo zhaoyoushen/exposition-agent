@@ -26,11 +26,21 @@ import { Sheet } from "../ui/sheet";
  * 拆分面板换成这段内容（`useDecidedPanel`），“不是，只有 1 位客户”另开一个同样内容的面板
  * （`PromptDecidedSheet`）。
  */
-export type DecidedPanelOptions = {
-  decided: PromptDecided | null;
+/**
+ * 面板打开那一刻定下的内容：之后的后台读取（整理中每 4 秒一次）发现提示或草稿没了，
+ * 面板也不关、不改字（Designer 2026-12-24），直到用户按“看最新的资料”。
+ */
+export type DecidedSnapshot = {
+  decided: PromptDecided;
   entry: DecidedEntry;
-  /** 页面正显示的提示里的副本条数；服务器给不出（写入选择时清空了客户人数）。 */
-  copyCount: number | null;
+  /** 打开时页面上提示的副本条数；服务器给不出（写入选择时清空了客户人数）。 */
+  copyCount: number;
+  /** 打开时表单有没保存的修改：正文最后加“这一页上没保存的修改不会保留。”。 */
+  unsaved: boolean;
+};
+
+export type DecidedPanelOptions = {
+  snapshot: DecidedSnapshot | null;
   timezone: string;
   /** 放弃这一页的修改、重新读取客户并显示最新内容。失败时抛出（ApiError）。 */
   onReload: () => Promise<void>;
@@ -40,22 +50,23 @@ export type DecidedPanelOptions = {
 
 type Phase = { kind: "idle" } | { kind: "loading" } | { kind: "failed"; reason: QueryFailure };
 
-/** 面板的标题、正文、按钮区和 busy；`decided` 为 null 时不用它的结果。 */
-export function useDecidedPanel({
-  decided,
-  entry,
-  copyCount,
-  timezone,
-  onReload,
-  onDeleted,
-}: DecidedPanelOptions): {
+/** 面板的标题、正文、按钮区和 busy；`snapshot` 为 null 时不用它的结果。 */
+export function useDecidedPanel({ snapshot, timezone, onReload, onDeleted }: DecidedPanelOptions): {
   title: string;
   description: ReactNode;
   children: ReactNode;
   busy: boolean;
 } {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  const text = decided ? decidedPanelText(decided, entry, copyCount, timezone) : null;
+  const text = snapshot
+    ? decidedPanelText(
+        snapshot.decided,
+        snapshot.entry,
+        snapshot.copyCount,
+        snapshot.unsaved,
+        timezone,
+      )
+    : null;
 
   async function reload() {
     setPhase({ kind: "loading" });
@@ -95,7 +106,7 @@ export function PromptDecidedSheet(options: DecidedPanelOptions) {
   const panel = useDecidedPanel(options);
   return (
     <Sheet
-      open={options.decided !== null}
+      open={options.snapshot !== null}
       onClose={() => undefined}
       hideClose
       focusTitle

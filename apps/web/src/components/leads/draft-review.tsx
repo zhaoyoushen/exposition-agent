@@ -34,7 +34,6 @@ import {
   showDateCorrectedHint,
   submitReview,
   supersededBracket,
-  type PromptDecided,
 } from "@/lib/draft-review";
 import { setFlashNotice } from "@/lib/flash-notice";
 import type { Draft, Lead, LeadFields } from "@/lib/lead-fields";
@@ -48,7 +47,7 @@ import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
 import { StatusChip } from "../ui/status-chip";
 import { MultiCustomerBlock } from "./multi-customer-block";
-import { PromptDecidedSheet } from "./prompt-decided";
+import { PromptDecidedSheet, type DecidedSnapshot } from "./prompt-decided";
 import { SplitSheet } from "./split-sheet";
 import { useBackGuard } from "./use-back-guard";
 
@@ -155,7 +154,9 @@ export function DraftReview({
   const [deciding, setDeciding] = useState(false);
   const [decideError, setDecideError] = useState("");
   // “不是，只有 1 位客户”时服务器说别人已经处理过：另开“已经被拆分了”面板。
-  const [decidedByOther, setDecidedByOther] = useState<PromptDecided | null>(null);
+  const [decidedByOther, setDecidedByOther] = useState<DecidedSnapshot | null>(null);
+  // 拆分面板打开期间提示被后台读取拿掉时，面板仍用打开时的那条提示（内容不变）。
+  const [shownPrompt, setShownPrompt] = useState(draft.split_prompt ?? null);
   const [splitOpen, setSplitOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   // 提交之后的重新读取失败（Designer 验收必须改 3）：单独一句“连接不上……”和“再试一次”，页面内容保留。
@@ -191,6 +192,8 @@ export function DraftReview({
   // 结果不明确、查询也失败时表单只读，直到查清（编号按“一次操作 + 一个目标”持有）。
   const locked = busy || problem?.kind === "unknown" || needsReload;
   const prompt = draft.split_prompt ?? null;
+  // 有提示时记下最新的一条；提示没了（后台读取）就保留上一条，开着的拆分面板不被卸载。
+  if (prompt && prompt !== shownPrompt) setShownPrompt(prompt);
   // 底部“存草稿”什么时候不能点（确认进行中、结果不明确、要先重新读取）。离开面板里的
   // “存草稿再离开”用同一个条件（QA EA-QA-23）：确认没结束时存草稿会拿着旧版本发出去。
   const saveDisabled =
@@ -272,15 +275,13 @@ export function DraftReview({
   }
 
   function apply(outcome: ReviewOutcome) {
-    // 两步确认的第一步已经存成功、第二步被拒绝：先用上存好的那一份（新的 revision，表单算干净），
-    // 再按拒绝处理。之后的重新读取、存草稿、确认、“存草稿再离开”都拿新的 revision
-    // （打开 v2 前必须修好的第 1 条）。
-    if (
-      (outcome.kind === "conflict" ||
-        outcome.kind === "split_undecided" ||
-        outcome.kind === "rejected") &&
-      outcome.saved
-    ) {
+    // 两步确认的第一步已经存成功、第二步被 SPLIT_UNDECIDED 或其他 4xx 拒绝：先用上存好的那一份
+    // （新的 revision，表单算干净），再按拒绝处理。之后的重新读取、存草稿、确认、
+    // “存草稿再离开”都拿新的 revision（打开 v2 前必须修好的第 1 条）。
+    // 版本冲突（DRAFT_SUPERSEDED、RECORD_DELETED、DRAFT_EDITED、LEAD_CONFIRMED）不用：和 main
+    // 一样停在原来那一份上、修改算没保存，冲突提示和离开面板照常（Designer 验收 7a71e41）。
+    // 用上存好的那一份会换 revision，换 revision 会清掉刚设的冲突提示，表单也变成“干净”。
+    if ((outcome.kind === "split_undecided" || outcome.kind === "rejected") && outcome.saved) {
       saved.current = undefined;
       onSaved(outcome.saved);
     }
@@ -397,7 +398,14 @@ export function DraftReview({
     } catch (error) {
       const other = promptDecided(error);
       if (other) {
-        setDecidedByOther(other);
+        // 内容在打开时定下（条数、有没有没保存的修改）；停住表单，后台读取不替换页面。
+        setDecidedByOther({
+          decided: other,
+          entry: "not_multiple",
+          copyCount: prompt.copy_count,
+          unsaved: dirty,
+        });
+        onHold();
         return;
       }
       setDecideError(error instanceof ApiError ? error.message : "没有记下，请再试一次。");
@@ -658,11 +666,13 @@ export function DraftReview({
           onLoadNewer();
         }}
       />
-      {prompt ? (
+      {shownPrompt ? (
         <SplitSheet
           open={splitOpen}
-          prompt={prompt}
+          prompt={shownPrompt}
           manuallyEdited={draft.revision > 1 || dirty}
+          unsaved={dirty}
+          onDecided={onHold}
           timezone={timezone ?? "UTC"}
           onReload={onDiscardAndReload}
           onDeleted={leaveDeletedWithSplit}
@@ -678,9 +688,7 @@ export function DraftReview({
         />
       ) : null}
       <PromptDecidedSheet
-        decided={decidedByOther}
-        entry="not_multiple"
-        copyCount={prompt?.copy_count ?? null}
+        snapshot={decidedByOther}
         timezone={timezone ?? "UTC"}
         onReload={onDiscardAndReload}
         onDeleted={leaveDeletedWithSplit}

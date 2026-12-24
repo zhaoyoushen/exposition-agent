@@ -511,34 +511,41 @@ describe("别人已经处理过这条提示（EA-12 v2 第 5 条）", () => {
     byMe: false,
   };
 
-  it("第一句按知道什么来选，最后一句按按了哪个按钮", () => {
-    expect(decidedPanelText(split, "split", 2, tz, now)).toEqual({
+  it("第一句按知道什么来选，接着按按了哪个按钮，最后按有没有没保存的修改", () => {
+    expect(decidedPanelText(split, "split", 2, false, tz, now)).toEqual({
       title: "这条记录已经被拆分了",
       body: "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。",
     });
-    expect(decidedPanelText(split, "not_multiple", 3, tz, now).body).toBe(
+    expect(decidedPanelText(split, "split", 2, true, tz, now).body).toBe(
+      "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。这一页上没保存的修改不会保留。",
+    );
+    expect(decidedPanelText(split, "not_multiple", 3, false, tz, now).body).toBe(
       "陈一 在 10:32 把它拆成了 3 条，放进了自己的待处理。",
     );
-    const unknown = { ...split, byName: null, at: null };
-    expect(decidedPanelText(unknown, "split", 2, tz, now).body).toBe(
-      "别人已经把它拆成了 2 条，放进了自己的待处理。你不用再拆。",
+    expect(decidedPanelText(split, "not_multiple", 3, true, tz, now).body).toBe(
+      "陈一 在 10:32 把它拆成了 3 条，放进了自己的待处理。这一页上没保存的修改不会保留。",
     );
-    // 不知道条数：不写条数，也不写谁和何时。
-    expect(decidedPanelText(split, "not_multiple", null, tz, now).body).toBe(
-      "别人已经把它拆开，放进了自己的待处理。",
+    const unknown = { ...split, byName: null, at: null };
+    expect(decidedPanelText(unknown, "split", 2, false, tz, now).body).toBe(
+      "别人已经把它拆成了 2 条，放进了自己的待处理。你不用再拆。",
     );
     // 不是当天：写“03-11 10:32”。
     const yesterday = { ...split, at: "2026-03-11T09:32:00Z" };
-    expect(decidedPanelText(yesterday, "split", 2, tz, now).body).toMatch(/^陈一 在 03-11 10:32 /);
+    expect(decidedPanelText(yesterday, "split", 2, false, tz, now).body).toMatch(
+      /^陈一 在 03-11 10:32 /,
+    );
   });
 
-  it("别人选了“只有 1 位客户”：另一种标题", () => {
+  it("别人选了“只有 1 位客户”：另一种标题；有没保存的修改时同样加最后一句", () => {
     const other = { ...split, decision: "not_multiple" as const };
-    expect(decidedPanelText(other, "split", 2, tz, now)).toEqual({
+    expect(decidedPanelText(other, "split", 2, false, tz, now)).toEqual({
       title: "这条提示已经处理过了",
       body: "陈一 在 10:32 选了“只有 1 位客户”，这条记录没有拆分。",
     });
-    expect(decidedPanelText({ ...other, byName: null }, "split", 2, tz, now).body).toBe(
+    expect(decidedPanelText(other, "not_multiple", 2, true, tz, now).body).toBe(
+      "陈一 在 10:32 选了“只有 1 位客户”，这条记录没有拆分。这一页上没保存的修改不会保留。",
+    );
+    expect(decidedPanelText({ ...other, byName: null }, "split", 2, false, tz, now).body).toBe(
       "别人已经选了“只有 1 位客户”，这条记录没有拆分。",
     );
   });

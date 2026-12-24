@@ -253,36 +253,38 @@ export function promptDecided(error: unknown): PromptDecided | null {
 /**
  * 面板的标题和正文（Designer 2026-12-24 的文字和修正）。
  *
- * 已经拆分：第一句按知道什么来选——谁、何时、条数都知道；只知道条数；不知道条数。
- * 最后一句按用户按的按钮：拆成 N 条 → “你不用再拆。”；“不是，只有 1 位客户” → 没有。
- * 条数用页面正显示的提示里的 `copy_count`：服务器写入选择时清空了客户人数，给不出。
- * 已经选了“只有 1 位客户”：另一种标题，正文不变。时间按展会时区，规则和冲突面板一样。
+ * 已经拆分：第一句按知道什么来选——谁、何时都知道；不知道谁、何时（条数总是知道）。
+ * 接着按用户按的按钮：拆成 N 条 → “你不用再拆。”；“不是，只有 1 位客户” → 没有。
+ * 已经选了“只有 1 位客户”：另一种标题。两种标题最后都按 `unsaved` 加
+ * “这一页上没保存的修改不会保留。”（面板打开时表单有没保存的修改）。
+ * 条数用面板打开时页面上提示的 `copy_count`（服务器写入选择时清空了客户人数，给不出）。
+ * 时间按展会时区，规则和冲突面板一样。内容在面板打开时定下，之后的后台读取不改它。
  */
 export function decidedPanelText(
   decided: PromptDecided,
   entry: DecidedEntry,
-  copyCount: number | null,
+  copyCount: number,
+  unsaved: boolean,
   timeZone: string,
   now?: Date,
 ): { title: string; body: string } {
   const known = decided.byName && decided.at;
   const by = known ? `${decided.byName} 在 ${conflictTime(decided.at!, timeZone, now)}` : null;
+  const tail = unsaved ? "这一页上没保存的修改不会保留。" : "";
   if (decided.decision === "not_multiple")
     return {
       title: "这条提示已经处理过了",
-      body: by
-        ? `${by} 选了“只有 1 位客户”，这条记录没有拆分。`
-        : "别人已经选了“只有 1 位客户”，这条记录没有拆分。",
+      body:
+        (by
+          ? `${by} 选了“只有 1 位客户”，这条记录没有拆分。`
+          : "别人已经选了“只有 1 位客户”，这条记录没有拆分。") + tail,
     };
-  const first =
-    copyCount === null
-      ? "别人已经把它拆开，放进了自己的待处理。"
-      : by
-        ? `${by} 把它拆成了 ${copyCount} 条，放进了自己的待处理。`
-        : `别人已经把它拆成了 ${copyCount} 条，放进了自己的待处理。`;
+  const first = by
+    ? `${by} 把它拆成了 ${copyCount} 条，放进了自己的待处理。`
+    : `别人已经把它拆成了 ${copyCount} 条，放进了自己的待处理。`;
   return {
     title: "这条记录已经被拆分了",
-    body: entry === "split" ? `${first}你不用再拆。` : first,
+    body: first + (entry === "split" ? "你不用再拆。" : "") + tail,
   };
 }
 

@@ -1,14 +1,14 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { promptDecided, sendSplit, type PromptDecided } from "@/lib/draft-review";
+import { promptDecided, sendSplit } from "@/lib/draft-review";
 import type { SplitPrompt } from "@/lib/lead-fields";
 import { ApiError } from "@/lib/api-client";
 import { checkReceipt, createSubmission, isUnclear, type QueryFailure } from "@/lib/submission";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { Sheet } from "../ui/sheet";
-import { useDecidedPanel } from "./prompt-decided";
+import { useDecidedPanel, type DecidedSnapshot } from "./prompt-decided";
 
 /**
  * 拆分前的确认面板（EA-12，states.md §3.1“拆分”，样稿 23-07 至 23-13）。
@@ -23,7 +23,7 @@ type Phase =
   | { kind: "checking" }
   | { kind: "rejected"; message: string }
   /** 别人已经拆分或选了“只有 1 位客户”：面板内容换成“已经被拆分了”（Designer 2026-12-24）。 */
-  | { kind: "decided"; decided: PromptDecided }
+  | { kind: "decided"; snapshot: DecidedSnapshot }
   | { kind: "not_done" }
   | { kind: "unknown"; reason: QueryFailure };
 
@@ -38,9 +38,11 @@ export function SplitSheet({
   open,
   prompt,
   manuallyEdited,
+  unsaved,
   timezone,
   onClose,
   onDone,
+  onDecided,
   onReload,
   onDeleted,
 }: {
@@ -48,9 +50,13 @@ export function SplitSheet({
   prompt: SplitPrompt;
   /** 待确认的资料手动改过（revision 大于 1 或表单有没保存的修改）：加黄色提醒。 */
   manuallyEdited: boolean;
+  /** 表单有没保存的修改：“已经被拆分了”面板打开时记下，正文最后加一句。 */
+  unsaved: boolean;
   onClose: () => void;
   /** 拆分成功（或查询确认已处理）：参数是副本条数。 */
   onDone: (copies: number) => void;
+  /** 内容换成“已经被拆分了”：调用方停住表单，后台读取不再替换页面（面板内容不变）。 */
+  onDecided: () => void;
   timezone: string;
   /** “看最新的资料”：放弃修改、重新读取客户（见 prompt-decided.tsx）。 */
   onReload: () => Promise<void>;
@@ -60,11 +66,9 @@ export function SplitSheet({
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const submission = useRef(createSubmission());
   const count = prompt.copy_count;
-  const decided = phase.kind === "decided" ? phase.decided : null;
+  const decided = phase.kind === "decided" ? phase.snapshot : null;
   const decidedPanel = useDecidedPanel({
-    decided,
-    entry: "split",
-    copyCount: count,
+    snapshot: decided,
     timezone,
     onReload,
     onDeleted,
@@ -89,7 +93,11 @@ export function SplitSheet({
       const other = promptDecided(error);
       if (other) {
         // 面板内容整个换掉：标题、正文、按钮都换，黄色提醒和红条都不再显示。
-        setPhase({ kind: "decided", decided: other });
+        setPhase({
+          kind: "decided",
+          snapshot: { decided: other, entry: "split", copyCount: count, unsaved },
+        });
+        onDecided();
         return;
       }
       setPhase({

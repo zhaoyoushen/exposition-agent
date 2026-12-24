@@ -995,8 +995,9 @@ test("拆成 N 条、别人已拆分（谁、何时当天、条数都知道）�
   await openDecided(page, {}, (route) => json(route, LATEST()), true);
   await pressSplit(page);
   const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
-  await expect(sheet).toContainText(
-    "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。",
+  // 有没保存的修改：“你不用再拆。”后面加一句（Designer 2026-12-24 修正）。
+  await expect(sheet.locator("p").first()).toHaveText(
+    "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。这一页上没保存的修改不会保留。",
   );
   await expect(sheet).not.toContainText("你的修改");
   await expect(sheet.getByText("手动改过的内容会丢掉")).toHaveCount(0); // 黄色提醒不再显示
@@ -1047,7 +1048,10 @@ test("别人已拆分（不是当天）：读取失败时面板留着、红条�
   });
   await pressSplit(page);
   const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
-  await expect(sheet).toContainText("陈一 在 03-11 10:32 把它拆成了 2 条");
+  // 没有修改：没有最后那句。
+  await expect(sheet.locator("p").first()).toHaveText(
+    "陈一 在 03-11 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。",
+  );
   const button = sheet.getByRole("button");
   const width = (await button.boundingBox())!.width;
 
@@ -1080,4 +1084,142 @@ test("别人已选“只有 1 位客户”、我再拆：标题“这条提示�
   );
   await expectBlocking(page, sheet, "这条提示已经处理过了");
   await shoot(page, DIR, "36-decided-not-multiple");
+});
+
+test("不是，只有 1 位客户、有没保存的修改：正文最后加“这一页上没保存的修改不会保留。”", async ({
+  page,
+}) => {
+  await openDecided(page, {}, (route) => json(route, LATEST()), true);
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
+  await expect(sheet.locator("p").first()).toHaveText(
+    "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。这一页上没保存的修改不会保留。",
+  );
+  await shoot(page, DIR, "37-decided-not-multiple-unsaved");
+});
+
+/*
+ * 面板打开之后，后台读取（同一位客户有记录在整理中时每 4 秒一次）发现提示没了、草稿也没了：
+ * 面板不关、标题和正文不变，直到按“看最新的资料”（Designer 验收 7a71e41 第 2 条）。
+ */
+for (const entry of ["split", "not_multiple"] as const) {
+  test(`后台读取拿掉提示和草稿时，面板内容不变（${entry === "split" ? "拆成 N 条" : "不是"}）`, async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(NOW);
+    const processing = {
+      state: "processing",
+      count: 1,
+      run_id: null,
+      error_code: null,
+      failure_kind: null,
+      has_pending_draft: true,
+    };
+    const first = { ...multiLead(), processing };
+    let stage = 0; // 0：提示还在；1：提示没了；2：草稿也没了
+    let reads = 0;
+    await open(page, first, (route, method, p) => {
+      if (p === `/leads/${LEAD_ID}`) {
+        reads += 1;
+        if (stage === 0) return json(route, first);
+        if (stage === 1) return json(route, { ...LATEST(), processing });
+        return json(route, { ...lead({ draft: null }), processing });
+      }
+      if (p === `/split-prompts/${PROMPT_ID}/split` || p === `/split-prompts/${PROMPT_ID}/decision`)
+        return apiError(route, 409, "SPLIT_PROMPT_DECIDED", "已处理", decided({}));
+      return false;
+    });
+    if (entry === "split") await pressSplit(page);
+    else await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+    const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
+    const body =
+      entry === "split"
+        ? "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。"
+        : "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。";
+    await expect(sheet.locator("p").first()).toHaveText(body);
+    for (const next of [1, 2]) {
+      stage = next;
+      const before = reads;
+      await expect.poll(() => reads, { timeout: 12_000 }).toBeGreaterThan(before);
+      await page.waitForTimeout(300);
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator("p").first()).toHaveText(body);
+      await expect(sheet.getByRole("button")).toHaveText(["看最新的资料"]);
+    }
+    await expect(page.getByText("别人已经把它拆开")).toHaveCount(0);
+  });
+}
+
+/*
+ * Designer 验收 7a71e41 第 1 条（回归）：改过字段再确认，存草稿成功、确认被 DRAFT_SUPERSEDED /
+ * RECORD_DELETED / DRAFT_EDITED 拒绝。和 main 一样：第一次就显示冲突提示，修改算没保存，离开先问。
+ */
+async function openConflictAfterSave(page: Page, details: Record<string, unknown>) {
+  await page.clock.setFixedTime(NOW);
+  let current = lead();
+  await open(page, current, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p === `/lead-drafts/${DRAFT_ID}` && method === "PATCH") {
+      const body = route.request().postDataJSON();
+      const saved = draft({ revision: body.revision + 1, candidate_data: body.fields });
+      current = lead({ draft: saved });
+      return json(route, saved);
+    }
+    if (p === `/lead-drafts/${DRAFT_ID}/confirm`) {
+      if (details.reason === "RECORD_DELETED")
+        current = lead({ draft: null, processing: { ...lead().processing, state: "processing" } });
+      else if (details.reason === "DRAFT_SUPERSEDED")
+        current = lead({
+          draft: draft({ id: "d0000000-0000-4000-8000-000000000099", revision: 1 }),
+        });
+      return apiError(route, 409, "DRAFT_STATE_CHANGED", "x", {
+        by_name: "陈一",
+        at: SAME_DAY,
+        by_me: false,
+        ...details,
+      });
+    }
+    return false;
+  });
+  await page.getByLabel("数量", { exact: true }).fill("每色 3000 个");
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+}
+
+async function expectLeaveAsks(page: Page) {
+  await page.getByRole("link", { name: "客户列表" }).click();
+  await expect(page.getByRole("dialog", { name: "改了 1 处，还没保存" })).toBeVisible();
+}
+
+test("存成功后确认被 DRAFT_SUPERSEDED 拒绝：第一次就显示“有新的整理结果（陈一，10:32）”和按钮；离开先问", async ({
+  page,
+}) => {
+  await openConflictAfterSave(page, { reason: "DRAFT_SUPERSEDED" });
+  const bar = page.getByRole("region", { name: "确认操作" });
+  await expect(bar.getByRole("alert")).toContainText(
+    "这次没有保存。有新的整理结果（陈一，10:32），你正在改的是旧的一份。",
+  );
+  await expect(bar.getByRole("button", { name: "放弃我的修改，载入新结果" })).toBeVisible();
+  await expectLeaveAsks(page);
+});
+
+test("存成功后确认被 RECORD_DELETED 拒绝：第一次就显示“有记录被删除”；离开先问", async ({
+  page,
+}) => {
+  await openConflictAfterSave(page, { reason: "RECORD_DELETED", by_name: null, at: null });
+  const bar = page.getByRole("region", { name: "确认操作" });
+  await expect(bar.getByRole("alert")).toContainText(
+    "这次没有保存。有记录被删除，资料正在重新整理。",
+  );
+  await expectLeaveAsks(page);
+});
+
+test("存成功后确认被 DRAFT_EDITED 拒绝，按“先回去看看我改了什么”：修改仍算没保存，离开先问", async ({
+  page,
+}) => {
+  await openConflictAfterSave(page, { reason: "DRAFT_EDITED" });
+  const sheet = page.getByRole("dialog", { name: "这份资料刚被别人改过" });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "先回去看看我改了什么" }).click();
+  await expect(page.getByLabel("数量", { exact: true })).toHaveValue("每色 3000 个");
+  await expectLeaveAsks(page);
 });
