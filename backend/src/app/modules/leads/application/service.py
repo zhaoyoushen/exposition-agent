@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from app.modules.identity.domain.actor import Actor, require_creator_or_admin, require_epoch
 from app.modules.leads.application.context import merge_changes
 from app.modules.leads.application.contracts import (
+    DETECTING_PROMPT_VERSIONS,
     ExportRow,
     ExtractionFailed,
     LeadExtractor,
@@ -692,20 +693,22 @@ class LeadService:
                         values.update(status="succeeded", error_code=None, draft_id=draft["id"])
                         # EA-12：v2 输出识别到两位及以上买方客户时，在保存草稿的同一事务里
                         # 记下提示（运行代表的成员是 created_by）。v1 输出 customers 为 None。
-                        # 一条记录最后只能有一个决定（QA EA-QA-24、PO 2026-12-24）：新提示只挂在
-                        # 这一批里还没有决定的记录上（已经“不是”或拆分过的不再问，也不会被拆），
-                        # 一条都不剩才不插；挂之前作废这些记录上没决定的旧提示，同一条记录同时只有
-                        # 一条没决定的提示。从没被问过的记录不会因为同批里有已决定的记录而被压掉。
+                        # v2 的检测按整批给客户数，不说客户来自哪条记录（QA EA-QA-24、协调者
+                        # 2026-12-24 方案 (b)）：新提示只挂在这一批里既没有决定、又从没被检测
+                        # 成功过的记录上。已决定的不再问、不会被拆（一条记录只有一个决定）；
+                        # 检测过的上次已经给过答案（1 位就没提示，2 位就有一条提示还在），整批
+                        # 里别的记录带来的客户不能算到它头上。一条都不剩就不插，也不动旧提示。
                         if result.customers is not None and len(result.customers) >= 2:
                             ids = input_ids(run)
                             decided = await repo.decided_records(current["id"], ids)
-                            undecided = [i for i in ids if i not in decided]
-                            if undecided:
-                                await repo.delete_open_prompts_on(current["id"], undecided)
+                            detected = await repo.detected_records(ids, DETECTING_PROMPT_VERSIONS)
+                            fresh = [i for i in ids if i not in decided and i not in detected]
+                            if fresh:
+                                await repo.delete_open_prompts_on(current["id"], fresh)
                                 await repo.insert_split_prompt(
                                     current["id"],
                                     run["id"],
-                                    undecided,
+                                    fresh,
                                     list(result.customers),
                                     run["prompt_version"],
                                 )

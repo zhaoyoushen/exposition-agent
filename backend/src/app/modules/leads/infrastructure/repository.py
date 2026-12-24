@@ -1138,6 +1138,28 @@ class SqlLeadRepository:
         )
         return {row["id"] for row in rows} & wanted
 
+    async def detected_records(self, message_ids: list[str], versions: frozenset[str]) -> set[str]:
+        """这些记录里被多位客户检测“成功检测过”的那几条（QA EA-QA-24，协调者 2026-12-24 方案 (b)）。
+
+        成功检测过 = 有一次 ``status='succeeded'`` 的运行，``prompt_version`` 属于检测版本组
+        （``contracts.DETECTING_PROMPT_VERSIONS``），输入（``context_snapshot.input_message_ids``）
+        里有这条记录。被替代的运行记成 ``failed``（``error_code='SUPERSEDED'``），整理失败也是
+        ``failed``，都不算；正在进行的（``running``，包括正在保存的这一次）也不算。
+        """
+        if not message_ids or not versions:
+            return set()
+        wanted = sorted({str(i) for i in message_ids})
+        rows = await self.rows(
+            """SELECT DISTINCT jsonb_array_elements_text(context_snapshot->'input_message_ids')
+                      AS id
+               FROM app.processing_runs WHERE team_id=:team AND status='succeeded'
+               AND prompt_version = ANY(CAST(:versions AS text[]))
+               AND jsonb_exists_any(context_snapshot->'input_message_ids', CAST(:ids AS text[]))""",
+            versions=sorted(versions),
+            ids=wanted,
+        )
+        return {row["id"] for row in rows} & set(wanted)
+
     async def delete_open_split_prompts(self, lead_id: UUID) -> None:
         await self.rows(
             """DELETE FROM app.split_prompts WHERE team_id=:team AND lead_id=:lead

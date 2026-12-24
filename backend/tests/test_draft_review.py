@@ -1111,10 +1111,10 @@ def lead_with_supplement_prompt(api, user, fair_id):
     return lead, first, second, prompt["id"]
 
 
-def test_rebuild_voids_the_old_prompt_and_the_record_ends_with_one_decision(env):
-    """QA 的路径：删掉第一条、重新整理给第二条生成新提示时，第二条上没决定的旧提示作废（不显示、
-    不能回答）。回答新提示“不是”以后，对旧提示拆分被拒绝（SPLIT_PROMPT_STALE，页面走“有新的
-    整理结果”）；这条记录最后只有一个决定。"""
+def test_rebuild_keeps_one_undecided_prompt_and_the_record_ends_with_one_decision(env):
+    """QA 05d0ee4 的路径：删掉第一条、第二条重新整理。第二条上次已经被检测过、带着一条没决定的
+    提示，这次不再生成第二条提示（协调者方案 (b)）：第二条上只有一条没决定的提示，页面显示它。
+    回答它“不是”以后再也没有别的提示可答；这条记录最后只有一个决定。"""
     world, api, _ = env
     a2 = world.a2
     fair = api.exhibition(a2)
@@ -1122,17 +1122,14 @@ def test_rebuild_voids_the_old_prompt_and_the_record_ends_with_one_decision(env)
     api("DELETE", f"/lead-messages/{first['id']}", a2, status=204)
     api.drain()
     on_second = prompts_on(world, second["id"])
-    assert len(on_second) == 1 and str(on_second[0]["id"]) != old  # 旧的作废，只剩新的
-    new = api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]
-    assert new["id"] == str(on_second[0]["id"])
+    assert [(str(r["id"]), r["decision"]) for r in on_second] == [(old, None)]
+    assert api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]["id"] == old
 
-    api("POST", f"/split-prompts/{new['id']}/decision", a2, {"decision": "not_multiple"})
-    error = split_via(api, world, a2, old, {}, 409)
-    assert error["error"]["code"] == "SPLIT_PROMPT_STALE"
-    error = api("POST", f"/split-prompts/{old}/decision", a2, {"decision": "not_multiple"}, 409)
-    assert error["error"]["code"] == "SPLIT_PROMPT_STALE"
+    api("POST", f"/split-prompts/{old}/decision", a2, {"decision": "not_multiple"})
     assert [row["decision"] for row in prompts_on(world, second["id"])] == ["not_multiple"]
     assert api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"] is None
+    error = split_via(api, world, a2, old, {}, 409)
+    assert error["error"]["code"] == "SPLIT_PROMPT_DECIDED"
 
 
 def test_a_record_answered_before_the_rebuild_is_not_asked_again(env):
@@ -1246,13 +1243,15 @@ def a_answered_then_x_then_c(api, user, fair_id, *, process_c: bool):
 
 @pytest.mark.parametrize("process_c", [False, True])
 def test_a_record_never_asked_is_not_suppressed_by_a_decided_one_in_the_batch(env, process_c):
-    """QA 在 a019e81 上的发现：删掉 X、整份重新整理覆盖 A 和 C 时，新提示只挂在还没决定的 C 上——
-    C 一定被问到（没做完时新生成；已有提示时被同样内容的新提示替换，不会消失），已答“不是”的
-    A 不再被问、也不会被拆；每条记录最后只有一个决定。"""
+    """QA 在 a019e81 上的发现（b1）：删掉 X、整份重新整理覆盖 A 和 C 时，C 一定被问到——
+    C 没整理完（从没被检测过）时新提示只挂在 C 上；C 已经有一条没决定的提示时那条留着、照样显示，
+    不生成第二条。已答“不是”的 A 不再被问、也不会被拆；每条记录最后只有一个决定。"""
     world, api, _ = env
     a2 = world.a2
     fair = api.exhibition(a2)
     lead, a, x, c = a_answered_then_x_then_c(api, a2, fair["id"], process_c=process_c)
+    before = [str(r["id"]) for r in prompts_on(world, c["id"]) if r["decision"] is None]
+    assert len(before) == (1 if process_c else 0)
     api("DELETE", f"/lead-messages/{x['id']}", a2, status=204)
     api.drain()
 
@@ -1263,6 +1262,8 @@ def test_a_record_never_asked_is_not_suppressed_by_a_decided_one_in_the_batch(en
             "SELECT message_ids FROM app.split_prompts WHERE id = %s", [on_c[0]["id"]]
         ).fetchone()["message_ids"]
     assert [str(i) for i in ids] == [c["id"]]  # 没有挂到已答“不是”的 A 上
+    if process_c:  # C 已经被检测过：旧提示留着（同一条），没有新的
+        assert str(on_c[0]["id"]) == before[0]
     shown_prompt = api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]
     assert shown_prompt["id"] == str(on_c[0]["id"]) and shown_prompt["record_count"] == 1
     assert [row["decision"] for row in prompts_on(world, a["id"])] == ["not_multiple"]
@@ -1275,3 +1276,54 @@ def test_a_record_never_asked_is_not_suppressed_by_a_decided_one_in_the_batch(en
     assert a["id"] in remaining and c["id"] not in remaining
     assert [row["decision"] for row in prompts_on(world, a["id"])] == ["not_multiple"]
     assert [row["decision"] for row in prompts_on(world, c["id"])] == ["split"]
+
+
+def test_split_leftovers_already_detected_are_not_asked_again(env):
+    """QA 66a onedecision：K（1 位）、A（2 位，答“不是”）、C（2 位，拆分）。拆完 C 后 K 和 A 一起
+    重新整理，模型按整批报 2 位（来自 A 的文字），但 K 上次已经被检测过（1 位）、A 已有决定，
+    所以没有新提示，确认不被挡（协调者方案 (b)；在 66aae05 上 K 会被挂上提示）。"""
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, k, _ = processed_lead(api, a2, fair["id"], "John 需要 500 个")
+    a = api.message(a2, lead["conversation_id"], MULTI)
+    api.process(a2, a["id"])
+    prompt = api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]
+    api("POST", f"/split-prompts/{prompt['id']}/decision", a2, {"decision": "not_multiple"})
+    c = api.message(a2, lead["conversation_id"], "两位客户：Ewa 和 Jan 都要五金报价")
+    api.process(a2, c["id"])
+    prompt = api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]
+    assert prompt is not None and prompt["record_count"] == 1  # 只挂在 C 上
+    assert split_via(api, world, a2, prompt["id"], {})["lead_deleted"] is False
+    api.drain()
+
+    draft = api("GET", f"/leads/{lead['id']}", a2)["draft"]
+    assert draft is not None and draft["split_prompt"] is None
+    assert [r for r in prompts_on(world, k["id"])] == []
+    assert [row["decision"] for row in prompts_on(world, a["id"])] == ["not_multiple"]
+    assert confirm(api, a2, draft)["version"] == 1  # 不被挡
+
+
+def test_a_record_detected_with_one_customer_is_not_asked_in_a_rebuild(env):
+    """“A、X 一起重新整理”：A 答过“不是”，X 单独被检测过、只有 1 位客户；删掉 Y 后 A 和 X 一起
+    重新整理，模型按整批报 2 位（A 的文字里有“两位客户”），X 也不被问（在 66aae05 上 X 会被
+    挂上提示）。"""
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, a, draft = processed_lead(api, a2, fair["id"], MULTI)
+    api(
+        "POST",
+        f"/split-prompts/{draft['split_prompt']['id']}/decision",
+        a2,
+        {"decision": "not_multiple"},
+    )
+    x = api.message(a2, lead["conversation_id"], "John 需要 500 个")
+    api.process(a2, x["id"])
+    y = api.message(a2, lead["conversation_id"], "John 又补充：要蓝色")
+    api.process(a2, y["id"])
+    api("DELETE", f"/lead-messages/{y['id']}", a2, status=204)
+    api.drain()
+    assert api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"] is None
+    assert prompts_on(world, x["id"]) == []
+    assert [row["decision"] for row in prompts_on(world, a["id"])] == ["not_multiple"]

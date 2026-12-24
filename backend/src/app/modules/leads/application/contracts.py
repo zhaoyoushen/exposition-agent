@@ -248,6 +248,17 @@ VERSION_FAMILIES: dict[str, VersionFamily] = {
 }
 
 
+#: 会检测多位客户的提示词版本（v2 组的新客户、补充、补充带摘要三个版本号）。运行行上记的
+#: ``prompt_version`` 属于这里，就说明那次运行做过多位客户检测。由 ``VERSION_FAMILIES`` 推出，
+#: 不另写一份版本列表。
+DETECTING_PROMPT_VERSIONS: frozenset[str] = frozenset(
+    version
+    for family in VERSION_FAMILIES.values()
+    if family.detects_customers
+    for version in (family.new, family.update, family.update_summary)
+)
+
+
 def version_family(prompt_version: str) -> VersionFamily:
     """按提取器配置的 ``prompt_version`` 找版本组；未知版本按 v1（测试替身用自定义名字）。"""
     return VERSION_FAMILIES.get(prompt_version, VERSION_FAMILIES["lead-extraction-v1"])
