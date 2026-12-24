@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { promptDecided, sendSplit } from "@/lib/draft-review";
+import { draftConflict, promptDecided, sendSplit, type DraftConflict } from "@/lib/draft-review";
 import type { SplitPrompt } from "@/lib/lead-fields";
 import { ApiError } from "@/lib/api-client";
 import { checkReceipt, createSubmission, isUnclear, type QueryFailure } from "@/lib/submission";
@@ -38,11 +38,13 @@ export function SplitSheet({
   open,
   prompt,
   manuallyEdited,
+  shown,
   unsaved,
   timezone,
   onClose,
   onDone,
   onDecided,
+  onConflict,
   onReload,
   onDeleted,
 }: {
@@ -50,6 +52,8 @@ export function SplitSheet({
   prompt: SplitPrompt;
   /** 待确认的资料手动改过（revision 大于 1 或表单有没保存的修改）：加黄色提醒。 */
   manuallyEdited: boolean;
+  /** 页面显示的那份草稿：拆分请求带上它（增补 C.9）。 */
+  shown: { id: string; revision: number };
   /** 表单有没保存的修改：“已经被拆分了”面板打开时记下，正文最后加一句。 */
   unsaved: boolean;
   onClose: () => void;
@@ -57,6 +61,11 @@ export function SplitSheet({
   onDone: (copies: number) => void;
   /** 内容换成“已经被拆分了”：调用方停住表单，后台读取不再替换页面（面板内容不变）。 */
   onDecided: () => void;
+  /**
+   * 服务器说草稿这段时间变了（409 DRAFT_STATE_CHANGED）：调用方关掉拆分面板，按确认被拒绝时
+   * 同样的办法处理（冲突面板，或操作栏里那一行和按钮）。
+   */
+  onConflict: (conflict: DraftConflict) => void;
   timezone: string;
   /** “看最新的资料”：放弃修改、重新读取客户（见 prompt-decided.tsx）。 */
   onReload: () => Promise<void>;
@@ -78,7 +87,7 @@ export function SplitSheet({
   async function split() {
     setPhase({ kind: "splitting" });
     try {
-      const result = await sendSplit(prompt.id, submission.current.id());
+      const result = await sendSplit(prompt.id, submission.current.id(), shown);
       submission.current.finish();
       setPhase({ kind: "idle" });
       onDone(result.copies?.length ?? count);
@@ -90,6 +99,12 @@ export function SplitSheet({
       }
       // 明确的拒绝：服务器已经回滚，下一次是新的操作。
       submission.current.finish();
+      const changed = draftConflict(error);
+      if (changed) {
+        setPhase({ kind: "idle" });
+        onConflict(changed);
+        return;
+      }
       const other = promptDecided(error);
       if (other) {
         // 面板内容整个换掉：标题、正文、按钮都换，黄色提醒和红条都不再显示。

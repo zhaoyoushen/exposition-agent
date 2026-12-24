@@ -671,8 +671,15 @@ export function DraftReview({
           open={splitOpen}
           prompt={shownPrompt}
           manuallyEdited={draft.revision > 1 || dirty}
+          shown={{ id: draft.id, revision: draft.revision }}
           unsaved={dirty}
           onDecided={onHold}
+          onConflict={(conflict) => {
+            // 和确认被版本冲突拒绝一样处理（增补 C.9，不加新文字）。先关拆分面板，下一轮再打开冲突
+            // 面板：同时关一个、开一个时，关掉的那个会把焦点还给背后的按钮。
+            setSplitOpen(false);
+            window.setTimeout(() => apply({ kind: "conflict", conflict }));
+          }}
           timezone={timezone ?? "UTC"}
           onReload={onDiscardAndReload}
           onDeleted={leaveDeletedWithSplit}

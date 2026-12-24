@@ -552,9 +552,17 @@ export type SplitResult = {
 };
 
 /** 拆分（EA-12 第 4 条）：发一次请求，带提交编号（结果不明确时由调用方按编号查询，submission.ts）。 */
-export function sendSplit(promptId: string, requestId: string): Promise<SplitResult> {
+/**
+ * 拆分。带上页面显示的那份草稿（QA EA-QA-24，ADR 0014 增补 C.9）：服务器在客户锁下用和编辑、
+ * 确认同一个规则核对，别人这段时间改过草稿或有了新结果时 409 `DRAFT_STATE_CHANGED`。
+ */
+export function sendSplit(
+  promptId: string,
+  requestId: string,
+  shown: { id: string; revision: number },
+): Promise<SplitResult> {
   return apiRequest(`/split-prompts/${promptId}/split`, {
     method: "POST",
-    body: JSON.stringify({ request_id: requestId }),
+    body: JSON.stringify({ request_id: requestId, draft_id: shown.id, revision: shown.revision }),
   }) as Promise<SplitResult>;
 }

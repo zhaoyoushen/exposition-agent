@@ -79,6 +79,29 @@ def confirm(api, user, draft, status=200, base_version=0, **extra):
     return api("POST", f"/lead-drafts/{draft['id']}/confirm", user, body, status)
 
 
+def shown(world, prompt_id) -> tuple[UUID, int]:
+    """页面显示的那份草稿（拆分请求要带上，QA EA-QA-24）：提示所属客户当前的待确认草稿。
+
+    客户已经不在（被别人的拆分删了）时给一个不存在的 ID：这时提示已决定，服务器在核对草稿之前
+    就回答 409 ``SPLIT_PROMPT_DECIDED``。
+    """
+    with as_admin(world.settings) as conn:
+        row = conn.execute(
+            """SELECT d.id, d.revision FROM app.lead_drafts d
+               JOIN app.split_prompts p ON p.lead_id = d.lead_id AND p.team_id = d.team_id
+               WHERE p.id = %s AND d.status = 'pending'""",
+            [str(prompt_id)],
+        ).fetchone()
+    return (row["id"], row["revision"]) if row else (uuid4(), 1)
+
+
+def split_via(api, world, user, prompt_id, body=None, status=200, *, draft=None):
+    """``POST /split-prompts/{id}/split``，带上页面显示的草稿（默认当前的待确认草稿）。"""
+    draft_id, revision = shown(world, prompt_id) if draft is None else draft
+    body = {"draft_id": str(draft_id), "revision": revision, **(body or {})}
+    return api("POST", f"/split-prompts/{prompt_id}/split", user, body, status)
+
+
 def name_of(api, user) -> str:
     return api("GET", "/me", user)["display_name"]
 
@@ -230,7 +253,7 @@ def test_multi_customer_prompt_gates_confirmation_until_not_multiple(env):
     assert decided["draft"]["split_prompt"] is None
     # 同一个选择的重试原样成功；之后不能再拆。
     api("POST", f"/split-prompts/{prompt['id']}/decision", a2, {"decision": "not_multiple"})
-    error = api("POST", f"/split-prompts/{prompt['id']}/split", a2, {}, 409)
+    error = split_via(api, world, a2, prompt["id"], {}, 409)
     assert error["error"]["code"] == "SPLIT_PROMPT_DECIDED"
     confirm(api, a2, draft)
 
@@ -279,7 +302,7 @@ def test_split_only_record_deletes_customer_and_keeps_record_time(env):
     lead, record, draft = processed_lead(api, a2, fair["id"], MULTI)
     prompt = draft["split_prompt"]
     request_id = str(uuid4())
-    result = api("POST", f"/split-prompts/{prompt['id']}/split", a2, {"request_id": request_id})
+    result = split_via(api, world, a2, prompt["id"], {"request_id": request_id})
     assert result["lead_deleted"] is True and result["holder_name"] == name_of(api, a2)
     assert len(result["copies"]) == 2
     for copy in result["copies"]:
@@ -291,16 +314,10 @@ def test_split_only_record_deletes_customer_and_keeps_record_time(env):
     assert len(notes_of(api, a2, fair["id"])) == 2
 
     # 重放：原样成功；同一个编号用在别的提示上 → RECEIPT_MISMATCH。
-    replay = api("POST", f"/split-prompts/{prompt['id']}/split", a2, {"request_id": request_id})
+    replay = split_via(api, world, a2, prompt["id"], {"request_id": request_id})
     assert replay["replayed"] is True
     _, _, other = processed_lead(api, a2, fair["id"], MULTI)
-    error = api(
-        "POST",
-        f"/split-prompts/{other['split_prompt']['id']}/split",
-        a2,
-        {"request_id": request_id},
-        409,
-    )
+    error = split_via(api, world, a2, other["split_prompt"]["id"], {"request_id": request_id}, 409)
     assert error["error"]["code"] == "RECEIPT_MISMATCH"
 
     # 日志行在客户删除后仍然在（没有外键），不含姓名。
@@ -334,7 +351,7 @@ def test_split_is_one_transaction(env, monkeypatch):
     request_id = uuid4()
 
     async def split():
-        return await service.split(UUID(prompt_id), request_id)
+        return await service.split(UUID(prompt_id), request_id, *shown(world, UUID(prompt_id)))
 
     with pytest.raises(RuntimeError):
         api.client.portal.call(split)
@@ -356,7 +373,7 @@ def test_split_is_one_transaction(env, monkeypatch):
 
     # 同一个编号重试：回执没有被占用，照常拆分。
     monkeypatch.undo()
-    result = api("POST", f"/split-prompts/{prompt_id}/split", a2, {"request_id": str(request_id)})
+    result = split_via(api, world, a2, prompt_id, {"request_id": str(request_id)})
     assert result["lead_deleted"] is True and len(result["copies"]) == 2
 
 
@@ -370,7 +387,7 @@ def test_split_keeps_confirmed_customer_and_other_records(env):
     api.process(a2, message["id"])
     prompt = api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]
     assert prompt["kind"] == "supplement" and not prompt["deletes_customer"]
-    result = api("POST", f"/split-prompts/{prompt['id']}/split", a2, {})
+    result = split_via(api, world, a2, prompt["id"], {})
     assert result["lead_deleted"] is False
     api.drain()
     after = api("GET", f"/leads/{lead['id']}", a2)
@@ -387,7 +404,7 @@ def test_admin_split_copies_go_to_the_admin_and_colleague_batch_cannot_be_split(
     lead, record, draft = processed_lead(api, a2, fair["id"], MULTI)
     prompt = api("GET", f"/leads/{lead['id']}", a1)["draft"]["split_prompt"]
     assert prompt["can_split"] and prompt["other_recorder_names"] == [name_of(api, a2)]
-    result = api("POST", f"/split-prompts/{prompt['id']}/split", a1, {})
+    result = split_via(api, world, a1, prompt["id"], {})
     assert {copy["created_by"] for copy in result["copies"]} == {a1["id"]}
     assert {copy["notes_holder_id"] for copy in result["copies"]} == {a1["id"]}
     assert result["copies"][0]["captured_at"] == record["captured_at"]
@@ -417,7 +434,7 @@ def test_admin_split_copies_go_to_the_admin_and_colleague_batch_cannot_be_split(
     assert draft["confirmer_id"] == a3["id"]
     prompt = draft["split_prompt"]
     assert prompt["can_decide"] and not prompt["can_split"]
-    api("POST", f"/split-prompts/{prompt['id']}/split", a3, {}, 403)
+    split_via(api, world, a3, prompt["id"], {}, 403)
     assert api("GET", f"/leads/{lead['id']}", a1)["draft"]["split_prompt"]["can_split"]
 
 
@@ -545,10 +562,13 @@ def test_second_split_or_decision_gets_who_when_and_decision_not_404(env):
     lead, _, draft = processed_lead(api, a2, fair["id"], MULTI)
     prompt_id = draft["split_prompt"]["id"]
     # 管理员先拆分：客户唯一的记录被拆走，客户随拆分删除。
-    assert api("POST", f"/split-prompts/{prompt_id}/split", a1, {})["lead_deleted"] is True
+    assert split_via(api, world, a1, prompt_id, {})["lead_deleted"] is True
     api("GET", f"/leads/{lead['id']}", a2, status=404)
     for path, body in (
-        (f"/split-prompts/{prompt_id}/split", {}),
+        (
+            f"/split-prompts/{prompt_id}/split",
+            {"draft_id": draft["id"], "revision": draft["revision"]},
+        ),
         (f"/split-prompts/{prompt_id}/decision", {"decision": "not_multiple"}),
     ):
         error = api("POST", path, a2, body, 409)
@@ -562,7 +582,7 @@ def test_second_split_or_decision_gets_who_when_and_decision_not_404(env):
     _, _, other = processed_lead(api, a2, fair["id"], MULTI)
     other_id = other["split_prompt"]["id"]
     api("POST", f"/split-prompts/{other_id}/decision", a1, {"decision": "not_multiple"})
-    error = api("POST", f"/split-prompts/{other_id}/split", a2, {}, 409)
+    error = split_via(api, world, a2, other_id, {}, 409)
     assert details(error)["decision"] == "not_multiple"
     assert details(error)["by_name"] == name_of(api, a1)
 
@@ -601,7 +621,7 @@ def test_a_member_split_empties_colleague_customer_and_deletes_it(env):
     fair = api.exhibition(a2)
     lead, record, prompt = colleague_customer_with_my_record(api, a2, a3, fair["id"])
     assert prompt["can_split"] and prompt["deletes_customer"]  # 以前非创建人这里是 false
-    result = api("POST", f"/split-prompts/{prompt['id']}/split", a3, {})
+    result = split_via(api, world, a3, prompt["id"], {})
     assert result["lead_deleted"] is True and len(result["copies"]) == 2
     assert {c["notes_holder_id"] for c in result["copies"]} == {a3["id"]}
     api("GET", f"/leads/{lead['id']}", a2, status=404)
@@ -619,7 +639,7 @@ def test_b_split_keeps_colleague_customer_with_another_record(env):
         api, a2, a3, fair["id"], creator_record=True
     )
     assert prompt["can_split"] and not prompt["deletes_customer"]
-    assert api("POST", f"/split-prompts/{prompt['id']}/split", a3, {})["lead_deleted"] is False
+    assert split_via(api, world, a3, prompt["id"], {})["lead_deleted"] is False
     api.drain()
     after = api("GET", f"/leads/{lead['id']}", a2)
     assert [m["created_by"] for m in after["messages"]] == [a2["id"]]
@@ -638,7 +658,7 @@ def test_c_split_keeps_confirmed_customer_without_records(env):
     api.process(a2, message["id"])
     prompt = api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]
     assert not prompt["deletes_customer"]
-    assert api("POST", f"/split-prompts/{prompt['id']}/split", a2, {})["lead_deleted"] is False
+    assert split_via(api, world, a2, prompt["id"], {})["lead_deleted"] is False
     after = api("GET", f"/leads/{lead['id']}", a2)
     assert after["messages"] == [] and after["confirmed_data"] is not None
 
@@ -714,7 +734,9 @@ def test_e_record_submitted_during_split_and_the_other_order(env, monkeypatch):
         await original_delete(repo, lead_row, message)
 
     async def split_while_submitting():
-        split = asyncio.create_task(service(a3).split(UUID(prompt["id"]), uuid4()))
+        split = asyncio.create_task(
+            service(a3).split(UUID(prompt["id"]), uuid4(), *shown(world, UUID(prompt["id"])))
+        )
         await reached.wait()
         submit = asyncio.create_task(
             service(a2).submit(UUID(lead["conversation_id"]), uuid4(), "John 又来了")
@@ -752,7 +774,9 @@ def test_e_record_submitted_during_split_and_the_other_order(env, monkeypatch):
             service(a2).submit(UUID(lead["conversation_id"]), uuid4(), "John 又来了")
         )
         await reached.wait()
-        split = asyncio.create_task(service(a3).split(UUID(prompt["id"]), uuid4()))
+        split = asyncio.create_task(
+            service(a3).split(UUID(prompt["id"]), uuid4(), *shown(world, UUID(prompt["id"])))
+        )
         await asyncio.sleep(0.5)
         assert not split.done()  # 在等客户锁
         release.set()
@@ -801,9 +825,11 @@ def test_split_and_decision_waiting_on_a_running_split_get_409_not_404(env, monk
         await original_delete(repo, lead_row, message)
 
     async def race():
-        first = asyncio.create_task(service(a2).split(prompt_id, uuid4()))
+        first = asyncio.create_task(service(a2).split(prompt_id, uuid4(), *shown(world, prompt_id)))
         await reached.wait()
-        second = asyncio.create_task(service(a1).split(prompt_id, uuid4()))
+        second = asyncio.create_task(
+            service(a1).split(prompt_id, uuid4(), *shown(world, prompt_id))
+        )
         decide = asyncio.create_task(service(a1).decide_split(prompt_id))
         await asyncio.sleep(0.5)
         assert not second.done() and not decide.done()  # 都在等客户锁
@@ -822,3 +848,199 @@ def test_split_and_decision_waiting_on_a_running_split_get_409_not_404(env, monk
         assert answer.details["by_name"] == name_of(api, a2)
         assert answer.details["at"] is not None and answer.details["by_me"] is False
         assert answer.details["record_count"] == 1
+
+
+# ---- QA EA-QA-24：拆分带上页面显示的草稿 revision（ADR 0014 增补 C.9） ----
+
+
+def untouched(world, api, user, lead, prompt_id, draft_id, fields):
+    """被拒绝的拆分什么都没改：客户、记录、草稿（带别人的修改）、未决定的提示都在，拆分人随手记没有副本。"""
+    after = api("GET", f"/leads/{lead['id']}", user)
+    assert after["draft"]["id"] == str(draft_id) and after["draft"]["candidate_data"] == fields
+    with as_admin(world.settings) as conn:
+        row = conn.execute(
+            "SELECT decision, mentions FROM app.split_prompts WHERE id = %s", [str(prompt_id)]
+        ).fetchone()
+        copies = conn.execute(
+            "SELECT count(*) AS n FROM app.messages WHERE conversation_kind = 'notes' "
+            "AND notes_holder_id = %s",
+            [user["id"]],
+        ).fetchone()
+    assert row["decision"] is None and row["mentions"] is not None
+    assert copies["n"] == 0
+    return after
+
+
+@pytest.mark.parametrize("other_record", [False, True])
+def test_a_split_with_an_older_revision_gets_draft_edited_and_changes_nothing(env, other_record):
+    """(a) 管理员 A 先存了修改，成员 B 拿着旧 revision 拆分：409 DRAFT_EDITED、by_name A；
+    客户、记录、带 A 修改的草稿、未决定的提示都不变，B 的随手记没有副本。拆空客户和还剩记录两种。"""
+    world, api, _ = env
+    a1, a2 = world.a1, world.a2
+    fair = api.exhibition(a2)
+    lead = api.lead(a2, fair["id"])
+    if other_record:
+        api.process(a2, api.message(a2, lead["conversation_id"])["id"])
+    api.process(a2, api.message(a2, lead["conversation_id"], MULTI)["id"])
+    loaded = api("GET", f"/leads/{lead['id']}", a2)
+    seen = loaded["draft"]
+    prompt_id = seen["split_prompt"]["id"]
+    records = [m["id"] for m in loaded["messages"]]
+    edited = save(api, a1, {**seen, "candidate_data": {**seen["candidate_data"], "moq": "A 改的"}})
+
+    error = split_via(api, world, a2, prompt_id, {}, 409, draft=(seen["id"], seen["revision"]))
+    assert error["error"]["code"] == "DRAFT_STATE_CHANGED"
+    assert reason(error) == "DRAFT_EDITED" and details(error)["by_name"] == name_of(api, a1)
+    assert details(error)["by_me"] is False and details(error)["at"] is not None
+    after = untouched(world, api, a2, lead, prompt_id, seen["id"], edited["candidate_data"])
+    assert [m["id"] for m in after["messages"]] == records
+
+
+def test_b_new_result_after_the_page_loaded_gets_draft_superseded(env):
+    """(b) B 打开页面之后，又有一条记录整理完（新草稿替代了 B 看到的那份）：
+    拆分得到 DRAFT_SUPERSEDED。"""
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, _, seen = processed_lead(api, a2, fair["id"], MULTI)
+    api.process(a2, api.message(a2, lead["conversation_id"], "John 又补充：要蓝色")["id"])
+    newer = api("GET", f"/leads/{lead['id']}", a2)["draft"]
+    assert newer["id"] != seen["id"] and newer["split_prompt"]["id"] == seen["split_prompt"]["id"]
+    error = split_via(
+        api, world, a2, seen["split_prompt"]["id"], {}, 409, draft=(seen["id"], seen["revision"])
+    )
+    assert reason(error) == "DRAFT_SUPERSEDED"
+    api("GET", f"/leads/{lead['id']}", a2)
+
+
+def test_c_edit_and_split_in_two_sessions_both_orders(env, monkeypatch):
+    """(c) 两个会话。编辑拿着客户锁时拆分在等：拆分得到 409 DRAFT_EDITED。反过来：拆分先提交，
+    编辑得到它原来的拒绝（草稿已被替代，DRAFT_STATE_CHANGED）。"""
+    import asyncio
+
+    from app.modules.leads.application import service as service_module
+    from app.modules.leads.domain.entities import Conflict
+
+    world, api, app = env
+    a1, a2 = world.a1, world.a2
+    fair = api.exhibition(a2)
+    factory = app.state.session_factory
+
+    def service(user):
+        return LeadService(SqlLeadUnitOfWork(factory, UUID(user["id"])), Model())
+
+    def fields_of(draft, **changes):
+        return LeadFieldsV1.model_validate({**draft["candidate_data"], **changes})
+
+    # 顺序一：编辑先拿到锁（停在 draft_conflict 里），拆分后到。
+    lead = api.lead(a2, fair["id"])
+    api.process(a2, api.message(a2, lead["conversation_id"])["id"])
+    api.process(a2, api.message(a2, lead["conversation_id"], MULTI)["id"])
+    seen = api("GET", f"/leads/{lead['id']}", a2)["draft"]
+    prompt_id = UUID(seen["split_prompt"]["id"])
+    original = service_module.draft_conflict
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def held(*args, **kwargs):
+        if not reached.is_set():
+            reached.set()
+            await release.wait()
+        return await original(*args, **kwargs)
+
+    async def edit_then_split():
+        edit = asyncio.create_task(
+            service(a1).edit(
+                UUID(seen["id"]), seen["revision"], fields_of(seen, moq="A 改的"), uuid4()
+            )
+        )
+        await reached.wait()
+        split = asyncio.create_task(
+            service(a2).split(prompt_id, uuid4(), UUID(seen["id"]), seen["revision"])
+        )
+        await asyncio.sleep(0.5)
+        assert not split.done()  # 在等客户锁
+        release.set()
+        await edit
+        return await asyncio.gather(split, return_exceptions=True)
+
+    monkeypatch.setattr(service_module, "draft_conflict", held)
+    (answer,) = api.client.portal.call(edit_then_split)
+    monkeypatch.undo()
+    assert isinstance(answer, Conflict) and answer.code == "DRAFT_STATE_CHANGED"
+    assert answer.details["reason"] == "DRAFT_EDITED"
+    assert api("GET", f"/leads/{lead['id']}", a2)["draft"]["candidate_data"]["moq"] == "A 改的"
+
+    # 顺序二：拆分先拿到锁（停在删除原记录），编辑后到；拆分提交后编辑被拒绝。
+    lead = api.lead(a2, fair["id"])
+    api.process(a2, api.message(a2, lead["conversation_id"])["id"])
+    api.process(a2, api.message(a2, lead["conversation_id"], MULTI)["id"])
+    seen = api("GET", f"/leads/{lead['id']}", a2)["draft"]
+    prompt_id = UUID(seen["split_prompt"]["id"])
+    original_delete = LeadService._delete_record
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def held_delete(repo, lead_row, message):
+        if not reached.is_set():
+            reached.set()
+            await release.wait()
+        await original_delete(repo, lead_row, message)
+
+    async def split_then_edit():
+        split = asyncio.create_task(
+            service(a2).split(prompt_id, uuid4(), UUID(seen["id"]), seen["revision"])
+        )
+        await reached.wait()
+        edit = asyncio.create_task(
+            service(a1).edit(
+                UUID(seen["id"]), seen["revision"], fields_of(seen, moq="A 改的"), uuid4()
+            )
+        )
+        await asyncio.sleep(0.5)
+        assert not edit.done()  # 在等客户锁
+        release.set()
+        return await split, await asyncio.gather(edit, return_exceptions=True)
+
+    monkeypatch.setattr(LeadService, "_delete_record", staticmethod(held_delete))
+    result, (edit_answer,) = api.client.portal.call(split_then_edit)
+    monkeypatch.undo()
+    assert result["lead_deleted"] is False and len(result["copies"]) == 2
+    assert isinstance(edit_answer, Conflict) and edit_answer.code == "DRAFT_STATE_CHANGED"
+
+
+def test_f_draft_of_another_customer_is_stale_and_changes_nothing(env):
+    """(f) 带别的客户的草稿 ID：409 SPLIT_PROMPT_STALE，什么都不变。"""
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, _, seen = processed_lead(api, a2, fair["id"], MULTI)
+    _, _, foreign = processed_lead(api, a2, fair["id"])
+    error = split_via(
+        api,
+        world,
+        a2,
+        seen["split_prompt"]["id"],
+        {},
+        409,
+        draft=(foreign["id"], foreign["revision"]),
+    )
+    assert error["error"]["code"] == "SPLIT_PROMPT_STALE"
+    untouched(world, api, a2, lead, seen["split_prompt"]["id"], seen["id"], seen["candidate_data"])
+
+
+def test_g_rejected_split_can_be_repeated_with_the_same_request_id_after_reload(env):
+    """(g) 被核对拒绝的拆分整个回滚（包括刚占用的回执）：重新读取后用同一个 request_id 再发，成功。
+    (e) 之后用同一个 request_id 重放，返回重放结果（不是 409 也不是 404）。"""
+    world, api, _ = env
+    a1, a2 = world.a1, world.a2
+    fair = api.exhibition(a2)
+    lead, _, seen = processed_lead(api, a2, fair["id"], MULTI)
+    prompt_id = seen["split_prompt"]["id"]
+    save(api, a1, {**seen, "candidate_data": {**seen["candidate_data"], "moq": "A 改的"}})
+    request_id = str(uuid4())
+    body = {"request_id": request_id}
+    split_via(api, world, a2, prompt_id, body, 409, draft=(seen["id"], seen["revision"]))
+    latest = api("GET", f"/leads/{lead['id']}", a2)["draft"]
+    result = split_via(api, world, a2, prompt_id, body, draft=(latest["id"], latest["revision"]))
+    assert result["lead_deleted"] is True and len(result["copies"]) == 2
+    replay = split_via(api, world, a2, prompt_id, body, draft=(seen["id"], seen["revision"]))
+    assert replay["replayed"] is True

@@ -1223,3 +1223,61 @@ test("存成功后确认被 DRAFT_EDITED 拒绝，按“先回去看看我改了
   await expect(page.getByLabel("数量", { exact: true })).toHaveValue("每色 3000 个");
   await expectLeaveAsks(page);
 });
+
+/*
+ * QA EA-QA-24（ADR 0014 增补 C.9）：管理员 A 先存了修改，B 的页面还是旧的一份，B 拆分。
+ * 拆分请求带上页面显示的草稿和 revision；服务器回答 DRAFT_EDITED，页面按确认被拒绝的办法处理
+ * （冲突面板），A 的修改不丢；载入最新的之后再拆分，带新的 revision，成功。
+ */
+test("别人刚存了修改、我再拆分：冲突面板；载入最新的之后带新 revision 再拆分成功", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(NOW);
+  const older = multiLead();
+  const olderDraft = older.draft as Record<string, unknown>;
+  const newerDraft = {
+    ...olderDraft,
+    revision: 2,
+    candidate_data: { ...MULTI_FIELDS, moq: "A 改的 500 个" },
+    updated_by_name: "陈一",
+    updated_at: SAME_DAY,
+  };
+  let current: unknown = older;
+  const sent: { draft_id: string; revision: number }[] = [];
+  await open(page, older, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p === `/split-prompts/${PROMPT_ID}/split`) {
+      const body = route.request().postDataJSON();
+      sent.push({ draft_id: body.draft_id, revision: body.revision });
+      if (body.revision !== newerDraft.revision)
+        return apiError(route, 409, "DRAFT_STATE_CHANGED", "这份资料刚被别人改过。", {
+          reason: "DRAFT_EDITED",
+          by_name: "陈一",
+          at: SAME_DAY,
+          by_me: false,
+        });
+      return json(route, {
+        copies: [{ id: "c1" }, { id: "c2" }],
+        lead_deleted: false,
+        holder_name: "王小雨",
+      });
+    }
+    return false;
+  });
+  current = { ...older, draft: newerDraft }; // A 已经存好；B 的页面还是旧的
+  await pressSplit(page);
+  const sheet = page.getByRole("dialog", { name: "这份资料刚被别人改过" });
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText("陈一 在 10:32");
+  await expect(sheet).toContainText("起订量");
+  await expect(page.getByRole("dialog", { name: "拆成 2 条？" })).toHaveCount(0);
+  await shoot(page, DIR, "38-split-draft-edited");
+  await sheet.getByRole("button", { name: "放弃我的修改，用最新的" }).click();
+  await expect(page.getByLabel("起订量", { exact: true })).toHaveValue("A 改的 500 个");
+  await pressSplit(page);
+  await expect(page).toHaveURL(/\/inbox$/);
+  expect(sent).toEqual([
+    { draft_id: DRAFT_ID, revision: 1 },
+    { draft_id: DRAFT_ID, revision: 2 },
+  ]);
+});

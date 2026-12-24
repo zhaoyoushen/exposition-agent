@@ -928,12 +928,14 @@ class LeadService:
                 )
             }
 
-    async def split(self, prompt_id: UUID, request_id: UUID) -> dict:
+    async def split(self, prompt_id: UUID, request_id: UUID, draft_id: UUID, revision: int) -> dict:
         """拆分多位客户的记录（EA-12 第 4 条，架构师 Q6–Q8）：一个事务，顺序固定。
 
         1. 占用回执（重放：提示必须已经是 ``split``，否则 409 ``RECEIPT_MISMATCH``）；
         2. 锁拆分人自己在这个展会的随手记会话，再锁客户（和分配随手记同一个加锁顺序）；
-        3. 检查提示未决定、仍挂在待确认草稿上、``can_split``（这一批每条记录都能删）；
+        3. 检查提示未决定；页面显示的草稿（``draft_id`` / ``revision``）没被别人改过、替代
+           （``draft_conflict``，和编辑、确认一样，增补 C.9）；提示仍挂在待确认草稿上、
+           ``can_split``（这一批每条记录都能删）；
         4. 每条记录复制 N 份（N = 识别到的客户数，至少 2，在写选择之前从 mentions 读出——
            触发器写选择时会清空 mentions）进拆分人的随手记：拆分人录入，记录时间不变，
            状态“需要选择客户”；
@@ -968,6 +970,17 @@ class LeadService:
             prompt = await repo.split_prompt(prompt_id)
             if prompt["decision"] is not None:
                 raise await prompt_decided(repo, prompt)
+            # 页面显示的那份草稿（QA EA-QA-24，ADR 0014 增补 C.9）：在客户锁下按编辑、确认同一个
+            # draft_conflict 核对。别人刚存的修改、新的整理结果都不会被拆分悄悄丢掉；拒绝时整个
+            # 事务回滚（包括刚占用的回执），同一个 request_id 重新读取后可以再发。
+            try:
+                shown = await repo.draft(draft_id)
+            except NotFound:
+                shown = None
+            if shown is None or shown["lead_id"] != lead["id"]:
+                raise Conflict("这份草稿已有变化，请重新加载。", "SPLIT_PROMPT_STALE")
+            if conflict := await draft_conflict(repo, shown, lead, revision=revision):
+                raise conflict
             pending = await repo.pending(lead["id"])
             current = await open_prompt(repo, pending)
             if pending is None or current is None or current["id"] != prompt["id"]:
