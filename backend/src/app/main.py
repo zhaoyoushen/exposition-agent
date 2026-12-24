@@ -29,8 +29,10 @@ from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 from app.modules.leads.presentation.router import router as leads_router
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
+from app.presentation.nul_filter import NulFilterMiddleware
 from app.shared.infrastructure.config import Settings, enforce_startup_policies
 from app.shared.infrastructure.role_check import assert_runtime_role, install_role_guard
+from app.shared.infrastructure.text_guard import install_text_guard
 from app.shared.infrastructure.tracing_guard import enforce_tracing_policy
 
 logger = logging.getLogger("uvicorn.error")
@@ -74,6 +76,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if engine is not None:
             install_role_guard(engine)
+            # 写库前去掉字符串参数里的 NUL（QA EA-QA-23，第二道；第一道是 NulFilterMiddleware）。
+            install_text_guard(engine)
             await check_database_role(engine)
         application.state.session_factory = (
             async_sessionmaker(engine, expire_on_commit=False) if engine else None
@@ -156,6 +160,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return response
 
+    # 请求入口去掉 NUL（U+0000）：查询参数、JSON 请求体、表单（QA EA-QA-23）。
+    application.add_middleware(NulFilterMiddleware)
     register_error_handlers(application)
     application.include_router(health_router)
     application.include_router(team_router)

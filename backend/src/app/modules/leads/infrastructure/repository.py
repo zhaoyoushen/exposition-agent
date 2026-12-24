@@ -30,10 +30,21 @@ from app.modules.leads.domain.capture_time import MAX_FUTURE, resolve_captured_a
 from app.modules.leads.domain.entities import Conflict
 from app.shared.domain.errors import NotFound
 from app.shared.domain.receipts import ReceiptKind
+from app.shared.domain.text import strip_nul
 from app.shared.infrastructure.db_errors import translate_db_error
 from app.shared.infrastructure.receipts import claim_receipt, require_unused_by_other_kind
 
 MAX_RECEIPT_IDS = 200
+
+
+def json_text(value: object, **kwargs) -> str:
+    """写 JSON 列（草稿字段、提示名单、运行快照、用量）前先去掉 NUL（QA EA-QA-23）。
+
+    NUL 一旦被 ``json.dumps`` 编码成 ``\\u0000``，jsonb 会拒绝，而写库前的参数清洗
+    （``text_guard``）分不清转义和文字，所以在编码之前处理。模型输出的字段也走这里。
+    """
+    return json.dumps(strip_nul(value), **kwargs)
+
 
 # 客户的“第一条记录”（EA-02b，PO P2 与 2026-12-23 决定，架构师要求）：客户会话中 sequence 最小的
 # 那条。sequence 在会话内唯一（message_sequence_unique），不需要再打破平局；不按 captured_at 或
@@ -210,7 +221,7 @@ class SqlLeadRepository:
             version=version + 1,
             model=model,
             prompt=prompt,
-            usage=json.dumps(usage),
+            usage=json_text(usage),
         )
         saved = await self.summary(conversation_id)
         assert saved is not None
@@ -229,7 +240,7 @@ class SqlLeadRepository:
             SET context_snapshot=context_snapshot || CAST(:context AS jsonb)
             WHERE team_id=:team AND id=:id AND status='running' RETURNING id""",
             id=run_id,
-            context=json.dumps(context, default=str),
+            context=json_text(context, default=str),
         )
 
     async def create(self, exhibition_id: UUID, lead_id: UUID) -> dict:
@@ -686,7 +697,7 @@ class SqlLeadRepository:
             attempt=attempt_id,
             model=model,
             prompt=prompt,
-            context=json.dumps(context, default=str),
+            context=json_text(context, default=str),
             schema=schema_version
             or (
                 "lead-patch-v1"
@@ -818,7 +829,7 @@ class SqlLeadRepository:
             error_code=values.get("error_code"),
             draft_id=values.get("draft_id"),
             model_id=values.get("model_id"),
-            token_usage=json.dumps(values.get("token_usage")),
+            token_usage=json_text(values.get("token_usage")),
             calls=values.get("calls", 0),
             latency_ms=values.get("latency_ms"),
         )
@@ -865,14 +876,14 @@ class SqlLeadRepository:
                       CAST(:included AS uuid[]),CAST(:ai AS jsonb))
                RETURNING *""",
             included=sorted(set(included or [])),
-            ai=json.dumps(fields) if ai else None,
+            ai=json_text(fields) if ai else None,
             id=uuid4(),
             lead=lead["id"],
             # 客户自己的会话：外键要求触发记录也在这个会话里（ADR 0014 第 3 节）。
             conversation=lead["conversation_id"],
             version=lead["version"],
-            fields=json.dumps(fields),
-            changes=json.dumps(
+            fields=json_text(fields),
+            changes=json_text(
                 [
                     key
                     for key, value in fields.items()
@@ -931,8 +942,8 @@ class SqlLeadRepository:
                changed_fields=CAST(:changes AS jsonb)
                WHERE team_id=:team AND id=:id RETURNING *""",
             id=draft_id,
-            fields=json.dumps(fields),
-            changes=json.dumps(
+            fields=json_text(fields),
+            changes=json_text(
                 [
                     key
                     for key, value in fields.items()
@@ -990,7 +1001,7 @@ class SqlLeadRepository:
             lead=lead_id,
             run=run_id,
             ids=sorted(set(message_ids)),
-            mentions=json.dumps(mentions, ensure_ascii=False),
+            mentions=json_text(mentions, ensure_ascii=False),
             prompt=prompt,
         )
 
