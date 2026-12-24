@@ -254,19 +254,24 @@ export type ReviewOutcome =
   /** 存成功。`draft` 是存好的那一份；查询确认“已处理”后重新读取失败时没有它（`readFailed`）。 */
   | { kind: "saved"; draft?: Draft; readFailed?: boolean }
   | { kind: "confirmed" }
-  | { kind: "conflict"; conflict: DraftConflict }
-  | { kind: "split_undecided" }
-  | { kind: "rejected"; error: ApiError }
+  /**
+   * 下面三种“被拒绝”在两步确认里可能发生在第一步存成功之后：`saved` 是刚存好的那一份。
+   * 页面必须先用上它（新的 revision、表单算干净），再处理拒绝本身——否则之后的重新读取会被当成
+   * “有新的整理结果”，下一次存草稿或确认拿着旧 revision 被当成“被别人改过”（打开 v2 前必须修好的第 1 条）。
+   */
+  | { kind: "conflict"; conflict: DraftConflict; saved?: Draft }
+  | { kind: "split_undecided"; saved?: Draft }
+  | { kind: "rejected"; error: ApiError; saved?: Draft }
   /** 确认没有处理：横幅“没 X 成功，请再试一次”；第一步已经存成功时带上存好的草稿。 */
   | { kind: "not_done"; step: ReviewStep; saved?: Draft; readFailed?: boolean }
   /** 查询也失败：主按钮换成“重新核对/重新确认”，只查询、不重新提交（`recheckReview`）。 */
   | { kind: "unknown"; step: ReviewStep; reason: QueryFailure; saved?: Draft };
 
-function rejected(error: ApiError): ReviewOutcome {
+function rejected(error: ApiError, saved?: Draft): ReviewOutcome {
   const conflict = draftConflict(error);
-  if (conflict) return { kind: "conflict", conflict };
-  if (error.code === "SPLIT_UNDECIDED") return { kind: "split_undecided" };
-  return { kind: "rejected", error };
+  if (conflict) return { kind: "conflict", conflict, saved };
+  if (error.code === "SPLIT_UNDECIDED") return { kind: "split_undecided", saved };
+  return { kind: "rejected", error, saved };
 }
 
 /** 确认没处理、但客户已经是已确认：别人这段时间确认了，走版本冲突面板（EA-18 第 5 条）。 */
@@ -314,7 +319,7 @@ async function afterConfirm(
       // 已经确认：回到待处理，不需要再读取（读取失败也不影响结果）。
       return { kind: "confirmed" };
     case "rejected":
-      return rejected(outcome.error);
+      return rejected(outcome.error, saved);
     case "not_done": {
       // 读一次看是不是别人这段时间确认了；读不到时按“没确认成功”处理，另外说明读取失败。
       let lead: Lead;
@@ -325,7 +330,7 @@ async function afterConfirm(
       }
       const other = confirmedByOther(lead, draft);
       return other
-        ? { kind: "conflict", conflict: other }
+        ? { kind: "conflict", conflict: other, saved }
         : { kind: "not_done", step: "confirm", saved };
     }
     case "unknown":

@@ -454,4 +454,47 @@ describe("两步确认", () => {
     ).toBe("conflict");
     expect((await run(reject(new ApiError("x", 422)))).kind).toBe("rejected");
   });
+
+  it("改过再确认、存成功后确认被拒绝：结果带上存好的那一份（打开 v2 前必须修好的第 1 条）", async () => {
+    const edited = blank({ company: "Hemma AB", city: "Malmö" });
+    const run = (error: ApiError) =>
+      submitReview({
+        mode: "confirm",
+        draft,
+        fields: edited,
+        dirty: true,
+        api: api({
+          confirm: vi.fn(async () => {
+            throw error;
+          }),
+        }),
+        submissions: submissions(),
+      });
+    for (const [error, kind] of [
+      [new ApiError("x", 409, undefined, "SPLIT_UNDECIDED"), "split_undecided"],
+      [new ApiError("x", 422, undefined, "VALIDATION_ERROR"), "rejected"],
+      [
+        new ApiError("x", 409, undefined, "DRAFT_STATE_CHANGED", { reason: "LEAD_CONFIRMED" }),
+        "conflict",
+      ],
+    ] as const) {
+      const outcome = await run(error);
+      expect(outcome.kind).toBe(kind);
+      expect("saved" in outcome && outcome.saved?.revision).toBe(2);
+    }
+    // 没改过（只发确认）：没有存好的那一份。
+    const clean = await submitReview({
+      mode: "confirm",
+      draft,
+      fields: draft.candidate_data,
+      dirty: false,
+      api: api({
+        confirm: vi.fn(async () => {
+          throw new ApiError("x", 409, undefined, "SPLIT_UNDECIDED");
+        }),
+      }),
+      submissions: submissions(),
+    });
+    expect(clean).toEqual({ kind: "split_undecided", saved: undefined });
+  });
 });

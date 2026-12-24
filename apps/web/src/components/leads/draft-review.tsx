@@ -253,6 +253,18 @@ export function DraftReview({
   }
 
   function apply(outcome: ReviewOutcome) {
+    // 两步确认的第一步已经存成功、第二步被拒绝：先用上存好的那一份（新的 revision，表单算干净），
+    // 再按拒绝处理。之后的重新读取、存草稿、确认、“存草稿再离开”都拿新的 revision
+    // （打开 v2 前必须修好的第 1 条）。
+    if (
+      (outcome.kind === "conflict" ||
+        outcome.kind === "split_undecided" ||
+        outcome.kind === "rejected") &&
+      outcome.saved
+    ) {
+      saved.current = undefined;
+      onSaved(outcome.saved);
+    }
     switch (outcome.kind) {
       case "confirmed": {
         setFlashNotice({
