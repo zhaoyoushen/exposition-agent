@@ -4,6 +4,7 @@ import path from "node:path";
 import { cleanupTestUsers } from "./support/cleanup-users";
 import { stackStatus } from "./support/invite-stack";
 import { requireSameStack } from "./support/isolated-stack";
+import { createEmptyLead } from "./support/empty-lead";
 
 // 必须使用 playwright.workflow.config.ts：模型为替身，其他链路是真实本地服务。
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires explicit local Supabase opt-in");
@@ -37,8 +38,12 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await page.getByLabel("展会名称").fill("文字闭环测试展");
     await page.getByRole("button", { name: "创建展会" }).click();
     const nav = page.getByRole("navigation", { name: "主导航" });
-    await nav.getByRole("link", { name: "客户" }).click();
-    await page.getByRole("button", { name: "新建客户" }).click();
+    // EA-19：客户列表没有“新建客户”按钮（PO）。这一段测客户页上的保存原文，经接口建一位空客户再打开；
+    // 用户自己新建客户的路径（“记录”里打字 → 创建新客户）在下面第 2 条记录那里测。
+    await expect(page).not.toHaveURL(/\/new$/);
+    await expect(nav).toBeVisible();
+    const firstLead = await createEmptyLead(request, status, email, password);
+    await page.goto(`/leads/${firstLead}`);
     // EA-08：“补充一条”先存进手机，联网后直接补充给这位客户（PO Q4）；EA-05：提交后不等 AI，
     // 横幅“正在整理”，后台失败后轮询显示失败横幅。
     await addTyped(page, "失败测试：这段原文需要保存。");
@@ -56,7 +61,7 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await page.getByRole("button", { name: "重新整理" }).click();
     await expect(failedBanner).toContainText("AI 服务暂时用不了", { timeout: 20_000 });
     await page.getByRole("link", { name: "客户列表" }).click();
-    await expect(page.getByRole("region", { name: "客户记录" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "客户列表" })).toBeVisible();
     await expect(page.getByRole("region", { name: "展会公共记录" })).toHaveCount(0);
     // EA-07：记录首页打字 → 待处理 › 核对文字 → 选归属，开始整理（一个请求）。
     await recordTyped(page, nav, "展会笔记：午休时间");
@@ -98,12 +103,12 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await expect(page).toHaveURL(/\/inbox$/);
     await page.goto(leadUrl);
     await page.getByRole("link", { name: "客户列表" }).click();
-    const customerList = page.getByRole("region", { name: "客户记录" });
-    const customerRows = customerList
-      .getByRole("row")
-      .filter({ has: page.getByRole("button", { name: "删除" }) });
-    await expect(customerRows).toHaveCount(2);
-    await expect(customerList.getByRole("row", { name: /John/ })).toContainText("已确认");
+    // EA-19 卡片：整张卡片是链接，卡片上没有删除。
+    const customerList = page.getByRole("region", { name: "客户列表" });
+    const customerCards = customerList.getByRole("list", { name: "客户" }).getByRole("link");
+    await expect(customerCards).toHaveCount(2);
+    await expect(customerCards.filter({ hasText: "John" })).toContainText("已确认");
+    await expect(customerList.getByRole("button", { name: "删除" })).toHaveCount(0);
     await expect(customerList.getByRole("textbox")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
@@ -142,8 +147,13 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await expect(page.getByRole("definition").filter({ hasText: "800 个" })).toBeVisible();
     await page.getByRole("link", { name: "客户列表" }).click();
     const downloadPromise = page.waitForEvent("download");
-    await page.getByRole("button", { name: "导出已确认客户" }).click();
+    // 还有没确认过的客户（第一位整理失败的）：先弹提示面板，不拦截（EA-19、样稿 12-01）。
+    await page.getByRole("button", { name: "导出", exact: true }).click();
+    const exportPanel = page.getByRole("dialog", { name: "导出 Excel" });
+    await expect(exportPanel).toContainText("导出只含已确认的 1 位，还有 1 位没有确认过。");
+    await exportPanel.getByRole("button", { name: "导出 1 位" }).click();
     const download = await downloadPromise;
+    await expect(page.getByRole("status").filter({ hasText: "已导出 1 位" })).toBeVisible();
     expect(download.suggestedFilename()).toBe("confirmed-leads.xlsx");
     await download.saveAs(path.join(root, "artifacts/m2-confirmed-test.xlsx"));
     await page.goto(leadUrl);
@@ -153,21 +163,22 @@ test("文字原文、失败重试入口、草稿修改、确认和 Excel（AI �
     await expect(sheet).toContainText("条记录会一起删除，不能恢复。");
     await sheet.getByRole("button", { name: "删除客户", exact: true }).click();
     await expect(page).toHaveURL(/\/leads$/);
-    await expect(page.getByRole("region", { name: "客户记录" })).not.toContainText("John");
-    await page.getByRole("button", { name: "新建客户" }).click();
+    // 删除后回到列表：先显示离开时的列表（去掉这一位）再刷新，不闪空（EA-14 第 5 条）。
+    const list = page.getByRole("region", { name: "客户列表" });
+    await expect(list).not.toContainText("John");
+    const cards = list.getByRole("list", { name: "客户" }).getByRole("link");
+    await expect(cards).toHaveCount(1);
+    // 再建一位空客户，从客户详情删除它（卡片上没有删除，PO：删除在客户详情里）。
+    const second = await createEmptyLead(request, status, email, password);
+    await page.goto(`/leads/${second}`);
     await page.getByText("补充一条").waitFor();
     await page.getByRole("link", { name: "客户列表" }).click();
-    const records = page
-      .getByRole("region", { name: "客户记录" })
-      .getByRole("row")
-      .filter({ has: page.getByRole("button", { name: "删除" }) });
-    await expect(records).toHaveCount(2);
-    await records.first().getByRole("button", { name: "删除" }).click();
-    await page
-      .getByRole("region", { name: "客户记录" })
-      .getByRole("button", { name: "确定删除" })
-      .click();
-    await expect(records).toHaveCount(1);
+    await expect(cards).toHaveCount(2);
+    await page.goto(`/leads/${second}`);
+    await page.getByRole("button", { name: "删除这位客户" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "删除客户", exact: true }).click();
+    await expect(page).toHaveURL(/\/leads$/);
+    await expect(cards).toHaveCount(1);
   } finally {
     // 先删团队再删账号（见 support/cleanup-users.ts）；失败会让测试失败。
     cleanupTestUsers([user.id]);

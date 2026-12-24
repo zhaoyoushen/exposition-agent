@@ -99,6 +99,13 @@ export type LeadMessage = {
   delete_effect?: DeleteEffect;
 };
 
+export type LeadDisplay = {
+  company: string | null;
+  contact_name: string | null;
+  country: string | null;
+  product: string | null;
+};
+
 export type Lead = {
   id: string;
   exhibition_id: string;
@@ -124,6 +131,15 @@ export type Lead = {
   /** 展会时区（IANA 名），详情接口返回；列表接口在顶层返回。 */
   exhibition_timezone?: string;
   can_delete?: boolean;
+  /**
+   * 客户列表的卡片字段（EA-19），服务器算好，前端照着显示，不自己推算：
+   * - confirmation_state：有待确认草稿 pending（已确认又有新补充的也算）；确认过 confirmed；都没有 none；
+   * - display：卡片上的公司、联系人、国家、产品，有待确认草稿取草稿；读不懂的值为 null；
+   * - can_confirm：轮到本人确认（管理员任何一份）。
+   */
+  confirmation_state?: "pending" | "confirmed" | "none";
+  display?: LeadDisplay;
+  can_confirm?: boolean;
   draft: Draft | null;
   messages: LeadMessage[];
   older_messages_before: number | null;

@@ -93,6 +93,8 @@ export async function apiRequest(
   options: {
     timeoutMs?: number;
     blob?: boolean;
+    /** 同时返回响应头（例如导出的 X-Export-Rows，EA-19）：返回 `{ blob, headers }`。 */
+    withHeaders?: boolean;
     /**
      * 本机队列上传（EA-08）：用**存下那一刻**的 epoch，而不是当前 `/me` 的值（e664 第 4 点）。
      * 被移除之前存下的内容不能借新的标识传上去，服务器会返回 409 MEMBERSHIP_EPOCH_MISMATCH。
@@ -141,7 +143,11 @@ export async function apiRequest(
       signal: controller.signal,
       headers,
     });
-    if (response.ok && options.blob) return await response.blob();
+    if (response.ok && options.blob) {
+      const blob = await response.blob();
+      // withHeaders：调用方还要读响应头（例如导出的 X-Export-Rows，EA-19），返回 { blob, headers }。
+      return options.withHeaders ? { blob, headers: response.headers } : blob;
+    }
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       if (response.status === 401) window.dispatchEvent(new Event("auth-expired"));

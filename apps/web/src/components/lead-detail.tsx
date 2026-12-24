@@ -10,6 +10,7 @@ import {
   type LeadMessage,
   type Processing,
 } from "@/lib/lead-fields";
+import { markLeadDeleted } from "@/lib/lead-list";
 import { leadTitle } from "@/lib/lead-title";
 import { useAuth } from "./auth-provider";
 import { RecordTitleLine } from "./leads/record-meta";
@@ -445,6 +446,9 @@ function Editor({ leadId }: { leadId: string }) {
         open={deleting}
         onClose={() => setDeleting(false)}
         onDeleted={() => {
+          // EA-19：回到列表时先显示离开时的列表（去掉这一位）再后台重新读取，不闪空（EA-14
+          // 第 5 条），并从顶部开始（O1）。“已删除 X”只由外壳的 FlashNotice 显示一次。
+          markLeadDeleted(lead.id);
           const name = leadName(lead);
           onDirtyChange(false);
           setFlashNotice(name ? `已删除 ${name}` : "已删除这位客户");

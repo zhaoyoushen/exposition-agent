@@ -122,7 +122,10 @@ class ReviewPending(RequestBody):
 
 
 def search_text(q: str | None = Query(None)) -> str | None:
-    """客户搜索词（D3）：去掉首尾空白后 1–100 个码点，否则 422；不带时为 None。"""
+    """客户搜索词（EA-07 D3）：去掉首尾空白后 1–100 个码点，否则 422；不带时为 None。
+
+    客户列表（EA-19）和“选择客户”面板（EA-07）共用这一个（两个分支合并后合成一份）。
+    """
     if q is None:
         return None
     value = q.strip()
@@ -162,6 +165,10 @@ class SplitRecords(RequestBody):
     request_id: UUID
 
 
+#: 客户列表筛选（EA-19，架构师 Q11），与 repository.LEAD_FILTERS 一致。
+LeadFilter = Literal["all", "pending", "confirmed", "mine"]
+
+
 @router.post("/exhibitions/{exhibition_id}/leads", status_code=201)
 async def create_lead(
     exhibition_id: UUID, body: CreateLead, service: Service, membership_epoch: Epoch
@@ -176,9 +183,11 @@ async def list_leads(
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     q: Annotated[str | None, Depends(search_text)] = None,
+    lead_filter: Annotated[LeadFilter, Query(alias="filter")] = "all",
 ) -> dict:
-    """客户列表；带 ``q`` 时按公司名和联系人搜索（EA-07 D3，EA-19 复用），行和分页不变。"""
-    return await service.list(exhibition_id, offset, limit, q)
+    """客户列表（EA-19 卡片）。``filter`` 是 all / pending / confirmed / mine，其他值 422；
+    ``q`` 按公司名和联系人搜索（EA-07 D3），两者同时给出时取交集，行和分页不变。"""
+    return await service.list(exhibition_id, offset, limit, q, lead_filter)
 
 
 @router.get("/exhibitions/{exhibition_id}/summary")
@@ -356,6 +365,12 @@ async def split_records(prompt_id: UUID, body: SplitRecords, service: Service) -
     return await service.split(prompt_id, body.request_id)
 
 
+@router.get("/exhibitions/{exhibition_id}/export/summary")
+async def export_summary(exhibition_id: UUID, service: Service) -> dict:
+    """导出前的计数（EA-19）：``exportable`` 已确认的客户数，``unconfirmed`` 从没确认过的客户数。"""
+    return await service.export_summary(exhibition_id)
+
+
 @router.get("/exhibitions/{exhibition_id}/export.xlsx")
 async def export_leads(exhibition_id: UUID, service: Service) -> Response:
     rows, skipped, timezone = await service.export_rows(exhibition_id)
@@ -366,7 +381,10 @@ async def export_leads(exhibition_id: UUID, service: Service) -> Response:
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
             "Content-Disposition": 'attachment; filename="confirmed-leads.xlsx"',
-            # 格式不合规而跳过的客户数；界面提示在 EA-19 实现。
+            # 实际写进表里的客户数：界面的“已导出 M 位”用它，不用导出前读的计数
+            # （两次读取之间可能有人确认或删除客户，架构师 EA-19 Q11）。
+            "X-Export-Rows": str(len(rows)),
+            # 格式不合规而跳过的客户数（EA-19 提示“另有 K 位客户的资料有问题”）。
             "X-Export-Skipped-Rows": str(skipped),
         },
     )

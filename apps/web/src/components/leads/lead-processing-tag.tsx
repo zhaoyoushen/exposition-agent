@@ -25,26 +25,33 @@ export function LeadProcessingTag({ state }: { state: Lead["processing_state"] }
 }
 
 /**
- * 列表里有“整理中”的行时，每 4 秒重读第一页，只更新已加载行的汇总状态；没有就停。
- * 读不到时静默跳过下一次再读（列表不显示连接提示）。
+ * 列表里有“整理中”的行时，每 4 秒重读当前筛选和搜索的第一页（``path`` 不带 offset/limit），
+ * 把读到的整页交给 ``update``；没有就停。读不到时静默跳过下一次再读（列表不显示连接提示）。
+ *
+ * 整理结束时，同一次读取里的行已经带着新的名字、卡片字段和 confirmation_state，“待确认”数量也变了
+ * （EA-19 Designer 复核）：调用方用整行替换，不能只改 processing_state。
  */
 export function useLeadProcessingPoll(
-  exhibitionId: string,
+  path: string,
   items: Lead[],
-  update: (states: Map<string, Lead["processing_state"]>) => void,
+  update: (page: { items: Lead[]; counts?: { pending: number } | null }) => void,
 ) {
   const anyProcessing = items.some((item) => item.processing_state === "processing");
   const limit = Math.min(Math.max(items.length, 1), 100);
   useEffect(() => {
     if (!anyProcessing) return;
+    // 筛选或搜索词变了之后才回来的旧结果不交给调用方：它会按旧条件删掉新列表里的行。
+    let active = true;
     const timer = window.setInterval(() => {
-      apiRequest(`/exhibitions/${exhibitionId}/leads?limit=${limit}`)
+      apiRequest(`${path}${path.includes("?") ? "&" : "?"}limit=${limit}`)
         .then((value) => {
-          const data = value as { items: Lead[] };
-          update(new Map(data.items.map((item) => [item.id, item.processing_state])));
+          if (active) update(value as { items: Lead[]; counts?: { pending: number } | null });
         })
         .catch(() => undefined);
     }, 4000);
-    return () => window.clearInterval(timer);
-  }, [anyProcessing, exhibitionId, limit, update]);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [anyProcessing, path, limit, update]);
 }

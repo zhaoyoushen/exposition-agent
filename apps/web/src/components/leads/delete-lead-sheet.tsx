@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { startDeleteTapGuard } from "@/lib/delete-tap-guard";
 import { ApiError, apiRequest } from "@/lib/api-client";
 import {
   deleteUnclearReason,
@@ -26,7 +27,11 @@ type Load =
   | { kind: "loading" }
   | { kind: "ready"; summary: DeleteSummary }
   | { kind: "failed"; reason: FailureReason };
-type Phase = "idle" | "deleting" | "checking";
+/**
+ * done：删除已经成功（或 404 按成功处理），正在离开这一页。主按钮保持“正在删除”、不能再点，
+ * 直到页面离开——不回到可点状态，否则这时多按的一下会再发一次 DELETE（EA-19 N2 / #50 C-1）。
+ */
+type Phase = "idle" | "deleting" | "checking" | "done";
 type Failure =
   | { kind: "rejected"; message: string }
   | { kind: "still_there" }
@@ -69,6 +74,9 @@ export function DeleteLeadSheet({
 }) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [phase, setPhase] = useState<Phase>("idle");
+  // 同步的“正在处理”锁：两下点得很近（20ms）时，第二下读到的 phase 还是旧值，只靠 state
+  // 挡不住重复的 DELETE。成功后不释放，直到面板重新打开。
+  const working = useRef(false);
   const [failure, setFailure] = useState<Failure | null>(null);
 
   const read = useCallback(async () => {
@@ -83,6 +91,7 @@ export function DeleteLeadSheet({
 
   // 面板每次打开：清掉上一次的结果，重新读数字（不是每次渲染）。
   const start = useCallback(() => {
+    working.current = false;
     setPhase("idle");
     setFailure(null);
     void read();
@@ -93,37 +102,59 @@ export function DeleteLeadSheet({
     if (open) start();
   }, [open, start]);
 
-  /** 删除结果不明确：重新读取这位客户。404 = 已经不在了，按成功处理。 */
-  async function recheck() {
+  /** 删除成功（或按成功处理）：按钮保持忙，离开这一页。 */
+  function finish() {
+    setPhase("done");
+    onDeleted();
+  }
+
+  /**
+   * 删除结果不明确：重新读取这位客户。404 = 已经不在了，按成功处理。
+   * ``fromConfirm``：由 ``confirm`` 在结果不明确时调用（锁已经拿着）；用户点“重新确认”时自己拿锁。
+   */
+  async function recheck(fromConfirm = false) {
+    if (!fromConfirm) {
+      if (working.current) return;
+      working.current = true;
+    }
+    // EA-19 N1：“重新确认”也可能以删除成功结束、回到列表，同样记下用户的点按。
+    startDeleteTapGuard();
     setPhase("checking");
     try {
       await apiRequest(`/leads/${leadId}`);
+      working.current = false;
       setPhase("idle");
       setFailure({ kind: "still_there" });
     } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        finish();
+        return;
+      }
+      working.current = false;
       setPhase("idle");
-      if (error instanceof ApiError && error.status === 404) onDeleted();
-      else setFailure({ kind: "unknown", cause: failureCause(error) });
+      setFailure({ kind: "unknown", cause: failureCause(error) });
     }
   }
 
   async function confirm() {
-    if (load.kind !== "ready" || phase !== "idle") return;
+    if (load.kind !== "ready" || phase !== "idle" || working.current) return;
+    working.current = true;
+    // EA-19 U2：从这一下起记下用户的点按，回到列表后多按的几下不会点开别的客户。
+    startDeleteTapGuard();
     setPhase("deleting");
     setFailure(null);
     try {
       await apiRequest(`/leads/${leadId}`, { method: "DELETE" });
-      setPhase("idle");
-      onDeleted();
+      finish();
     } catch (error) {
       if (isRejection(error) && !(error instanceof ApiError && error.status === 404)) {
+        working.current = false;
         setPhase("idle");
         setFailure({ kind: "rejected", message: error.message });
       } else if (error instanceof ApiError && error.status === 404) {
         // 已经被删除（例如另一台设备刚删了）：结果和想要的一样，按成功处理。
-        setPhase("idle");
-        onDeleted();
-      } else await recheck();
+        finish();
+      } else await recheck(true);
     }
   }
 
@@ -134,7 +165,7 @@ export function DeleteLeadSheet({
   let label = others ? "仍然删除" : "删除客户";
   if (failure?.kind === "still_there") label = "再删除一次";
   if (unknown) label = "重新确认";
-  if (phase === "deleting") label = "正在删除";
+  if (phase === "deleting" || phase === "done") label = "正在删除";
   if (phase === "checking") label = "正在确认…";
 
   const description = !summary ? undefined : summary.record_count > 0 ? (
