@@ -45,6 +45,14 @@ class Settings(BaseSettings):
     summary_model: str = ""
     #: 提取提示词和输出 schema 的版本组（contracts.VERSION_FAMILIES）。v2 多检测一段记录里的
     #: 多位客户（EA-12）。默认保持 v1：v2 要先在 M1 模型上跑完真实语料、owner 批准后才改默认。
+    #:
+    #: 打开 v2 之前必须先修好（Designer 验收 df19a5c、QA，2026-12-24；见 docs/开发记录.md 同日条目）：
+    #: 1. 改过字段再点“确认客户资料”时先存草稿；之后服务器返回 SPLIT_UNDECIDED，页面没有用上
+    #:    刚存好的草稿：提示块和红字不出现，反而出现一条假的“有新的整理结果”，下一次确认或存草稿
+    #:    弹出“被别人改过”、写的是用户自己的名字。存成功后确认被 4xx 拒绝、以及没读到新版本时
+    #:    点返回再“存草稿再离开”，也是同样的问题。
+    #: 2. 打开 v2 后，模型输出缺少 customers 字段或类型不对，整次运行按 INVALID_MODEL_OUTPUT 失败；
+    #:    应该是没有提示、照常生成草稿。
     prompt_version: Literal["lead-extraction-v1", "lead-extraction-v2"] = "lead-extraction-v1"
     # 后台 AI 整理（EA-05）：一个 API 进程里同时进行的模型调用上限。
     processing_concurrency: int = Field(default=4, ge=1, le=32)
