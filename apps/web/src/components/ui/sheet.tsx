@@ -197,28 +197,43 @@ export function Sheet({
  * - 桌面浏览器去掉滚动条会让页面变宽、内容横移。支持 `scrollbar-gutter` 的浏览器保留滚动条槽位；
  *   不支持的（Safari）按滚动条实际宽度补 padding-right，叠加滚动条时宽度为 0，不补。
  * - 解锁时把这几个内联样式恢复成锁定前的值，不影响页面自己设置的样式。
- * - 同时只考虑一个 Sheet 打开；嵌套面板不在 V1 范围内。
+ * - 按引用计数（Designer 验收 a75ec9e）：两个面板叠在一起（例如拆分进行中按后退又打开离开面板）、
+ *   按任意顺序或同时关闭，都是最后一个关闭时才恢复；原来每个面板各存一份“锁定前”的样式，
+ *   后关的那个会把 overflow:hidden 恢复回去，页面再也滚不动。
  */
+/** 同时打开的面板数和锁定前的样式。按引用计数：第一个面板加锁，最后一个关闭时才恢复。 */
+let lockCount = 0;
+let saved: { overflow: string; scrollbarGutter: string; paddingRight: string } | null = null;
+
 function lockDocumentScroll(): () => void {
   const root = document.documentElement;
-  const previous = {
-    overflow: root.style.overflow,
-    scrollbarGutter: root.style.scrollbarGutter,
-    paddingRight: root.style.paddingRight,
-  };
-  const scrollbarWidth = window.innerWidth - root.clientWidth;
-  // 只有原本就有占位滚动条时才需要补偿；内容不满一屏时什么都不加，否则反而会多出一条空槽位。
-  if (scrollbarWidth > 0) {
-    if (typeof CSS !== "undefined" && CSS.supports?.("scrollbar-gutter", "stable")) {
-      root.style.scrollbarGutter = "stable";
-    } else {
-      root.style.paddingRight = `${scrollbarWidth}px`;
+  if (lockCount === 0) {
+    saved = {
+      overflow: root.style.overflow,
+      scrollbarGutter: root.style.scrollbarGutter,
+      paddingRight: root.style.paddingRight,
+    };
+    const scrollbarWidth = window.innerWidth - root.clientWidth;
+    // 只有原本就有占位滚动条时才需要补偿；内容不满一屏时什么都不加，否则反而会多出一条空槽位。
+    if (scrollbarWidth > 0) {
+      if (typeof CSS !== "undefined" && CSS.supports?.("scrollbar-gutter", "stable")) {
+        root.style.scrollbarGutter = "stable";
+      } else {
+        root.style.paddingRight = `${scrollbarWidth}px`;
+      }
     }
+    root.style.overflow = "hidden";
   }
-  root.style.overflow = "hidden";
+  lockCount += 1;
+  let released = false;
   return () => {
-    root.style.overflow = previous.overflow;
-    root.style.scrollbarGutter = previous.scrollbarGutter;
-    root.style.paddingRight = previous.paddingRight;
+    if (released) return;
+    released = true;
+    lockCount -= 1;
+    if (lockCount > 0 || !saved) return;
+    root.style.overflow = saved.overflow;
+    root.style.scrollbarGutter = saved.scrollbarGutter;
+    root.style.paddingRight = saved.paddingRight;
+    saved = null;
   };
 }

@@ -233,3 +233,264 @@ test("确认还没结束时，离开面板里的“存草稿再离开”不能�
   release();
   await expect(page).toHaveURL(/\/inbox$/);
 });
+
+// ---- Designer 验收（a75ec9e）：守卫丢失、两个面板一起关后滚不动、滚动位置跳动 ----
+
+const PROMPT_ID = "5b1e0000-0000-4000-8000-000000000031";
+
+function longMessage(sequence: number) {
+  return {
+    id: `m0000000-0000-4000-8000-0000000003${String(sequence).padStart(2, "0")}`,
+    client_message_id: `c0000000-0000-4000-8000-0000000003${String(sequence).padStart(2, "0")}`,
+    content: `第 ${sequence} 条：${"汉堡的进口商要硅胶折叠收纳盒三种颜色，每色两千个，下周二联系。".repeat(4)}`,
+    recorded_at: "2026-03-12T09:14:00Z",
+    captured_at: "2026-03-12T09:14:00Z",
+    captured_at_corrected: false,
+    created_by_name: "王小雨",
+    sequence,
+    can_delete: true,
+    processing_state: "processed",
+    delete_effect: "rebuild",
+  };
+}
+
+/** 有很多条记录的客户：页面够长，能测滚动位置。 */
+const tallLead = { ...lead, messages: Array.from({ length: 10 }, (_, i) => longMessage(i + 1)) };
+
+async function canScroll(page: Page) {
+  return page.evaluate(
+    () =>
+      getComputedStyle(document.documentElement).overflow !== "hidden" &&
+      getComputedStyle(document.body).overflow !== "hidden",
+  );
+}
+
+/** 页面上一个靠下、但不到底的滚动位置。 */
+async function scrollDown(page: Page): Promise<number> {
+  const y = await page.evaluate(() => {
+    const target = Math.min(900, document.documentElement.scrollHeight - innerHeight - 20);
+    window.scrollTo(0, target);
+    return Math.round(window.scrollY);
+  });
+  expect(y).toBeGreaterThan(200);
+  await page.waitForTimeout(100);
+  return y;
+}
+
+async function expectScrollY(page: Page, y: number, step: string) {
+  await page.waitForTimeout(700); // 撤掉守卫要等 400ms，再等两帧
+  const now = await page.evaluate(() => window.scrollY);
+  expect(Math.abs(now - y), `${step}: ${y} → ${now}`).toBeLessThanOrEqual(2);
+}
+
+/**
+ * 不滚动地点按钮：Playwright 的 click 会先把目标滚进视口，底部固定操作栏里的按钮会让页面滚动，
+ * 测滚动位置时用元素自己的 click()。
+ */
+async function clickInPlace(page: Page, name: string) {
+  await page
+    .getByRole("button", { name, exact: true })
+    .evaluate((el) => (el as HTMLElement).click());
+}
+
+/** 同一个字段连续两个 input 事件（同步），像输入法先删拼音再插入汉字。 */
+async function inputSync(page: Page, label: string, values: string[]) {
+  await page.getByLabel(label, { exact: true }).evaluate((el, list) => {
+    const field = el as HTMLTextAreaElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    for (const value of list) {
+      setter.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }, values);
+}
+
+test("修改很快“没了又有了”（同步两次输入）：守卫不丢，后退打开面板", async ({ page }) => {
+  await openFromList(page);
+  const quantity = page.getByLabel("数量", { exact: true });
+  await quantity.fill("每色 3000 个");
+  await page.waitForTimeout(100);
+  await inputSync(page, "数量", ["每色 2000 个", "每色 4000 个"]);
+  await quantity.press("End");
+  await quantity.pressSequentially("左右");
+  await page.waitForTimeout(600);
+  await page.goBack();
+  await expect(leaveSheet(page)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/leads/${LEAD_ID}$`));
+  await expect(quantity).toHaveValue("每色 4000 个左右");
+});
+
+test("拆分进行中按后退、两个面板叠在一起：拆分成功到待处理后页面能滚动", async ({ page }) => {
+  const multi = {
+    ...tallLead,
+    draft: {
+      ...draft,
+      split_prompt: {
+        id: PROMPT_ID,
+        kind: "record",
+        mentions: [
+          { name: "Anna Nowak", detail: "波兰" },
+          { name: "Piotr", detail: "超市采购" },
+        ],
+        customer_count: 2,
+        record_count: 1,
+        copy_count: 2,
+        can_decide: true,
+        can_split: true,
+        deletes_customer: false,
+        other_recorder_names: [],
+        decider_name: "王小雨",
+      },
+    },
+  };
+  let release: () => void = () => undefined;
+  await openFromList(page, async (route, _method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, multi);
+    if (p === `/split-prompts/${PROMPT_ID}/split`) {
+      await new Promise<void>((resolve) => (release = resolve));
+      return json(route, { copies: [{ id: "a" }, { id: "b" }], lead_deleted: false });
+    }
+    return false;
+  });
+  await page.getByLabel("数量", { exact: true }).fill("每色 3000 个");
+  await page.getByRole("button", { name: "拆成 2 条，我来分文字" }).click();
+  await page
+    .getByRole("dialog", { name: "拆成 2 条？" })
+    .getByRole("button", { name: "拆成 2 条" })
+    .click();
+  await page.goBack();
+  await expect(leaveSheet(page)).toBeVisible();
+  release();
+  await expect(page).toHaveURL(/\/inbox$/);
+  expect(await canScroll(page)).toBe(true);
+  await page
+    .getByRole("navigation", { name: "主导航" })
+    .getByRole("link", { name: "客户" })
+    .click();
+  await expect(page).toHaveURL(/\/leads$/);
+  expect(await canScroll(page)).toBe(true);
+});
+
+test("删除客户进行中按后退、两个面板叠在一起：删除成功回到列表后页面能滚动", async ({ page }) => {
+  let release: () => void = () => undefined;
+  await openFromList(page, async (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}/delete-summary`)
+      return json(route, {
+        record_count: 0,
+        others_record_count: 0,
+        other_recorder_count: 0,
+        other_recorders: [],
+      });
+    if (p === `/leads/${LEAD_ID}` && method === "DELETE") {
+      await new Promise<void>((resolve) => (release = resolve));
+      return route.fulfill({ status: 204, body: "" });
+    }
+    return false;
+  });
+  await page.getByLabel("数量", { exact: true }).fill("每色 3000 个");
+  await page.getByRole("button", { name: "删除这位客户" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "删除客户" }).click();
+  await page.goBack();
+  await expect(leaveSheet(page)).toBeVisible();
+  release();
+  await expect(page).toHaveURL(/\/leads$/);
+  expect(await canScroll(page)).toBe(true);
+});
+
+test("确认进行中按后退，再出现“已被别人确认”面板，点按钮两个面板一起关：页面能滚动", async ({
+  page,
+}) => {
+  let release: () => void = () => undefined;
+  let confirmed = false;
+  await openFromList(page, async (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}` && confirmed)
+      return json(route, { ...tallLead, version: 1, confirmed_data: FIELDS, draft: null });
+    if (p === `/leads/${LEAD_ID}`) return json(route, tallLead);
+    if (p.startsWith("/lead-drafts/") && method === "PATCH") {
+      const body = route.request().postDataJSON();
+      return json(route, { ...draft, revision: 2, candidate_data: body.fields });
+    }
+    if (p.endsWith("/confirm")) {
+      await new Promise<void>((resolve) => (release = resolve));
+      confirmed = true;
+      return json(
+        route,
+        {
+          error: {
+            code: "DRAFT_STATE_CHANGED",
+            message: "已确认",
+            retryable: false,
+            details: {
+              reason: "LEAD_CONFIRMED",
+              by_name: "陈一",
+              at: "2026-03-12T09:32:00Z",
+              by_me: false,
+            },
+          },
+        },
+        409,
+      );
+    }
+    return false;
+  });
+  await page.getByLabel("数量", { exact: true }).fill("每色 3000 个");
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  await page.goBack();
+  await expect(leaveSheet(page)).toBeVisible();
+  release();
+  const confirmedSheet = page.getByRole("dialog", { name: "这位客户已经被确认了" });
+  await expect(confirmedSheet).toBeVisible();
+  await confirmedSheet.getByRole("button", { name: "放弃我的修改，看已确认的资料" }).click();
+  await expect(page.getByRole("heading", { name: "已确认资料" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await canScroll(page)).toBe(true);
+});
+
+test("滚动位置不跳：存草稿成功、改回原值、没确认成功、后退再“留在这里”", async ({ page }) => {
+  let confirmFails = true;
+  // 和真实服务器一样：存草稿之后再读取，得到的是存好的那一份。
+  let current = { ...tallLead };
+  await openFromList(page, async (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p.startsWith("/lead-drafts/") && method === "PATCH") {
+      const body = route.request().postDataJSON();
+      const saved = { ...draft, revision: body.revision + 1, candidate_data: body.fields };
+      current = { ...current, draft: saved };
+      return json(route, saved);
+    }
+    if (p.endsWith("/confirm") && confirmFails) return route.abort("connectionfailed");
+    if (p === "/sync/receipts") return json(route, { accepted: [] });
+    return false;
+  });
+  const quantity = page.getByLabel("数量", { exact: true });
+
+  // 存草稿成功。
+  await quantity.fill("每色 3000 个");
+  let y = await scrollDown(page);
+  await clickInPlace(page, "存草稿");
+  await expect(page.getByRole("button", { name: "存草稿" })).toBeEnabled();
+  await expectScrollY(page, y, "存草稿成功");
+
+  // 改回原值（存好的是 3000，改成别的再改回 3000）。
+  await quantity.fill("每色 5000 个");
+  y = await scrollDown(page);
+  await inputSync(page, "数量", ["每色 3000 个"]);
+  await expectScrollY(page, y, "改回原值");
+
+  // 没确认成功（先存再确认，确认没回应、查询说没处理）。
+  await quantity.fill("每色 6000 个");
+  y = await scrollDown(page);
+  await clickInPlace(page, "确认客户资料");
+  await expect(page.getByText("没确认成功，请再试一次。")).toBeVisible();
+  await expectScrollY(page, y, "没确认成功");
+  confirmFails = false;
+
+  // 后退打开面板，再“留在这里”。
+  await quantity.fill("每色 7000 个");
+  y = await scrollDown(page);
+  await page.goBack();
+  await expect(leaveSheet(page)).toBeVisible();
+  await leaveSheet(page).getByRole("button", { name: "留在这里" }).click();
+  await expect(leaveSheet(page)).toBeHidden();
+  await expectScrollY(page, y, "后退再留在这里");
+});
