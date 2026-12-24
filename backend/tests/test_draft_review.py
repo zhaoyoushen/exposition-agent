@@ -531,3 +531,242 @@ def test_late_save_never_turns_confirmed_data_back_into_a_draft(env):
     assert details(error)["reason"] == "DRAFT_EDITED"
     still = api("GET", f"/leads/{other['id']}", a2)
     assert still["version"] == 0 and still["draft"]["candidate_data"]["moq"] == "300"
+
+
+# ---- EA-12 v2 打开前必须修好的第 5 条：两人同时拆分 ----
+
+
+def test_second_split_or_decision_gets_who_when_and_decision_not_404(env):
+    """别人已经拆分（连客户一起删了）或已经选了“只有 1 位客户”：拆分和选择都是 409
+    ``SPLIT_PROMPT_DECIDED``，带决定、谁、何时、这批记录条数，而不是 404“请求的资源不存在。”。"""
+    world, api, _ = env
+    a1, a2 = world.a1, world.a2
+    fair = api.exhibition(a2)
+    lead, _, draft = processed_lead(api, a2, fair["id"], MULTI)
+    prompt_id = draft["split_prompt"]["id"]
+    # 管理员先拆分：客户唯一的记录被拆走，客户随拆分删除。
+    assert api("POST", f"/split-prompts/{prompt_id}/split", a1, {})["lead_deleted"] is True
+    api("GET", f"/leads/{lead['id']}", a2, status=404)
+    for path, body in (
+        (f"/split-prompts/{prompt_id}/split", {}),
+        (f"/split-prompts/{prompt_id}/decision", {"decision": "not_multiple"}),
+    ):
+        error = api("POST", path, a2, body, 409)
+        assert error["error"]["code"] == "SPLIT_PROMPT_DECIDED"
+        found = details(error)
+        assert found["decision"] == "split" and found["by_name"] == name_of(api, a1)
+        assert found["at"] is not None and found["by_me"] is False
+        assert found["record_count"] == 1
+
+    # 别人选了“只有 1 位客户”，我再拆：同一个 409，决定是 not_multiple（界面用另一句标题）。
+    _, _, other = processed_lead(api, a2, fair["id"], MULTI)
+    other_id = other["split_prompt"]["id"]
+    api("POST", f"/split-prompts/{other_id}/decision", a1, {"decision": "not_multiple"})
+    error = api("POST", f"/split-prompts/{other_id}/split", a2, {}, 409)
+    assert details(error)["decision"] == "not_multiple"
+    assert details(error)["by_name"] == name_of(api, a1)
+
+
+# ---- EA-12 v2 打开前必须修好的第 3 条：拆空的客户随拆分删除（PO 决定 (b)，tb0010） ----
+
+
+def colleague_customer_with_my_record(api, creator, splitter, fair_id, *, creator_record=False):
+    """creator 建客户（可选先录一条自己的记录），splitter 录一条“两位客户”并整理完。
+
+    返回 (客户, splitter 的记录, splitter 看到的提示)。草稿的确认人是 splitter（触发记录的录入人），
+    这一批只有 splitter 自己的记录，所以 splitter 能拆分（``can_split``）。
+    """
+    lead = api.lead(creator, fair_id)
+    if creator_record:
+        api.process(creator, api.message(creator, lead["conversation_id"])["id"])
+    record = api.message(splitter, lead["conversation_id"], MULTI)
+    api.process(splitter, record["id"])
+    draft = api("GET", f"/leads/{lead['id']}", splitter)["draft"]
+    assert draft["confirmer_id"] == splitter["id"]
+    return lead, record, draft["split_prompt"]
+
+
+def counts_agree(api, user, fair_id) -> tuple[int, int]:
+    """导出摘要的“未确认”和客户列表的“待处理”两个数。"""
+    unconfirmed = api("GET", f"/exhibitions/{fair_id}/export/summary", user)["unconfirmed"]
+    pending = api("GET", f"/exhibitions/{fair_id}/leads", user)["counts"]["pending"]
+    return unconfirmed, pending
+
+
+def test_a_member_split_empties_colleague_customer_and_deletes_it(env):
+    """(a) 成员把同事建的、从没确认过的客户的全部记录拆走：客户删除，副本在拆分人随手记里，
+    ``lead_deleted`` 为 true；确认面板上同样写“会删除客户”。导出摘要和待处理数一致。"""
+    world, api, _ = env
+    a2, a3 = world.a2, world.a3
+    fair = api.exhibition(a2)
+    lead, record, prompt = colleague_customer_with_my_record(api, a2, a3, fair["id"])
+    assert prompt["can_split"] and prompt["deletes_customer"]  # 以前非创建人这里是 false
+    result = api("POST", f"/split-prompts/{prompt['id']}/split", a3, {})
+    assert result["lead_deleted"] is True and len(result["copies"]) == 2
+    assert {c["notes_holder_id"] for c in result["copies"]} == {a3["id"]}
+    api("GET", f"/leads/{lead['id']}", a2, status=404)
+    assert [m["content"] for m in notes_of(api, a3, fair["id"])] == [MULTI, MULTI]
+    assert counts_agree(api, a2, fair["id"]) == (0, 0)
+    assert record  # 记录本身随拆分删除（见 test_split_only_record_deletes_customer...）
+
+
+def test_b_split_keeps_colleague_customer_with_another_record(env):
+    """(b) 同样的拆分，但客户里还剩一条别的记录：客户保留，按剩下的记录重新整理。"""
+    world, api, _ = env
+    a2, a3 = world.a2, world.a3
+    fair = api.exhibition(a2)
+    lead, _, prompt = colleague_customer_with_my_record(
+        api, a2, a3, fair["id"], creator_record=True
+    )
+    assert prompt["can_split"] and not prompt["deletes_customer"]
+    assert api("POST", f"/split-prompts/{prompt['id']}/split", a3, {})["lead_deleted"] is False
+    api.drain()
+    after = api("GET", f"/leads/{lead['id']}", a2)
+    assert [m["created_by"] for m in after["messages"]] == [a2["id"]]
+    assert after["draft"] is not None and after["draft"]["split_prompt"] is None
+
+
+def test_c_split_keeps_confirmed_customer_without_records(env):
+    """(c) 客户确认过、拆分后一条记录都不剩：客户保留（有过确认资料的客户永远不会自动删除）。"""
+    world, api, _ = env
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, first, draft = processed_lead(api, a2, fair["id"])
+    confirm(api, a2, draft)
+    api("DELETE", f"/lead-messages/{first['id']}", a2, status=204)
+    message = api.message(a2, lead["conversation_id"], "两位客户：John 的同事 Piotr 也要报价")
+    api.process(a2, message["id"])
+    prompt = api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"]
+    assert not prompt["deletes_customer"]
+    assert api("POST", f"/split-prompts/{prompt['id']}/split", a2, {})["lead_deleted"] is False
+    after = api("GET", f"/leads/{lead['id']}", a2)
+    assert after["messages"] == [] and after["confirmed_data"] is not None
+
+
+def delete_rows(world, user, lead_id) -> int:
+    """以 app_runtime 和 ``user`` 的身份直接 DELETE，返回删到的行数（RLS 不放行就是 0）。"""
+    with world.sql(user) as conn:
+        return len(
+            conn.execute("DELETE FROM app.leads WHERE id = %s RETURNING id", [lead_id]).fetchall()
+        )
+
+
+def test_d_delete_policy_lets_members_delete_only_empty_never_confirmed_customers(env):
+    """(d) tb0010 的 ``leads_delete``：成员删同事的客户，只有拆空、从没确认过、没有待确认草稿时
+    删到 1 行；有记录、确认过、有待确认草稿、别的团队都是 0 行。"""
+    world, api, _ = env
+    a2, a3, b1 = world.a2, world.a3, world.b1
+    fair = api.exhibition(a2)
+
+    with_record, _, _ = processed_lead(api, a2, fair["id"])
+    assert delete_rows(world, a3, with_record["id"]) == 0
+
+    confirmed, record, draft = processed_lead(api, a2, fair["id"])
+    confirm(api, a2, draft)
+    api("DELETE", f"/lead-messages/{record['id']}", a2, status=204)
+    assert api("GET", f"/leads/{confirmed['id']}", a2)["messages"] == []
+    assert delete_rows(world, a3, confirmed["id"]) == 0
+
+    # 待确认草稿：AI 草稿的触发记录必须在客户会话里（外键），没有记录就没有 AI 草稿；
+    # 能造出来的是确认过的客户上的手工草稿（同时也被“确认过”挡住）。
+    manual = api("POST", f"/leads/{confirmed['id']}/drafts", a2, {"base_version": 1})
+    assert manual["status"] == "pending"
+    assert delete_rows(world, a3, confirmed["id"]) == 0
+
+    empty = api.lead(a2, fair["id"])
+    assert delete_rows(world, b1, empty["id"]) == 0  # 别的团队
+    assert delete_rows(world, a3, empty["id"]) == 1  # 拆空、从没确认过
+    api("GET", f"/leads/{empty['id']}", a2, status=404)
+
+
+def test_f_delete_endpoint_still_requires_creator_or_admin(env):
+    """(f) 只有拆分走新的删除条件：``DELETE /leads/{id}`` 和删除预览仍然只给创建人或管理员。"""
+    world, api, _ = env
+    a2, a3 = world.a2, world.a3
+    fair = api.exhibition(a2)
+    empty = api.lead(a2, fair["id"])
+    api("GET", f"/leads/{empty['id']}/delete-summary", a3, status=403)
+    api("DELETE", f"/leads/{empty['id']}", a3, status=403)
+    api("GET", f"/leads/{empty['id']}", a2)
+
+
+def test_e_record_submitted_during_split_and_the_other_order(env, monkeypatch):
+    """(e) 两个会话。拆分拿着客户锁时提交的记录：拆分删除客户后，那次提交得到 404，
+    没有记录写进被删的客户。反过来，记录先拿到锁、写进客户：拆分后还剩一条记录，客户保留。"""
+    import asyncio
+
+    world, api, app = env
+    a2, a3 = world.a2, world.a3
+    fair = api.exhibition(a2)
+    factory = app.state.session_factory
+
+    def service(user):
+        return LeadService(SqlLeadUnitOfWork(factory, UUID(user["id"])), Model())
+
+    # 顺序一：拆分先拿到锁。在删除原记录时停住，另一个会话提交记录（会等客户锁）。
+    lead, _, prompt = colleague_customer_with_my_record(api, a2, a3, fair["id"])
+    original_delete = LeadService._delete_record
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def paused_delete(repo, lead_row, message):
+        reached.set()
+        await release.wait()
+        await original_delete(repo, lead_row, message)
+
+    async def split_while_submitting():
+        split = asyncio.create_task(service(a3).split(UUID(prompt["id"]), uuid4()))
+        await reached.wait()
+        submit = asyncio.create_task(
+            service(a2).submit(UUID(lead["conversation_id"]), uuid4(), "John 又来了")
+        )
+        await asyncio.sleep(0.5)
+        assert not submit.done()  # 在等客户锁
+        release.set()
+        return await split, await asyncio.gather(submit, return_exceptions=True)
+
+    monkeypatch.setattr(LeadService, "_delete_record", staticmethod(paused_delete))
+    result, (submitted,) = api.client.portal.call(split_while_submitting)
+    monkeypatch.undo()
+    assert result["lead_deleted"] is True
+    assert type(submitted).__name__ == "NotFound"
+    api("GET", f"/leads/{lead['id']}", a2, status=404)
+    with as_admin(world.settings) as conn:
+        left = conn.execute(
+            "SELECT count(*) AS n FROM app.messages WHERE content = 'John 又来了'"
+        ).fetchone()
+    assert left["n"] == 0
+
+    # 顺序二：记录先拿到锁（停在提交事务里），拆分后到；拆分后还剩这条记录，客户保留。
+    lead, _, prompt = colleague_customer_with_my_record(api, a2, a3, fair["id"])
+    original_reconcile = LeadService._reconcile
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def paused_reconcile(self, repo, lead_row, dispatch, **kwargs):
+        if not reached.is_set():
+            reached.set()
+            await release.wait()
+        return await original_reconcile(self, repo, lead_row, dispatch, **kwargs)
+
+    async def submit_while_splitting():
+        submit = asyncio.create_task(
+            service(a2).submit(UUID(lead["conversation_id"]), uuid4(), "John 又来了")
+        )
+        await reached.wait()
+        split = asyncio.create_task(service(a3).split(UUID(prompt["id"]), uuid4()))
+        await asyncio.sleep(0.5)
+        assert not split.done()  # 在等客户锁
+        release.set()
+        await submit
+        return await asyncio.gather(split, return_exceptions=True)
+
+    monkeypatch.setattr(LeadService, "_reconcile", paused_reconcile)
+    (split_result,) = api.client.portal.call(submit_while_splitting)
+    monkeypatch.undo()
+    # 拆分照常进行、客户保留；或者新记录让提示不再挂在待确认草稿上（409 STALE）。两种都保留客户。
+    if isinstance(split_result, dict):
+        assert split_result["lead_deleted"] is False
+    else:
+        assert getattr(split_result, "code", "") == "SPLIT_PROMPT_STALE"
+    api.drain()
+    kept = api("GET", f"/leads/{lead['id']}", a2)
+    assert "John 又来了" in [m["content"] for m in kept["messages"]]

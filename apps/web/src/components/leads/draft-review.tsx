@@ -19,6 +19,7 @@ import {
   type ReviewStep,
   changedFields,
   charCount,
+  DELETED_WITH_SPLIT,
   confirmedPanelBody,
   decideNotMultiple,
   editedByMe,
@@ -27,11 +28,13 @@ import {
   overLimitFields,
   overLimitMessage,
   partitionFields,
+  promptDecided,
   recheckReview,
   reviewApi,
   showDateCorrectedHint,
   submitReview,
   supersededBracket,
+  type PromptDecided,
 } from "@/lib/draft-review";
 import { setFlashNotice } from "@/lib/flash-notice";
 import type { Draft, Lead, LeadFields } from "@/lib/lead-fields";
@@ -45,6 +48,7 @@ import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
 import { StatusChip } from "../ui/status-chip";
 import { MultiCustomerBlock } from "./multi-customer-block";
+import { PromptDecidedSheet } from "./prompt-decided";
 import { SplitSheet } from "./split-sheet";
 import { useBackGuard } from "./use-back-guard";
 
@@ -84,6 +88,11 @@ export type DraftReviewProps = {
   /** 存草稿成功：父组件标记干净，并用保存请求返回的那一份（有的话）更新表单。 */
   onSaved: (saved?: Draft) => void;
   onToast: (text: string) => void;
+  /**
+   * “这条记录已经被拆分了”面板的“看最新的资料”（EA-12 v2 第 5 条）：父组件放弃这一页的修改、
+   * 重新读取客户并换上最新内容，焦点到页面标题。读取失败时抛出（404 = 客户随拆分删除了）。
+   */
+  onDiscardAndReload: () => Promise<void>;
 };
 
 const UNKNOWN_REASON: Record<ReviewStep, Record<QueryFailure, string>> = {
@@ -131,6 +140,7 @@ export function DraftReview({
   onHold,
   onSaved,
   onToast,
+  onDiscardAndReload,
 }: DraftReviewProps) {
   const loaded = draft.candidate_data;
   const [fields, setFields] = useState<LeadFields>(loaded);
@@ -144,6 +154,8 @@ export function DraftReview({
   const [splitUndecided, setSplitUndecided] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const [decideError, setDecideError] = useState("");
+  // “不是，只有 1 位客户”时服务器说别人已经处理过：另开“已经被拆分了”面板。
+  const [decidedByOther, setDecidedByOther] = useState<PromptDecided | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   // 提交之后的重新读取失败（Designer 验收必须改 3）：单独一句“连接不上……”和“再试一次”，页面内容保留。
@@ -237,6 +249,13 @@ export function DraftReview({
     focusMultiWhenShown.current = false;
     focusMultiBlock();
   }, [prompt]);
+
+  /** 客户随拆分删除了（“看最新的资料”读到 404）：回到返回条的地址，4 秒提示条。 */
+  function leaveDeletedWithSplit() {
+    setFlashNotice(DELETED_WITH_SPLIT);
+    onDirtyChange(false);
+    leaveTo(backHref);
+  }
 
   /** 重新读取客户；失败时显示“连接不上……再试一次”，不抛出、不清掉页面内容。 */
   async function reread() {
@@ -376,6 +395,11 @@ export function DraftReview({
       onToast("已记下：只有 1 位客户。");
       await reread();
     } catch (error) {
+      const other = promptDecided(error);
+      if (other) {
+        setDecidedByOther(other);
+        return;
+      }
       setDecideError(error instanceof ApiError ? error.message : "没有记下，请再试一次。");
     } finally {
       setDeciding(false);
@@ -639,6 +663,9 @@ export function DraftReview({
           open={splitOpen}
           prompt={prompt}
           manuallyEdited={draft.revision > 1 || dirty}
+          timezone={timezone ?? "UTC"}
+          onReload={onDiscardAndReload}
+          onDeleted={leaveDeletedWithSplit}
           onClose={() => setSplitOpen(false)}
           onDone={(copies) => {
             setFlashNotice({
@@ -650,6 +677,14 @@ export function DraftReview({
           }}
         />
       ) : null}
+      <PromptDecidedSheet
+        decided={decidedByOther}
+        entry="not_multiple"
+        copyCount={prompt?.copy_count ?? null}
+        timezone={timezone ?? "UTC"}
+        onReload={onDiscardAndReload}
+        onDeleted={leaveDeletedWithSplit}
+      />
       <LeaveSheet
         open={leaveOpen}
         changed={changed.length}

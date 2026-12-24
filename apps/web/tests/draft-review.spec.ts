@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import path from "node:path";
 import { NOT_MULTIPLE_NOTE } from "../src/components/leads/multi-customer-block";
 import { FAIR, apiError, json, noHorizontalOverflow, shoot, stub } from "./support/shell-stub";
@@ -900,7 +900,184 @@ test("多位客户提示：长名字在块里折行，360、390 宽都没有横�
     expect(name.height).toBeLessThanOrEqual(26);
     expect(detail.width).toBeGreaterThan(40);
     expect(Math.abs(detail.bottom - name.bottom)).toBeLessThan(4);
+    // 名字很长时说明也看得到（至少 6em 宽，省略号）。
+    const widths = await block
+      .getByRole("listitem")
+      .evaluateAll((items) =>
+        items.map(
+          (li) => (li.children[1] as HTMLElement | undefined)?.getBoundingClientRect().width,
+        ),
+      );
+    for (const width of widths) if (width !== undefined) expect(width).toBeGreaterThan(60);
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await shoot(page, DIR, "31-long-names", block);
+});
+
+/*
+ * 打开 v2 前必须修好的第 5 条（Designer 2026-12-24）：两人同时处理同一条提示，后到的人按“拆成 N 条”
+ * 或“不是，只有 1 位客户”，服务器回答 409 SPLIT_PROMPT_DECIDED。阻断面板“这条记录已经被拆分了”
+ * （或“这条提示已经处理过了”），一个按钮“看最新的资料”，三种结果。“确认客户资料”到不了这里
+ * （页面上有提示块时确认不发请求，见开发记录）。展会时区 Europe/Berlin，页面时间固定在 03-12。
+ */
+const NOW = new Date("2026-03-12T12:00:00Z");
+const SAME_DAY = "2026-03-12T09:32:00Z"; // 柏林 10:32
+const OTHER_DAY = "2026-03-11T09:32:00Z"; // 柏林 03-11 10:32
+
+function decided(details: Record<string, unknown>) {
+  return {
+    decision: "split",
+    by_name: "陈一",
+    at: SAME_DAY,
+    by_me: false,
+    record_count: 1,
+    ...details,
+  };
+}
+
+type Answer = (route: Route) => Promise<void> | void;
+
+/** 有提示块的核对页；拆分和选择都回答 409；“看最新的资料”的读取由 `reread` 决定。 */
+async function openDecided(
+  page: Page,
+  details: Record<string, unknown>,
+  reread: Answer,
+  edited = false,
+) {
+  await page.clock.setFixedTime(NOW);
+  // 服务器回答 409 之后的读取才是“看最新的资料”（页面加载时可能读两次）。
+  let answered = false;
+  await open(page, multiLead(), (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}` && answered) return reread(route);
+    if (p === `/split-prompts/${PROMPT_ID}/split` || p === `/split-prompts/${PROMPT_ID}/decision`) {
+      answered = true;
+      return apiError(
+        route,
+        409,
+        "SPLIT_PROMPT_DECIDED",
+        "这条提示已经处理过了，请重新加载。",
+        decided(details),
+      );
+    }
+    return false;
+  });
+  if (edited) await page.getByLabel("国家", { exact: true }).fill("Germany");
+}
+
+async function pressSplit(page: Page) {
+  await page.getByRole("button", { name: "拆成 2 条，我来分文字" }).click();
+  await page
+    .getByRole("dialog", { name: "拆成 2 条？" })
+    .getByRole("button", { name: "拆成 2 条", exact: true })
+    .click();
+}
+
+async function expectBlocking(page: Page, sheet: Locator, title: string) {
+  await expect(page.getByRole("heading", { name: title })).toBeFocused();
+  await expect(sheet.getByRole("button")).toHaveText(["看最新的资料"]); // 没有“关闭”“先不拆”
+  await page.keyboard.press("Escape");
+  await page.mouse.click(10, 10); // 遮罩
+  await expect(sheet).toBeVisible();
+}
+
+const LATEST = () =>
+  lead({
+    draft: draft({
+      candidate_data: MULTI_FIELDS,
+      ai_candidate_data: MULTI_FIELDS,
+      split_prompt: null,
+    }),
+  });
+
+test("拆成 N 条、别人已拆分（谁、何时当天、条数都知道）：面板内容换掉，最后一句“你不用再拆。”；看最新的资料后提示块消失、焦点到页面标题", async ({
+  page,
+}) => {
+  await openDecided(page, {}, (route) => json(route, LATEST()), true);
+  await pressSplit(page);
+  const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
+  await expect(sheet).toContainText(
+    "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。",
+  );
+  await expect(sheet).not.toContainText("你的修改");
+  await expect(sheet.getByText("手动改过的内容会丢掉")).toHaveCount(0); // 黄色提醒不再显示
+  await expectBlocking(page, sheet, "这条记录已经被拆分了");
+  await shoot(page, DIR, "32-decided-split-known");
+  await sheet.getByRole("button", { name: "看最新的资料" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: /这段记录里好像有/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  // 这一页上改过的内容不保留：换成服务器的值。
+  await expect(page.getByLabel("国家", { exact: true })).toHaveValue("Poland");
+  // 没有提示条（“已记下”“已拆成”之类都不出现）。
+  await expect(page.getByText(/已记下|已拆成|已经随拆分/)).toHaveCount(0);
+});
+
+test("不是，只有 1 位客户、别人已拆分（不知道谁、何时）：同样的面板，没有最后一句；读取 404 离开并提示", async ({
+  page,
+}) => {
+  await openDecided(page, { by_name: null, at: null }, (route) =>
+    apiError(route, 404, "NOT_FOUND", "请求的资源不存在。"),
+  );
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
+  await expect(sheet.locator("p").first()).toHaveText(
+    "别人已经把它拆成了 2 条，放进了自己的待处理。",
+  );
+  await expectBlocking(page, sheet, "这条记录已经被拆分了");
+  await shoot(page, DIR, "33-decided-not-multiple-unknown");
+  await sheet.getByRole("button", { name: "看最新的资料" }).click();
+  await expect(page).toHaveURL(/\/leads$/);
+  await expect(page.getByText("这位客户没有别的记录，已经随拆分一起删除。")).toBeVisible();
+  await expect(page.getByText("请求的资源不存在。")).toHaveCount(0);
+});
+
+test("别人已拆分（不是当天）：读取失败时面板留着、红条写原因、按钮变“再试一次”；正在读取时宽度不变；再试成功后关闭", async ({
+  page,
+}) => {
+  const answers: Answer[] = [
+    (route) => route.abort("connectionfailed"),
+    (route) => json(route, { error: { code: "UNAVAILABLE", message: "x", retryable: true } }, 503),
+  ];
+  let release: () => void = () => undefined;
+  await openDecided(page, { at: OTHER_DAY }, async (route) => {
+    const next = answers.shift();
+    if (next) return next(route);
+    await new Promise<void>((resolve) => (release = resolve));
+    return json(route, LATEST());
+  });
+  await pressSplit(page);
+  const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
+  await expect(sheet).toContainText("陈一 在 03-11 10:32 把它拆成了 2 条");
+  const button = sheet.getByRole("button");
+  const width = (await button.boundingBox())!.width;
+
+  await button.click();
+  await expect(sheet.getByText("连接不上，请检查网络后再试一次。")).toBeVisible();
+  await expect(button).toHaveText("再试一次");
+  await expect(sheet).toContainText("陈一 在 03-11 10:32 把它拆成了 2 条");
+  await shoot(page, DIR, "34-decided-read-failed");
+  await button.click();
+  await expect(sheet.getByText("服务暂时不可用，请稍后再试。")).toBeVisible();
+
+  await button.click();
+  await expect(button).toHaveText("正在读取…");
+  expect((await button.boundingBox())!.width).toBe(width);
+  await shoot(page, DIR, "35-decided-reading");
+  release();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("别人已选“只有 1 位客户”、我再拆：标题“这条提示已经处理过了”，正文写谁、何时", async ({
+  page,
+}) => {
+  await openDecided(page, { decision: "not_multiple", at: OTHER_DAY }, (route) =>
+    json(route, LATEST()),
+  );
+  await pressSplit(page);
+  const sheet = page.getByRole("dialog", { name: "这条提示已经处理过了" });
+  await expect(sheet.locator("p").first()).toHaveText(
+    "陈一 在 03-11 10:32 选了“只有 1 位客户”，这条记录没有拆分。",
+  );
+  await expectBlocking(page, sheet, "这条提示已经处理过了");
+  await shoot(page, DIR, "36-decided-not-multiple");
 });

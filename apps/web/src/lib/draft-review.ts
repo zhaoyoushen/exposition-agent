@@ -225,6 +225,78 @@ export function confirmedPanelBody(conflict: DraftConflict, timeZone: string, no
   return `${who}${when} 确认了这位客户。你的修改已经不能存进这份草稿。要改已确认的资料，回到客户详情点“修改”。`;
 }
 
+// ---- 别人已经处理过这条提示（EA-12 v2 打开前必须修好的第 5 条，Designer 2026-12-24） ----
+
+/** 服务器 409 `SPLIT_PROMPT_DECIDED` 的 details：别人先拆分了，或先选了“只有 1 位客户”。 */
+export type PromptDecided = {
+  decision: "split" | "not_multiple";
+  byName: string | null;
+  at: string | null;
+  byMe: boolean;
+};
+
+/** 用户按的是哪个按钮：决定正文的最后一句（“确认客户资料”到不了这里，见开发记录）。 */
+export type DecidedEntry = "split" | "not_multiple";
+
+/** 从拆分或选择的错误里认出“别人已经处理过”；不是这种错误时返回 null。 */
+export function promptDecided(error: unknown): PromptDecided | null {
+  if (!(error instanceof ApiError) || error.code !== "SPLIT_PROMPT_DECIDED") return null;
+  const details = error.details ?? {};
+  return {
+    decision: details.decision === "not_multiple" ? "not_multiple" : "split",
+    byName: typeof details.by_name === "string" ? details.by_name : null,
+    at: typeof details.at === "string" ? details.at : null,
+    byMe: details.by_me === true,
+  };
+}
+
+/**
+ * 面板的标题和正文（Designer 2026-12-24 的文字和修正）。
+ *
+ * 已经拆分：第一句按知道什么来选——谁、何时、条数都知道；只知道条数；不知道条数。
+ * 最后一句按用户按的按钮：拆成 N 条 → “你不用再拆。”；“不是，只有 1 位客户” → 没有。
+ * 条数用页面正显示的提示里的 `copy_count`：服务器写入选择时清空了客户人数，给不出。
+ * 已经选了“只有 1 位客户”：另一种标题，正文不变。时间按展会时区，规则和冲突面板一样。
+ */
+export function decidedPanelText(
+  decided: PromptDecided,
+  entry: DecidedEntry,
+  copyCount: number | null,
+  timeZone: string,
+  now?: Date,
+): { title: string; body: string } {
+  const known = decided.byName && decided.at;
+  const by = known ? `${decided.byName} 在 ${conflictTime(decided.at!, timeZone, now)}` : null;
+  if (decided.decision === "not_multiple")
+    return {
+      title: "这条提示已经处理过了",
+      body: by
+        ? `${by} 选了“只有 1 位客户”，这条记录没有拆分。`
+        : "别人已经选了“只有 1 位客户”，这条记录没有拆分。",
+    };
+  const first =
+    copyCount === null
+      ? "别人已经把它拆开，放进了自己的待处理。"
+      : by
+        ? `${by} 把它拆成了 ${copyCount} 条，放进了自己的待处理。`
+        : `别人已经把它拆成了 ${copyCount} 条，放进了自己的待处理。`;
+  return {
+    title: "这条记录已经被拆分了",
+    body: entry === "split" ? `${first}你不用再拆。` : first,
+  };
+}
+
+/** “看最新的资料”读取失败时按钮上方红条的原因（读取类通用文案）。 */
+export const READ_FAILURE: Record<QueryFailure, string> = {
+  no_response: "连接不上，请检查网络后再试一次。",
+  timeout: "连接超时，请再试一次。",
+  server_error: "服务暂时不可用，请稍后再试。",
+  unreadable: "服务暂时不可用，请稍后再试。",
+};
+
+/** 客户随拆分删除后离开页面的提示（4 秒提示条）。 */
+export const DELETED_WITH_SPLIT = "这位客户没有别的记录，已经随拆分一起删除。";
+
 // ---- 两步确认（EA-18 第 5、7 条） ----
 
 export type ReviewApi = {

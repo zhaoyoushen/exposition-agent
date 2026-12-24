@@ -51,7 +51,9 @@ from app.modules.leads.application.review import (
     attach_split_prompt,
     draft_conflict,
     draft_view,
+    empties_customer,
     open_prompt,
+    prompt_decided,
     split_plan,
 )
 from app.modules.leads.application.summaries import HistorySummarizer, update_summary
@@ -889,6 +891,9 @@ class LeadService:
         """
         async with self.unit() as repo:
             prompt = await repo.split_prompt(prompt_id)
+            # 别人已经拆分过：先于读客户回答（拆分可能连客户一起删了，读客户会是 404）。
+            if prompt["decision"] == "split":
+                raise await prompt_decided(repo, prompt)
             lead = await repo.lead(prompt["lead_id"], lock=True)
             prompt = await repo.split_prompt(prompt_id)
             if prompt["decision"] is None:
@@ -898,7 +903,7 @@ class LeadService:
                 require_creator_or_admin(repo.actor, pending["confirmer_id"])
                 await repo.decide_split_prompt(prompt_id, "not_multiple")
             elif prompt["decision"] != "not_multiple":
-                raise Conflict("这条提示已经处理过了，请重新加载。", "SPLIT_PROMPT_DECIDED")
+                raise await prompt_decided(repo, prompt)
             names = await repo.member_names()
             return {
                 "draft": await attach_split_prompt(
@@ -918,8 +923,12 @@ class LeadService:
         5. 写选择 ``split``：触发器要求调用者能确认这位客户的待确认草稿，所以必须在删除原记录、
            草稿作废之前写；
         6. 按删除单条记录的规则（EA-06b）删除这一批原记录；
-        7. 客户没有记录了、从没确认过、拆分人能删除它：删除客户（连同未决定的提示）；
-           否则调用 ``reconcile`` 按剩下的记录重新整理。
+        7. 客户没有记录了、从没确认过、没有待确认草稿（``review.empties_customer``，和谁拆分
+           无关，PO 2026-12-24）：删除客户（连同未决定的提示）；否则调用 ``reconcile``
+           按剩下的记录重新整理。
+
+        以后任何给客户写记录或草稿的路径都必须先拿客户行锁（ADR 0014 增补 C.7）：这里在锁下
+        数记录、决定删除，没拿锁的写入可能写进一个马上被删掉的客户。
 
         返回 ``{"copies": [...], "lead_deleted": bool, "holder_name": 拆分人显示名}``。
         """
@@ -931,13 +940,17 @@ class LeadService:
                     raise receipt_mismatch()
                 return {"copies": None, "lead_deleted": None, "replayed": True}
             prompt = await repo.split_prompt(prompt_id)
+            # 已经有人决定过：先于读客户回答（别人的拆分可能连客户一起删了，读客户会是 404，
+            # 界面只能显示“请求的资源不存在。”）。锁住之后还会再查一次。
+            if prompt["decision"] is not None:
+                raise await prompt_decided(repo, prompt)
             lead = await repo.lead(prompt["lead_id"])
             notes = await repo.public_conversation(lead["exhibition_id"])
             await repo.conversation(notes["id"], lock=True)
             lead = await repo.lead(prompt["lead_id"], lock=True)
             prompt = await repo.split_prompt(prompt_id)
             if prompt["decision"] is not None:
-                raise Conflict("这条提示已经处理过了，请重新加载。", "SPLIT_PROMPT_DECIDED")
+                raise await prompt_decided(repo, prompt)
             pending = await repo.pending(lead["id"])
             current = await open_prompt(repo, pending)
             if pending is None or current is None or current["id"] != prompt["id"]:
@@ -966,7 +979,14 @@ class LeadService:
             await repo.decide_split_prompt(prompt_id, "split")
             for record in plan["records"]:
                 await self._delete_record(repo, lead, record)
-            lead_deleted = plan["deletes_customer"]
+            # 真正的决定在删完原记录之后、仍在同一把客户锁下重新数（架构师 2026-12-24）：
+            # 和 split_plan 用同一个 empties_customer。删除没有删到行（RLS 不放行或行已不在）时
+            # repo.delete 抛错，整个拆分回滚——不吞掉，也不退回“保留客户”。
+            lead_deleted = empties_customer(
+                lead,
+                await repo.count_records(lead["conversation_id"]),
+                pending_left=await repo.pending(lead["id"]) is not None,
+            )
             if lead_deleted:
                 await repo.delete(lead["id"])
             else:
