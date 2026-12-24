@@ -13,7 +13,6 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
-    TypeAdapter,
     ValidationError,
     field_validator,
     model_validator,
@@ -114,20 +113,47 @@ class CustomerMention(BaseModel):
     detail: Annotated[str, Field(max_length=200)] | None
 
 
-_MENTIONS = TypeAdapter(list[CustomerMention])
+def _same_customer(a: CustomerMention, b: CustomerMention) -> bool:
+    """同一位客户：名字相同（忽略大小写和首尾空格），说明不冲突（相同，或有一边为空）。
+
+    PO 2026-12-24 的规则写的是“公司不冲突”；提示里每位客户只有名字和一句区分说明
+    （``detail``，国家、公司类型等），所以用说明代替公司。没有名字的不合并。
+    """
+    if not a.name or not b.name or a.name.casefold() != b.name.casefold():
+        return False
+    return not a.detail or not b.detail or a.detail.casefold() == b.detail.casefold()
 
 
-def lenient_mentions(value: object) -> list[CustomerMention] | None:
-    """把模型给的 ``customers`` 校验成名单；缺失、类型不对或任何一项不合格时返回 None。
+def merge_mentions(mentions: list[CustomerMention]) -> list[CustomerMention]:
+    """合并重复的客户（保留先出现的那一项和不为空的说明），顺序按第一次出现。"""
+    merged: list[CustomerMention] = []
+    for mention in mentions:
+        same = next((kept for kept in merged if _same_customer(kept, mention)), None)
+        if same is None:
+            merged.append(mention)
+        elif not same.detail and mention.detail:
+            merged[merged.index(same)] = same.model_copy(update={"detail": mention.detail})
+    return merged
 
-    只取前 ``MAX_CUSTOMER_MENTIONS`` 项再校验（多出的不看，也不会因为它们判为不合格）。
+
+def lenient_mentions(value: object) -> tuple[list[CustomerMention] | None, int]:
+    """把模型给的 ``customers`` 整理成名单，返回 (名单, 丢掉的项数)。
+
+    - 缺失或不是列表：(None, 0)，按“没有提示”处理（打开 v2 前必须修好的第 2 条）；
+    - 是列表：逐项校验，不合格的项（多字段、名字超过 100 字、类型不对……）单独丢掉，
+      不连累整张名单；再合并重复的客户（``merge_mentions``），最后只留前
+      ``MAX_CUSTOMER_MENTIONS`` 位（PO 2026-12-24）。
     """
     if not isinstance(value, list):
-        return None
-    try:
-        return _MENTIONS.validate_python(value[:MAX_CUSTOMER_MENTIONS])
-    except ValidationError:
-        return None
+        return None, 0
+    kept: list[CustomerMention] = []
+    dropped = 0
+    for item in value:
+        try:
+            kept.append(CustomerMention.model_validate(item))
+        except ValidationError:
+            dropped += 1
+    return merge_mentions(kept)[:MAX_CUSTOMER_MENTIONS], dropped
 
 
 class _CustomersOptional:
@@ -135,8 +161,9 @@ class _CustomersOptional:
 
     为什么用 wrap 校验器、不把字段改成可选：发给模型的 JSON Schema 必须保持
     ``customers`` 必填（OpenRouter 严格模式要求所有字段必填），只有“收到之后怎么处理”放宽。
-    缺字段、null、不是列表、某一项不合格，都当作空名单（不出提示），并把
-    ``customers_invalid`` 置为 True，由 ``invoke_extraction`` 记一条不含内容的警告。
+    缺字段、null、不是列表，都当作空名单（不出提示），并把 ``customers_invalid`` 置为 True；
+    列表里某一项不合格只丢掉那一项（``customers_dropped``），重复的客户合并
+    （``lenient_mentions``）。两种情况都由 ``invoke_extraction`` 记一条不含内容的警告。
     字段部分仍然严格：缺字段、多字段照旧走一次格式修复。
 
     .NET 类比：像自定义 ``JsonConverter`` 只接管一个属性的反序列化，失败时给默认值；
@@ -144,21 +171,30 @@ class _CustomersOptional:
     """
 
     _customers_invalid: bool = PrivateAttr(default=False)
+    _customers_dropped: int = PrivateAttr(default=0)
 
     @model_validator(mode="wrap")
     @classmethod
     def lenient_customers(cls, data: object, handler):
         if not isinstance(data, dict):
             return handler(data)
-        mentions = lenient_mentions(data.get("customers"))
-        model = handler({**data, "customers": mentions or []})
+        mentions, dropped = lenient_mentions(data.get("customers"))
+        model = handler(
+            {**data, "customers": [m.model_dump() for m in mentions] if mentions else []}
+        )
         model._customers_invalid = mentions is None
+        model._customers_dropped = dropped
         return model
 
     @property
     def customers_invalid(self) -> bool:
-        """这次输出的 ``customers`` 缺失或不合格（已按空名单处理）。"""
+        """这次输出的 ``customers`` 缺失或不是列表（已按空名单处理）。"""
         return self._customers_invalid
+
+    @property
+    def customers_dropped(self) -> int:
+        """名单里单独丢掉的不合格项数（只用于日志，不给用户看）。"""
+        return self._customers_dropped
 
 
 class LeadExtractionV2(_CustomersOptional, LeadFieldsV1):

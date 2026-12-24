@@ -210,25 +210,15 @@ INVALID_CUSTOMERS = {
     "null": None,
     "wrong-type-string": "Anna Nowak, Piotr",
     "wrong-type-object": {"name": "Anna Nowak"},
-    "item-not-object": ["Anna Nowak", "Piotr"],
-    "item-extra-key": [{"name": "Anna", "detail": None, "company": "X"}],
-    "item-missing-key": [{"name": "Anna"}],
-    "item-name-too-long": [{"name": "A" * 101, "detail": None}, TWO[1]],
-    "item-wrong-type": [{"name": 7, "detail": None}, TWO[1]],
 }
 
 
-@pytest.mark.parametrize("provider", ["deepseek", "ollama", "openrouter"])
-@pytest.mark.parametrize("update", [False, True])
-@pytest.mark.parametrize("case", list(INVALID_CUSTOMERS))
-def test_v2_invalid_customers_means_no_prompt_not_a_failed_run(provider, update, case, caplog):
-    """打开 v2 前必须修好的第 2 条：customers 缺失、null、类型不对、某一项不合格时，
-    照常返回字段（和 v1 一样生成草稿），customers 为 None（不出提示），不触发格式修复，
-    记一条不含模型内容的警告。字段部分仍然严格（见下一个测试）。"""
+def run_v2(provider, update, customers):
+    """用一个适配器跑一次 v2 提取，模型输出的 customers 是给定的值；返回 (结果, 请求数)。"""
     captured = []
     output = fields(company="Nordlicht Haushalt GmbH")
-    if INVALID_CUSTOMERS[case] is not MISSING:
-        output["customers"] = INVALID_CUSTOMERS[case]
+    if customers is not MISSING:
+        output["customers"] = customers
     if update:
         output["changed_fields"] = ["company"]
     content = json.dumps(output, ensure_ascii=False)
@@ -270,14 +260,90 @@ def test_v2_invalid_customers_means_no_prompt_not_a_failed_run(provider, update,
                 item.build_chain(client, update=update), value, item.model_id, detect=True
             )
 
+    return asyncio.run(run()), len(captured)
+
+
+PROVIDERS = ["deepseek", "ollama", "openrouter"]
+
+
+def warnings_of(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("update", [False, True])
+@pytest.mark.parametrize("case", list(INVALID_CUSTOMERS))
+def test_v2_invalid_customers_means_no_prompt_not_a_failed_run(provider, update, case, caplog):
+    """打开 v2 前必须修好的第 2 条：customers 缺失、null 或不是列表时，照常返回字段
+    （和 v1 一样生成草稿），customers 为 None（不出提示），不触发格式修复，记一条不含模型
+    内容的警告。字段部分仍然严格（见下面的测试）。"""
     with caplog.at_level("WARNING", logger="uvicorn.error"):
-        result = asyncio.run(run())
+        result, requests = run_v2(provider, update, INVALID_CUSTOMERS[case])
     assert result.customers is None
     assert result.fields.company == "Nordlicht Haushalt GmbH"
-    assert result.calls == 1 and len(captured) == 1
-    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert warnings == ["extraction_customers_invalid treated_as=no_prompt"]
-    assert not any("Anna" in m or "Nordlicht" in m for m in warnings)
+    assert result.calls == 1 and requests == 1
+    assert warnings_of(caplog) == ["extraction_customers_invalid treated_as=no_prompt"]
+
+
+ANNA, PIOTR = TWO
+#: PO 2026-12-24：(模型给的名单, 整理后的名单, 丢掉的项数)。整理后 2 位及以上才出提示。
+ITEM_CASES = {
+    # 不合格的项单独丢掉，不连累整张名单。
+    "1-valid-plus-invalid": (
+        [ANNA, {"name": "Piotr", "detail": None, "company": "X"}, {"name": 7, "detail": None}],
+        [ANNA],
+        2,
+    ),
+    "2-valid-plus-1-invalid": (
+        [ANNA, {"name": "P" * 101, "detail": None}, PIOTR],
+        [ANNA, PIOTR],
+        1,
+    ),
+    "items-not-objects": (["Anna Nowak", "Piotr"], [], 2),
+    "item-missing-key": ([{"name": "Anna"}, ANNA, PIOTR], [ANNA, PIOTR], 1),
+    # 重复的客户合并：名字相同（忽略大小写和首尾空格），说明相同或有一边为空。
+    "same-name-three-times": (
+        [ANNA, {"name": " anna nowak ", "detail": "波兰 · 家居网店"}, ANNA],
+        [ANNA],
+        0,
+    ),
+    "same-name-empty-and-filled": (
+        [
+            {"name": "Anna Nowak", "detail": None},
+            {"name": "ANNA NOWAK", "detail": "波兰 · 家居网店"},
+        ],
+        [ANNA],
+        0,
+    ),
+    "same-name-two-details": (
+        [ANNA, {"name": "Anna Nowak", "detail": "德国 · 超市"}],
+        [ANNA, {"name": "Anna Nowak", "detail": "德国 · 超市"}],
+        0,
+    ),
+    # 上限 5 位在丢掉和合并之后才算。
+    "cap-after-merge": (
+        [ANNA, ANNA, ANNA] + [{"name": f"客户{i}", "detail": None} for i in range(6)],
+        [ANNA] + [{"name": f"客户{i}", "detail": None} for i in range(4)],
+        0,
+    ),
+}
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("update", [False, True])
+@pytest.mark.parametrize("case", list(ITEM_CASES))
+def test_v2_drops_invalid_items_and_merges_repeated_customers(provider, update, case, caplog):
+    """PO 2026-12-24：名单里不合格的项单独丢掉，重复的客户合并，上限 5 位最后算；
+    草稿照常生成、不触发格式修复；丢掉的项只记条数，不记内容，不告诉用户。"""
+    given, expected, dropped = ITEM_CASES[case]
+    with caplog.at_level("WARNING", logger="uvicorn.error"):
+        result, requests = run_v2(provider, update, given)
+    assert list(result.customers) == expected
+    assert result.fields.company == "Nordlicht Haushalt GmbH"
+    assert result.calls == 1 and requests == 1
+    logged = warnings_of(caplog)
+    assert logged == ([f"extraction_customers_items_dropped count={dropped}"] if dropped else [])
+    assert not any("Anna" in m or "Piotr" in m or "Nordlicht" in m for m in logged)
 
 
 def test_v2_valid_customers_do_not_warn_and_bad_fields_still_repair(caplog):
