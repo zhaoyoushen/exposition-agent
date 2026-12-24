@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { cx, focusRing } from "./cx";
-import { InfoIcon } from "./icons";
+import { AlertIcon, InfoIcon } from "./icons";
 import { KeepTogether } from "./keep-together";
 
 export type FloatingToastProps = {
@@ -16,6 +16,11 @@ export type FloatingToastProps = {
    */
   stays?: boolean;
   onHide?: () => void;
+  /**
+   * fail（EA-19 导出没成功，样稿 12-03）：红底（alert-ink）、感叹号图形、role="alert"。
+   * 失败提示要用户处理（通常带“重试”），调用方同时给 `stays`。
+   */
+  tone?: "ink" | "fail";
 };
 
 /** 自动消失的提示条显示多久（tokens.md §6 Toast：成功 4 秒）。 */
@@ -32,7 +37,13 @@ export const TOAST_MS = 4000;
  * 不自动消失 + 一个动作按钮的变体（EA-20 加，EA-08 复用；Designer 2026-12-23）：动作按钮在右侧，
  * 文字按钮、白字下划线，可点区域不小于 44×44。
  */
-export function FloatingToast({ text, action, stays = false, onHide }: FloatingToastProps) {
+export function FloatingToast({
+  text,
+  action,
+  stays = false,
+  onHide,
+  tone = "ink",
+}: FloatingToastProps) {
   // onHide 存在 ref 里：调用方每次渲染传进来的新函数不会重置 4 秒的计时。
   const hide = useRef(onHide);
   useEffect(() => {
@@ -48,14 +59,15 @@ export function FloatingToast({ text, action, stays = false, onHide }: FloatingT
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-[max(calc(var(--shell-bottom-bar-height,0px)+12px),calc(env(safe-area-inset-bottom)+16px))] z-30 flex justify-center px-4">
       <div
-        role="status"
+        role={tone === "fail" ? "alert" : "status"}
         className={cx(
-          "m-0 flex w-full max-w-[34rem] items-start gap-2 rounded-md bg-ink py-3 pl-4 text-meta text-white shadow-overlay",
+          "m-0 flex w-full max-w-[34rem] items-start gap-2 rounded-md py-3 pl-4 text-meta text-white shadow-overlay",
+          tone === "fail" ? "bg-alert-ink" : "bg-ink",
           action ? "pointer-events-auto items-center py-1 pr-1.5" : "pr-4",
         )}
       >
         <span className={cx("shrink-0", action ? "" : "mt-0.5")}>
-          <InfoIcon />
+          {tone === "fail" ? <AlertIcon /> : <InfoIcon />}
         </span>
         <p className={cx("m-0 min-w-0 flex-1 [overflow-wrap:anywhere]", action && "py-2")}>
           <KeepTogether text={text} />

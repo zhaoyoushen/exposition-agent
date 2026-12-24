@@ -40,6 +40,15 @@ export function deleteUnclearReason(cause: FailureCause): string {
   }[cause];
 }
 
+/** 读取类失败的原因句（states.md 通用规则“连接出错的通用文案”；按钮是“重新读取”“重试”的地方）。 */
+export function readFailureReason(cause: FailureCause): string {
+  return {
+    network: "连接不上，请检查网络后再试一次。",
+    timeout: "连接超时，请再试一次。",
+    server: "服务暂时不可用，请稍后再试。",
+  }[cause];
+}
+
 /**
  * 读取类失败显示的那一句（EA-14 第 4 条）：明确的拒绝（4xx）显示服务器给的业务原因；
  * 没有回应、超时、5xx、返回读不懂一律用通用原因句（`failure-text.ts`），不显示服务器原文。

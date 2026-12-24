@@ -461,11 +461,16 @@ test("客户列表：标签放在“录入人 · 时间”那一行右端，一�
         ],
         next_offset: null,
         exhibition_timezone: "Europe/Berlin",
+        counts: { pending: 0 },
+        filter: "all",
+        q: null,
       });
+    if (p === `/exhibitions/${FAIR}/export/summary`)
+      return json(route, { exportable: 5, unconfirmed: 0 });
     return false;
   });
   await page.goto("/leads");
-  const list = page.getByRole("region", { name: "客户记录" });
+  const list = page.getByRole("region", { name: "客户列表" });
   const lines = list.getByTestId("recorder-line");
   await expect(lines).toHaveCount(5);
   // 读屏读到的文字：去掉 aria-hidden 的部分（可见的“·”），空白合并（states.md §4.2 E）。

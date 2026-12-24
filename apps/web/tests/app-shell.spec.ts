@@ -210,7 +210,12 @@ async function answer(route: Route, state: ReturnType<typeof backend>) {
       items: [lead()],
       next_offset: null,
       exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 0 },
+      filter: url.searchParams.get("filter") ?? "all",
+      q: url.searchParams.get("q"),
     });
+  if (/^\/exhibitions\/[^/]+\/export\/summary$/.test(p))
+    return json(route, { exportable: 18, unconfirmed: 5 });
   if (/^\/exhibitions\/[^/]+\/conversation$/.test(p))
     return json(route, { id: "c0000000-0000-4000-8000-000000000001", messages: [] });
   if (p === `/leads/${LEAD_ID}`) return json(route, lead());
@@ -467,7 +472,7 @@ test("已登录打开首页直接到记录页；展期内自动选中当天的�
 
   await nav.getByRole("link", { name: "客户" }).click();
   await expect(page).toHaveURL(/\/leads$/);
-  await expect(page.getByRole("region", { name: "客户记录" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "客户列表" })).toBeVisible();
   await noHorizontalOverflow(page);
   await shoot(page, "04-leads");
 
@@ -934,6 +939,9 @@ function listRow(
     ...lead(),
     id: `1ead0000-0000-4000-8000-00000000010${n}`,
     confirmed_data: company || contact ? { company, contact_name: contact, country } : null,
+    // EA-19：卡片字段由服务器给。
+    confirmation_state: company || contact ? "confirmed" : "none",
+    display: { company, contact_name: contact, country, product: null },
     recorder_name: recorder,
     first_captured_at: captured,
     first_captured_at_corrected: corrected,
@@ -969,7 +977,14 @@ test("EA-02b 客户列表：每位客户下面一行“录入人 · 记录时间
 }) => {
   await stub(page, backend({ last: FRANKFURT }));
   await page.route("**/api/v1/exhibitions/*/leads", (route) =>
-    json(route, { items: LIST, next_offset: null, exhibition_timezone: "Europe/Berlin" }),
+    json(route, {
+      items: LIST,
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 0 },
+      filter: "all",
+      q: null,
+    }),
   );
   await page.goto("/leads");
   const lines = page.getByTestId("recorder-line");
@@ -996,8 +1011,830 @@ test("EA-02b 客户列表：每位客户下面一行“录入人 · 记录时间
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await shootTo(page, "01-list", async () => {
-    await page.locator(".lead-record-table").scrollIntoViewIfNeeded();
+    await page.getByRole("list", { name: "客户" }).scrollIntoViewIfNeeded();
   });
+});
+
+/*
+ * EA-19 客户卡片、筛选、导出（样稿 05-01、12、22，states.md §4“客户列表”、§5）。
+ * SHELL_SCREENSHOTS=1 时截图写到 docs/ux/screenshots/ea-19/（手机两种尺寸 + 桌面 1024、1280）。
+ */
+const EA19_DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/ea-19");
+
+async function shootEa19(page: Page, name: string, desktop = false) {
+  if (process.env.SHELL_SCREENSHOTS !== "1") return;
+  const original = page.viewportSize();
+  const sizes = desktop
+    ? [...VIEWPORTS, { width: 1024, height: 768 }, { width: 1280, height: 800 }]
+    : VIEWPORTS;
+  for (const viewport of sizes) {
+    await page.setViewportSize(viewport);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `${EA19_DIR}/${name}-${viewport.width}x${viewport.height}.png` });
+  }
+  if (original) await page.setViewportSize(original);
+}
+
+function card(
+  n: number,
+  display: {
+    company: string | null;
+    contact_name: string | null;
+    country: string | null;
+    product: string | null;
+  },
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    ...lead(),
+    id: `1ead0000-0000-4000-8000-00000000020${n}`,
+    messages: [],
+    recorder_name: "王小雨",
+    first_captured_at: "2026-03-12T09:14:00Z",
+    first_captured_at_corrected: false,
+    processing_state: "idle",
+    confirmation_state: "pending",
+    can_confirm: true,
+    display,
+    ...extra,
+  };
+}
+
+const CARDS = [
+  card(
+    1,
+    { company: null, contact_name: null, country: null, product: null },
+    {
+      confirmation_state: "none",
+      processing_state: "processing",
+      first_captured_at: "2026-03-12T09:20:00Z",
+    },
+  ),
+  card(2, {
+    company: "Nordlicht Haushalt",
+    contact_name: "Lena Vogt",
+    country: "Germany",
+    product: "硅胶收纳盒",
+  }),
+  card(
+    3,
+    {
+      company: "Kurashi Store",
+      contact_name: "Aiko Tanaka",
+      country: "Japan",
+      product: "不锈钢保温杯",
+    },
+    {
+      recorder_name: "陈一",
+      processing_state: "processing",
+      first_captured_at: "2026-03-12T09:05:00Z",
+    },
+  ),
+  card(
+    4,
+    { company: "Casa Brisa", contact_name: null, country: "Spain", product: "竹制砧板" },
+    {
+      confirmation_state: "confirmed",
+      recorder_name: "李强",
+      first_captured_at: "2026-03-12T08:58:00Z",
+    },
+  ),
+  card(
+    5,
+    { company: null, contact_name: null, country: null, product: null },
+    {
+      confirmation_state: "none",
+      processing_state: "failed",
+      recorder_name: "陈一",
+      first_captured_at: "2026-03-12T07:55:00Z",
+    },
+  ),
+  card(
+    6,
+    { company: "Hemma AB", contact_name: "Jonas Berg", country: null, product: null },
+    {
+      confirmation_state: "confirmed",
+      first_captured_at_corrected: true,
+    },
+  ),
+  card(
+    7,
+    {
+      company: "Società Italiana Arredamenti per la Casa e il Giardino S.p.A.",
+      contact_name: "Giulia Romano-Bellandi di Montefiore",
+      country: "Italy",
+      product: "户外藤编家具，多种尺寸和颜色",
+    },
+    {
+      recorder_name: "zhang.wei.export2024.long.name",
+      first_captured_at_corrected: true,
+      confirmation_state: "confirmed",
+    },
+  ),
+];
+
+test("EA-19 客户卡片：三行、整张卡片是链接、没有删除；筛选只在“待确认”带数量；各宽度不溢出", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  let release: () => void = () => undefined;
+  const pendingGate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, async (route) => {
+    const filter = new URL(route.request().url()).searchParams.get("filter") ?? "all";
+    if (filter === "pending") {
+      await pendingGate;
+      return json(route, {
+        items: [],
+        next_offset: null,
+        exhibition_timezone: "Europe/Berlin",
+        counts: { pending: 0 },
+        filter,
+        q: null,
+      });
+    }
+    return json(route, {
+      items: CARDS,
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 5 },
+      filter,
+      q: null,
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/leads");
+  const list = page.getByRole("list", { name: "客户" });
+  const cards = list.getByRole("link");
+  await expect(cards).toHaveCount(CARDS.length);
+  await expect(cards.nth(1)).toHaveAttribute("href", `/leads/${CARDS[1].id}`);
+  await expect(cards.nth(1)).toContainText("Lena Vogt Nordlicht Haushalt");
+  await expect(cards.nth(1)).toContainText("Germany · 硅胶收纳盒");
+  await expect(cards.nth(0)).toContainText("未命名客户");
+  await expect(cards.nth(0)).toContainText("整理中");
+  await expect(cards.nth(4)).toContainText("整理失败");
+  await expect(cards.nth(5)).toContainText("时间已校正");
+  await expect(list.getByRole("button")).toHaveCount(0);
+  await expect(page.getByText("新建客户")).toHaveCount(0);
+  await expect(page.getByText(/共 \d+ 位/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "待确认 5" })).toBeVisible();
+  await expect(page.getByText("已确认 18 位")).toBeVisible();
+  for (const viewport of [
+    ...VIEWPORTS,
+    { width: 1024, height: 768 },
+    { width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await noHorizontalOverflow(page);
+    const heights = await cards.evaluateAll((items) =>
+      items.map((item) => item.getBoundingClientRect().height),
+    );
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(48);
+    // 长名字只省略录入人名字：时间和标签完整显示。
+    const fits = await cards
+      .nth(6)
+      .getByTestId("recorder-line")
+      .evaluate((line) => {
+        const box = line.getBoundingClientRect();
+        return [...line.querySelectorAll(".tabular-nums, [data-tone]")].every(
+          (item) => item.getBoundingClientRect().right <= box.right + 0.5,
+        );
+      });
+    expect(fits).toBe(true);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shootEa19(page, "01-cards", true);
+  await list.evaluate((node) => node.lastElementChild?.scrollIntoView());
+  await shootEa19(page, "02-cards-scrolled");
+  await page.evaluate(() => window.scrollTo(0, 0));
+
+  // 切换筛选：按钮立刻选中，旧列表留着，细进度条不占布局。
+  const before = await list.boundingBox();
+  await page.getByRole("button", { name: "待确认 5" }).click();
+  await expect(page.getByRole("button", { name: "待确认 5" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByTestId("filter-progress")).toBeVisible();
+  await expect(cards).toHaveCount(CARDS.length);
+  expect((await list.boundingBox())?.y).toBe(before?.y);
+  await shootEa19(page, "03-filter-loading");
+  release();
+  await expect(page.getByText("没有待确认的客户")).toBeVisible(); // 替身里的 /me 是管理员
+  await expect(page.getByRole("button", { name: "待确认", exact: true })).toBeVisible();
+  await shootEa19(page, "04-pending-empty-admin");
+});
+
+test("EA-19 导出：面板写全队没确认过的人数、按钮不带数字；有跳过的行时提示条不自动消失", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, (route) =>
+    json(route, {
+      items: CARDS.slice(1, 4),
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 5 },
+      filter: "all",
+      q: null,
+    }),
+  );
+  let finish: () => void = () => undefined;
+  const exportGate = new Promise<void>((resolve) => (finish = resolve));
+  await page.route("**/api/v1/exhibitions/*/export.xlsx", async (route) => {
+    await exportGate;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      headers: { "X-Export-Rows": "16", "X-Export-Skipped-Rows": "2" },
+      body: "x",
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/leads");
+  await page.getByRole("button", { name: "导出", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "导出 Excel" });
+  await expect(dialog).toContainText("导出只含已确认的 18 位，还有 5 位没有确认过。");
+  await expect(dialog.getByRole("button", { name: "先去确认", exact: true })).toBeVisible();
+  await shootEa19(page, "05-export-panel");
+  await dialog.getByRole("button", { name: "导出 18 位" }).click();
+  await expect(dialog.getByRole("button", { name: "正在生成表格…" })).toBeVisible();
+  await shootEa19(page, "06-exporting");
+  finish();
+  const toast = page.getByRole("status").filter({ hasText: "已导出 16 位" });
+  await expect(toast).toContainText(
+    "已导出 16 位。另有 2 位客户的资料有问题，没有导出，请截图告诉团队管理员。",
+  );
+  await page.waitForTimeout(4500);
+  await expect(toast).toBeVisible();
+  await shootEa19(page, "07-export-skipped");
+  await toast.getByRole("button", { name: "知道了" }).click();
+  await expect(toast).toHaveCount(0);
+});
+
+test("EA-19 从客户详情删除后回到列表：不闪空；重新读取失败时保留旧列表并提示可能不是最新的", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  const target = card(2, {
+    company: "Nordlicht Haushalt",
+    contact_name: "Lena Vogt",
+    country: "Germany",
+    product: "硅胶收纳盒",
+  });
+  let listReads = 0;
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, (route) => {
+    listReads += 1;
+    if (listReads > 1) return json(route, { error: { code: "SERVER", message: "x" } }, 503);
+    return json(route, {
+      items: [target, ...CARDS.slice(2, 5)],
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 5 },
+      filter: "all",
+      q: null,
+    });
+  });
+  await page.route(`**/api/v1/leads/${target.id}`, (route) =>
+    route.request().method() === "DELETE"
+      ? route.fulfill({ status: 204 })
+      : json(route, { ...lead(), ...target, messages: lead().messages }),
+  );
+  // EA-20 C17：确认面板打开时读删除摘要（没有别人录的，主操作“删除客户”）。
+  await page.route(`**/api/v1/leads/${target.id}/delete-summary`, (route) =>
+    json(route, {
+      record_count: 1,
+      others_record_count: 0,
+      other_recorder_count: 0,
+      other_recorders: [],
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/leads");
+  const cards = page.getByRole("list", { name: "客户" }).getByRole("link");
+  await expect(cards).toHaveCount(4);
+  await cards.first().click();
+  // EA-20 C17：“更多操作”里删除，确认面板里点“删除客户”。
+  await page
+    .getByRole("region", { name: "更多操作" })
+    .getByRole("button", { name: "删除这位客户" })
+    .click();
+  await page.getByRole("dialog").getByRole("button", { name: "删除客户", exact: true }).click();
+  await expect(page).toHaveURL(/\/leads$/);
+  // 先显示离开时的列表（去掉删除的那位），不出现空状态或骨架。
+  await expect(cards).toHaveCount(3);
+  // “已删除 X”是浮动提示条（position: fixed），不把列表往下推。
+  const notice = page.getByRole("status").filter({ hasText: "已删除" });
+  await expect(notice).toBeVisible();
+  expect(await notice.evaluate((node) => getComputedStyle(node.parentElement!).position)).toBe(
+    "fixed",
+  );
+  const searchTop = (await page.getByRole("searchbox", { name: "搜索客户" }).boundingBox())!.y;
+  await expect(notice).toHaveCount(0, { timeout: 6000 });
+  expect((await page.getByRole("searchbox", { name: "搜索客户" }).boundingBox())!.y).toBe(
+    searchTop,
+  );
+  await expect(page.getByText("这个展会还没有客户")).toHaveCount(0);
+  const banner = page.getByRole("status").filter({ hasText: "客户列表可能不是最新的" });
+  await expect(banner).toBeVisible();
+  await expect(cards).toHaveCount(3);
+  await shootEa19(page, "08-refresh-failed");
+  await banner.getByRole("button", { name: "重新读取" }).click();
+  await expect(banner).toContainText("服务暂时不可用，请稍后再试。");
+  await shootEa19(page, "09-refresh-failed-again");
+});
+
+test("EA-19 Designer 复核：长搜索词和三位数的待确认数量不撑宽页面；占位文字用 muted；删除提示不推动页面", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, (route) => {
+    const q = new URL(route.request().url()).searchParams.get("q");
+    return json(route, {
+      items: q ? [] : CARDS.slice(1, 4),
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 999 },
+      filter: "all",
+      q,
+    });
+  });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/leads");
+  await expect(page.getByRole("button", { name: "待确认 999" })).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "搜索客户" });
+  // 占位文字的颜色是 muted（#5a6b66，白底 5.63:1）。
+  expect(await search.evaluate((input) => getComputedStyle(input, "::placeholder").color)).toBe(
+    "rgb(90, 107, 102)",
+  );
+  const exportButton = page.getByRole("button", { name: "导出", exact: true });
+  const rightEdge = async () => (await exportButton.boundingBox())!;
+  const before = await rightEdge();
+  // 三位数的待确认数量：页面不横向溢出，右边距不变窄。
+  await noHorizontalOverflow(page);
+  expect(before.x + before.width).toBeLessThanOrEqual(360 - 16);
+  const lastFilter = (await page.getByRole("button", { name: "我录的" }).boundingBox())!;
+  expect(lastFilter.x + lastFilter.width).toBeLessThanOrEqual(before.x + before.width);
+  for (const term of ["zhang.wei.export2024.longname@nordwind.de", "W".repeat(99)]) {
+    await search.fill(term);
+    await expect(page.getByText(`没有找到 “${term}”`)).toBeVisible();
+    await noHorizontalOverflow(page);
+    const after = await rightEdge();
+    expect(after.x + after.width).toBe(before.x + before.width);
+  }
+  await shootEa19(page, "10-long-search-no-result");
+});
+
+test("EA-19 O1：在长详情页底部删除客户后回到列表，从顶部开始；筛选和搜索词不变；不闪空、不出现删除的客户（360×640）", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  const target = card(2, {
+    company: "Nordlicht Haushalt",
+    contact_name: "Lena Vogt",
+    country: "Germany",
+    product: "硅胶收纳盒",
+  });
+  const others = Array.from({ length: 8 }, (_, i) =>
+    card(i + 3, {
+      company: `Casa Brisa ${i}`,
+      contact_name: `Marco Ruiz ${i}`,
+      country: "Spain",
+      product: "竹制砧板",
+    }),
+  );
+  let deleted = false;
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    return json(route, {
+      items: deleted ? others : [target, ...others],
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 5 },
+      filter: params.get("filter") ?? "all",
+      q: params.get("q"),
+    });
+  });
+  const longMessages = Array.from({ length: 12 }, (_, i) => ({
+    ...lead().messages[0],
+    id: `m0000000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`,
+    sequence: i + 1,
+    content: "客户对硅胶收纳盒很感兴趣，要三种颜色的报价和样品，下周回复。".repeat(3),
+  }));
+  await page.route(`**/api/v1/leads/${target.id}`, (route) => {
+    if (route.request().method() === "DELETE") {
+      deleted = true;
+      return route.fulfill({ status: 204 });
+    }
+    return json(route, {
+      ...lead(),
+      ...target,
+      confirmed_data: {
+        contact_name: "Lena Vogt",
+        company: "Nordlicht Haushalt",
+        country: "Germany",
+      },
+      messages: longMessages,
+    });
+  });
+  // EA-20 C17：确认面板打开时读删除摘要（没有别人录的，主操作“删除客户”）。
+  await page.route(`**/api/v1/leads/${target.id}/delete-summary`, (route) =>
+    json(route, {
+      record_count: 1,
+      others_record_count: 0,
+      other_recorder_count: 0,
+      other_recorders: [],
+    }),
+  );
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/leads");
+  const search = page.getByRole("searchbox", { name: "搜索客户" });
+  await search.fill("a");
+  await page.getByRole("button", { name: "待确认 5" }).click();
+  const cards = page.getByRole("list", { name: "客户" }).getByRole("link");
+  await expect(cards).toHaveCount(9);
+  await cards.filter({ hasText: "Lena Vogt" }).click();
+  await expect(page).toHaveURL(new RegExp(`/leads/${target.id}$`));
+
+  // 删除在长详情页的底部（EA-20 C17：“更多操作”里的“删除这位客户”）。
+  const remove = page
+    .getByRole("region", { name: "更多操作" })
+    .getByRole("button", { name: "删除这位客户" });
+  await remove.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(640);
+  // 记下回到列表时有没有出现过空状态或骨架（EA-14 第 5 条）。
+  await page.evaluate(() => {
+    const seen = { flash: false };
+    (window as unknown as { __seen: typeof seen }).__seen = seen;
+    new MutationObserver(() => {
+      const text = document.body.innerText;
+      if (text.includes("正在读取…") || text.includes("这个展会还没有客户")) seen.flash = true;
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  await remove.click();
+  await page.getByRole("dialog").getByRole("button", { name: "删除客户", exact: true }).click();
+  await expect(page).toHaveURL(/\/leads$/);
+  // “已删除 X”只出现一次（外壳的 FlashNotice）。
+  await expect(page.getByRole("status").filter({ hasText: "已删除" })).toHaveCount(1);
+
+  // (1) 从顶部开始：搜索框、筛选和第一张卡片都在屏幕里。
+  await expect(cards).toHaveCount(8);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  // 截图趁“已删除 X”还在（4 秒）时拍。
+  await shootEa19(page, "11-after-delete-top");
+  await expect(search).toBeInViewport();
+  await expect(page.getByRole("group", { name: "筛选" })).toBeInViewport();
+  await expect(cards.first()).toBeInViewport();
+  // (2) 筛选和搜索词保持原样。
+  await expect(search).toHaveValue("a");
+  await expect(page.getByRole("button", { name: "待确认 5" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // (3) 没有闪空或骨架，删除的客户不出现。
+  await expect(page.getByText("Lena Vogt")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => (window as unknown as { __seen: { flash: boolean } }).__seen.flash),
+  ).toBe(false);
+});
+
+test("EA-19 U2：删除按钮快速连点三次只删一位，回到列表顶部后不会点开别的客户；稍后正常点卡片能打开（360×640）", async ({
+  page,
+}) => {
+  await stub(page, backend({ last: FRANKFURT }));
+  const target = card(2, {
+    company: "Nordlicht Haushalt",
+    contact_name: "Lena Vogt",
+    country: "Germany",
+    product: "硅胶收纳盒",
+  });
+  const others = Array.from({ length: 8 }, (_, i) =>
+    card(i + 3, {
+      company: `Casa Brisa ${i}`,
+      contact_name: `Marco Ruiz ${i}`,
+      country: "Spain",
+      product: "竹制砧板",
+    }),
+  );
+  let deleted = false;
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, (route) =>
+    json(route, {
+      items: deleted ? others : [target, ...others],
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 5 },
+      filter: "all",
+      q: null,
+    }),
+  );
+  const deletes: string[] = [];
+  const opened: string[] = [];
+  await page.route(/\/api\/v1\/leads\/[^/]+$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").pop()!;
+    if (route.request().method() === "DELETE") {
+      deletes.push(id);
+      deleted = true;
+      return route.fulfill({ status: 204 });
+    }
+    opened.push(id);
+    const row = [target, ...others].find((item) => item.id === id)!;
+    return json(route, { ...lead(), ...row, messages: lead().messages });
+  });
+  await page.route(`**/api/v1/leads/${target.id}/delete-summary`, (route) =>
+    json(route, {
+      record_count: 1,
+      others_record_count: 0,
+      other_recorder_count: 0,
+      other_recorders: [],
+    }),
+  );
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/leads");
+  const cards = page.getByRole("list", { name: "客户" }).getByRole("link");
+  await expect(cards).toHaveCount(9);
+  await cards.first().click();
+  await expect(page).toHaveURL(new RegExp(`/leads/${target.id}$`));
+  await page
+    .getByRole("region", { name: "更多操作" })
+    .getByRole("button", { name: "删除这位客户" })
+    .click();
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "删除客户", exact: true });
+  await expect(confirm).toBeVisible();
+  const box = (await confirm.boundingBox())!;
+  opened.length = 0;
+  // 同一个位置连点三次，间隔 200ms（手指在主按钮上多按了两下）。
+  for (let i = 0; i < 3; i += 1) {
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(200);
+  }
+  await page.waitForTimeout(300);
+  expect(deletes).toEqual([target.id]);
+  await expect(page).toHaveURL(/\/leads$/);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(opened).toEqual([]);
+  await expect(page.getByRole("status").filter({ hasText: "已删除" })).toHaveCount(1);
+  await expect(cards).toHaveCount(8);
+  // 过一会儿正常点一张卡片：能打开。
+  await page.waitForTimeout(800);
+  await cards.first().click();
+  await expect(page).toHaveURL(new RegExp(`/leads/${others[0].id}$`));
+});
+
+/*
+ * EA-19 U2 复验（QA EA-QA-20）：按用户停手 400 毫秒算的保护（lib/delete-tap-guard.ts）。
+ * 同一个位置连点删除面板的主按钮；断言只删一位、停在列表顶部、没有打开别的客户、提示一次。
+ */
+async function u2Setup(
+  page: Page,
+  options: {
+    others?: number;
+    deleteDelayMs?: number;
+    viewport?: { width: number; height: number };
+  } = {},
+) {
+  await stub(page, backend({ last: FRANKFURT }));
+  const target = card(2, {
+    company: "Nordlicht Haushalt",
+    contact_name: "Lena Vogt",
+    country: "Germany",
+    product: "硅胶收纳盒",
+  });
+  const others = Array.from({ length: options.others ?? 8 }, (_, i) =>
+    card(i + 3, {
+      company: `Casa Brisa ${i}`,
+      contact_name: `Marco Ruiz ${i}`,
+      country: "Spain",
+      product: "竹制砧板",
+    }),
+  );
+  let deleted = false;
+  await page.route(/\/api\/v1\/exhibitions\/[^/]+\/leads(\?.*)?$/, (route) =>
+    json(route, {
+      items: deleted ? others : [target, ...others],
+      next_offset: null,
+      exhibition_timezone: "Europe/Berlin",
+      counts: { pending: 5 },
+      filter: "all",
+      q: null,
+    }),
+  );
+  const deletes: string[] = [];
+  const opened: string[] = [];
+  await page.route(/\/api\/v1\/leads\/[^/]+$/, async (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").pop()!;
+    if (route.request().method() === "DELETE") {
+      deletes.push(id);
+      if (options.deleteDelayMs) await new Promise((r) => setTimeout(r, options.deleteDelayMs));
+      deleted = true;
+      return route.fulfill({ status: 204 });
+    }
+    opened.push(id);
+    const row = [target, ...others].find((item) => item.id === id)!;
+    return json(route, {
+      ...lead(),
+      ...row,
+      confirmed_data: { contact_name: row.display.contact_name, company: row.display.company },
+      messages: lead().messages,
+    });
+  });
+  await page.route(/\/api\/v1\/leads\/[^/]+\/delete-summary$/, (route) =>
+    json(route, {
+      record_count: 1,
+      others_record_count: 0,
+      other_recorder_count: 0,
+      other_recorders: [],
+    }),
+  );
+  await page.setViewportSize(options.viewport ?? { width: 360, height: 640 });
+  await page.goto("/leads");
+  const cards = page.getByRole("list", { name: "客户" }).getByRole("link");
+  await expect(cards).toHaveCount(others.length + 1);
+  await cards.first().click();
+  await expect(page).toHaveURL(new RegExp(`/leads/${target.id}$`));
+  await page
+    .getByRole("region", { name: "更多操作" })
+    .getByRole("button", { name: "删除这位客户" })
+    .click();
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "删除客户", exact: true });
+  await expect(confirm).toBeEnabled();
+  const box = (await confirm.boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  opened.length = 0;
+  const tap = async (n: number, gapMs: number) => {
+    for (let i = 0; i < n; i += 1) {
+      await page.mouse.click(at.x, at.y);
+      if (i < n - 1) await page.waitForTimeout(gapMs);
+    }
+  };
+  const markDeleted = () => {
+    deleted = true;
+  };
+  return { target, others, cards, deletes, opened, tap, at, markDeleted };
+}
+
+async function expectStayedOnList(page: Page, u2: Awaited<ReturnType<typeof u2Setup>>) {
+  expect(u2.deletes).toEqual([u2.target.id]);
+  await expect(page).toHaveURL(/\/leads$/);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(u2.opened).toEqual([]);
+  await expect(page.getByRole("status").filter({ hasText: "已删除" })).toHaveCount(1);
+}
+
+for (const [n, gap] of [
+  [3, 300],
+  [5, 200],
+] as const) {
+  test(`EA-19 U2 复验：删除按钮连点 ${n} 下、间隔 ${gap}ms，只删一位，不打开别的客户（360×640）`, async ({
+    page,
+  }) => {
+    const u2 = await u2Setup(page);
+    await u2.tap(n, gap);
+    await page.waitForTimeout(300);
+    await expectStayedOnList(page, u2);
+    await expect(u2.cards).toHaveCount(u2.others.length);
+  });
+}
+
+test("EA-19 U2 复验：DELETE 慢 1.5 秒、期间每 250ms 点一下，回到列表后也不打开别的客户", async ({
+  page,
+}) => {
+  const u2 = await u2Setup(page, { deleteDelayMs: 1500 });
+  await u2.tap(10, 250); // 约 2.25 秒，跨过 DELETE 返回和回到列表
+  await page.waitForTimeout(300);
+  await expectStayedOnList(page, u2);
+});
+
+test("EA-19 U2 复验：最后一下之后停 600ms，再点卡片能打开", async ({ page }) => {
+  const u2 = await u2Setup(page);
+  await u2.tap(5, 200);
+  await page.waitForTimeout(600);
+  await expectStayedOnList(page, u2);
+  await u2.cards.first().click();
+  await expect(page).toHaveURL(new RegExp(`/leads/${u2.others[0].id}$`));
+});
+
+test("EA-19 U2 复验：保护期间在卡片上按 Enter（键盘）照常打开", async ({ page }) => {
+  const u2 = await u2Setup(page);
+  await u2.tap(3, 150);
+  // 紧接着（离最后一下不到 400ms）用键盘打开第一张卡片。
+  await u2.cards.first().focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/leads/${u2.others[0].id}$`));
+  expect(u2.deletes).toEqual([u2.target.id]);
+});
+
+test("EA-19 U2 复验：横屏 640×360 删掉唯一一位客户后多点几下，“去记录”不跳转", async ({ page }) => {
+  const u2 = await u2Setup(page, { others: 0, viewport: { width: 640, height: 360 } });
+  await page.mouse.click(u2.at.x, u2.at.y);
+  await expect(page).toHaveURL(/\/leads$/);
+  const goRecord = page.getByRole("link", { name: "去记录" });
+  await expect(goRecord).toBeVisible();
+  // 多按的几下确实落在“去记录”上，这个用例才有意义。
+  expect(
+    await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.closest("a")?.textContent ?? null,
+      [u2.at.x, u2.at.y] as const,
+    ),
+  ).toBe("去记录");
+  await page.mouse.click(u2.at.x, u2.at.y);
+  await page.waitForTimeout(150);
+  await page.mouse.click(u2.at.x, u2.at.y);
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/leads$/);
+  expect(u2.deletes).toEqual([u2.target.id]);
+  await expect(page.getByRole("status").filter({ hasText: "已删除" })).toHaveCount(1);
+});
+
+test("EA-19 N1：“重新确认”查到已删除后回到列表，约 300ms 后的点按不打开别的客户（360×640）", async ({
+  page,
+}) => {
+  const u2 = await u2Setup(page);
+  // DELETE 的回应丢了，重新读取也失败 → “没能确认是否删除成功”，主按钮“重新确认”；
+  // 再读一次是 404 → 按删除成功处理，回到列表。
+  let reads = 0;
+  await page.route(`**/api/v1/leads/${u2.target.id}`, (route) => {
+    if (route.request().method() === "DELETE") {
+      u2.deletes.push(u2.target.id);
+      return route.abort("failed");
+    }
+    reads += 1;
+    if (reads > 1) u2.markDeleted();
+    return reads === 1
+      ? json(route, { error: { code: "SERVER", message: "x" } }, 503)
+      : json(route, { error: { code: "NOT_FOUND", message: "x" } }, 404);
+  });
+  await page.mouse.click(u2.at.x, u2.at.y);
+  const again = page.getByRole("dialog").getByRole("button", { name: "重新确认" });
+  await expect(again).toBeVisible();
+  await page.waitForTimeout(600); // 和第一次点按隔开，旧的保护已经结束
+  const box = (await again.boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const clickedAt = Date.now();
+  await page.mouse.click(at.x, at.y);
+  await expect(page).toHaveURL(/\/leads$/);
+  // 在列表的第一张卡片上点：第一下离点“重新确认”约 280ms（QA 复现的 275–420ms 范围），之后每 300ms 一下。
+  const card = (await u2.cards.first().boundingBox())!;
+  const onCard = { x: card.x + card.width / 2, y: card.y + card.height / 2 };
+  await page.waitForTimeout(Math.max(0, 280 - (Date.now() - clickedAt)));
+  for (let i = 0; i < 3; i += 1) {
+    await page.mouse.click(onCard.x, onCard.y);
+    await page.waitForTimeout(300);
+  }
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/leads$/);
+  expect(u2.opened).toEqual([]);
+  expect(u2.deletes).toEqual([u2.target.id]);
+});
+
+/*
+ * QA 的 U-matrix（3、5 下 × 20–700ms）在替身后端上的版本，只在 EA19_U2_MATRIX=1 时跑，用来报数，
+ * 不进常规套件。结果写到 test-results/u2-matrix.json。
+ */
+test.describe("EA-19 U2 matrix（可选）", () => {
+  test.skip(process.env.EA19_U2_MATRIX !== "1", "只在报数时跑");
+  const results: Record<string, unknown>[] = [];
+  for (const n of [3, 5])
+    for (const gap of [20, 80, 150, 200, 300, 400, 500, 700]) {
+      test(`U-matrix ${n} taps ${gap} ms`, async ({ page }) => {
+        const u2 = await u2Setup(page);
+        await page.evaluate(() => {
+          const w = window as unknown as { __downs: number[] };
+          w.__downs = [];
+          document.addEventListener(
+            "pointerdown",
+            () => w.__downs.push(Math.round(performance.now())),
+            true,
+          );
+        });
+        await u2.tap(n, gap);
+        const downs = await page
+          .evaluate(() => (window as unknown as { __downs?: number[] }).__downs ?? [])
+          .catch(() => []);
+        await page.waitForTimeout(2500);
+        const url = new URL(page.url()).pathname;
+        const notices = await page.getByRole("status").filter({ hasText: "已删除" }).count();
+        let laterOpens = false;
+        if (url === "/leads") {
+          await page.waitForTimeout(400);
+          await u2.cards.first().click();
+          laterOpens = await page
+            .waitForURL(/\/leads\/[0-9a-f-]+$/, { timeout: 5000 })
+            .then(() => true)
+            .catch(() => false);
+        }
+        const row = {
+          n,
+          gap,
+          deletes: u2.deletes.length,
+          openedOther: url !== "/leads" || u2.opened.length > 0,
+          laterOpens,
+          notices,
+          downGaps: downs.slice(1).map((t: number, i: number) => t - downs[i]),
+        };
+        results.push(row);
+        const fs = await import("node:fs");
+        fs.writeFileSync("test-results/u2-matrix.json", JSON.stringify(results, null, 1));
+      });
+    }
 });
 
 function detail(timezone: string) {
