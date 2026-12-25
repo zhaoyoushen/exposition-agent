@@ -96,28 +96,34 @@ function extraction(flow: Destination | null): Variant {
   };
 }
 
-const OUTSIDE = "这家服务商在中国大陆以外，内容会传到境外。";
+/** 名片识别在境外时多出的一句，说明和面板小字都用。 */
+const PHOTO_ABROAD = "这家服务商在中国大陆以外，照片会传到境外。";
 
-/** 名片照片发给谁；没有名字时（本机替身）写“识别服务商”。 */
+/** 名片照片发给谁；服务器给不出名字时写“识别服务商”。 */
 function cardRecipient(flow: Destination): string {
   return flow.name ? spaced(flow.name) : "识别服务商";
 }
 
-/** “拍名片”面板里一直显示的一行（拍第一张之前就看得到，所以不用另外弹说明）。 */
+/** “拍名片”面板里一直显示的一行。 */
 export function cardPhotoLine(flow: Destination): string {
-  const line = `照片会发给${cardRecipient(flow)}认出上面的文字，服务器不保留照片。`;
-  return flow.outside_mainland_china ? line + OUTSIDE : line;
+  if (flow.recipient === "own_server")
+    return "照片上传到本应用的服务器认出上面的文字，服务器不保留照片。";
+  const abroad = flow.outside_mainland_china ? PHOTO_ABROAD : "";
+  return `照片会发给${cardRecipient(flow)}认出上面的文字，服务器不保留照片。${abroad}`;
 }
 
+/** 名片段：本应用自己的服务器、境内第三方、境外第三方三种写法，各自进说明键。 */
 function cardParagraph(flow: Destination): Variant {
-  const name = flow.name ? spaced(flow.name) : "识别服务商";
-  const abroad = flow.outside_mainland_china ? OUTSIDE : "";
-  const terms =
-    flow.recipient === "third_party" ? `${name.trimStart()}那边怎么处理，按它自己的条款。` : "";
-  const where = flow.outside_mainland_china ? "outside" : "mainland";
+  if (flow.recipient === "own_server")
+    return {
+      id: "own_server",
+      text: "名片照片上传到本应用的服务器，认出上面的文字，认好就删除，不发给别的公司。服务器上不保留照片；文字存到手机后，应用里的这张照片也删除。手机相册里原来的照片不受影响。",
+    };
+  const name = cardRecipient(flow);
+  const abroad = flow.outside_mainland_china ? PHOTO_ABROAD : "";
   return {
-    id: flow.recipient === "own_server" ? "own_server" : `${where}:${flow.name}`,
-    text: `名片照片会发给${name.trimEnd()}，认出上面的文字。${abroad}服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。${terms}`,
+    id: `${flow.outside_mainland_china ? "outside" : "mainland"}:${flow.name}`,
+    text: `名片照片会发给${name.trimEnd()}，认出上面的文字。${abroad}${name.trimStart()}那边怎么处理，按它自己的条款。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。`,
   };
 }
 

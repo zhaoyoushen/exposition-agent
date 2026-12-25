@@ -223,7 +223,7 @@ test("面板里一直写着照片发给谁，跟着服务器配置走", async ({
   state.card = { recipient: "third_party", name: "Acme", outside_mainland_china: true };
   await page.reload();
   await openSheet(page);
-  await expect(line).toHaveText(/照片会发给 Acme 认出.*内容会传到境外。$/);
+  await expect(line).toHaveText(/照片会发给 Acme 认出.*照片会传到境外。$/);
 });
 
 test("第一次拍名片前先看数据去向说明；看过就不再出，换了服务商再出一次", async ({ page }) => {

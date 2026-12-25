@@ -214,10 +214,13 @@ describe("名片（EA-09）", () => {
   const base: DataFlow = { transcription: stub, extraction: stub };
 
   it("面板里的一行跟着 data_flow 走：换服务商、在境外都会变", () => {
-    expect(cardPhotoLine(stub)).toBe("照片会发给识别服务商认出上面的文字，服务器不保留照片。");
+    expect(cardPhotoLine(stub)).toBe("照片上传到本应用的服务器认出上面的文字，服务器不保留照片。");
+    expect(cardPhotoLine({ ...bailian, name: "" })).toBe(
+      "照片会发给识别服务商认出上面的文字，服务器不保留照片。",
+    );
     expect(cardPhotoLine(bailian)).toBe("照片会发给阿里云百炼认出上面的文字，服务器不保留照片。");
     expect(cardPhotoLine(abroad)).toBe(
-      "照片会发给 Acme 认出上面的文字，服务器不保留照片。这家服务商在中国大陆以外，内容会传到境外。",
+      "照片会发给 Acme 认出上面的文字，服务器不保留照片。这家服务商在中国大陆以外，照片会传到境外。",
     );
   });
 
@@ -227,17 +230,26 @@ describe("名片（EA-09）", () => {
     expect(dataUseNotice({ ...base, card: null })).toEqual(plain);
     expect(plain.paragraphs.join()).not.toContain("名片");
     expect(withCard.paragraphs[2]).toBe(
-      "名片照片会发给阿里云百炼，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。阿里云百炼那边怎么处理，按它自己的条款。",
+      "名片照片会发给阿里云百炼，认出上面的文字。阿里云百炼那边怎么处理，按它自己的条款。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。",
     );
-    expect(dataUseNotice({ ...base, card: abroad }).paragraphs[2]).toContain("内容会传到境外");
+    expect(dataUseNotice({ ...base, card: abroad }).paragraphs[2]).toBe(
+      "名片照片会发给 Acme，认出上面的文字。这家服务商在中国大陆以外，照片会传到境外。Acme 那边怎么处理，按它自己的条款。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。",
+    );
+    expect(dataUseNotice({ ...base, card: { ...bailian, name: "" } }).paragraphs[2]).toContain(
+      "名片照片会发给识别服务商，认出上面的文字。识别服务商那边怎么处理",
+    );
+    expect(dataUseNotice({ ...base, card: stub }).paragraphs[2]).toBe(
+      "名片照片上传到本应用的服务器，认出上面的文字，认好就删除，不发给别的公司。服务器上不保留照片；文字存到手机后，应用里的这张照片也删除。手机相册里原来的照片不受影响。",
+    );
     expect(plain.key).toBe(`v${NOTICE_VERSION}|1:own_server|2:own_server`);
     const keys = [
       plain.key,
       withCard.key,
       dataUseNotice({ ...base, card: { ...bailian, name: "Acme" } }).key,
       dataUseNotice({ ...base, card: abroad }).key, // 同名、在境外：也算变了
+      dataUseNotice({ ...base, card: stub }).key,
     ];
-    expect(new Set(keys).size).toBe(4);
+    expect(new Set(keys).size).toBe(5);
   });
 
   it("标签：名片写“识别失败”，没认出文字和录音一样", () => {
