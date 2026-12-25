@@ -181,6 +181,31 @@ def test_ordinary_uses_of_show_fair_and_week_pass(text):
     assert check(text, PLAIN) == set()
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "It was a pleasure to meet you at the July fair.",
+        "We met at the family fair.",
+        "We met at the Italy fair in Milan.",
+        "We met at the monthly fair in Guangzhou.",
+        "We met at the supply fair.",
+    ],
+)
+def test_words_that_only_end_in_ly_do_not_make_fair_an_adjective(text):
+    """架构师 2026-12-25：副词用固定名单，不按 ly 结尾判断。"""
+    assert "show_name" in check(text, PLAIN)
+
+
+@pytest.mark.parametrize(
+    "adverb",
+    "really entirely perfectly completely totally fairly truly absolutely extremely reasonably "
+    "equally certainly definitely particularly especially simply clearly honestly generally "
+    "relatively always".split(),
+)
+def test_listed_adverbs_make_fair_an_adjective(adverb):
+    assert check(f"That is {adverb} fair.", PLAIN) == set()
+
+
 @pytest.mark.parametrize("text", ["We will write next week.", "We will write this week."])
 def test_next_week_is_not_a_show(text):
     """相对日期由 relative_date 拦（PO 2026-12-25：不改），不是展会规则。"""

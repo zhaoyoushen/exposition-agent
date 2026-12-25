@@ -187,7 +187,12 @@ _FAIR = re.compile(
 )
 _ADJECTIVE_AFTER = frozenset(
     "be is are was were seem seems sound sounds look looks only very quite more as not "
-    "than so too pretty all and it's that's they're we're isn't aren't wasn't weren't".split()
+    "than so too pretty all "
+    # 副词用固定名单，不按 ly 结尾判断：July、family、Italy、monthly、supply 后面的 fair 是展会。
+    "really entirely perfectly completely totally fairly truly absolutely extremely reasonably "
+    "equally certainly definitely particularly especially simply clearly honestly generally "
+    "relatively always "
+    "and it's that's they're we're isn't aren't wasn't weren't".split()
 )
 _NAMED_FAIR = re.compile(r"\b[A-Z][\w'’&-]*[ \t]+Fair\b(?!-)")
 _NAMED_SHOW = re.compile(r"\b[A-Z][\w'’&-]*[ \t]+Show\b")
@@ -202,8 +207,7 @@ def _mentions_show(text: str, *, subject: bool) -> bool:
         return True
     for match in _FAIR.finditer(text):
         before = match[1].lower().replace("’", "'")
-        # really、entirely 这类副词后面的 fair 也是形容词。
-        if before not in _ADJECTIVE_AFTER and not before.endswith("ly"):
+        if before not in _ADJECTIVE_AFTER:
             return True
     if subject:
         return False
