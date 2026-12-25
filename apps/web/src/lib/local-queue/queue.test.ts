@@ -6,8 +6,10 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetDatabaseForTests } from "./db";
+import { syncRow } from "./labels";
 import {
   appendChunk,
+  countsOf,
   deleteItems,
   finishRecording,
   getItem,
@@ -15,6 +17,7 @@ import {
   listItems,
   readAudio,
   saveRecording,
+  retryTranscription,
   saveText,
   startRecording,
 } from "./store";
@@ -804,5 +807,204 @@ describe("放弃时不等同步：等令牌期间被叫停的请求不发（架�
     await stopping;
     await running;
     expect(stopped).toBe(true);
+  });
+});
+
+/** 服务器限流（429）：等一会儿再传，不算失败（架构师 PR A 规则 1–3，Designer 的 429 条件）。 */
+describe("429 只表示等一会儿", () => {
+  const LIMITED = { status: 429, code: "RATE_LIMITED" };
+  const audio = () => new Blob(["abc"], { type: "audio/webm" });
+  const voice = (at = T0) => saveRecording(context(), audio(), 3000, at);
+
+  it("录音收到 429 + Retry-After: 40：内容原样，标签仍是“在手机上”，约 40 秒后再传成功", async () => {
+    const item = await voice();
+    const api = new FakeApi();
+    api.transcript = { ...LIMITED, retryAfter: 40 };
+    const clock = { now: T0 };
+    const sync = engine(api, clock);
+    await sync.run();
+    expect(await getItem(item.id)).toEqual(item);
+    expect(syncRow(item, { now: T0, online: true, inFlight: null }).chip.text).toBe("在手机上");
+    expect(countsOf(await listItems(ALICE), false)).toMatchObject({ pending: 1, rejected: 0 });
+    expect(sync.nextRetryAt()).toBe(T0 + 40_000);
+
+    api.transcript = "转写文字";
+    clock.now = T0 + 39_000;
+    await sync.run();
+    expect(api.transcribeCalls).toBe(1);
+    clock.now = T0 + 40_000;
+    await sync.run();
+    expect(api.transcribeCalls).toBe(2);
+    expect(await getItem(item.id)).toBeNull();
+  });
+
+  it.each([
+    [0, 1_000],
+    [1, 1_000],
+    [3, 3_000],
+    [3000, 600_000],
+  ])("Retry-After: %i 等 %i 毫秒；连着几次也不加倍", async (retryAfter, wait) => {
+    await voice();
+    const api = new FakeApi();
+    api.transcript = { ...LIMITED, retryAfter };
+    const clock = { now: T0 };
+    const sync = engine(api, clock);
+    for (let n = 0; n < 3; n += 1) {
+      await sync.run();
+      expect(sync.nextRetryAt()).toBe(clock.now + wait);
+      clock.now += wait;
+    }
+    expect(api.transcribeCalls).toBe(3);
+  });
+
+  it("没有 Retry-After：按 5 秒、30 秒、2 分钟、10 分钟等，一直试；传成功后从头数", async () => {
+    const item = await voice();
+    const api = new FakeApi();
+    api.transcript = LIMITED;
+    const clock = { now: T0 };
+    const sync = engine(api, clock);
+    for (const wait of [5_000, 30_000, 120_000, 600_000, 600_000]) {
+      await sync.run();
+      expect(sync.nextRetryAt()).toBe(clock.now + wait);
+      clock.now += wait;
+    }
+    expect(await getItem(item.id)).toEqual(item);
+    api.transcript = "转写文字";
+    await sync.run();
+    expect(await getItem(item.id)).toBeNull();
+    await voice(clock.now);
+    api.transcript = LIMITED;
+    await sync.run();
+    expect(sync.nextRetryAt()).toBe(clock.now + 5_000);
+  });
+
+  it("这一轮到此为止：后面的内容不发，等待期间新存的也不发，等满后都传", async () => {
+    await saveText(context(), "第一条", T0);
+    await saveText(context(), "第二条", T0 + 1);
+    const api = new FakeApi();
+    api.submitError = { ...LIMITED, retryAfter: 40 };
+    const clock = { now: T0 + 10 };
+    const sync = engine(api, clock);
+    await sync.run();
+    expect(api.submits).toHaveLength(1);
+    await saveText(context(), "等待期间存的", clock.now);
+    await sync.run();
+    expect(api.submits).toHaveLength(1);
+    for (const item of await listItems(ALICE))
+      expect(item).toMatchObject({ state: "saved", attempts: 0, maybeSent: false });
+    api.submitError = null;
+    clock.now += 40_000;
+    await sync.run();
+    expect(await listItems(ALICE)).toEqual([]);
+  });
+
+  it("等待期间点“立即同步”：马上再试；又是 429 还是原样", async () => {
+    const item = await voice();
+    const api = new FakeApi();
+    api.transcript = { ...LIMITED, retryAfter: 40 };
+    const sync = engine(api, { now: T0 });
+    await sync.run();
+    await sync.run({ manual: true });
+    expect(api.transcribeCalls).toBe(2);
+    expect(await getItem(item.id)).toEqual(item);
+  });
+
+  it("“重新转写”遇到 429：回到原来的失败状态，录音还在；等待期间再点也一样", async () => {
+    const item = await voice();
+    const api = new FakeApi();
+    api.transcript = "";
+    const sync = engine(api, { now: T0 });
+    await sync.run();
+    const failed = await getItem(item.id);
+    expect(failed?.state).toBe("transcribe_failed");
+    api.transcript = { ...LIMITED, retryAfter: 40 };
+    for (let n = 0; n < 2; n += 1) {
+      await retryTranscription(item.id);
+      await sync.run();
+      expect(await getItem(item.id)).toEqual(failed);
+    }
+    expect(await readAudio(failed!)).not.toBeNull();
+  });
+
+  it("读 /me 收到 429：到期的内容不删，等满后照常补传", async () => {
+    const item = await saveText(context(), "x", T0);
+    const api = new FakeApi();
+    const me = api.meInfo;
+    api.meInfo = { ...LIMITED, retryAfter: 40 };
+    const clock = { now: T0 + 7 * DAY_MS };
+    const sync = engine(api, clock);
+    await sync.run();
+    expect(await getItem(item.id)).toEqual(item);
+    api.meInfo = me;
+    clock.now += 40_000;
+    await sync.run();
+    expect(api.submits).toHaveLength(1);
+    expect(await listDeleted(ALICE, clock.now)).toEqual([]);
+  });
+
+  it("到期补传收到 429：不删，标“已到期，等待上传”，等满后在同一次打开里再试", async () => {
+    const item = await saveText(context(), "x", T0);
+    const api = new FakeApi();
+    api.submitError = { ...LIMITED, retryAfter: 40 };
+    const clock = { now: T0 + 7 * DAY_MS };
+    const sync = engine(api, clock);
+    await sync.run();
+    expect((await getItem(item.id))?.expiry).toBe("waiting");
+    api.submitError = null;
+    clock.now += 40_000;
+    await sync.run();
+    expect(await getItem(item.id)).toBeNull();
+    expect(await listDeleted(ALICE, clock.now)).toEqual([]);
+  });
+
+  it("查回执收到 429：保留“可能已发出”，不重发，等满后再查", async () => {
+    const item = await saveText(context(), "x", T0);
+    const api = new FakeApi();
+    api.dropResponse = true;
+    api.receiptsError = { ...LIMITED, retryAfter: 40 };
+    const clock = { now: T0 };
+    const sync = engine(api, clock);
+    await sync.run();
+    expect(await getItem(item.id)).toMatchObject({ maybeSent: true, attempts: 0 });
+    clock.now += 40_000;
+    await sync.run();
+    expect(sync.nextRetryAt()).toBe(clock.now + 40_000);
+    api.receiptsError = null;
+    clock.now += 40_000;
+    await sync.run();
+    expect(api.submits).toHaveLength(1);
+    expect(await getItem(item.id)).toBeNull();
+  });
+
+  it("404 之后分辨“展会还是客户被删”时收到 429：先不标被删除", async () => {
+    const item = await saveText(
+      { ...context(), target: { kind: "lead", leadId: "l", conversationId: "c", leadName: null } },
+      "x",
+      T0,
+    );
+    const api = new FakeApi();
+    api.submitError = { status: 404 };
+    api.notesConversation = async () => {
+      throw { ...LIMITED, retryAfter: 40 };
+    };
+    const sync = engine(api, { now: T0 });
+    await sync.run();
+    expect(await getItem(item.id)).toEqual(item);
+    expect(sync.nextRetryAt()).toBe(T0 + 40_000);
+  });
+
+  it("只挡收到 429 的那个账号：换成别人登录照常上传", async () => {
+    await saveText(context(ALICE), "a", T0);
+    const api = new FakeApi();
+    api.submitError = { ...LIMITED, retryAfter: 40 };
+    let user = ALICE;
+    const sync = engine(api, { now: T0 }, () => user);
+    await sync.run();
+    const other = await saveText(context(BOB), "b", T0);
+    api.submitError = null;
+    api.meInfo = { userId: BOB, epoch: "e1", teamId: "team-a" };
+    user = BOB;
+    await sync.run();
+    expect(await getItem(other.id)).toBeNull();
   });
 });
