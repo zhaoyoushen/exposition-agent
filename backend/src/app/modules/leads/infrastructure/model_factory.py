@@ -10,6 +10,7 @@ from app.modules.leads.infrastructure.extractor import OpenRouterLeadExtractor
 from app.modules.leads.infrastructure.ollama import OllamaAdapter
 from app.modules.leads.infrastructure.summarizer import OpenRouterHistorySummarizer
 from app.shared.infrastructure.config import Settings
+from app.shared.infrastructure.outbound import OutboundHttp
 
 
 def model_configured(settings: Settings) -> bool:
@@ -20,22 +21,36 @@ def model_configured(settings: Settings) -> bool:
     )
 
 
-def create_models(settings: Settings) -> tuple[LeadExtractor, HistorySummarizer]:
-    """创建无网络副作用的独立实例；不缓存密钥，不把配置写进业务快照。"""
+def create_models(
+    settings: Settings, http: OutboundHttp | None = None
+) -> tuple[LeadExtractor, HistorySummarizer]:
+    """创建无网络副作用的独立实例；不缓存密钥，不把配置写进业务快照。
+
+    ``http`` 省略时（离线脚本）按同一份配置建一个工厂，代理规则和 API 相同。
+    """
+    http = http or OutboundHttp(settings.provider_http_proxy)
     model, summary = settings.extraction_model, settings.summary_model or settings.extraction_model
     if settings.ai_provider == "deepseek":
         return (
-            DeepSeekAdapter(settings.deepseek_api_key, model, settings.prompt_version),
-            DeepSeekAdapter(settings.deepseek_api_key, summary),
+            DeepSeekAdapter(settings.deepseek_api_key, model, settings.prompt_version, http=http),
+            DeepSeekAdapter(settings.deepseek_api_key, summary, http=http),
         )
     if settings.ai_provider == "ollama":
         return (
             OllamaAdapter(
-                settings.ollama_base_url, model, settings.prompt_version, settings.ollama_num_ctx
+                settings.ollama_base_url,
+                model,
+                settings.prompt_version,
+                settings.ollama_num_ctx,
+                http=http,
             ),
-            OllamaAdapter(settings.ollama_base_url, summary, num_ctx=settings.ollama_num_ctx),
+            OllamaAdapter(
+                settings.ollama_base_url, summary, num_ctx=settings.ollama_num_ctx, http=http
+            ),
         )
     return (
-        OpenRouterLeadExtractor(settings.openrouter_api_key, model, settings.prompt_version),
-        OpenRouterHistorySummarizer(settings.openrouter_api_key, summary),
+        OpenRouterLeadExtractor(
+            settings.openrouter_api_key, model, settings.prompt_version, http=http
+        ),
+        OpenRouterHistorySummarizer(settings.openrouter_api_key, summary, http=http),
     )
