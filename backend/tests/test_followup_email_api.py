@@ -37,7 +37,7 @@ class Writer:
             raise EmailWriteFailed(self.failure)
         copy = EmailCopyV1(
             subject="Follow-up on cotton bags",
-            paragraphs=["Thank you for your interest in our cotton bags."],
+            paragraphs=["Thank you for asking about our cotton bags at <SHOW>."],
             used_fields=["product"],
         )
         return WrittenCopy(copy, "stand-in", {"total_tokens": 1})
@@ -161,7 +161,8 @@ def test_any_member_writes_with_their_own_details_and_nothing_is_changed(mail):
     assert email == {
         "to": "k.weber@example.com",
         "subject": "Follow-up on cotton bags",
-        "body": "Dear Klaus Weber,\n\nThank you for your interest in our cotton bags.\n\n"
+        "body": "Dear Klaus Weber,\n\nThank you for asking about our cotton bags "
+        "at Spring Home Fair.\n\n"
         "Best regards,\nAmy Wang\nNordwind Trading\nSales Manager",
         "placeholders": [],
         "used_fields": ["contact_name", "product"],
@@ -169,9 +170,17 @@ def test_any_member_writes_with_their_own_details_and_nothing_is_changed(mail):
     assert everything(world, a1["team_id"]) == before
     assert writer.connections == [0]
     (facts,) = writer.seen
-    assert facts["exhibition_name"] == "Spring Home Fair"
     sent = str(facts)
-    for private in ("BACKGROUND", "INTERNAL", "k.weber", "Klaus", "Amy", "Nordwind", "Sales"):
+    for private in (
+        "Spring Home Fair",
+        "BACKGROUND",
+        "INTERNAL",
+        "k.weber",
+        "Klaus",
+        "Amy",
+        "Nordwind",
+        "Sales",
+    ):
         assert private not in sent
 
 

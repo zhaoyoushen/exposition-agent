@@ -184,7 +184,7 @@ describe("数据去向说明（按配置选写法，说明键）", () => {
   it("写邮件的一段（EA-10）：按服务商写，本机模型不说发给别的公司；说明键不变，不会让人重看", () => {
     const notice = dataUseNotice(local);
     expect(notice.paragraphs[2]).toBe(
-      "写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称会发给 OpenRouter 的 AI 模型；" +
+      "写邮件草稿时，这位客户已确认资料里用来写邮件的几项会发给 OpenRouter 的 AI 模型；" +
         "客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。" +
         "邮件由你自己发出，系统不代发。",
     );
@@ -195,7 +195,7 @@ describe("数据去向说明（按配置选写法，说明键）", () => {
     const own = { recipient: "own_server", name: "", outside_mainland_china: false } as const;
     const ollama = dataUseNotice({ ...local, extraction: own });
     expect(ollama.paragraphs[2]).toBe(
-      "写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称由本应用服务器上的 AI 模型处理，不发给别的公司；" +
+      "写邮件草稿时，这位客户已确认资料里用来写邮件的几项由本应用服务器上的 AI 模型处理，不发给别的公司；" +
         "客户的联系方式和备注不交给模型。你的姓名、签名和公司英文名也不交给模型，由本应用填进落款。" +
         "邮件由你自己发出，系统不代发。",
     );

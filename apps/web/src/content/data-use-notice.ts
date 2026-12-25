@@ -108,7 +108,7 @@ function email(flow: Destination | null): { text: string; note: string } {
   const abroad = flow?.outside_mainland_china ? ABROAD : "";
   return {
     text:
-      `写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称${where}；` +
+      `写邮件草稿时，这位客户已确认资料里用来写邮件的几项${where}；` +
       `客户的联系方式和备注${kept}。你的姓名、签名和公司英文名也${kept}，由本应用填进落款。` +
       "邮件由你自己发出，系统不代发。",
     note: own ? "" : `这些资料会发给${vendor || "文字整理的服务商"}来写草稿。${abroad}`,

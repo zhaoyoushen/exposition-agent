@@ -23,7 +23,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.leads.application.contracts import LeadFieldsV1, stored_fields
-from app.modules.leads.application.email_guard import RULE_HINTS, EmailFacts, violations
+from app.modules.leads.application.email_guard import RULE_HINTS, SHOW_TOKEN, EmailFacts, violations
 from app.shared.domain.errors import Conflict, Unavailable
 
 logger = logging.getLogger("uvicorn.error")
@@ -188,7 +188,7 @@ async def generate_followup_email(
     except Conflict as exc:
         # 只换成写邮件的说法，错误码不变；整理和修改仍用 stored_fields 原来那句（Designer）。
         raise Conflict(_STORED_DATA_INVALID, exc.code) from None
-    facts = email_facts(lead, exhibition_name)
+    facts = email_facts(lead)
     trace, outcome, started = _Trace(), "cancelled", perf_counter()
     try:
         async with asyncio.timeout(TOTAL_TIMEOUT), slots:
@@ -210,13 +210,13 @@ async def generate_followup_email(
             trace.tokens,
             (perf_counter() - started) * 1000,
         )
-    return _assemble(copy, lead, facts, sender)
+    return _assemble(copy, lead, facts, sender, exhibition_in_english(exhibition_name))
 
 
-def email_facts(lead: LeadFieldsV1, exhibition_name: str) -> EmailFacts:
-    """挑出可以给模型的字段（``EMAIL_FIELDS``），空字符串当作没有。"""
+def email_facts(lead: LeadFieldsV1) -> EmailFacts:
+    """挑出可以给模型的字段（``EMAIL_FIELDS``），空字符串当作没有；展会名称不给模型。"""
     values = {name: getattr(lead, name) or None for name in EMAIL_FIELDS}
-    return EmailFacts(**values, exhibition_name=exhibition_in_english(exhibition_name))
+    return EmailFacts(**values)
 
 
 def exhibition_in_english(name: str) -> str | None:
@@ -227,8 +227,8 @@ def exhibition_in_english(name: str) -> str | None:
       英文不止一段、只有单个字母或括号不成对时，拼不出用户写的名称，返回 None。
     - 只有中文：返回 None。
 
-    由程序判断而不是写在提示词里：译名（“广交会”译成什么）是记录里没有的事实。模型看不到中文名称，
-    就没有机会翻译；它自己编的名称由守卫的 ``show_name`` 规则拦下。
+    译名（“广交会”译成什么）是记录里没有的事实。模型看不到展会名称，只写记号，由
+    ``put_show_name`` 换成这里的结果；它自己写的展会由守卫的 ``show_name`` 规则拦下。
     """
     foreign = "".join({c for c in name if c.isalpha() and not _is_latin(c)})
     if not foreign:
@@ -278,8 +278,28 @@ async def _checked_copy(facts: EmailFacts, writer: EmailWriter, trace: _Trace) -
     raise EmailWriteFailed(code)
 
 
+GENERIC_SHOW = "the recent trade show"
+_SHOW = re.compile(
+    rf"(?P<start>(?:^|[.!?])\s*)?(?:\b(?:the|an?)\s+)?{re.escape(SHOW_TOKEN)}", re.IGNORECASE
+)
+
+
+def put_show_name(text: str, name: str | None) -> str:
+    """把展会记号换成用户写的英文名称，没有就写泛称；记号前的冠词去掉，泛称在句首时大写。
+
+    在守卫之后执行：名称是用户写的，不查里面的数字和缩写。
+    """
+
+    def replacement(match: re.Match[str]) -> str:
+        start = match["start"]
+        generic = GENERIC_SHOW if start is None else "T" + GENERIC_SHOW[1:]
+        return (start or "") + (name or generic)
+
+    return _SHOW.sub(replacement, text)
+
+
 def _assemble(
-    copy: EmailCopyV1, lead: LeadFieldsV1, facts: EmailFacts, sender: Sender
+    copy: EmailCopyV1, lead: LeadFieldsV1, facts: EmailFacts, sender: Sender, show: str | None
 ) -> FollowupEmail:
     """拼成整封信。用全名称呼，不猜 Mr./Ms.；没有姓名时用中性的 Hello。"""
     contact = " ".join((lead.contact_name or "").split())
@@ -292,7 +312,7 @@ def _assemble(
     body = "\n\n".join(
         [
             f"Dear {contact}," if contact else "Hello,",
-            *copy.paragraphs,
+            *(put_show_name(paragraph, show) for paragraph in copy.paragraphs),
             "\n".join(["Best regards,", *sign_off]),
         ]
     )
@@ -303,7 +323,7 @@ def _assemble(
     ]
     return FollowupEmail(
         to=first_email(lead.contact_details),
-        subject=copy.subject,
+        subject=put_show_name(copy.subject, show),
         body=body,
         placeholders=tuple(placeholder for value, placeholder in details if not value.strip()),
         used_fields=(*(("contact_name",) if contact else ()), *used),

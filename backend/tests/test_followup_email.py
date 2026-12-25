@@ -28,7 +28,7 @@ from app.modules.leads.application.followup_email import (
 )
 from app.modules.leads.infrastructure.email_prompt import (
     EMAIL_PROMPT_VERSION,
-    EMAIL_SYSTEM_V1,
+    EMAIL_SYSTEM_V2,
     EMAIL_TEMPERATURE,
 )
 from app.shared.domain.errors import Conflict, Unavailable
@@ -113,7 +113,6 @@ def test_model_receives_only_the_allowed_fields():
         "delivery_requirement",
         "next_action",
         "follow_up_date",
-        "exhibition_name",
     }
     sent = str(facts)
     for hidden in ("INTERNAL", "Klaus", "k.weber", "Amy", "Nordwind"):
@@ -140,39 +139,67 @@ def test_model_receives_only_the_allowed_fields():
         (" ", None),
     ],
 )
-def test_exhibition_name_is_never_left_for_the_model_to_translate(name, given):
+def test_only_the_typed_english_part_of_a_show_name_reaches_the_letter(name, given):
+    writer = ScriptedWriter(copy("We met at <SHOW>.", subject="After <SHOW>"))
+    email = run(writer, exhibition=name)
+    shown = given or "the recent trade show"
+    assert email.subject == f"After {shown}"
+    assert f"We met at {shown}." in email.body
+
+
+@pytest.mark.parametrize("name", ["广交会", "广交会 Canton Fair", "Canton Fair"])
+def test_the_model_never_sees_the_show_name(name):
     writer = ScriptedWriter(GOOD)
     run(writer, exhibition=name)
-    assert writer.calls[0][0].exhibition_name == given
-
-
-def test_english_exhibition_name_may_appear_in_the_letter():
-    letter = copy("It was a pleasure to meet you at CES 2031 Free Stock Expo.")
-    assert "CES 2031" in run(ScriptedWriter(letter), exhibition="CES 2031 Free Stock Expo").body
+    sent = json.dumps(asdict(writer.calls[0][0]), ensure_ascii=False, default=str)
+    assert "exhibition" not in sent and "Canton" not in sent and "广交会" not in sent
 
 
 @pytest.mark.parametrize(
-    ("typed", "translated"),
+    ("text", "named", "generic"),
     [
-        ("广交会", "Canton Fair"),
-        ("广交会 Canton Fair", "China Import and Export Fair"),
-        ("广交会 Canton Fair", "Guangzhou Canton Fair"),
+        ("We met at the <SHOW>.", "We met at Expo A.", "We met at the recent trade show."),
+        ("It was a <SHOW> chat.", "It was Expo A chat.", "It was the recent trade show chat."),
+        ("<SHOW> was busy.", "Expo A was busy.", "The recent trade show was busy."),
+        ("The <SHOW> was busy.", "Expo A was busy.", "The recent trade show was busy."),
+        ("Hi! <SHOW> was busy.", "Hi! Expo A was busy.", "Hi! The recent trade show was busy."),
+        (
+            "Was it <SHOW>? The <SHOW>. Yes, <SHOW>",
+            "Was it Expo A? Expo A. Yes, Expo A",
+            "Was it the recent trade show? The recent trade show. Yes, the recent trade show",
+        ),
     ],
 )
-def test_a_show_name_the_model_made_up_is_rewritten(typed, translated):
-    """PO 2026-12-25、QA V10：模型自己翻译、补全的展会名称不能发出去。"""
-    bad = copy(f"It was a pleasure to meet you at the {translated}.")
-    good = copy("It was a pleasure to meet you at the recent trade show.")
-    writer = ScriptedWriter(bad, good)
-    assert "the recent trade show" in run(writer, exhibition=typed).body
-    assert RULE_HINTS["show_name"] in writer.calls[1][1]
+def test_articles_are_dropped_and_sentences_start_with_a_capital(text, named, generic):
+    # “Hi”在行首会被 layout 规则拦下，所以这里直接测替换。
+    assert followup_email.put_show_name(text, "Expo A") == named
+    assert followup_email.put_show_name(text, None) == generic
 
 
-def test_only_the_english_part_of_a_mixed_show_name_reaches_the_letter():
-    letter = copy("It was a pleasure to meet you at Canton Fair.")
+def test_a_show_name_is_copied_exactly_and_never_checked():
+    """名称里的数字、缩写和承诺用词都是用户写的，不经过守卫。"""
+    name = r"CES 2031 Free Stock Expo \1"
+    letter = copy("It was a pleasure to meet you at <SHOW>.")
     writer = ScriptedWriter(letter)
-    assert "at Canton Fair." in run(writer, exhibition="广交会 Canton Fair").body
-    assert "广交会" not in str(writer.calls)
+    assert f"at {name}." in run(writer, exhibition=name).body
+    assert len(writer.calls) == 1
+
+
+@pytest.mark.parametrize("written", ["the Canton Fair", "the recent trade show", "<show>"])
+def test_a_show_written_without_the_token_is_rewritten(written):
+    """PO 2026-12-25、QA V10：模型自己写的展会名称不能发出去。"""
+    writer = ScriptedWriter(copy(f"We met at {written}."), copy("We met at <SHOW>."))
+    email = run(writer, exhibition="广交会")
+    assert "We met at the recent trade show." in email.body
+    rule = "placeholder" if "<" in written else "show_name"
+    assert RULE_HINTS[rule] in writer.calls[1][1]
+    assert not set("<>") & set(email.subject + email.body)
+
+
+def test_a_letter_that_does_not_mention_the_show_is_fine():
+    writer = ScriptedWriter(GOOD)
+    assert "trade show" not in run(writer, exhibition="Canton Fair").body
+    assert len(writer.calls) == 1
 
 
 def test_missing_sender_and_email_become_placeholders():
@@ -247,11 +274,15 @@ def test_only_two_generations_run_at_once_and_waiting_counts_as_time(monkeypatch
     monkeypatch.setattr(followup_email, "TOTAL_TIMEOUT", 0.2)
 
     class Stuck:
-        running = 0
+        running = peak = 0
 
         async def write(self, facts, feedback):
             self.running += 1
-            await asyncio.Event().wait()
+            self.peak = max(self.peak, self.running)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.running -= 1
 
     async def three():
         writer, slots = Stuck(), asyncio.Semaphore(followup_email.MAX_CONCURRENT)
@@ -261,10 +292,10 @@ def test_only_two_generations_run_at_once_and_waiting_counts_as_time(monkeypatch
         results = await asyncio.gather(*calls, return_exceptions=True)
         # 超时后名额要还回来，否则第三次以后永远排队。
         await asyncio.wait_for(slots.acquire(), 1)
-        return writer.running, results
+        return writer.peak, results
 
-    running, results = asyncio.run(three())
-    assert running == 2
+    peak, results = asyncio.run(three())
+    assert peak == 2
     assert [error.code for error in results] == ["EMAIL_GENERATION_TIMEOUT"] * 3
 
 
@@ -279,18 +310,15 @@ def test_log_has_rules_and_usage_but_no_content(caplog):
 
 
 def test_field_list_is_defined_once():
-    assert tuple(field.name for field in fields(EmailFacts)) == (*EMAIL_FIELDS, "exhibition_name")
+    assert tuple(field.name for field in fields(EmailFacts)) == EMAIL_FIELDS
     assert get_args(UsableField) == EMAIL_FIELDS
 
 
 def test_changing_prompt_fields_or_temperature_needs_a_new_version():
-    """改了提示词、字段或温度就要升 EMAIL_PROMPT_VERSION，并在这里登记新版本的摘要。
-
-    v1 合并前还没有用真实模型评过分，所以展会名称规则（2026-12-25）直接改在 v1 里。
-    """
-    content = json.dumps([EMAIL_SYSTEM_V1, EMAIL_FIELDS, EMAIL_TEMPERATURE])
+    """改了提示词、字段或温度就要升 EMAIL_PROMPT_VERSION，并在这里登记新版本的摘要。"""
+    content = json.dumps([EMAIL_SYSTEM_V2, EMAIL_FIELDS, EMAIL_TEMPERATURE])
     digest = hashlib.sha256(content.encode()).hexdigest()[:16]
-    assert {"followup-email-v1": "d82cf3d4b1e4b6b2"}[EMAIL_PROMPT_VERSION] == digest
+    assert {"followup-email-v2": "a002b0ccf26dca6b"}[EMAIL_PROMPT_VERSION] == digest
 
 
 def test_unconfirmed_lead_never_reaches_the_model():

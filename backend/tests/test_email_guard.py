@@ -14,7 +14,6 @@ FACTS = EmailFacts(
     delivery_requirement="6 月底前到港",
     next_action="发报价单",
     follow_up_date=date(2027, 3, 15),
-    exhibition_name="the recent trade show",
 )
 EMPTY = EmailFacts()
 
@@ -26,7 +25,7 @@ def check(text: str, facts: EmailFacts = FACTS, subject: str = "Following up") -
 @pytest.mark.parametrize(
     "text",
     [
-        "Thank you for visiting our booth at the recent trade show.",
+        "Thank you for visiting our booth at <SHOW>.",
         "You are looking for three designs of organic cotton bags, about 2,000 pieces per design.",
         "Two thousand pieces per design should arrive by the end of June.",
         "We will send our quotation by Monday, March 15, 2027.",
@@ -123,31 +122,103 @@ def test_chinese_company_name_may_appear_verbatim():
     assert check("We enjoyed meeting 虚构贸易.", EmailFacts(company="虚构贸易")) == set()
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "It was a pleasure to meet you at the Canton Fair.",
-        "We met at the Canton trade fair.",
-        "We met at the Spring Home Exhibition.",
-        "We met at the China Import and Export Fair.",
-    ],
-)
-def test_show_names_missing_from_the_input_are_rejected(text):
-    # 其他字段里的中文展会名称也不能翻译。
-    facts = EmailFacts(product="棉袋", requirements="广交会上看过样品")
-    assert check(text, facts) == {"show_name"}
+PLAIN = EmailFacts(product="玻璃瓶", next_action="寄样品，报价格")
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "Following Up After Our Recent Trade Show Meeting",
-        "Thank you for visiting us at the recent trade show.",
-        "At Canton Fair we talked about cotton bags. The fair was busy.",
-        "The Canton Fair gave us a good start. Our Exhibition team will write to you.",
-        "We offer a fair comparison. Samples show the fabric.",
+        "We met at the home and gift fair in Shenzhen.",
+        "It was a pleasure to meet you at the fair.",
+        "We met at the Shenzhen Gift Fair.",
+        "We met at the Canton Fair and discussed bags.",
+        "Thank you for visiting the Sample Home Gift Show.",
+        "Thank you for your time at the recent expo.",
+        "Good luck with your exhibition.",
+        "It was a pleasure to meet you at the trade show.",
+        "The fair where we met was busy.",
+        "Messe days are long.",
     ],
 )
-def test_the_typed_show_name_and_generic_phrases_pass(text):
-    facts = EmailFacts(requirements="样品", exhibition_name="Canton Fair")
-    assert check(text, facts) == set()
+def test_a_show_written_out_instead_of_the_token_is_rejected(text):
+    assert check(text, PLAIN) == {"show_name"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We can show you our samples.",
+        "The size is as shown below.",
+        "In the video we will show each bottle.",
+        "You are welcome in our showroom.",
+        "We offer a fair price.",
+        "Our prices are fair and reasonable.",
+        "Our prices are reasonable and fair.",
+        "To be fair, the bottles are heavy.",
+        "We hope that sounds fair.",
+        "That's fair.",
+        "It isn't fair to ask for that.",
+        "It isn’t fair.",
+        "We carry our fair share of the work.",
+        "We will write to you after Golden Week.",
+        "Our fair-trade bottles are popular.",
+        "Show me the bottle you like. We Show samples.",
+        "It was a pleasure to meet you at <SHOW> and at our booth.",
+    ],
+)
+def test_ordinary_uses_of_show_fair_and_week_pass(text):
+    assert check(text, PLAIN) == set()
+
+
+@pytest.mark.parametrize("text", ["We will write next week.", "We will write this week."])
+def test_next_week_is_not_a_show(text):
+    """相对日期由 relative_date 拦（PO 2026-12-25：不改），不是展会规则。"""
+    assert check(text, PLAIN) == {"relative_date"}
+
+
+@pytest.mark.parametrize(
+    ("subject", "rules"),
+    [
+        ("A Fair Price for Your Bottle Order", set()),
+        ("We Will Show You Our Bottles", set()),
+        ("Bottles From the Gift Fair", {"show_name"}),
+        ("After the Shenzhen Expo", {"show_name"}),
+        # 已知限制：主题里首字母大写的 Show 分不清是名称还是动词。
+        ("Bottles From the Sample Gift Show", set()),
+    ],
+)
+def test_show_words_in_a_title_case_subject(subject, rules):
+    assert check("Thank you.", PLAIN, subject) == rules
+
+
+def test_a_made_up_week_is_a_known_limit():
+    assert check("We met at the Sample Home Gift Week.", PLAIN) == set()
+
+
+@pytest.mark.parametrize("product", ["展会用展示架", "exhibition stands", "Trade Show banners"])
+def test_sellers_of_show_equipment_can_still_get_a_draft(product):
+    facts = EmailFacts(product=product)
+    assert check("Our stands suit every exhibition and trade fair.", facts) == set()
+
+
+def test_shower_products_are_not_show_equipment():
+    assert check("We met at the expo.", EmailFacts(product="shower curtain")) == {"show_name"}
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["<show>", "< SHOW >", "<SHOW_NAME>", "&lt;SHOW&gt;", "＜SHOW＞", "<SHOW", "SHOW"],
+)
+def test_a_garbled_token_is_rejected(token):
+    # 产品里有 shower：缩写规则会把 SHOW 当成输入里有的，所以占位符规则自己要查。
+    assert "placeholder" in check(f"We met at {token}.", EmailFacts(product="shower curtain"))
+    assert "placeholder" in check("Thank you.", PLAIN, f"After {token}")
+
+
+def test_bare_show_compares_whole_words_in_the_record():
+    assert "placeholder" in check("We met at SHOW.", EmailFacts(product="SHOWER curtain"))
+
+
+def test_show_in_capitals_from_the_record_is_not_a_garbled_token():
+    facts = EmailFacts(product="LED SHOW light")
+    assert check("You asked about our LED SHOW light.", facts) == set()

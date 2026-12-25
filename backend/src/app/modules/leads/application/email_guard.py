@@ -22,7 +22,8 @@ from decimal import Decimal
 
 @dataclass(frozen=True)
 class EmailFacts:
-    """给模型的全部事实；不在这里的资料（联系方式、备注、目标价等）模型看不到。"""
+    """给模型的全部事实；不在这里的资料（联系方式、备注、目标价、展会名称等）
+    模型看不到。"""
 
     company: str | None = None
     product: str | None = None
@@ -31,7 +32,6 @@ class EmailFacts:
     delivery_requirement: str | None = None
     next_action: str | None = None
     follow_up_date: date | None = None
-    exhibition_name: str | None = None
 
 
 #: 规则代号 → 重写时告诉模型的话。只说规则，不回传模型写的原文（可能含注入的指令）。
@@ -43,7 +43,8 @@ RULE_HINTS = {
     "link": "写了网址或邮箱地址",
     "attachment": "提到了附件，这封邮件没有附件",
     "acronym": "用了输入里没有的英文缩写",
-    "show_name": "写了输入里没有的展会名称；没有英文名称时写 the recent trade show",
+    "show_name": "自己写了展会，提到展会时只能写 <SHOW>",
+    "placeholder": "展会的记号写错了，必须一字不差写成 <SHOW>",
     "language": "正文不是英文",
     "layout": "写了称呼、落款或方括号，这些由程序添加",
     "price": "提到了输入里没有的价格或币种",
@@ -167,36 +168,66 @@ _WORD_SCALES = {"dozen": 12, "hundred": 100, "thousand": 1000, "million": 10**6}
 _ANY_WORD = "|".join((*_WORDS, *_WORD_SCALES))
 _WORD_NUMBER = re.compile(rf"\b(?:{_ANY_WORD})s?\b(?:[\s-]+(?:and\s+)?(?:{_ANY_WORD})s?\b)*")
 
-# 展会名称的样子：首字母大写的词 + Fair、Expo 等。小写的 show 是常用动词，只认 trade show。
-_SHOW_NAME = re.compile(
-    r"((?:\b[A-Z][\w&'’-]*[ \t]+(?:(?:and|of|&)[ \t]+)?)+)"
-    r"((?:[Tt]rade[ \t]+)?(?:[Ff]air|[Ee]xpo|[Ee]xposition|[Ee]xhibition|Show|Messe)|trade show)\b"
+#: 模型写展会时只能用这个记号，程序再换成名称或泛称（架构师 2026-12-25）。
+#: 不用花括号（OpenRouter 的系统提示词是模板）和方括号（``layout`` 规则不许出现）。
+SHOW_TOKEN = "<SHOW>"
+
+# 哪些写法算提到展会：只算几乎不可能有别的意思的写法，拿不准就不算（架构师 2026-12-25）。
+# week、festival、conference、forum、market 从不算：Golden Week 在外贸邮件里很常见。
+_EVENT = re.compile(
+    r"\b(?:expos?|expositions?|exhibitions?|messe|trade[ -]?shows?|trade[ -]?fairs?)\b", re.I
 )
-#: 出现在名称前面、本身不算名称的词（句首和标题里会大写）。
-_NOT_A_NAME = frozenset(
-    "a an the this that our your we at in on from after since during recent last trade "
-    "following follow-up up meeting visiting thank thanks and of".split()
+# “at the fair.”“the gift fair in Shenzhen”：fair 后面是结尾、标点或 in、at 等词。
+# 连字符不算标点（fair-trade）。前一个词单独取出来，用来排除形容词“that sounds fair”。
+_FAIR = re.compile(
+    r"(?:([\w'’]+)[ \t]+)?\bfair\b"
+    r"(?=\s*(?:$|[.,;:!?()\"“”'’…–—/]|(?:in|at|on|last|this|where|when)\b))",
+    re.I,
 )
+_ADJECTIVE_AFTER = frozenset(
+    "be is are was were seem seems sound sounds look looks only very quite perfectly more as not "
+    "and it's that's they're we're isn't aren't wasn't weren't".split()
+)
+_NAMED_FAIR = re.compile(r"\b[A-Z][\w'’&-]*[ \t]+Fair\b(?!-)")
+_NAMED_SHOW = re.compile(r"\b[A-Z][\w'’&-]*[ \t]+Show\b")
+_SENTENCE_START = re.compile(r"(?:^|[.!?:\n])[\s\"“”'’(]*$")
+#: 客户的产品就是展会用品时，不查展会写法，否则这类客户永远写不出草稿。
+_SHOW_PRODUCT = re.compile(rf"{_EVENT.pattern}|\b(?:fair|show)\b|展会|展览|博览|会展", re.I)
 
 
-def _show_name_known(before: str, kind: str, source: str) -> bool:
-    """“the Recent Trade Show”这类泛称放行；其他名称必须在输入里逐字出现（不分大小写）。"""
-    words = before.split()
-    while words and words[0].lower() in _NOT_A_NAME:
-        words.pop(0)
-    name = " ".join([*words, *kind.split()]).lower()
-    return not words or name in " ".join(source.split()).lower()
+def _mentions_show(text: str, *, subject: bool) -> bool:
+    """文字里是否自己写了展会；调用前已拿掉记号和公司名称。主题常用首字母大写，规则更松。"""
+    if _EVENT.search(text):
+        return True
+    for match in _FAIR.finditer(text):
+        before = (match[1] or "").lower().replace("’", "'")
+        if before not in _ADJECTIVE_AFTER:
+            return True
+    if subject:
+        return False
+    return bool(_NAMED_FAIR.search(text)) or any(
+        not _SENTENCE_START.search(text[: match.start()]) for match in _NAMED_SHOW.finditer(text)
+    )
+
+
+def _token_garbled(text: str, record: str) -> bool:
+    """拿掉正确的记号后还有尖括号，或只剩 SHOW：换不成名称，不能发给客户。
+
+    SHOW 要在这里查：缩写规则按“输入里出现过这几个字母”放行，产品是 shower curtain 时就漏掉了。
+    """
+    bare = re.search(r"\bSHOW\b", text) and not re.search(r"\bSHOW\b", record)
+    return bool(bare or re.search(r"[<>]|&[lg]t;", text))
 
 
 def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[str]:
     """返回违反的规则代号（``RULE_HINTS`` 的键），没有重复；空列表表示通过。"""
-    letter = _normalize("\n".join([subject, *paragraphs]))
-    # 展会名称要在拿掉已知名称之前查，否则“China Canton Fair”只剩 China，看不出是补全的。
-    shows = _SHOW_NAME.findall(letter)
-    # 照写公司或展会名称总是允许的（PO Q6），先拿掉，免得名称里的词被当成承诺或中文正文。
-    for name in (facts.company, facts.exhibition_name):
-        if name:
-            letter = re.sub(re.escape(_normalize(name)), " ", letter, flags=re.IGNORECASE)
+    # 先拿掉展会记号，再转半角：全角的“＜SHOW＞”程序换不掉，要留下来被查出。
+    parts = [_normalize(text.replace(SHOW_TOKEN, " ")) for text in (subject, *paragraphs)]
+    if facts.company:
+        # 照写公司名称总是允许的，先拿掉，免得名称里的词被当成承诺、展会或中文正文。
+        company = re.compile(re.escape(_normalize(facts.company)), re.IGNORECASE)
+        parts = [company.sub(" ", part) for part in parts]
+    letter = "\n".join(parts)
     record = _normalize(
         "\n".join(
             filter(
@@ -211,12 +242,11 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
             )
         )
     )
-    # 名称可以提供数字和缩写（展会年份），不能证明承诺（公司名里有 Free 不代表免费）。
+    # 公司名称可以提供数字和缩写，不能证明承诺（名称里有 Free 不代表免费）。
     everything = "\n".join(
         [
             record,
             _normalize(facts.company or ""),
-            _normalize(facts.exhibition_name or ""),
             facts.follow_up_date.isoformat() if facts.follow_up_date else "",
         ]
     )
@@ -232,7 +262,9 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
         "link": bool(_LINK.search(letter)),
         "attachment": bool(_ATTACHMENT.search(letter)),
         "acronym": any(not _acronym_known(a, everything) for a in _ACRONYM.findall(letter)),
-        "show_name": any(not _show_name_known(*show, everything) for show in shows),
+        "show_name": not _SHOW_PRODUCT.search(_normalize(facts.product or ""))
+        and any(_mentions_show(part, subject=index == 0) for index, part in enumerate(parts)),
+        "placeholder": _token_garbled(letter, everything),
         "language": bool(_NON_LATIN.search(letter)),
         "layout": bool(_LAYOUT.search(letter)),
     }

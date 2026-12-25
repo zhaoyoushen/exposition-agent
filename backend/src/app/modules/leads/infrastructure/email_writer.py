@@ -24,7 +24,7 @@ from pydantic import SecretStr, ValidationError
 
 from app.modules.leads.application.email_guard import EmailFacts
 from app.modules.leads.application.followup_email import EmailCopyV1, EmailWriteFailed, WrittenCopy
-from app.modules.leads.infrastructure.email_prompt import EMAIL_SYSTEM_V1, EMAIL_TEMPERATURE
+from app.modules.leads.infrastructure.email_prompt import EMAIL_SYSTEM_V2, EMAIL_TEMPERATURE
 from app.modules.leads.infrastructure.json_model import JsonModelAdapter, parsed_response
 from app.modules.leads.infrastructure.structured import rejection_code
 
@@ -82,7 +82,7 @@ class JsonEmailWriter:
                 ("system", "{system}\n只输出符合以下 JSON Schema 的 JSON 对象：\n{schema}"),
                 ("human", _HUMAN),
             ]
-        ).partial(system=EMAIL_SYSTEM_V1, schema=json.dumps(schema, ensure_ascii=False))
+        ).partial(system=EMAIL_SYSTEM_V2, schema=json.dumps(schema, ensure_ascii=False))
 
         async def call(value) -> dict:
             messages = [
@@ -122,7 +122,7 @@ class OpenRouterEmailWriter:
             openrouter_provider={"require_parameters": True},
         )
         return ChatPromptTemplate.from_messages(
-            [("system", EMAIL_SYSTEM_V1), ("human", _HUMAN)]
+            [("system", EMAIL_SYSTEM_V2), ("human", _HUMAN)]
         ) | model.with_structured_output(
             EmailCopyV1, method="json_schema", strict=True, include_raw=True
         )
