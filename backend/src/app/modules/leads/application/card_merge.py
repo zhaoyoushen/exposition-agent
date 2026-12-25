@@ -256,6 +256,25 @@ def _one_line(value: str) -> str:
     return " ".join(value.split())
 
 
+def omitted_notes(notes: str | None, card: CardFacts | None) -> list[str]:
+    """名片上因为备注放不下而没写进去的项（25-18）。
+
+    ``notes`` 是 AI 原值里的备注。备注里没有这一项、而且加上就超过上限，才算放不下：
+    用户以前自己删掉的不算。
+    """
+    if card is None:
+        return []
+    text = notes or ""
+
+    def left_out(name: str, label: str) -> bool:
+        value = getattr(card, name)
+        if not value or _note_value(text, label) is not None:
+            return False
+        return len(_set_note(text, label, _one_line(value))) > FIELD_LIMIT
+
+    return [name for name, label in NOTE_LABELS.items() if left_out(name, label)]
+
+
 # ---- 名片值的核对 ----
 
 

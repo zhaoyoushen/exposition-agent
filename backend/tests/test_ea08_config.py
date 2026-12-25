@@ -74,6 +74,15 @@ def _accepted(field: str) -> set[str]:
 def test_every_accepted_provider_has_a_data_flow_row():
     assert _accepted("stt_provider") <= set(data_flow.TRANSCRIPTION)
     assert _accepted("ai_provider") <= set(data_flow.EXTRACTION)
+    assert _accepted("card_recognizer") - {"disabled"} <= set(data_flow.CARD_RECOGNITION)
+
+
+def test_the_card_stub_is_refused_in_production_and_off_by_default():
+    assert settings().card_recognizer == "disabled"
+    enforce_startup_policies(settings(app_env="test", card_recognizer="stub"))
+    enforce_startup_policies(settings(app_env="production"))
+    with pytest.raises(UnsafeConfiguration):
+        enforce_startup_policies(settings(app_env="production", card_recognizer="stub"))
 
 
 def test_data_flow_rows():

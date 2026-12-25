@@ -125,10 +125,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.state.settings = settings
     application.state.audio_inspector = ProcessAudioInspector()
-    # 名片识别（EA-09）：还没有配置项，固定关闭；测试直接替换 state 里的识别器。
-    application.state.card_provider = "disabled"
+    # 名片识别（EA-09）：默认关闭；测试直接替换 state 里的识别器。
+    application.state.card_provider = settings.card_recognizer
     application.state.card_recognizer = create_card_recognizer(
-        application.state.card_provider, settings.app_env
+        application.state.card_provider, settings.app_env, settings.card_stub_file
     )
     application.state.card_slots = asyncio.Semaphore(MAX_CONCURRENT_RECOGNITIONS)
     application.state.extractor, application.state.summarizer = create_models(settings)

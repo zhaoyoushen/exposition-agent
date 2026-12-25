@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     stt_local_model_path: str = ""
     stt_local_threads: int = Field(default=4, ge=1, le=16)
     stt_local_language: Literal["zh", "en", "auto"] = "zh"
+    #: 名片识别（EA-09）。disabled：界面不显示“拍名片”；stub：本地替身，不识别图片，返回虚构文字，
+    #: 只能用在 development / test。真实提供方要等 owner 批准付费后再加。
+    card_recognizer: Literal["disabled", "stub"] = "disabled"
+    #: 替身的对照表（JSON：照片 SHA-256 → 文字）；为空时总是返回同一张虚构名片。
+    card_stub_file: str = ""
     database_url: SecretStr = SecretStr("")
     migration_database_url: SecretStr = SecretStr("")
     openrouter_api_key: SecretStr = SecretStr("")
@@ -98,7 +103,8 @@ def enforce_startup_policies(settings: Settings) -> None:
     """启动前的配置检查（架构师 Q15、Q21）。不通过就抛异常，API 不启动。
 
     - ``CAPTURE_MAX_FUTURE_DAYS`` 不为 0 时 ``APP_ENV`` 必须正好是 development 或 test；
-    - ``APP_ENV=production`` 时 ``STT_PROVIDER`` 只能是 local_whisper 或 dashscope_fun_asr。
+    - ``APP_ENV=production`` 时 ``STT_PROVIDER`` 只能是 local_whisper 或 dashscope_fun_asr；
+    - ``CARD_RECOGNIZER=stub`` 时 ``APP_ENV`` 必须是 development 或 test：替身返回虚构联系人。
     """
     if settings.capture_max_future_days and settings.app_env not in TEST_CLOCK_ENVIRONMENTS:
         raise UnsafeConfiguration(
@@ -108,4 +114,9 @@ def enforce_startup_policies(settings: Settings) -> None:
     if settings.app_env == "production" and settings.stt_provider not in PRODUCTION_STT_PROVIDERS:
         raise UnsafeConfiguration(
             "STT_PROVIDER must be local_whisper or dashscope_fun_asr when APP_ENV is production."
+        )
+    if settings.card_recognizer == "stub" and settings.app_env not in TEST_CLOCK_ENVIRONMENTS:
+        raise UnsafeConfiguration(
+            "CARD_RECOGNIZER=stub returns fictional contacts; it is only allowed when APP_ENV is "
+            "development or test."
         )

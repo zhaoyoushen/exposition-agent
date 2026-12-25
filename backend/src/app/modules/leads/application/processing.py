@@ -27,6 +27,8 @@ from dataclasses import asdict, dataclass, field
 from typing import Literal
 from uuid import UUID, uuid4
 
+from app.modules.leads.application.card_contracts import CARD_PROMPT_VERSION, CARD_SCHEMA_VERSION
+from app.modules.leads.application.card_run import CardPlan, is_card, plan_card
 from app.modules.leads.application.context import ContextBuilder
 from app.modules.leads.application.contracts import ExtractionInput, version_family
 from app.modules.leads.application.ports import LeadRepository
@@ -127,16 +129,21 @@ def take_batch(uncovered: list[dict]) -> list[dict]:
 
 @dataclass
 class Baseline:
-    """客户当前的基线：待确认草稿（可能没有）、已确认草稿的记录集合、基线草稿的记录集合。"""
+    """客户当前的基线：待确认草稿（可能没有）、已确认草稿的记录集合、基线草稿的记录集合。
+
+    ``draft``：基线草稿本身（待确认的，没有时是已确认的）；名片的值从它带到新草稿（EA-09）。
+    """
 
     pending: dict | None
     confirmed_ids: frozenset[str]
     included_ids: frozenset[str]
+    draft: dict | None = None
 
 
 async def load_baseline(repo: LeadRepository, lead: dict) -> Baseline:
     pending = await repo.pending(lead["id"])
     confirmed_ids: frozenset[str] = frozenset()
+    confirmed = None
     if lead.get("confirmed_draft_id"):
         confirmed = await repo.draft(lead["confirmed_draft_id"])
         confirmed_ids = frozenset(str(i) for i in confirmed["included_message_ids"] or [])
@@ -145,7 +152,7 @@ async def load_baseline(repo: LeadRepository, lead: dict) -> Baseline:
         if pending
         else confirmed_ids
     )
-    return Baseline(pending, confirmed_ids, included)
+    return Baseline(pending, confirmed_ids, included, pending or confirmed)
 
 
 @dataclass(frozen=True)
@@ -156,24 +163,40 @@ class Prepared:
     plan: SummaryPlan
     prompt_version: str
     schema_version: str
+    card: CardPlan = CardPlan()
+
+    def card_versions(self) -> dict:
+        """写进 ``context_snapshot``：这次运行用了哪一版名片提取；没有名片时不写。"""
+        if not self.card.card_text:
+            return {}
+        return {
+            "card_prompt_version": CARD_PROMPT_VERSION,
+            "card_schema_version": CARD_SCHEMA_VERSION,
+        }
 
 
 async def prepare_input(
-    repo: LeadRepository, lead: dict, inputs: list[dict], pending: dict | None, extractor
+    repo: LeadRepository, lead: dict, inputs: list[dict], baseline: Baseline, extractor
 ) -> Prepared:
     """按现有规则建输入：基线、新记录、历史（第一条输入之前）、摘要计划。
 
     ``prompt_version``/``schema_version`` 与 EA-05 之前 ``process`` 的选择完全相同，
     所以运行行上的版本如实，也不用进 UPDATE 授权。基线资料不合规时抛
     ``Conflict(STORED_DATA_INVALID)``。
+
+    名片（EA-09）：名片文字不进口述的 ``content``，单独放在 ``Prepared.card``。这一批只有名片时
+    不调用口述提取，``source`` 只用来留下运行的快照，版本号就是名片提取自己的。
     """
+    pending = baseline.pending
+    card = plan_card(inputs, baseline.draft, pending) if repo.stores_card_facts else CardPlan()
+    spoken = [item for item in inputs if not (card.card_text and is_card(item))]
     conversation_id = lead["conversation_id"]
     first = inputs[0]["sequence"]
     exhibition = await repo.exhibition(lead["exhibition_id"])
     team = await repo.team_context()
     previous = await repo.messages(conversation_id, before=first, limit=10)
     source = ContextBuilder().build(
-        inputs,
+        spoken or inputs,
         lead,
         pending,
         exhibition,
@@ -191,7 +214,9 @@ async def prepare_input(
     else:
         prompt = family.update
     schema = family.patch_schema if source.baseline is not None else family.new_schema
-    return Prepared(source, plan, prompt, schema)
+    if card.card_only:
+        prompt, schema = CARD_PROMPT_VERSION, CARD_SCHEMA_VERSION
+    return Prepared(source, plan, prompt, schema, card)
 
 
 @dataclass
@@ -258,7 +283,7 @@ async def reconcile(
         "attempt_no": attempt_no,
     }
     try:
-        prepared = await prepare_input(repo, lead, batch, baseline.pending, extractor)
+        prepared = await prepare_input(repo, lead, batch, baseline, extractor)
     except Conflict as exc:
         # 建输入只读数据库；Conflict 表示存量数据有问题（不合规的资料、异常的序号）。
         logger.warning("processing_input_failed lead_id=%s error_type=%s", lead["id"], exc.code)
@@ -279,7 +304,7 @@ async def reconcile(
         attempt_id or uuid4(),
         extractor.model_id,
         prepared.prompt_version,
-        {**asdict(prepared.source), **snapshot},
+        {**asdict(prepared.source), **prepared.card_versions(), **snapshot},
         attempt_no=attempt_no,
         schema_version=prepared.schema_version,
     )

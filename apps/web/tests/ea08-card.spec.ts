@@ -409,3 +409,45 @@ test("核对文字：同组的录音和名片是一项，一起提交", async ({
     ],
   });
 });
+
+test("同组后到的名片：默认选中同一位客户，点“确认归属”才提交", async ({ page }) => {
+  const LEAD = "1ead0000-0000-4000-8000-000000000018";
+  const card = {
+    id: "a0000000-0000-4000-8000-000000000001",
+    content: CARD_TEXT,
+    original_content: CARD_TEXT,
+    capture_kind: "card",
+    capture_group_id: "9a000000-0000-4000-8000-000000000001",
+    captured_at: "2026-03-12T09:15:00Z",
+    created_by: USER_ID,
+    is_mine: true,
+    resolution: "needs_selection",
+    suggested_customer: {
+      lead_id: LEAD,
+      company: "Nordlicht Haushalt GmbH",
+      contact_name: "Lena Vogt",
+      captured_at: "2026-03-12T09:14:00Z",
+      capture_kind: "voice",
+    },
+  };
+  const state = backend({ review: [card] });
+  await open(page, state, "/inbox");
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /Lena Vogt/ })
+    .click();
+  await expect(
+    page.getByText("这张名片和 10:14 的录音是一起拍的，默认补充给 Lena Vogt。"),
+  ).toBeVisible();
+  await expect(page.getByRole("radio", { name: /补充给 Lena Vogt/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: "换一位" })).toBeVisible();
+  expect(state.reviews).toHaveLength(0);
+  await shoot(page, "16-late-half");
+  await page.getByRole("button", { name: "确认归属" }).click();
+  await expect.poll(() => state.reviews.length).toBe(1);
+  expect(state.reviews[0]).toMatchObject({
+    target: "existing",
+    records: [{ message_id: card.id, content: CARD_TEXT }],
+  });
+  expect(JSON.stringify(state.reviews[0])).toContain(LEAD);
+});

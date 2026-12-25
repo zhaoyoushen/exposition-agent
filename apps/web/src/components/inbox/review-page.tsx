@@ -12,6 +12,7 @@
  * “没能确认是否提交成功”，主按钮“重新确认”只再查一次、不重新提交。文字一直保留在页面上。
  *
  * 一起记的录音（或打字）和名片是一项（EA-09）：每条一个文字框，一个归属，一起提交。
+ * 另一半已经先分给客户时，后到的这一半默认选同一位客户，按钮是“确认归属”，仍要用户点（25-09）。
  *
  * 从“展会笔记”打开时，第三项“只是展会笔记，不是客户”已选中；改选别的再开始整理就完成分配。
  */
@@ -27,6 +28,7 @@ import {
   submitReview,
   type PendingRecord,
   type ReviewTarget,
+  type SuggestedCustomer,
 } from "@/lib/pending-api";
 import { readFailureText } from "@/lib/request-failure";
 import { checkReceipt, createSubmission, submitWithReceipt } from "@/lib/submission";
@@ -148,8 +150,17 @@ function ReviewForm({
   const router = useRouter();
   const record = records[0];
   const [texts, setTexts] = useState(() => records.map((item) => item.content));
-  const [choice, setChoice] = useState<Choice>(fromNotes ? "note" : "new");
-  const [customer, setCustomer] = useState<ChosenCustomer | null>(null);
+  const suggested =
+    (fromNotes ? null : records.find((item) => item.suggested_customer)?.suggested_customer) ??
+    null;
+  const [choice, setChoice] = useState<Choice>(fromNotes ? "note" : suggested ? "existing" : "new");
+  const [customer, setCustomer] = useState<ChosenCustomer | null>(
+    suggested && {
+      leadId: suggested.lead_id,
+      contactName: suggested.contact_name,
+      company: suggested.company,
+    },
+  );
   const [picking, setPicking] = useState(false);
   const [missingCustomer, setMissingCustomer] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
@@ -213,7 +224,9 @@ function ReviewForm({
           ? "重新确认"
           : outcome.kind === "not_done"
             ? "再提交一次"
-            : "文字没问题，开始整理";
+            : suggested
+              ? "确认归属"
+              : "文字没问题，开始整理";
 
   return (
     <>
@@ -240,6 +253,7 @@ function ReviewForm({
             {outcome.reason}改过的文字还在这一页。
           </Banner>
         ) : null}
+        {suggested ? <SuggestionNote record={record} suggested={suggested} zone={zone} /> : null}
         {records.map((item, i) => (
           <RecordText
             key={item.id}
@@ -357,6 +371,39 @@ const TEXT_TITLE: Record<PendingRecord["capture_kind"], string> = {
   text: "打字的内容",
   card: "名片上识别出的文字",
 };
+
+const THIS_RECORD: Record<PendingRecord["capture_kind"], string> = {
+  voice: "这段录音",
+  text: "这条打字记录",
+  card: "这张名片",
+};
+const OTHER_RECORD: Record<PendingRecord["capture_kind"], string> = {
+  voice: "录音",
+  text: "打字记录",
+  card: "名片",
+};
+
+/** 同组后到（25-09）：说明为什么已经选好了客户。 */
+function SuggestionNote({
+  record,
+  suggested,
+  zone,
+}: {
+  record: PendingRecord;
+  suggested: SuggestedCustomer;
+  zone?: string;
+}) {
+  const name = suggested.contact_name || suggested.company || "这位客户";
+  // 同一天只写“10:14”；补录或跨过午夜时带上日期，不然会看错是哪天。
+  const [day, clock] = formatShortTime(suggested.captured_at, zone).split(" ");
+  const sameDay = formatShortTime(record.captured_at, zone).startsWith(`${day} `);
+  return (
+    <p className="m-0 rounded-md border-l-4 border-flow bg-flow-tint px-3.5 py-3 text-body text-flow-ink [overflow-wrap:anywhere]">
+      {THIS_RECORD[record.capture_kind]}和 {sameDay ? clock : `${day} ${clock}`} 的
+      {OTHER_RECORD[suggested.capture_kind]}是一起拍的，默认补充给 {name}。
+    </p>
+  );
+}
 
 /** 一条记录的文字框；`titled` 时标题写清来源（25-07、25-08）。 */
 function RecordText({

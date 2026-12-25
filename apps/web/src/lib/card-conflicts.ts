@@ -80,6 +80,25 @@ export function chooseSource(
   return text.trim() ? `${text.trimEnd()}\n${chosen}` : chosen;
 }
 
+type SourceKind = "voice" | "text" | "card";
+
+export const SOURCE_KIND_LABEL: Record<SourceKind, string> = {
+  voice: "录音",
+  text: "打字",
+  card: "名片",
+};
+
+/** “看原文：录音 1 段 · 名片 1 张”；有记录没带采集方式时（旧服务器）只写条数。 */
+export function sourcesLabel(kinds: (SourceKind | undefined)[]): string {
+  if (kinds.some((kind) => !kind)) return `${kinds.length} 条记录`;
+  const units: Record<SourceKind, string> = { voice: "段", text: "条", card: "张" };
+  return (["voice", "text", "card"] as const)
+    .map((kind) => ({ kind, count: kinds.filter((item) => item === kind).length }))
+    .filter(({ count }) => count > 0)
+    .map(({ kind, count }) => `${SOURCE_KIND_LABEL[kind]} ${count} ${units[kind]}`)
+    .join(" · ");
+}
+
 const OMITTED_LABEL: Record<string, string> = { ...EXTRA_LABEL, target_markets: "目标市场" };
 
 /** 备注（或联系方式）放不下时列出没写进去的几项；没有时返回 null（25-18）。 */

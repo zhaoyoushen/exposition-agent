@@ -11,6 +11,7 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import { ApiError } from "@/lib/api-client";
+import { omittedText, SOURCE_KIND_LABEL, sourcesLabel } from "@/lib/card-conflicts";
 import {
   DATE_CORRECTED_HINT,
   type DraftConflict,
@@ -46,6 +47,7 @@ import { FieldError } from "../ui/field";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
 import { StatusChip } from "../ui/status-chip";
+import { CardConflicts } from "./card-conflicts";
 import { MultiCustomerBlock } from "./multi-customer-block";
 import { PromptDecidedSheet, type DecidedSnapshot } from "./prompt-decided";
 import { SplitSheet } from "./split-sheet";
@@ -585,22 +587,38 @@ export function DraftReview({
               focusRing,
             )}
           >
-            看原文：{sources.length} 条记录
+            看原文：{sourcesLabel(sources.map((message) => message.capture_kind))}
             <span aria-hidden="true" className="text-meta">
               ▾
             </span>
           </summary>
           <div className="grid gap-3 px-4 pb-4">
             {sources.map((message) => (
-              <p
-                key={message.id}
-                className="m-0 text-body whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]"
-              >
-                {message.content}
-              </p>
+              <div key={message.id} className="grid gap-0.5">
+                {message.capture_kind ? (
+                  <p className="m-0 text-meta font-semibold text-ink">
+                    {SOURCE_KIND_LABEL[message.capture_kind]}
+                  </p>
+                ) : null}
+                <p className="m-0 text-body whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
+                  {message.content}
+                </p>
+              </div>
             ))}
           </div>
         </details>
+      ) : null}
+      {draft.source_conflicts?.length ? (
+        // 改选就是改字段：和下面的字段一样，提交期间不能改。
+        <fieldset disabled={locked} className="m-0 mt-4 min-w-0 border-0 p-0">
+          <CardConflicts
+            conflicts={draft.source_conflicts}
+            values={fields}
+            onChange={setField}
+            readOnly={!editable}
+            deciderName={draft.confirmer_name}
+          />
+        </fieldset>
       ) : null}
       <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
         <legend className="sr-only">客户资料</legend>
@@ -618,6 +636,7 @@ export function DraftReview({
                   editable={editable}
                   edited={edited.has(field)}
                   dateHint={field === "follow_up_date" && dateHint}
+                  hint={field === "notes" ? omittedText(draft.omitted_notes ?? []) : null}
                   onChange={setField}
                 />
               ))}
@@ -773,6 +792,7 @@ function FieldRow({
   editable,
   edited,
   dateHint,
+  hint = null,
   onChange,
 }: {
   field: FieldName;
@@ -780,6 +800,8 @@ function FieldRow({
   editable: boolean;
   edited: boolean;
   dateHint: boolean;
+  /** 字段下面的一行小字（名片内容放不下时，25-18）。 */
+  hint?: string | null;
   onChange: (field: FieldName, value: string) => void;
 }) {
   const value = fields[field] ?? "";
@@ -807,6 +829,7 @@ function FieldRow({
       {dateHint ? (
         <span className="text-meta font-semibold text-signal-ink">{DATE_CORRECTED_HINT}</span>
       ) : null}
+      {hint ? <span className="text-meta text-muted">{hint}</span> : null}
     </>
   );
   // 超限说明用公共的字段出错写法（红色“!”图标，tokens.md §6，PR #46）；放在 label 外面，

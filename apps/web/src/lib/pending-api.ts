@@ -25,6 +25,17 @@ export type PendingRecord = {
   /** 转交来的项录入人不是我（PO D4）：小字行加“李强 录入”。 */
   is_mine: boolean;
   resolution: "needs_selection" | "note" | "customer";
+  /** 同组的另一半已经分给这位客户（EA-09）：默认选中，不自动分配。 */
+  suggested_customer?: SuggestedCustomer | null;
+};
+
+export type SuggestedCustomer = {
+  lead_id: string;
+  company: string | null;
+  contact_name: string | null;
+  /** 另一半的记录时间和类型：“这张名片和 10:14 的录音是一起拍的”。 */
+  captured_at: string;
+  capture_kind: "voice" | "text" | "card";
 };
 
 /**

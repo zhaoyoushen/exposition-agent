@@ -24,7 +24,8 @@ from uuid import UUID, uuid4
 from pydantic import ValidationError
 
 from app.modules.identity.domain.actor import Actor, require_creator_or_admin, require_epoch
-from app.modules.leads.application.context import merge_changes
+from app.modules.leads.application.card_contracts import dump_card_facts, dump_conflicts
+from app.modules.leads.application.card_run import run_extraction
 from app.modules.leads.application.contracts import (
     DETECTING_PROMPT_VERSIONS,
     ExportRow,
@@ -38,7 +39,6 @@ from app.modules.leads.application.processing import (
     START_DELAY_SECONDS,
     SUPERSEDED,
     CustomerProcessing,
-    Prepared,
     Reconciled,
     auto_retry_delay,
     customer_processing,
@@ -444,10 +444,12 @@ class LeadService:
     async def _pending_groups(repo, exhibition_id: UUID, names: dict[UUID, str] | None) -> dict:
         await repo.exhibition(exhibition_id)
         names = names or {}
+        suggested = await repo.suggested_customers(exhibition_id)
         review = [
             {
                 **message_view(repo.actor, row, names=names),
                 "is_mine": row["created_by"] == repo.actor.user_id,
+                "suggested_customer": suggestion_view(suggested.get(row["id"])),
             }
             for row in await repo.pending_notes(exhibition_id, "needs_selection")
         ]
@@ -559,7 +561,8 @@ class LeadService:
 
         - 开始（短事务，锁客户）：运行仍是 running；基线指纹没变就写 started_at（租约开始），
           变了就换成同一 attempt_no 的新运行，这次不调用模型；
-        - 模型（不持有事务，75 秒预算）：先摘要，再提取；
+        - 模型（不持有事务，75 秒预算）：先摘要，再提取；有名片时再加一次名片提取（EA-09），
+          口述、名片共用这 75 秒，任何一次失败整次运行就失败；
         - 结束（短事务，锁客户）：运行仍是 running、基线没变才保存草稿；然后恢复第 2 节的规则
           （成功后还有没整理的记录就登记下一批；可自动重试的失败登记下一次尝试）。
 
@@ -580,16 +583,18 @@ class LeadService:
         failed_calls, failed_usage = 0, {}
         try:
             async with asyncio.timeout(75):
-                source = await update_summary(
-                    self.unit,
-                    self.summarizer,
-                    lead["id"],
-                    lead["conversation_id"],
-                    run["id"],
-                    prepared.source,
-                    prepared.plan,
-                )
-                result = await self.extractor.extract(source)
+                source = prepared.source
+                if not prepared.card.card_only:
+                    source = await update_summary(
+                        self.unit,
+                        self.summarizer,
+                        lead["id"],
+                        lead["conversation_id"],
+                        run["id"],
+                        prepared.source,
+                        prepared.plan,
+                    )
+                result = await run_extraction(self.extractor, source, prepared.card)
         except TimeoutError:
             error = "EXTRACTION_TIMEOUT"
         except ExtractionFailed as exc:
@@ -603,7 +608,6 @@ class LeadService:
             await self._finish(
                 run,
                 lead,
-                prepared,
                 trigger,
                 result,
                 error,
@@ -626,14 +630,14 @@ class LeadService:
             run = await repo.run(run_id)
             if run["status"] != "running":
                 return None
-            pending = await repo.pending(lead["id"])
+            baseline = await load_baseline(repo, lead)
             snapshot = run["context_snapshot"] or {}
             ids = input_ids(run)
             inputs = await repo.messages_by_ids(lead["conversation_id"], ids)
             prepared = None
-            if same_fingerprint(snapshot, lead, pending) and len(inputs) == len(ids):
+            if same_fingerprint(snapshot, lead, baseline.pending) and len(inputs) == len(ids):
                 try:
-                    prepared = await prepare_input(repo, lead, inputs, pending, self.extractor)
+                    prepared = await prepare_input(repo, lead, inputs, baseline, self.extractor)
                 except Conflict:
                     prepared = None
             if (
@@ -655,7 +659,6 @@ class LeadService:
         self,
         run: dict,
         lead: dict,
-        prepared: Prepared,
         trigger: dict,
         result,
         error: str | None,
@@ -676,44 +679,39 @@ class LeadService:
                 if not same_fingerprint(run["context_snapshot"], current, baseline.pending):
                     values.update(error_code="CONTEXT_CHANGED")
                 else:
-                    try:
-                        fields = merge_changes(
-                            prepared.source.baseline, result.fields, result.changed_fields
-                        )
-                    except ValueError:
-                        values.update(error_code="INVALID_MODEL_OUTPUT")
-                    else:
-                        if baseline.pending:
-                            await repo.supersede(baseline.pending["id"])
-                        draft = await repo.new_draft(
-                            current,
-                            fields,
-                            trigger=trigger,
-                            included=[*baseline.included_ids, *input_ids(run)],
-                            ai=True,
-                        )
-                        values.update(status="succeeded", error_code=None, draft_id=draft["id"])
-                        # EA-12：v2 输出识别到两位及以上买方客户时，在保存草稿的同一事务里
-                        # 记下提示（运行代表的成员是 created_by）。v1 输出 customers 为 None。
-                        # v2 的检测按整批给客户数，不说客户来自哪条记录（QA EA-QA-24、协调者
-                        # 2026-12-24 方案 (b)）：新提示只挂在这一批里既没有决定、又从没被检测
-                        # 成功过的记录上。已决定的不再问、不会被拆（一条记录只有一个决定）；
-                        # 检测过的上次已经给过答案（1 位就没提示，2 位就有一条提示还在），整批
-                        # 里别的记录带来的客户不能算到它头上。一条都不剩就不插，也不动旧提示。
-                        if result.customers is not None and len(result.customers) >= 2:
-                            ids = input_ids(run)
-                            decided = await repo.decided_records(current["id"], ids)
-                            detected = await repo.detected_records(ids, DETECTING_PROMPT_VERSIONS)
-                            fresh = [i for i in ids if i not in decided and i not in detected]
-                            if fresh:
-                                await repo.delete_open_prompts_on(current["id"], fresh)
-                                await repo.insert_split_prompt(
-                                    current["id"],
-                                    run["id"],
-                                    fresh,
-                                    list(result.customers),
-                                    run["prompt_version"],
-                                )
+                    if baseline.pending:
+                        await repo.supersede(baseline.pending["id"])
+                    draft = await repo.new_draft(
+                        current,
+                        result.fields,
+                        trigger=trigger,
+                        included=[*baseline.included_ids, *input_ids(run)],
+                        ai=True,
+                        card_facts=dump_card_facts(result.card_facts),
+                        source_conflicts=dump_conflicts(result.conflicts),
+                    )
+                    values.update(status="succeeded", error_code=None, draft_id=draft["id"])
+                    # EA-12：v2 输出识别到两位及以上买方客户时，在保存草稿的同一事务里
+                    # 记下提示（运行代表的成员是 created_by）。v1 输出 customers 为 None。
+                    # v2 的检测按整批给客户数，不说客户来自哪条记录（QA EA-QA-24、协调者
+                    # 2026-12-24 方案 (b)）：新提示只挂在这一批里既没有决定、又从没被检测
+                    # 成功过的记录上。已决定的不再问、不会被拆（一条记录只有一个决定）；
+                    # 检测过的上次已经给过答案（1 位就没提示，2 位就有一条提示还在），整批
+                    # 里别的记录带来的客户不能算到它头上。一条都不剩就不插，也不动旧提示。
+                    if result.customers is not None and len(result.customers) >= 2:
+                        ids = input_ids(run)
+                        decided = await repo.decided_records(current["id"], ids)
+                        detected = await repo.detected_records(ids, DETECTING_PROMPT_VERSIONS)
+                        fresh = [i for i in ids if i not in decided and i not in detected]
+                        if fresh:
+                            await repo.delete_open_prompts_on(current["id"], fresh)
+                            await repo.insert_split_prompt(
+                                current["id"],
+                                run["id"],
+                                fresh,
+                                list(result.customers),
+                                run["prompt_version"],
+                            )
             await repo.finish_run(run["id"], values)
             if values["status"] == "succeeded":
                 await self._reconcile(repo, current, dispatch)
@@ -812,7 +810,11 @@ class LeadService:
             # 手工草稿包含的记录 = 已确认草稿包含的记录（EA-06b）。
             baseline = await load_baseline(repo, lead)
             draft = await repo.new_draft(
-                lead, lead["confirmed_data"], included=sorted(baseline.confirmed_ids)
+                lead,
+                lead["confirmed_data"],
+                included=sorted(baseline.confirmed_ids),
+                # 名片的值跟着资料走，之后的口述仍能和它比较（EA-09）。
+                card_facts=(baseline.draft or {}).get("card_facts"),
             )
             return await attach_split_prompt(
                 repo, lead, draft_view(repo.actor, draft, names), names
@@ -1141,8 +1143,27 @@ class LeadService:
 
 
 def _needs_action(groups: dict) -> int:
-    """角标和首页“等你处理”：需要重试 + 核对文字 + 确认资料，不含处理中（PO 2026-12-22）。"""
-    return len(groups["retry"]) + len(groups["review"]) + len(groups["confirm"])
+    """角标和首页“等你处理”：需要重试 + 核对文字 + 确认资料，不含处理中（PO 2026-12-22）。
+
+    一起记的录音（或打字）和名片算一项（EA-09）：按 ``capture_group_id`` 数，没有组的各自一项，
+    和界面上合并显示的结果一致。
+    """
+    review = {row["capture_group_id"] or row["id"] for row in groups["review"]}
+    return len(groups["retry"]) + len(review) + len(groups["confirm"])
+
+
+def suggestion_view(row: dict | None) -> dict | None:
+    """“这张名片和 10:14 的录音是一起拍的”需要的内容；只用于默认选中，不自动分配。"""
+    if row is None:
+        return None
+    shown = display_fields(row["candidate_data"] or row["confirmed_data"])
+    return {
+        "lead_id": row["lead_id"],
+        "company": shown["company"],
+        "contact_name": shown["contact_name"],
+        "captured_at": row["captured_at"],
+        "capture_kind": row["capture_kind"],
+    }
 
 
 def lead_view(actor: Actor, lead: dict, names: dict[UUID, str] | None = None) -> dict:

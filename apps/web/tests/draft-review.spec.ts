@@ -1529,3 +1529,100 @@ test("拆分遇到已作废的提示（SPLIT_PROMPT_STALE）：拆分面板关�
   await expect(page.getByText("这份草稿已有变化，请重新加载。")).toHaveCount(0);
   await expect(block.getByRole("alert")).toHaveCount(0);
 });
+
+/*
+ * EA-09 名片和口述不一致（states.md §3.2，样稿 25-10 至 25-18）。截图写到 docs/ux/screenshots/ea-09-review/。
+ * 名片内容是写死的，不代表识别过真实名片。
+ */
+const CARD_DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/ea-09-review");
+const CARD_MESSAGES = [
+  { ...message(1, "不来梅的 Nordlicht 公司，Lena Vogd，要收纳盒。"), capture_kind: "voice" },
+  {
+    ...message(2, "Lena Vogt\nNordlicht Haushalt GmbH\nlena.vogt@example.com"),
+    capture_kind: "card",
+  },
+];
+const NAME_CONFLICT = {
+  field: "contact_name",
+  target: "contact_name",
+  card: "Lena Vogt",
+  spoken: "Lena Vogd",
+  default: "card",
+};
+
+function cardLead(overrides: Draft = {}) {
+  return lead({
+    messages: CARD_MESSAGES,
+    draft: draft({
+      included_message_ids: CARD_MESSAGES.map((m) => m.id),
+      source_conflicts: [NAME_CONFLICT],
+      omitted_notes: [],
+      ...overrides,
+    }),
+  });
+}
+
+test("名片冲突：默认选名片，点口述就改字段；看原文标出来源", async ({ page }) => {
+  let confirmed: Record<string, unknown> | null = null;
+  await open(page, cardLead(), (route, method, p) => {
+    if (method === "GET") return false;
+    if (p.endsWith("/confirm")) confirmed = route.request().postDataJSON();
+    return apiError(route, 409, "DRAFT_CHANGED", "资料有更新。");
+  });
+  const block = page.getByRole("region", { name: "联系人：名片和口述不一致" });
+  await expect(block).toContainText("已按默认选好，不对的点另一个。");
+  await expect(block.getByRole("radio", { name: /Lena Vogt/ })).toBeChecked();
+  await noHorizontalOverflow(page);
+  await shoot(page, CARD_DIR, "12-conflict");
+  await block.getByText("Lena Vogd").click();
+  await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("Lena Vogd");
+  await page.getByLabel("联系人", { exact: true }).fill("Lena V.");
+  await expect(block).toContainText("你在下面填了别的内容。");
+  await block.getByText("Lena Vogt").click();
+  await expect(page.getByLabel("联系人", { exact: true })).toHaveValue("Lena Vogt");
+
+  const sources = page.getByText("看原文：录音 1 段 · 名片 1 张");
+  await sources.click();
+  await expect(page.getByText("Lena Vogd，要收纳盒。").first()).toBeVisible();
+  await shoot(page, CARD_DIR, "13-sources", sources);
+
+  // 有冲突也不拦确认。
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  await expect.poll(() => confirmed).not.toBeNull();
+});
+
+test("名片冲突：只读的人看得到、点不了", async ({ page }) => {
+  await open(page, cardLead({ can_edit: false, can_confirm: false }));
+  const block = page.getByRole("region", { name: "联系人：名片和口述不一致" });
+  await expect(block.getByRole("radio").first()).toBeDisabled();
+  await expect(block).toContainText("要由 王小雨 或管理员处理。");
+  await shoot(page, CARD_DIR, "14-conflict-readonly", block);
+});
+
+test("名片冲突和多位客户同时出现：多位客户在看原文上面，冲突在看原文下面", async ({ page }) => {
+  const body = multiLead({}, { source_conflicts: [NAME_CONFLICT] });
+  await open(page, body);
+  const tops = await Promise.all(
+    [
+      page.getByRole("region", { name: "这段记录里好像有 2 位客户" }),
+      page.getByText(/^看原文：/),
+      page.getByRole("region", { name: "联系人：名片和口述不一致" }),
+    ].map(async (item) => (await item.boundingBox())!.y),
+  );
+  expect([...tops].sort((a, b) => a - b)).toEqual(tops);
+});
+
+test("备注放不下：备注下面写没写进去的项", async ({ page }) => {
+  await open(
+    page,
+    cardLead({
+      candidate_data: { ...FIELDS, notes: "展位上聊了很久" },
+      source_conflicts: [],
+      omitted_notes: ["address", "website"],
+    }),
+  );
+  const line = page.getByText("备注放不下了：名片上的地址、网站没写进去，在“看原文”里能看到。");
+  await expect(line).toBeVisible();
+  await expect(page.getByText("名片和口述不一致")).toHaveCount(0);
+  await shoot(page, CARD_DIR, "15-notes-full", line);
+});
