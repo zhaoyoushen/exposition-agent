@@ -83,7 +83,19 @@ python examples/evaluate_extraction.py --run --provider deepseek --model deepsee
 - 两个新适配器默认关闭思考模式；不从思考文本或 Markdown 代码块中猜测 JSON。输出截断会被拒绝，事实是否正确仍需核对。
 - 切换不会重算已成功运行或已有摘要缓存。要比较供应商用独立回归报告；不要把复用结果误认为新模型已执行。
 
-## 5. 参考
+## 5. 代理：为什么客户端都从一个工厂来
+
+httpx 默认 `trust_env=True`，会自动读 `HTTP_PROXY` 等变量，类似 .NET `HttpClientHandler` 默认使用系统代理（`UseProxy=true`）。`shared/infrastructure/outbound.py` 统一关掉它，再按用途决定：
+
+```python
+http.async_client(Purpose.AUTH, timeout=10)       # 核对用户令牌：永远直连
+http.async_client(Purpose.OWN_SERVER, timeout=30) # Ollama：永远直连
+http.async_client(Purpose.PROVIDER, timeout=30)   # 外部供应商：只看 PROVIDER_HTTP_PROXY
+```
+
+和 `IHttpClientFactory` 的命名客户端相似，差异是这里不管理连接池，调用方用 `async with` 关闭。OpenRouter SDK 不传客户端时会自己建一个读代理变量的，所以同步、异步两个都要传（`openrouter_client.py`）。
+
+## 6. 参考
 
 - [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)
 - [DeepSeek 当前模型名](https://api-docs.deepseek.com/quick_start/pricing/)

@@ -3,10 +3,13 @@
 import httpx
 
 from app.modules.leads.infrastructure.json_model import JsonModelAdapter, post_json
+from app.shared.infrastructure.outbound import OutboundHttp, Purpose
 
 
 class OllamaAdapter(JsonModelAdapter):
     """不下载模型、不传云端密钥；上下文窗口显式配置，硬件不足时可能超时。"""
+
+    purpose = Purpose.OWN_SERVER  # 自己的服务器：永远不走代理
 
     def __init__(
         self,
@@ -14,8 +17,10 @@ class OllamaAdapter(JsonModelAdapter):
         model_id: str,
         prompt_version: str = "lead-extraction-v1",
         num_ctx: int = 16384,
+        *,
+        http: OutboundHttp | None = None,
     ):
-        super().__init__(model_id, prompt_version)
+        super().__init__(model_id, prompt_version, http=http)
         self.base_url, self.num_ctx = base_url.rstrip("/"), num_ctx
 
     async def complete(
