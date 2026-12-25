@@ -137,6 +137,9 @@ PLAIN = EmailFacts(product="玻璃瓶", next_action="寄样品，报价格")
         "Good luck with your exhibition.",
         "It was a pleasure to meet you at the trade show.",
         "The fair where we met was busy.",
+        "It was good to see you at the gift fair during our visit.",
+        "We spoke at the gift fair after lunch.",
+        "These are the bottles you know from the gift fair from our booth.",
         "Messe days are long.",
     ],
 )
@@ -173,6 +176,10 @@ def test_a_show_written_out_instead_of_the_token_is_rejected(text):
         "That is so fair.",
         "It is all fair.",
         "That seems too fair, pretty fair.",
+        "We offer a fair after-sales policy.",
+        "That seems fair after all.",
+        "It is only fair from our side.",
+        "The bottles are blue, as the photos show.",
         "Show me the bottle you like. We Show samples.",
         "It was a pleasure to meet you at <SHOW> and at our booth.",
     ],
@@ -232,6 +239,8 @@ def test_next_week_is_not_a_show(text):
         ("Shenzhen Gift Fair - Glass Bottles", {"show_name"}),
         ("Shenzhen Gift Fair – Glass Bottles", {"show_name"}),
         ("Shenzhen Gift Fair | Glass Bottles", {"show_name"}),
+        ("Shenzhen Gift Fair after Our Booth", {"show_name"}),
+        ("A Fair After-Sales Policy", set()),
         ("Fair-Trade Glass Bottles", set()),
     ],
 )
@@ -275,8 +284,20 @@ def test_the_only_fair_is_a_known_limit():
     assert check("It was the only fair.", PLAIN) == set()
 
 
-def test_a_made_up_week_is_a_known_limit():
-    assert check("We met at the Sample Home Gift Week.", PLAIN) == set()
+@pytest.mark.parametrize("text", ["We met at our family show.", "We met at the gift show."])
+def test_lowercase_show_is_a_known_limit(text):
+    """小写的 show 从不算：“as the photos show.”要能通过（架构师 2026-12-25）。"""
+    assert check(text, PLAIN) == set()
+    assert check("Thank you.", PLAIN, text) == set()
+
+
+@pytest.mark.parametrize(
+    "word", ["Week", "Market", "Festival", "Summit", "Convention", "Conference", "Forum"]
+)
+def test_made_up_names_with_other_event_words_are_a_known_limit(word):
+    text = f"We met at the Shenzhen Home Gift {word}"
+    assert check(text, PLAIN) == set()
+    assert check("Thank you.", PLAIN, text) == set()
 
 
 @pytest.mark.parametrize("product", ["展会用展示架", "exhibition stands", "Trade Show banners"])

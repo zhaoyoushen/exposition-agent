@@ -182,7 +182,9 @@ _EVENT = re.compile(
 # 前面必须紧挨着一个词（“honest, fair, and”和句首不算），取出来排除形容词“that sounds fair”。
 _FAIR = re.compile(
     r"([\w'’]+)[ \t]+fair\b"
-    r"(?=\s*(?:$|[.,;:!?()\"“”'’…–—/|]|(?<=\s)-\s|(?:in|at|on|last|this|where|when)\b))",
+    r"(?=\s*(?:$|[.,;:!?()\"“”'’…–—/|]|(?<=\s)-\s|(?:in|at|on|last|this|where|when)\b|"
+    # 后面带连字符的不算：“a fair after-sales policy”。
+    r"(?:during|after|from)\b(?!-)))",
     re.I,
 )
 _ADJECTIVE_AFTER = frozenset(
