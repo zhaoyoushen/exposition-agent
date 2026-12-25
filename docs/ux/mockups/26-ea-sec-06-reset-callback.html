@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>26 EA-SEC-06 验证码：找回密码和注册确认 · 展位信号样稿</title>
+<!-- 可选网络字体；离线时回退到系统中文字体，不影响阅读。 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+/* 方向 A「展位信号」设计令牌与组件。仅用于静态样稿，实现时映射到 apps/web/src/app/globals.css 的 @theme。 */
+:root {
+  --ink: #15282a;
+  --ink-2: #3d5150;
+  --muted: #5a6b66;
+  --paper: #eef2ee;
+  --surface: #ffffff;
+  --line: #d6ddd6;
+  --booth: #1d6b52;
+  --booth-deep: #0f4a38;
+  --booth-tint: #e3efe8;
+  --signal: #f2b705;
+  --signal-ink: #6b4e00;
+  --signal-tint: #fff4cc;
+  --flow: #2f6fb0;
+  --flow-tint: #e4eef8;
+  --alert: #c8372d;
+  --alert-tint: #fbe7e4;
+  --alert-ink: #a3271f;
+  --radius-s: 8px;
+  --radius-m: 14px;
+  --radius-l: 22px;
+  --font: "Barlow", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "Barlow Semi Condensed", "Barlow", var(--font);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  color: var(--ink);
+  background: #c9d2cc;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.board { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 32px 16px 64px; }
+.board-title { width: 100%; max-width: 1280px; margin: 0 auto; padding: 28px 16px 0; }
+.board-title h1 { font-size: 22px; margin: 0 0 6px; }
+.board-title p { margin: 0; color: var(--ink-2); max-width: 70ch; }
+.frame-wrap { display: grid; gap: 10px; justify-items: center; }
+.frame-caption { font-size: 14px; color: var(--ink-2); max-width: 390px; text-align: center; }
+.phone {
+  width: 390px; height: 844px; background: var(--paper); border-radius: 36px; overflow: hidden;
+  position: relative; display: flex; flex-direction: column;
+  box-shadow: 0 0 0 10px #15282a, 0 24px 60px rgba(21, 40, 42, 0.35);
+}
+.statusbar { height: 44px; display: flex; justify-content: space-between; align-items: center; padding: 0 26px; font-size: 14px; font-weight: 600; font-family: var(--font-num); }
+.scroll { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
+.scroll::-webkit-scrollbar { display: none; }
+
+/* 顶部上下文条：当前展会 + 同步状态，所有业务页一致 */
+.context-bar { display: flex; align-items: center; gap: 8px; padding: 6px 16px 10px; }
+.show-chip {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 6px 12px; border-radius: var(--radius-m);
+  background: var(--surface); border: 1px solid var(--line); text-align: left; font: inherit; color: inherit;
+}
+.show-chip strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.show-chip span { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sync-pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600; border: none; font-family: inherit; white-space: nowrap; }
+.sync-pill.ok { background: var(--booth-tint); color: var(--booth-deep); }
+.sync-pill.local { background: var(--signal-tint); color: var(--signal-ink); }
+.sync-pill.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.sync-pill.offline { background: #e2e6e3; color: var(--ink-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+/* 横幅：只用于需要行动的系统状态 */
+.banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius-m); margin: 4px 0 12px; font-size: 15px; }
+.banner p { margin: 0; flex: 1; }
+.banner b { display: block; }
+.banner.warn { background: var(--signal-tint); color: var(--signal-ink); border-left: 5px solid var(--signal); }
+.banner.alert { background: var(--alert-tint); color: #7d1f18; border-left: 5px solid var(--alert); }
+.banner.info { background: var(--flow-tint); color: #1d4874; border-left: 5px solid var(--flow); }
+.banner .act { font-weight: 700; color: inherit; background: none; border: none; font: inherit; font-weight: 700; text-decoration: underline; padding: 10px 0 10px 8px; margin: -10px 0; }
+
+/* 按钮：最小 48px 触控高度 */
+.btn { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; border-radius: var(--radius-m); font: inherit; font-weight: 600; border: none; cursor: pointer; text-decoration: none; }
+.btn.primary { background: var(--booth); color: #fff; }
+.btn.secondary { background: var(--surface); color: var(--booth-deep); border: 1.5px solid var(--booth); }
+.btn.ghost { background: transparent; color: var(--ink-2); }
+.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); } /* EA-UX-02 P1-5：原 #e4a59f 对白 2.06:1 */
+.btn.block { width: 100%; }
+.btn:focus-visible, .tab:focus-visible, .capture:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+
+/* 状态标签：颜色 + 图形 + 文字，三者同时出现，不只靠颜色 */
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.chip.local { background: var(--signal-tint); color: var(--signal-ink); }
+.chip.flow { background: var(--flow-tint); color: #1d4874; }
+.chip.review { background: #fff; color: var(--signal-ink); border: 1.5px solid var(--signal); }
+.chip.done { background: var(--booth-tint); color: var(--booth-deep); }
+.chip.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.chip.muted { background: #e6eae7; color: var(--ink-2); }
+.spin { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+
+/* 列表行 */
+.list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); align-items: center; color: inherit; text-decoration: none; }
+.row:last-child { border-bottom: none; }
+.row .title { font-weight: 700; font-size: 16px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* 列表行客户名最多两行（states.md 通用规则） */
+.row .meta { grid-column: 1 / -1; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.row .excerpt { grid-column: 1 / -1; font-size: 15px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.section-h { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 4px 8px; }
+.section-h h2 { font-size: 17px; margin: 0; }
+.section-h span { font-size: 14px; color: var(--muted); }
+
+/* 底部导航：四个固定入口，拇指区 */
+.tabbar { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px 22px; }
+.tab { display: grid; justify-items: center; gap: 2px; padding: 6px 0; font-size: 13px; color: var(--muted); text-decoration: none; position: relative; border-radius: var(--radius-s); }
+.tab svg { width: 24px; height: 24px; }
+.tab[aria-current="page"] { color: var(--booth-deep); font-weight: 700; }
+.tab[aria-current="page"]::before { content: ""; position: absolute; top: -7px; left: 30%; right: 30%; height: 3px; border-radius: 3px; background: var(--booth); }
+.badge { position: absolute; top: 0; left: 54%; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--signal); color: var(--ink); font-size: 12px; font-weight: 700; display: grid; place-items: center; font-family: var(--font-num); }
+
+/* 表单字段 */
+/* EA-UX-02 P1-4：字段整行可点（label 包住输入），行高 ≥ 56px */
+.field { display: grid; gap: 2px; padding: 8px 14px; min-height: 60px; border-bottom: 1px solid var(--line); cursor: text; }
+.field:last-child { border-bottom: none; }
+.field > span:first-child, .field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
+.field .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
+.field input, .field textarea { font: inherit; font-size: 16px; border: none; padding: 2px 0; color: var(--ink); background: transparent; width: 100%; }
+.field textarea { resize: none; }
+.card { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.group-h { font-size: 16px; font-weight: 600; margin: 18px 4px 8px; display: flex; justify-content: space-between; align-items: center; } /* EA-UX-02：原 15px 常规体像正文 */
+.group-h small { color: var(--muted); font-weight: 400; font-size: 14px; }
+
+/* 底部固定操作区 */
+.actionbar { padding: 10px 16px 26px; background: var(--surface); border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; align-items: center; }
+/* EA-UX-02 P1-10：底部操作栏和面板里的主操作 56px，次操作保持 48px */
+.actionbar .btn.primary, .sheet .btn.primary, .sheet .btn.danger-solid { min-height: 56px; }
+
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.topbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
+.topbar h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-btn { width: 48px; height: 48px; display: grid; place-items: center; border: none; background: none; border-radius: 50%; color: var(--ink); font: inherit; font-size: 30px; line-height: 1; }
+.icon-btn svg { width: 24px; height: 24px; }
+.sheet-scrim { position: absolute; inset: 0; background: rgba(21, 40, 42, 0.45); display: flex; align-items: flex-end; }
+.sheet { background: var(--surface); width: 100%; border-radius: var(--radius-l) var(--radius-l) 0 0; padding: 10px 18px 30px; }
+.sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 14px; }
+.sheet h2 { font-size: 20px; margin: 0 0 8px; }
+.sheet p { margin: 0 0 14px; color: var(--ink-2); }
+.toast { position: absolute; left: 16px; right: 16px; bottom: 100px; background: var(--ink); color: #fff; border-radius: var(--radius-m); padding: 14px 16px; display: flex; gap: 10px; align-items: center; font-size: 15px; box-shadow: 0 10px 30px rgba(21, 40, 42, 0.3); }
+.toast b { color: #9fe0c3; }
+@media (prefers-reduced-motion: no-preference) {
+  .pulse { animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(200, 55, 45, 0.45); } 100% { box-shadow: 0 0 0 22px rgba(200, 55, 45, 0); } }
+  .spin { animation: rot 0.9s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+}
+
+/* ---- EA-UX-02 新增：状态样式与修订后的令牌（只新增，不改上面已批准的值） ---- */
+:root {
+  --line-strong: #7c8c86;   /* 输入框边框：对白 3.53:1，满足 WCAG 1.4.11 非文字 3:1 */
+  --flow-ink: #1d4874;      /* 浅蓝底上的文字：对 flow-tint 8.01:1 */
+  --disabled-bg: #e6eae7;
+  --disabled-ink: #5a6b66;  /* 对 disabled-bg 4.64:1，禁用文字仍可读 */
+  --on-dark-2: #b9c6c2;     /* 深色录音屏次要文字：对 ink 8.71:1 */
+}
+.input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 10px 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.input.error { border: 2px solid var(--alert); }
+.err-text { display: flex; gap: 6px; align-items: flex-start; color: var(--alert-ink); font-size: 14px; margin: 6px 2px 0; }
+.err-text::before { content: "!"; flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%; background: var(--alert); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
+.btn.danger-solid { background: var(--alert); color: #fff; }
+.btn.danger-v2 { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); }
+.btn:disabled, .btn[aria-disabled="true"] { background: var(--disabled-bg); color: var(--disabled-ink); border-color: var(--disabled-bg); cursor: not-allowed; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"] .spin { width: 16px; height: 16px; border-width: 2.5px; }
+.btn.text { min-height: 44px; min-width: 44px; padding: 0 8px; background: none; color: var(--booth-deep); font-weight: 600; }
+.skel { background: #dfe5e0; border-radius: 6px; height: 14px; }
+.skel.w40 { width: 40%; } .skel.w60 { width: 60%; } .skel.w80 { width: 80%; } .skel.h20 { height: 20px; }
+.skel-row { display: grid; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line); }
+@media (prefers-reduced-motion: no-preference) {
+  .skel { animation: skel 1.4s ease-in-out infinite; }
+  @keyframes skel { 50% { opacity: 0.55; } }
+}
+.empty-state { text-align: center; padding: 36px 20px 20px; display: grid; gap: 10px; justify-items: center; }
+.empty-state h2 { font-size: 18px; margin: 0; }
+.empty-state p { margin: 0; color: var(--ink-2); font-size: 15px; max-width: 30ch; }
+.empty-state .btn { margin-top: 6px; }
+.state-block { background: var(--surface); border-radius: var(--radius-l); padding: 20px 18px; display: grid; gap: 10px; }
+.state-block h2 { font-size: 18px; margin: 0; }
+.state-block p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.state-icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 20px; }
+.state-icon.alert { background: var(--alert-tint); color: var(--alert-ink); }
+.state-icon.done { background: var(--booth-tint); color: var(--booth-deep); }
+.state-icon.flow { background: var(--flow-tint); color: var(--flow-ink); }
+.state-icon.local { background: var(--signal-tint); color: var(--signal-ink); }
+.toast.ok b { color: #9fe0c3; }
+.toast.fail { background: var(--alert-ink); }
+.toast.fail b { color: #fff; }
+.toast .btn.text { color: #fff; text-decoration: underline; margin-left: auto; }
+.lock-note { display: flex; gap: 8px; align-items: flex-start; background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
+.lock-note::before { content: ""; flex-shrink: 0; width: 14px; height: 16px; margin-top: 3px; border: 2px solid var(--ink-2); border-radius: 3px; border-top-width: 6px; }
+.long { overflow-wrap: anywhere; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin-bottom: 8px; display: grid; gap: 4px; }
+.timeline .t-h { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
+.timeline p { margin: 0; font-size: 15px; color: var(--ink-2); }
+.kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; padding: 14px 16px; font-size: 15px; }
+.kv dt { color: var(--muted); font-size: 14px; }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.steps { display: flex; gap: 6px; margin: 4px 0 14px; }
+.steps i { flex: 1; height: 4px; border-radius: 2px; background: #d6ddd6; }
+.steps i.on { background: var(--booth); }
+.meter { display: flex; gap: 4px; align-items: center; justify-content: center; height: 48px; }
+.meter i { width: 6px; border-radius: 3px; background: var(--booth); }
+.meter.dead i { background: #c3ccc6; height: 6px !important; }
+.banner .act { min-height: 44px; min-width: 44px; } /* 修订：原 43px，补足 44px 触控高度 */
+
+/* EA-UX-02 修订（PO 2026-12-22 同意改原样稿）：计时字号、录音屏、提示条图形、输入框边框 */
+:root { --text-timer: clamp(48px, 9dvh, 72px); } /* 行高 1；用 dvh 是因为手机浏览器地址栏会占高度 */
+.timer-v2 { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: var(--text-timer); line-height: 1; font-weight: 700; text-align: center; margin: 14px 0 10px; }
+@media (max-height: 699px) { .hide-short { display: none !important; } } /* P0-1：矮屏隐藏口述标签 */
+.toast .ok-ic { width: 22px; height: 22px; flex-shrink: 0; color: #9fe0c3; }
+.search-input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 0 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.export-row { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 6px 0 16px; background: #fff; border-radius: var(--radius-m); margin: 4px 0 10px; font-size: 15px; }
+.export-row small { color: var(--muted); font-size: 14px; }
+.chip-filters { display: flex; gap: 8px; padding: 2px 0 6px; }
+.chip-filters button { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line-strong); background: #fff; font: inherit; font-size: 15px; white-space: nowrap; color: var(--ink); }
+.chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
+
+/* 2026-12-22：邀请流程已登录页面最上面的“当前账号”一行（states.md §8.1“当前账号”）。
+   像一行页面抬头，不套卡片；14px（text-meta）。“换一个账号”是 text-current + 下划线的 ghost 文字按钮：
+   可点区域 44px 高，用上下 -12px 的负外边距抵掉，行本身只占一行字的高度（20px），不撑高首屏。 */
+.acct { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 4px; padding: 12px 8px 0; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.acct .who { flex: 1 1 auto; min-width: 0; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.acct .who b { color: var(--ink-2); font-weight: 600; }
+.acct .switch { margin: -12px -8px -12px auto; min-height: 44px; min-width: 44px; padding: 0 8px; border: none; background: none; font: inherit; font-weight: 600; color: currentColor; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+.acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
+.acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+
+/* 2026-12-22：没上传的内容 · 7 天到期（EA-08，states.md §1.1，样稿 17）。
+   .chip.due：第 5 天起，标签写具体删除时间（warn 语气，和“在手机上”同色但不带实心点）；最后 24 小时用 .chip.fail。
+   .tab-dot：底部导航“记录”标签的红点，不带数字。放在图标右上，顶边离项顶 3px，
+   和当前项指示条（项顶 −7 到 −4px）至少隔 7px，不重叠（tokens.md §6 BottomNav）。 */
+.chip.due { background: var(--signal-tint); color: var(--signal-ink); }
+.tab-dot { position: absolute; top: 3px; left: calc(50% + 7px); width: 10px; height: 10px; border-radius: 50%; background: var(--alert); box-shadow: 0 0 0 2px var(--surface); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.when { white-space: nowrap; } /* 删除时间“3月14日 16:20”整体不拆行（states.md 通用规则“删除时间的说法”） */
+
+/* 2026-12-22：记录首页同一屏有横幅（任何一种）时，录音大按钮从 200px 降到 160px，保证“打字记录 / 拍名片”仍在首屏内
+   （states.md §1、tokens.md §4“大录音按钮高”）。字号、麦克风圆大小不变，只减留白：去掉顶部装饰条、麦克风上边距归零、
+   标题和副文案的行高收紧。选择器带 .scroll 和 .banner ~，优先级高于各页 <style> 里的 .capture { height: 200px }。 */
+.scroll .banner ~ .capture { height: 160px; gap: 4px; }
+.scroll .banner ~ .capture::before { display: none; }
+.scroll .banner ~ .capture .mic { margin-top: 0; }
+.scroll .banner ~ .capture strong { line-height: 1.2; }
+.scroll .banner ~ .capture > span:not(.mic) { line-height: 1.3; }
+
+/* 2026-12-22：手机时区和展会时区不一致时，删除时间后面加“（手机时间）”，删除时间标签会变长（states.md 通用规则“删除时间的说法”）。
+   标签放不下时在标签内部折行，不省略；日期时间（.when）不拆开。带删除时间标签的行，标题列至少留 7.5em，避免把客户名称挤成一两个字一行。 */
+.chip.due, .chip.fail { white-space: normal; }
+.chip.due:has(.when), .chip.fail:has(.when) { display: inline-block; line-height: 1.35; padding: 3px 10px; } /* inline-flex 会把每段文字当成独立的一列，不能折行；改成普通行内块 */
+.chip.due:has(.when), .chip.fail:has(.when) { border-radius: 12px; }
+.row:has(> .chip.due, > .chip.fail), .sync-item:has(> .chip.due, > .chip.fail) { grid-template-columns: minmax(7.5em, 1fr) auto; }
+/* 同一行里的客户名称优先在空格处折行（“未命名客户 ·”/“录音”），单个词放不下时仍任意折行。 */
+.row:has(> .chip.due, > .chip.fail) > .title, .sync-item:has(> .chip.due, > .chip.fail) > span:first-child { word-break: keep-all; overflow-wrap: anywhere; }
+.sync-pill.flow { background: var(--flow-tint); color: var(--flow-ink); } /* “上传中”：带转圈（tokens.md §6 SyncPill） */
+
+/* 2026-12-22：返回条（BackBar，tokens.md §6）。二级页面顶部，只有一个返回链接，不放标题（标题是正文 h1）。
+   底色用 paper（和页面底色相同），不用 surface 白底（UI/UX Designer 2026-12-22）；下边线、高度、文字不变。
+   用在 /team（“‹ 我的”）和已登录用户的 /join（“‹ 回到首页”，EA-03b）。 */
+.backbar { flex-shrink: 0; display: flex; align-items: center; min-height: 56px; padding: 6px 8px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.backbar a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: var(--radius-s); color: var(--booth-deep); font-weight: 600; text-decoration: none; font-size: 16px; }
+.backbar a::before { content: "‹"; font-size: 24px; line-height: 1; margin-top: -2px; }
+.backbar a:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+.page-h1 { font-size: 20px; margin: 16px 4px 12px; }
+
+/* 2026-12-23：EA-19 客户列表卡片（样稿 05-01、22，states.md §4）。整张卡片是一个链接（到客户详情），可点高度 ≥ 48px。
+   三行：① 联系人（600）接公司名（400、muted），合起来最多两行，右端状态标签；② 国家 · 产品，都没有不占行；
+   ③ 录入人 · 时间，右端最多一个标签（整理中 > 整理失败 > 时间已校正）。名字太长只省略录入人名字，时间和标签完整。
+   默认不画录入人前的头像圆点（.lc-rec.with-dot 是 22-08 的对照画法）。 */
+.lead-cards { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.lead-cards > li + li { border-top: 1px solid var(--line); }
+.lead-card { display: grid; gap: 4px; min-height: 48px; padding: 14px 16px; color: inherit; text-decoration: none; }
+.lead-card:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-l); }
+.lc-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: start; }
+.lc-name { font-size: 16px; line-height: 1.5; font-weight: 400; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.lc-name b { font-weight: 600; color: var(--ink); }
+.lc-top .chip { margin-top: 0; }
+.lc-sub { font-size: 14px; line-height: 1.5; color: var(--ink-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lc-rec { display: flex; align-items: center; min-width: 0; min-height: 24px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.lc-rec .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-rec .when { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lc-rec .tag { flex-shrink: 0; margin-left: auto; padding-left: 8px; }
+.lc-rec.with-dot .who-dot { flex-shrink: 0; width: 18px; height: 18px; margin-right: 4px; border-radius: 50%; background: var(--booth-tint); color: var(--booth-deep); font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.chip-note { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; background: #e6eae7; color: var(--ink-2); font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.chip .ic { width: 14px; height: 14px; flex-shrink: 0; }
+/* 切换筛选 / 搜索时的读取中：筛选行下面 2px 的细进度条（flow），不占布局（画在筛选行下内边距里），旧列表原样留着。 */
+.chip-filters.loading { position: relative; }
+.chip-filters.loading::after { content: ""; position: absolute; left: 0; right: 0; bottom: 1px; height: 2px; border-radius: 1px;
+  background: linear-gradient(90deg, var(--flow-tint) 0 20%, var(--flow) 20% 58%, var(--flow-tint) 58% 100%); }
+.lc-rec .sep { padding: 0 0.35em; }
+
+</style>
+</head>
+<body>
+<!-- title: 26 EA-SEC-06 验证码：找回密码和注册确认 -->
+<style>
+  /* 版式同 /join 结果页（样稿 15）：左对齐、24px 标题、按钮成组。真实页面的外框照现有登录页，这里不画。 */
+  .auth { padding: 24px 8px 0; display: grid; gap: 12px; color: var(--ink-2); }
+  .auth h1 { font-size: 24px; line-height: 1.25; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+  .auth p { margin: 0; }
+  .auth .addr { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+  .auth .acts { display: grid; gap: 8px; margin-top: 4px; }
+  .auth .btn.primary { min-height: 56px; }
+  .auth .banner { margin: 0; }
+  .fld { display: grid; gap: 6px; }
+  .fld label { font-weight: 600; font-size: 15px; color: var(--ink); }
+  .auth .fld .hint { font-size: 14px; color: var(--muted); margin: 0 2px; }
+  .auth .fld .err-text { margin: 0 2px; }
+  .fld .input:disabled { opacity: 1; -webkit-text-fill-color: var(--ink); background: #fff; }
+  .code { font-family: var(--font-num); font-size: 24px; letter-spacing: 0.2em; }
+  .help { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 4px; font-size: 15px; }
+  .help b { color: var(--ink); font-weight: 600; }
+  .help .btn.text { justify-self: start; padding: 0; }
+  .mini-home { opacity: 0.55; }
+  .today { display: flex; gap: 18px; padding: 6px 4px 14px; font-size: 14px; color: var(--muted); }
+  .today b { font-family: var(--font-num); font-size: 26px; color: var(--ink); display: block; line-height: 1.1; }
+  .capture { display: grid; place-content: center; justify-items: center; gap: 6px; height: 200px; border-radius: var(--radius-l); background: var(--booth); color: #fff; }
+  .capture strong { font-size: 24px; }
+  .links { display: flex; justify-content: center; gap: 8px; }
+</style>
+<div class="board-title">
+  <h1>26 EA-SEC-06：找回密码和注册确认改用验证码</h1>
+  <p>实现：EA-SEC-06（上云前），不属于 M1。注册确认和找回密码都改成 6 位验证码，邮件里不放链接。真实页面上有公开页的页眉页脚，这里不画。说明和两封邮件的文案见 docs/ux/states.md §8.3。</p>
+</div>
+<div class="board">
+
+  <!-- 01 忘记密码 · 空 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>找回密码</h1>
+        <p>填注册时用的邮箱。验证码会发到这个邮箱，收到后回到这一页输入。</p>
+        
+        <div class="fld"><label for="e-1">邮箱</label><input id="e-1" class="input" type="email" autocomplete="email" value=""></div>
+        <div class="acts"><button class="btn primary block" type="submit">发送验证码</button><button class="btn ghost block" type="button">回到登录</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">忘记密码（/forgot-password）：说清验证码发到哪里、在哪里输入。从登录页过来时，把登录页已经填的邮箱带过来。</p>
+  </div>
+
+  <!-- 02 忘记密码 · 邮箱格式不对 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>找回密码</h1>
+        <p>填注册时用的邮箱。验证码会发到这个邮箱，收到后回到这一页输入。</p>
+        
+        <div class="fld"><label for="e-2">邮箱</label><input id="e-2" class="input error" type="email" autocomplete="email" value="name@example" aria-invalid="true" aria-describedby="e-e-2"><p class="err-text" id="e-e-2">请填写完整的邮箱地址，例如 name@example.com</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">发送验证码</button><button class="btn ghost block" type="button">回到登录</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">邮箱格式不对：用现在登录、注册页同一套校验和句子。空着提交时写“请填写邮箱”。点了发送才校验，之后输入时重新校验。</p>
+  </div>
+
+  <!-- 03 忘记密码 · 发送中 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>找回密码</h1>
+        <p>填注册时用的邮箱。验证码会发到这个邮箱，收到后回到这一页输入。</p>
+        
+        <div class="fld"><label for="e-3">邮箱</label><input id="e-3" class="input" type="email" autocomplete="email" value="name@example.com" disabled></div>
+        <div class="acts"><button class="btn primary block" type="button" aria-busy="true" disabled style="background:var(--booth);color:#fff"><span class="spin"></span>正在发送</button><button class="btn ghost block" type="button" disabled>回到登录</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">发送中：锁住输入框和按钮。成功后一律进入验证码页，不管邮箱有没有注册。</p>
+  </div>
+
+  <!-- 04 忘记密码 · 发送失败 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>找回密码</h1>
+        <p>填注册时用的邮箱。验证码会发到这个邮箱，收到后回到这一页输入。</p>
+        <div class="banner alert" role="alert"><p><b>没能确认邮件有没有发出</b>连接不上，请检查网络后再试一次。</p></div>
+        <div class="fld"><label for="e-4">邮箱</label><input id="e-4" class="input" type="email" autocomplete="email" value="name@example.com"></div>
+        <div class="acts"><button class="btn primary block" type="submit">发送验证码</button><button class="btn ghost block" type="button">回到登录</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">发送失败：没有回应时不能说“没发出去”，因为请求可能已经到了。超时：连接超时，请再试一次。5xx：服务暂时不可用，请稍后再试。服务器说发得太频繁时，不停在这一页，见第 6 屏。</p>
+  </div>
+
+  <!-- 05 验证码页 · 刚发出（找回密码） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
+        
+        <div class="fld"><label for="c-5">验证码</label><input id="c-5" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="" aria-describedby="c-d-5"><p class="hint" id="c-d-5">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button" disabled>重新发送（58 秒后）</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">验证码页（找回密码和注册确认共用）：一个输入框，6 位数字，不拆成 6 个小格。进来时焦点在输入框。60 秒内“重新发送”禁用，显示剩余秒数。“邮箱填错了，改一下”回上一页，保留邮箱。</p>
+  </div>
+
+  <!-- 06 验证码页 · 刚发过一封 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
+        <div class="banner info" role="status"><p>刚发过一封，请用那封里的验证码。<span class="num">45</span> 秒后可以重新发送。</p></div>
+        <div class="fld"><label for="c-6">验证码</label><input id="c-6" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="" aria-describedby="c-d-6"><p class="hint" id="c-d-6">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button" disabled>重新发送（45 秒后）</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">60 秒内又点了“发送验证码”（例如页面被刷新，重新填了邮箱）：不把人挡在上一页，照样进入验证码页，用上一封就行。服务器没给秒数时从 60 开始数。</p>
+  </div>
+
+  <!-- 07 验证码页 · 不足 6 位 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
+        
+        <div class="fld"><label for="c-7">验证码</label><input id="c-7" class="input code error" type="text" inputmode="numeric" autocomplete="one-time-code" value="4821" aria-invalid="true" aria-describedby="c-d-7"><p class="err-text" id="c-d-7">请填写邮件里的 6 位数字</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button">重新发送</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">不足 6 位，或者空着点“下一步”：不发请求，焦点回到输入框。粘贴时自动去掉空格，只留数字。这一屏 60 秒已到，“重新发送”可以点。</p>
+  </div>
+
+  <!-- 08 验证码页 · 验证中 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
+        
+        <div class="fld"><label for="c-8">验证码</label><input id="c-8" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="482160" disabled aria-describedby="c-d-8"><p class="hint" id="c-d-8">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
+        <div class="acts"><button class="btn primary block" type="button" aria-busy="true" disabled style="background:var(--booth);color:#fff"><span class="spin"></span>正在验证</button><button class="btn secondary block" type="button" disabled>重新发送</button><button class="btn ghost block" type="button" disabled>邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">验证中：输入框和其他按钮都禁用。</p>
+  </div>
+
+  <!-- 09 验证码页 · 不对或已过期 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
+        
+        <div class="fld"><label for="c-9">验证码</label><input id="c-9" class="input code error" type="text" inputmode="numeric" autocomplete="one-time-code" value="482160" aria-invalid="true" aria-describedby="c-d-9"><p class="err-text" id="c-d-9">验证码不对，或者已经过期。请核对最新一封邮件，或重新发送。</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button">重新发送</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">验证码不对或已过期：两种不分，没注册过的邮箱也是这一句。填的数字留着，焦点回到输入框并选中，直接输入就能换掉。</p>
+  </div>
+
+  <!-- 10 验证码页 · 尝试太频繁 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
+        <div class="banner warn" role="alert"><p><b>试得太频繁了</b>请过几分钟再试。</p></div>
+        <div class="fld"><label for="c-10">验证码</label><input id="c-10" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="482160" aria-describedby="c-d-10"><p class="hint" id="c-d-10">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button">重新发送</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">服务器说尝试太频繁：填的内容留着，“下一步”可以再点。</p>
+  </div>
+
+  <!-- 11 验证码页 · 连接不上 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
+        <div class="banner alert" role="alert"><p><b>没能确认验证码</b>连接不上，请检查网络后再试一次。</p></div>
+        <div class="fld"><label for="c-11">验证码</label><input id="c-11" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="482160" aria-describedby="c-d-11"><p class="hint" id="c-d-11">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button">重新发送</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">验证时没有回应、超时或 5xx：按通用文案。验证码有可能其实已经用掉，再点会变成第 9 屏，重新发送一封就行。</p>
+  </div>
+
+  <!-- 12 验证码页 · 重新发送成功（长邮箱） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>如果 <span class="addr">wang.xiaoyu.frankfurt-spring-fair@nordwind-haus-garten-export.example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
+        <div class="banner info" role="status"><p>已重新发送。请用最新一封里的验证码。</p></div>
+        <div class="fld"><label for="c-12">验证码</label><input id="c-12" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="" aria-describedby="c-d-12"><p class="hint" id="c-d-12">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button" disabled>重新发送（60 秒后）</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">重新发送成功：蓝色横幅，输入框清空，重新数 60 秒。找回密码时这句话对没注册过的邮箱也一样。长邮箱任意位置折行。发送中按钮写“正在发送”；失败时横幅换成第 4 屏那条红色的。</p>
+  </div>
+
+  <!-- 13 验证码页 · 重新发送被拒绝 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
+        <div class="banner warn" role="alert"><p><b>发得太频繁了</b>请用已经收到的验证码，或过一会儿再重新发送。</p></div>
+        <div class="fld"><label for="c-13">验证码</label><input id="c-13" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="" aria-describedby="c-d-13"><p class="hint" id="c-d-13">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button" disabled>重新发送（60 秒后）</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">点了“重新发送”，服务器仍说太频繁（例如在另一台设备上刚发过）：重新数秒，服务器给了秒数就用它的。</p>
+  </div>
+
+  <!-- 14 设置新密码 · 空 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>设置新密码</h1>
+        
+        <div class="fld"><label for="p1-14">新密码</label><input id="p1-14" class="input" type="password" autocomplete="new-password" value="" aria-describedby="p1-d-14"><p class="hint" id="p1-d-14">至少 8 个字符。</p></div>
+        <div class="fld"><label for="p2-14">再输一次新密码</label><input id="p2-14" class="input" type="password" autocomplete="new-password" value=""></div>
+        <div class="acts"><button class="btn primary block" type="submit">保存新密码</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">验证码通过后进入，这时这个浏览器已经登录。规则和注册页一样：至少 8 个字符，最多 128 个。在这一页离开：已经登录，密码没改，下次仍要找回（架构师知情）。</p>
+  </div>
+
+  <!-- 15 设置新密码 · 不符合规则和不一致 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>设置新密码</h1>
+        
+        <div class="fld"><label for="p1-15">新密码</label><input id="p1-15" class="input error" type="password" autocomplete="new-password" value="123456" aria-invalid="true" aria-describedby="p1-d-15"><p class="err-text" id="p1-d-15">密码至少 8 个字符</p></div>
+        <div class="fld"><label for="p2-15">再输一次新密码</label><input id="p2-15" class="input error" type="password" autocomplete="new-password" value="1234567" aria-invalid="true" aria-describedby="p2-d-15"><p class="err-text" id="p2-d-15">两次输入的密码不一样</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">保存新密码</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">两种出错：太短用注册页的句子；不一致写在第二个输入框下面。空着时写“请填写新密码”“请再输一次新密码”。焦点落到第一个出错的字段。</p>
+  </div>
+
+  <!-- 16 设置新密码 · 提交中 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>设置新密码</h1>
+        
+        <div class="fld"><label for="p1-16">新密码</label><input id="p1-16" class="input" type="password" autocomplete="new-password" value="abcdefgh12" disabled aria-describedby="p1-d-16"><p class="hint" id="p1-d-16">至少 8 个字符。</p></div>
+        <div class="fld"><label for="p2-16">再输一次新密码</label><input id="p2-16" class="input" type="password" autocomplete="new-password" value="abcdefgh12" disabled></div>
+        <div class="acts"><button class="btn primary block" type="button" aria-busy="true" disabled style="background:var(--booth);color:#fff"><span class="spin"></span>正在保存</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">提交中：锁住两个输入框。</p>
+  </div>
+
+  <!-- 17 设置新密码 · 失败 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>设置新密码</h1>
+        <div class="banner alert" role="alert"><p><b>没能确认密码有没有改成</b>连接不上，请检查网络后再试一次。填的内容还在。</p></div>
+        <div class="fld"><label for="p1-17">新密码</label><input id="p1-17" class="input" type="password" autocomplete="new-password" value="abcdefgh12" aria-describedby="p1-d-17"><p class="hint" id="p1-d-17">至少 8 个字符。</p></div>
+        <div class="fld"><label for="p2-17">再输一次新密码</label><input id="p2-17" class="input" type="password" autocomplete="new-password" value="abcdefgh12"></div>
+        <div class="acts"><button class="btn primary block" type="submit">保存新密码</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">没有回应、超时或 5xx：密码可能已经改了，所以不说“没改成”。服务器明确说新密码和旧密码一样时，写在“新密码”下面：“新密码不能和现在的密码一样，请换一个。”</p>
+  </div>
+
+  <!-- 18 改成功 · 直接进应用 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
+</div>
+      <div class="scroll mini-home">
+        <div class="today"><div><b>14</b>今天已记</div><div><b>5</b>等你处理</div><div><b>9</b>已确认</div></div>
+        <div class="capture"><strong>说一位客户</strong><span>点一下开始，说完再点一下</span></div>
+      </div>
+      <div class="toast ok" role="status"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>密码已经改好</span></div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">5</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">改成功：不用重新登录，直接进记录首页，或回到原来要去的页面（例如邀请页）。提示条 4 秒后消失。背景是首页的简化示意。</p>
+  </div>
+
+  <!-- 19 登录页 · 邮箱还没确认 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>欢迎回来</h1>
+        <div class="banner warn" role="alert"><p><b>这个邮箱还没确认</b>输入邮件里的验证码，就能完成注册。</p><button class="act" type="button">发送验证码</button></div>
+        <div class="fld"><label for="e-19">邮箱</label><input id="e-19" class="input" type="email" autocomplete="email" value="name@example.com"></div>
+        <div class="fld"><label for="p1-19">密码</label><input id="p1-19" class="input" type="password" autocomplete="current-password" value="abcdefgh12"></div>
+        <div class="acts"><button class="btn primary block" type="submit">登录</button></div>
+        <div class="links"><button class="btn text" type="button">注册账号</button><button class="btn text" type="button">忘记密码</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">登录时服务器说邮箱还没确认：替换现在的“请先打开验证邮件确认邮箱。”。“发送验证码”重新发一封，进入下一屏的验证码页。登录页的字段和其他文字不改。</p>
+  </div>
+
+  <!-- 20 验证码页 · 注册确认 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>请查看 <span class="addr">name@example.com</span> 的邮箱，输入邮件里的 6 位验证码，完成注册。在别的设备上看邮件也可以。</p>
+        
+        <div class="fld"><label for="c-20">验证码</label><input id="c-20" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="" aria-describedby="c-d-20"><p class="hint" id="c-d-20">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button" disabled>重新发送（58 秒后）</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。这个邮箱以前注册过的话，不会再收到邮件，请直接登录。</span><button class="btn text" type="button">去登录</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">注册确认的验证码页：普通注册和从登录页过来都用它，从邀请链接来的见 15-15。状态同第 6 到 13 屏。第一句不说“已经发出”，因为这个邮箱以前注册过时不会发邮件。通过后直接登录，进记录首页或原来要去的页面。</p>
+  </div>
+
+  <!-- 21 旧的注册确认链接 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <div class="state-icon flow" aria-hidden="true">i</div>
+        <h1>这个链接不再使用</h1>
+        <p>现在注册改用邮件里的 6 位验证码。</p>
+        <p>请先登录。如果提示邮箱还没确认，就在登录页重新获取验证码。</p>
+        <div class="acts"><button class="btn primary block" type="button">去登录</button><button class="btn ghost block" type="button">重新获取验证码</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">打开旧邮件里的注册确认链接（/auth/callback）：只有这一种样子，不判断链接是否有效，不显示任何账号信息。两个按钮都去登录页。</p>
+  </div>
+
+  <!-- 22 旧的找回密码链接 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="scroll"><div class="auth">
+        <div class="state-icon flow" aria-hidden="true">i</div>
+        <h1>这个链接不再使用</h1>
+        <p>现在找回密码改用邮件里的 6 位验证码。</p>
+        <div class="acts"><button class="btn primary block" type="button">重新获取验证码</button><button class="btn ghost block" type="button">去登录</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">打开旧邮件里的找回密码链接（/reset-password）：同上。“重新获取验证码”去忘记密码页。</p>
+  </div>
+</div>
+
+</body>
+</html>

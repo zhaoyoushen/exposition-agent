@@ -1,0 +1,395 @@
+<!-- title: 24 EA-10 跟进邮件和发件人资料的其余状态 -->
+<style>
+  /* 草稿正文、占位符：抄自样稿 07 */
+  .mail { background: #fff; border-radius: var(--radius-l); padding: 16px; font-size: 16px; line-height: 1.6; }
+  .mail .h { font-size: 14px; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 12px; overflow-wrap: anywhere; }
+  .mail .h b { color: var(--ink); font-weight: 600; }
+  .mail p { margin: 0 0 12px; overflow-wrap: anywhere; }
+  .mail p:last-child { margin-bottom: 0; }
+  .ph { background: var(--signal-tint); color: var(--signal-ink); border: 1.5px dashed var(--signal); border-radius: 6px; padding: 0 5px; font-weight: 700; }
+  .facts { font-size: 14px; color: var(--muted); margin: 10px 4px; }
+  .facts b { color: var(--ink-2); }
+  .backbar .bb-chip { margin-left: auto; margin-right: 8px; }
+  .page-h1 { font-size: 24px; line-height: 1.25; margin: 12px 4px 10px; }
+  /* 缺资料且有两个动作时，动作放在正文下面、和正文左对齐（tokens.md §6 Banner） */
+  .banner.miss { display: block; }
+  .miss-acts { display: flex; flex-wrap: wrap; gap: 0 20px; margin-bottom: -8px; }
+  .miss-acts .act { margin: 0; padding: 0; }
+  .mail .to-note { display: block; font-size: 14px; color: var(--muted); }
+  .lead-h { padding: 0 4px 8px; }
+  .lead-h h2 { font-size: 24px; margin: 0; line-height: 1.25; }
+  .lead-h p { margin: 2px 0 0; color: var(--ink-2); }
+  /* 只为截图：显示滚到最下面的样子 */
+  .scroll[data-end] { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+  .scroll[data-end] > * { flex-shrink: 0; }
+  .mailto-hint { margin: -4px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); text-align: center; }
+  .actionbar .open { min-height: 44px; }
+  .sel { background: var(--flow-tint); box-shadow: 0 0 0 2px var(--flow-tint); }
+  .toast.up { bottom: 204px; }
+  .toast.one { bottom: 112px; }
+  .toast .info-ic { width: 22px; height: 22px; flex-shrink: 0; color: #fff; }
+  .toast > span { flex: 1; min-width: 0; }
+  .toast .btn.text { flex-shrink: 0; padding: 0 4px 0 8px; margin: -6px -4px -6px 0; }
+  .fld { display: grid; gap: 6px; margin: 0 4px 16px; }
+  .fld label { font-weight: 600; font-size: 15px; }
+  .fld textarea.input { resize: none; line-height: 1.55; }
+  .fld .hint { margin: 0 2px; font-size: 14px; color: var(--muted); }
+  .fld .err-text { margin: 0 2px; }
+  .fld .input:disabled { opacity: 1; -webkit-text-fill-color: var(--ink); background: #fff; }
+  .intro { margin: -4px 4px 16px; font-size: 15px; color: var(--ink-2); }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+</style>
+<div class="board-title">
+  <h1>24 EA-10：跟进邮件和发件人资料的其余状态</h1>
+  <p>补齐样稿 07-01、12-04 至 12-06 没画的状态：入口、按缺的项和角色分的提醒、复制成功和失败、正文太长、按原因分的生成失败，以及“我的 · 发件人资料”页。草稿在页面上不能改，只能重新生成。说明见 docs/ux/states.md §6.1、§6.2。</p>
+</div>
+<div class="board">
+
+  <!-- 01 入口 · 已确认资料视图底部 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip done bb-chip">✓ 已确认</span></nav>
+      <div class="scroll">
+        <div class="lead-h" style="padding-top:12px"><h2>Lena Vogt</h2><p>Nordlicht Haushalt GmbH</p></div>
+        <div class="card"><dl class="kv"><dt>国家</dt><dd>Germany</dd><dt>城市</dt><dd>Bremen</dd><dt>联系方式</dt><dd>lena.vogt@example.com</dd><dt>产品</dt><dd>硅胶折叠收纳盒</dd><dt>数量</dt><dd>每色 2000 个</dd><dt>下一步</dt><dd>发报价和样品照片</dd></dl></div>
+        <div class="group-h">记录 <small>1 条</small></div>
+        <ul class="timeline"><li><div class="t-h"><span>王小雨 · <span class="num">03-12 10:14</span> 中欧时间</span></div><p>德国的 Nordlicht 公司，Lena，做进口批发……</p></li></ul>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button">写跟进邮件</button></div>
+    </div>
+    <p class="frame-caption">入口：客户详情的“已确认资料”视图底部固定一个操作栏，只有一个通栏主按钮“写跟进邮件”。团队里每个人都能用，不是录入人也行。有待确认的草稿、正在等第一次整理结果时，没有这个按钮（样稿 12-06 不做）。“补充一条”仍在记录下面，不进操作栏。</p>
+  </div>
+
+  <!-- 02 缺资料 · 管理员 · 都没填 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        <div class="banner warn miss" role="status"><b>还差 3 项发件人资料</b><p>没填：英文姓名、签名、公司英文名。邮件里用黄色占位符标出了，发出前请替换。</p><div class="miss-acts"><button class="act" type="button">去填写</button><button class="act" type="button">填公司英文名</button></div></div>
+        <article class="mail" aria-label="邮件草稿" lang="en">
+        <div class="h">To <b><span class="ph">[Customer Email]</span></b><span class="to-note" lang="zh-CN">客户资料里没有邮箱</span>Subject <b>Following up from the Frankfurt home fair</b></div>
+        <div><p>Dear Ms. Vogt,</p>
+        <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+        <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton.</p>
+        <p>Best regards,<br><span class="ph">[Your Name]</span><br><span class="ph">[Company Name]</span><br><span class="ph">[Your Signature]</span></p></div>
+      </article>
+      <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
+      </div>
+      
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+    </div>
+    <p class="frame-caption">缺资料（管理员看到的）：标题的数字数的是英文姓名、签名、公司英文名里没填的。“去填写”去发件人资料页，“填公司英文名”去公司背景与术语页；回来以后邮件重新生成。两个动作放在正文下面。客户没有邮箱时，To 一行是占位符，下面一行小字。</p>
+  </div>
+
+  <!-- 03 缺资料 · 普通成员 · 只缺公司英文名 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        <div class="banner warn" role="status"><p><b>还差 1 项发件人资料</b>没填：公司英文名。邮件里用黄色占位符标出了，发出前请替换。公司英文名请管理员填写。</p></div>
+        <article class="mail" aria-label="邮件草稿" lang="en">
+        <div class="h">To <b>lena.vogt@example.com</b><br>Subject <b>Following up from the Frankfurt home fair</b></div>
+        <div><p>Dear Ms. Vogt,</p>
+        <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+        <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton.</p>
+        <p>Best regards,<br>Wang Xiaoyu<br><span class="ph">[Company Name]</span><br>Sales Manager<br>+86 138 0000 0000</p></div>
+      </article>
+      <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
+      </div>
+      
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+    </div>
+    <p class="frame-caption">缺公司英文名（普通成员看到的）：没有动作，正文最后加一句“公司英文名请管理员填写。”。</p>
+  </div>
+
+  <!-- 04 只缺客户邮箱 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        
+        <article class="mail" aria-label="邮件草稿" lang="en">
+        <div class="h">To <b><span class="ph">[Customer Email]</span></b><span class="to-note" lang="zh-CN">客户资料里没有邮箱</span>Subject <b>Following up from the Frankfurt home fair</b></div>
+        <div><p>Dear Ms. Vogt,</p>
+        <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+        <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton.</p>
+        <p>Best regards,<br>Wang Xiaoyu<br>Nordwind Trading Co., Ltd.<br>Sales Manager<br>+86 138 0000 0000</p></div>
+      </article>
+      <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
+      </div>
+      
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+    </div>
+    <p class="frame-caption">只缺客户邮箱：不出黄色提醒块，只在 To 一行放占位符，下面一行小字。“用手机邮箱打开”照常可用，收件人留空。</p>
+  </div>
+
+  <!-- 05 落款里的占位符（滚到底） -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll" data-end="1">
+        <div class="banner warn miss" role="status"><b>还差 3 项发件人资料</b><p>没填：英文姓名、签名、公司英文名。邮件里用黄色占位符标出了，发出前请替换。</p><div class="miss-acts"><button class="act" type="button">去填写</button><button class="act" type="button">填公司英文名</button></div></div>
+        <article class="mail" aria-label="邮件草稿" lang="en">
+        <div class="h">To <b><span class="ph">[Customer Email]</span></b><span class="to-note" lang="zh-CN">客户资料里没有邮箱</span>Subject <b>Following up from the Frankfurt home fair</b></div>
+        <div><p>Dear Ms. Vogt,</p>
+        <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+        <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton.</p>
+        <p>Best regards,<br><span class="ph">[Your Name]</span><br><span class="ph">[Company Name]</span><br><span class="ph">[Your Signature]</span></p></div>
+      </article>
+      <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
+      </div>
+      
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+    </div>
+    <p class="frame-caption">滚到最下面：落款顺序固定是 Best regards、姓名、公司英文名、签名，缺哪一项就在那一行放占位符。卡片下面的小字写用了哪些已确认的资料，后面接一句资料发给谁；接口给不出字段时，前一句写“只用了已确认的资料，不会写进记录里没有的事实。”。</p>
+  </div>
+
+  <!-- 06 复制成功 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        
+        <article class="mail" aria-label="邮件草稿" lang="en">
+        <div class="h">To <b>lena.vogt@example.com</b><br>Subject <b>Following up from the Frankfurt home fair</b></div>
+        <div><p>Dear Ms. Vogt,</p>
+        <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+        <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton.</p>
+        <p>Best regards,<br>Wang Xiaoyu<br>Nordwind Trading Co., Ltd.<br>Sales Manager<br>+86 138 0000 0000</p></div>
+      </article>
+      <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
+      </div>
+      <div class="toast ok up" role="status"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>已复制，可以粘贴到邮箱或微信</span></div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+    </div>
+    <p class="frame-caption">资料齐全，点了“复制全文”：提示条 4 秒消失，在底部操作栏上方，不盖住按钮。复制的是“Subject: ……”一行、空一行、正文到签名为止，不含 To。</p>
+  </div>
+
+  <!-- 07 复制成功 · 还有占位符 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        <div class="banner warn" role="status"><p><b>还差 2 项发件人资料</b>没填：英文姓名、签名。邮件里用黄色占位符标出了，发出前请替换。</p><button class="act" type="button">去填写</button></div>
+        <article class="mail" aria-label="邮件草稿" lang="en">
+        <div class="h">To <b>lena.vogt@example.com</b><br>Subject <b>Following up from the Frankfurt home fair</b></div>
+        <div><p>Dear Ms. Vogt,</p>
+        <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+        <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton.</p>
+        <p>Best regards,<br><span class="ph">[Your Name]</span><br>Nordwind Trading Co., Ltd.<br><span class="ph">[Your Signature]</span></p></div>
+      </article>
+      <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
+      </div>
+      <div class="toast ok up" role="status"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>已复制。还有 2 处黄色占位符，发出前请改掉。</span></div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+    </div>
+    <p class="frame-caption">复制成功，但复制出去的内容里还有占位符：多说一句。这个数不算 To 里的占位符，因为 To 不在复制的内容里。不加确认面板，不拦。</p>
+  </div>
+
+  <!-- 08 复制失败 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        
+        <article class="mail" aria-label="邮件草稿" lang="en">
+        <div class="h">To <b>lena.vogt@example.com</b><br>Subject <b><span class="sel">Following up from the Frankfurt home fair</span></b></div>
+        <div class="sel"><p>Dear Ms. Vogt,</p>
+        <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+        <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton.</p>
+        <p>Best regards,<br>Wang Xiaoyu<br>Nordwind Trading Co., Ltd.<br>Sales Manager<br>+86 138 0000 0000</p></div>
+      </article>
+      <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
+      </div>
+      <div class="toast up" role="alert"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>没能自动复制，已帮你选中全文，请长按复制。</span></div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+    </div>
+    <p class="frame-caption">复制失败（浏览器不允许写剪贴板）：主题和正文选中。选中还在，提示条就留着；用户点别处取消选中，提示条跟着消失。</p>
+  </div>
+
+  <!-- 09 正文太长 · 已复制，再打开邮箱 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        
+        <article class="mail" aria-label="邮件草稿" lang="en">
+        <div class="h">To <b>lena.vogt@example.com</b><br>Subject <b>Following up from the Frankfurt home fair</b></div>
+        <div><p>Dear Ms. Vogt,</p>
+        <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+        <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton.</p>
+        <p>You also asked about packaging for retail shelves, a colour sample set, and whether the boxes can be delivered on Euro pallets.</p>
+        <p>Best regards,<br>Wang Xiaoyu<br>Nordwind Trading Co., Ltd.<br>Sales Manager<br>+86 138 0000 0000</p></div>
+      </article>
+      <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
+      </div>
+      <div class="toast up" role="status"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>正文太长，已经复制好，到邮箱里粘贴。</span></div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+    </div>
+    <p class="frame-caption">正文超过阈值（等架构师定）时点“用手机邮箱打开”：先复制正文，复制成功才打开邮箱，只带收件人和主题。提示条留到用户从邮箱切回来以后再过 4 秒，免得没看到就消失。</p>
+  </div>
+
+  <!-- 10 正文太长 · 复制失败 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        
+        <article class="mail" aria-label="邮件草稿" lang="en">
+        <div class="h">To <b>lena.vogt@example.com</b><br>Subject <b><span class="sel">Following up from the Frankfurt home fair</span></b></div>
+        <div class="sel"><p>Dear Ms. Vogt,</p>
+        <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
+        <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton.</p>
+        <p>You also asked about packaging for retail shelves, a colour sample set, and whether the boxes can be delivered on Euro pallets.</p>
+        <p>Best regards,<br>Wang Xiaoyu<br>Nordwind Trading Co., Ltd.<br>Sales Manager<br>+86 138 0000 0000</p></div>
+      </article>
+      <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
+      </div>
+      <div class="toast up" role="alert"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>正文太长，带不进邮箱。已帮你选中全文，请长按复制，再到邮箱里粘贴。</span></div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+    </div>
+    <p class="frame-caption">正文太长、又没复制成功：不打开邮箱，选中全文，告诉用户怎么自己复制。</p>
+  </div>
+
+  <!-- 11 生成失败 · AI 服务没配置 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        <div class="state-block" role="alert" style="margin-top:8px"><div class="state-icon alert">!</div><h2>草稿没写出来</h2><p>AI 服务暂时用不了，请稍后再试。客户资料没有任何改动。</p><button class="btn primary block" type="button">再试一次</button></div>
+      </div>
+    </div>
+    <p class="frame-caption">生成失败 · AI 服务没有配置。版面同 12-05。失败时底部三个按钮不显示。模型超时或报错用 12-05 的句子。</p>
+  </div>
+
+  <!-- 12 生成失败 · 连接不上 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>跟进邮件草稿</h1><span class="chip muted">英文</span></div>
+      <div class="scroll">
+        <div class="state-block" role="alert" style="margin-top:8px"><div class="state-icon alert">!</div><h2>草稿没写出来</h2><p>连接不上，请检查网络后再试一次。</p><button class="btn primary block" type="button">再试一次</button></div>
+      </div>
+    </div>
+    <p class="frame-caption">生成失败 · 没有回应。超时：连接超时，请再试一次。服务器 5xx：服务暂时不可用，请稍后再试。</p>
+  </div>
+
+  <!-- 13 发件人资料 · 空 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#">我的</a></nav>
+      <div class="scroll">
+        <h1 class="page-h1">发件人资料</h1>
+        <p class="intro">写英文跟进邮件时用作落款，只用在你自己写的邮件里。</p>
+        <div class="fld"><label for="s-n-13">英文姓名</label><input id="s-n-13" class="input" value="" aria-describedby="s-n-h-13" autocomplete="off" placeholder="例如 Wang Xiaoyu"><p class="hint" id="s-n-h-13">显示在落款的第一行。</p></div>
+        <div class="fld"><label for="s-s-13">签名</label><textarea id="s-s-13" class="input" rows="4" aria-describedby="s-s-h-13" placeholder="Sales Manager&#10;+86 138 0000 0000&#10;www.example.com"></textarea><p class="hint" id="s-s-h-13">写在姓名和公司下面，比如职位、电话、WhatsApp、网站。不用再写姓名和公司，邮件里会自动带上。</p></div>
+      </div>
+      
+      <section class="actionbar" aria-label="保存"><button class="btn primary block" type="button">保存</button></section>
+    </div>
+    <p class="frame-caption">发件人资料 · 空：两个字段默认都空，不自动填，框里是示例文字（<code>muted</code>）。两个都可以留空保存。公司英文名不在这一页。</p>
+  </div>
+
+  <!-- 14 发件人资料 · 读取中 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#">我的</a></nav>
+      <div class="scroll" aria-busy="true"><h1 class="page-h1">发件人资料</h1><p class="intro" role="status">正在读取…</p><div class="card"><div class="skel-row"><span class="skel w40"></span><span class="skel w80 h20"></span></div><div class="skel-row"><span class="skel w40"></span><span class="skel w80 h20"></span><span class="skel w60 h20"></span></div></div></div>
+      <section class="actionbar" aria-label="保存"><button class="btn primary block" type="button" disabled>保存</button></section>
+    </div>
+    <p class="frame-caption">发件人资料 · 读取中：骨架行加一句“正在读取…”，“保存”禁用。超过 10 秒换成读取失败。</p>
+  </div>
+
+  <!-- 15 发件人资料 · 读取失败 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#">我的</a></nav>
+      <div class="scroll"><h1 class="page-h1">发件人资料</h1><div class="state-block" role="alert"><div class="state-icon alert">!</div><h2>读取不到发件人资料</h2><p>连接不上，请检查网络后再试一次。</p><button class="btn primary block" type="button">重新读取</button></div></div>
+    </div>
+    <p class="frame-caption">发件人资料 · 读取失败：出错块代替表单，没有“保存”，避免把没读到的内容当成空的存回去。原因句用通用规则那一组。</p>
+  </div>
+
+  <!-- 16 发件人资料 · 保存中 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#">我的</a></nav>
+      <div class="scroll">
+        <h1 class="page-h1">发件人资料</h1>
+        <p class="intro">写英文跟进邮件时用作落款，只用在你自己写的邮件里。</p>
+        <div class="fld"><label for="s-n-16">英文姓名</label><input id="s-n-16" class="input" value="Wang Xiaoyu" disabled aria-describedby="s-n-h-16" autocomplete="off" placeholder="例如 Wang Xiaoyu"><p class="hint" id="s-n-h-16">显示在落款的第一行。</p></div>
+        <div class="fld"><label for="s-s-16">签名</label><textarea id="s-s-16" class="input" rows="4" disabled aria-describedby="s-s-h-16" placeholder="Sales Manager&#10;+86 138 0000 0000&#10;www.example.com">Sales Manager&#10;+86 138 0000 0000&#10;www.example.com</textarea><p class="hint" id="s-s-h-16">写在姓名和公司下面，比如职位、电话、WhatsApp、网站。不用再写姓名和公司，邮件里会自动带上。</p></div>
+      </div>
+      
+      <section class="actionbar" aria-label="保存"><button class="btn primary block" type="button" aria-busy="true" disabled style="background:var(--booth);color:#fff"><span class="spin"></span>正在保存</button></section>
+    </div>
+    <p class="frame-caption">发件人资料 · 保存中：锁住输入，内容保持原来的对比度；主按钮转圈加“正在保存”。</p>
+  </div>
+
+  <!-- 17 发件人资料 · 保存成功 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#">我的</a></nav>
+      <div class="scroll">
+        <h1 class="page-h1">发件人资料</h1>
+        <p class="intro">写英文跟进邮件时用作落款，只用在你自己写的邮件里。</p>
+        <div class="fld"><label for="s-n-17">英文姓名</label><input id="s-n-17" class="input" value="Wang Xiaoyu" aria-describedby="s-n-h-17" autocomplete="off" placeholder="例如 Wang Xiaoyu"><p class="hint" id="s-n-h-17">显示在落款的第一行。</p></div>
+        <div class="fld"><label for="s-s-17">签名</label><textarea id="s-s-17" class="input" rows="4" aria-describedby="s-s-h-17" placeholder="Sales Manager&#10;+86 138 0000 0000&#10;www.example.com">Sales Manager&#10;+86 138 0000 0000&#10;www.example.com</textarea><p class="hint" id="s-s-h-17">写在姓名和公司下面，比如职位、电话、WhatsApp、网站。不用再写姓名和公司，邮件里会自动带上。</p></div>
+      </div>
+      <div class="toast ok one" role="status"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>已保存</span></div>
+      <section class="actionbar" aria-label="保存"><button class="btn primary block" type="button">保存</button></section>
+    </div>
+    <p class="frame-caption">发件人资料 · 保存成功：留在本页，提示条“已保存”，4 秒消失（和公司背景与术语页一样）。</p>
+  </div>
+
+  <!-- 18 发件人资料 · 保存失败 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#">我的</a></nav>
+      <div class="scroll">
+        <h1 class="page-h1">发件人资料</h1>
+        <div class="banner alert" role="alert"><p><b>没保存成功，请再试一次。</b>你的修改还在这一页。</p></div>
+        <div class="fld"><label for="s-n-18">英文姓名</label><input id="s-n-18" class="input" value="Wang Xiaoyu" aria-describedby="s-n-h-18" autocomplete="off" placeholder="例如 Wang Xiaoyu"><p class="hint" id="s-n-h-18">显示在落款的第一行。</p></div>
+        <div class="fld"><label for="s-s-18">签名</label><textarea id="s-s-18" class="input" rows="4" aria-describedby="s-s-h-18" placeholder="Sales Manager&#10;+86 138 0000 0000&#10;www.example.com">Sales Manager&#10;+86 138 0000 0000&#10;www.example.com</textarea><p class="hint" id="s-s-h-18">写在姓名和公司下面，比如职位、电话、WhatsApp、网站。不用再写姓名和公司，邮件里会自动带上。</p></div>
+      </div>
+      
+      <section class="actionbar" aria-label="保存"><button class="btn primary block" type="button">保存</button></section>
+    </div>
+    <p class="frame-caption">发件人资料 · 确认没有存进去：红色横幅，填的内容保留，按钮仍是“保存”。查询也失败时，标题换成“没能确认是否保存成功”，主按钮换成“重新确认”（写法同公司背景与术语页，不另画）。</p>
+  </div>
+
+  <!-- 19 发件人资料 · 超过字数上限 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#">我的</a></nav>
+      <div class="scroll">
+        <h1 class="page-h1">发件人资料</h1>
+        <p class="intro">写英文跟进邮件时用作落款，只用在你自己写的邮件里。</p>
+        <div class="fld"><label for="s-n-19">英文姓名</label><input id="s-n-19" class="input error" value="Wang Xiaoyu (Nordwind Trading, Export Department, Ningbo Yuyao Factory, Home and Kitchen Division, Team One)" aria-invalid="true" aria-describedby="s-n-h-19" autocomplete="off" placeholder="例如 Wang Xiaoyu"><p class="err-text">最多 100 个字符，现在多了 8 个。</p><p class="hint" id="s-n-h-19">显示在落款的第一行。</p></div>
+        <div class="fld"><label for="s-s-19">签名</label><textarea id="s-s-19" class="input" rows="4" aria-describedby="s-s-h-19" placeholder="Sales Manager&#10;+86 138 0000 0000&#10;www.example.com">Sales Manager&#10;+86 138 0000 0000&#10;www.example.com</textarea><p class="hint" id="s-s-h-19">写在姓名和公司下面，比如职位、电话、WhatsApp、网站。不用再写姓名和公司，邮件里会自动带上。</p></div>
+      </div>
+      
+      <section class="actionbar" aria-label="保存"><button class="btn primary block" type="button">保存</button></section>
+    </div>
+    <p class="frame-caption">发件人资料 · 超过字数上限：输入时就显示，删到上限内马上去掉。“保存”不禁用，点了不发请求，焦点回到超出的字段（tokens.md §6）。上限：英文姓名 100 个字符，签名 500 个字符，先去掉首尾的空格和换行再计。</p>
+  </div>
+</div>

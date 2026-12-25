@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>25 EA-09 拍名片、核对名片文字、名片和口述不一致 · 展位信号样稿</title>
+<!-- 可选网络字体；离线时回退到系统中文字体，不影响阅读。 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+/* 方向 A「展位信号」设计令牌与组件。仅用于静态样稿，实现时映射到 apps/web/src/app/globals.css 的 @theme。 */
+:root {
+  --ink: #15282a;
+  --ink-2: #3d5150;
+  --muted: #5a6b66;
+  --paper: #eef2ee;
+  --surface: #ffffff;
+  --line: #d6ddd6;
+  --booth: #1d6b52;
+  --booth-deep: #0f4a38;
+  --booth-tint: #e3efe8;
+  --signal: #f2b705;
+  --signal-ink: #6b4e00;
+  --signal-tint: #fff4cc;
+  --flow: #2f6fb0;
+  --flow-tint: #e4eef8;
+  --alert: #c8372d;
+  --alert-tint: #fbe7e4;
+  --alert-ink: #a3271f;
+  --radius-s: 8px;
+  --radius-m: 14px;
+  --radius-l: 22px;
+  --font: "Barlow", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "Barlow Semi Condensed", "Barlow", var(--font);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  color: var(--ink);
+  background: #c9d2cc;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.board { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 32px 16px 64px; }
+.board-title { width: 100%; max-width: 1280px; margin: 0 auto; padding: 28px 16px 0; }
+.board-title h1 { font-size: 22px; margin: 0 0 6px; }
+.board-title p { margin: 0; color: var(--ink-2); max-width: 70ch; }
+.frame-wrap { display: grid; gap: 10px; justify-items: center; }
+.frame-caption { font-size: 14px; color: var(--ink-2); max-width: 390px; text-align: center; }
+.phone {
+  width: 390px; height: 844px; background: var(--paper); border-radius: 36px; overflow: hidden;
+  position: relative; display: flex; flex-direction: column;
+  box-shadow: 0 0 0 10px #15282a, 0 24px 60px rgba(21, 40, 42, 0.35);
+}
+.statusbar { height: 44px; display: flex; justify-content: space-between; align-items: center; padding: 0 26px; font-size: 14px; font-weight: 600; font-family: var(--font-num); }
+.scroll { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
+.scroll::-webkit-scrollbar { display: none; }
+
+/* 顶部上下文条：当前展会 + 同步状态，所有业务页一致 */
+.context-bar { display: flex; align-items: center; gap: 8px; padding: 6px 16px 10px; }
+.show-chip {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 6px 12px; border-radius: var(--radius-m);
+  background: var(--surface); border: 1px solid var(--line); text-align: left; font: inherit; color: inherit;
+}
+.show-chip strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.show-chip span { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sync-pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 600; border: none; font-family: inherit; white-space: nowrap; }
+.sync-pill.ok { background: var(--booth-tint); color: var(--booth-deep); }
+.sync-pill.local { background: var(--signal-tint); color: var(--signal-ink); }
+.sync-pill.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.sync-pill.offline { background: #e2e6e3; color: var(--ink-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+/* 横幅：只用于需要行动的系统状态 */
+.banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius-m); margin: 4px 0 12px; font-size: 15px; }
+.banner p { margin: 0; flex: 1; }
+.banner b { display: block; }
+.banner.warn { background: var(--signal-tint); color: var(--signal-ink); border-left: 5px solid var(--signal); }
+.banner.alert { background: var(--alert-tint); color: #7d1f18; border-left: 5px solid var(--alert); }
+.banner.info { background: var(--flow-tint); color: #1d4874; border-left: 5px solid var(--flow); }
+.banner .act { font-weight: 700; color: inherit; background: none; border: none; font: inherit; font-weight: 700; text-decoration: underline; padding: 10px 0 10px 8px; margin: -10px 0; }
+
+/* 按钮：最小 48px 触控高度 */
+.btn { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; border-radius: var(--radius-m); font: inherit; font-weight: 600; border: none; cursor: pointer; text-decoration: none; }
+.btn.primary { background: var(--booth); color: #fff; }
+.btn.secondary { background: var(--surface); color: var(--booth-deep); border: 1.5px solid var(--booth); }
+.btn.ghost { background: transparent; color: var(--ink-2); }
+.btn.danger { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); } /* EA-UX-02 P1-5：原 #e4a59f 对白 2.06:1 */
+.btn.block { width: 100%; }
+.btn:focus-visible, .tab:focus-visible, .capture:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+
+/* 状态标签：颜色 + 图形 + 文字，三者同时出现，不只靠颜色 */
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.chip.local { background: var(--signal-tint); color: var(--signal-ink); }
+.chip.flow { background: var(--flow-tint); color: #1d4874; }
+.chip.review { background: #fff; color: var(--signal-ink); border: 1.5px solid var(--signal); }
+.chip.done { background: var(--booth-tint); color: var(--booth-deep); }
+.chip.fail { background: var(--alert-tint); color: var(--alert-ink); }
+.chip.muted { background: #e6eae7; color: var(--ink-2); }
+.spin { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+
+/* 列表行 */
+.list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); align-items: center; color: inherit; text-decoration: none; }
+.row:last-child { border-bottom: none; }
+.row .title { font-weight: 700; font-size: 16px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* 列表行客户名最多两行（states.md 通用规则） */
+.row .meta { grid-column: 1 / -1; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.row .excerpt { grid-column: 1 / -1; font-size: 15px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.section-h { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 4px 8px; }
+.section-h h2 { font-size: 17px; margin: 0; }
+.section-h span { font-size: 14px; color: var(--muted); }
+
+/* 底部导航：四个固定入口，拇指区 */
+.tabbar { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px 22px; }
+.tab { display: grid; justify-items: center; gap: 2px; padding: 6px 0; font-size: 13px; color: var(--muted); text-decoration: none; position: relative; border-radius: var(--radius-s); }
+.tab svg { width: 24px; height: 24px; }
+.tab[aria-current="page"] { color: var(--booth-deep); font-weight: 700; }
+.tab[aria-current="page"]::before { content: ""; position: absolute; top: -7px; left: 30%; right: 30%; height: 3px; border-radius: 3px; background: var(--booth); }
+.badge { position: absolute; top: 0; left: 54%; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--signal); color: var(--ink); font-size: 12px; font-weight: 700; display: grid; place-items: center; font-family: var(--font-num); }
+
+/* 表单字段 */
+/* EA-UX-02 P1-4：字段整行可点（label 包住输入），行高 ≥ 56px */
+.field { display: grid; gap: 2px; padding: 8px 14px; min-height: 60px; border-bottom: 1px solid var(--line); cursor: text; }
+.field:last-child { border-bottom: none; }
+.field > span:first-child, .field label { font-size: 13px; color: var(--muted); font-weight: 600; }
+.field.edited > span:first-child::after { content: " · 你改过"; color: var(--booth-deep); font-weight: 600; }
+.field .v { font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
+.field input, .field textarea { font: inherit; font-size: 16px; border: none; padding: 2px 0; color: var(--ink); background: transparent; width: 100%; }
+.field textarea { resize: none; }
+.card { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.group-h { font-size: 16px; font-weight: 600; margin: 18px 4px 8px; display: flex; justify-content: space-between; align-items: center; } /* EA-UX-02：原 15px 常规体像正文 */
+.group-h small { color: var(--muted); font-weight: 400; font-size: 14px; }
+
+/* 底部固定操作区 */
+.actionbar { padding: 10px 16px 26px; background: var(--surface); border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.actionbar .two { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; align-items: center; }
+/* EA-UX-02 P1-10：底部操作栏和面板里的主操作 56px，次操作保持 48px */
+.actionbar .btn.primary, .sheet .btn.primary, .sheet .btn.danger-solid { min-height: 56px; }
+
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.topbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
+.topbar h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-btn { width: 48px; height: 48px; display: grid; place-items: center; border: none; background: none; border-radius: 50%; color: var(--ink); font: inherit; font-size: 30px; line-height: 1; }
+.icon-btn svg { width: 24px; height: 24px; }
+.sheet-scrim { position: absolute; inset: 0; background: rgba(21, 40, 42, 0.45); display: flex; align-items: flex-end; }
+.sheet { background: var(--surface); width: 100%; border-radius: var(--radius-l) var(--radius-l) 0 0; padding: 10px 18px 30px; }
+.sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 14px; }
+.sheet h2 { font-size: 20px; margin: 0 0 8px; }
+.sheet p { margin: 0 0 14px; color: var(--ink-2); }
+.toast { position: absolute; left: 16px; right: 16px; bottom: 100px; background: var(--ink); color: #fff; border-radius: var(--radius-m); padding: 14px 16px; display: flex; gap: 10px; align-items: center; font-size: 15px; box-shadow: 0 10px 30px rgba(21, 40, 42, 0.3); }
+.toast b { color: #9fe0c3; }
+@media (prefers-reduced-motion: no-preference) {
+  .pulse { animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(200, 55, 45, 0.45); } 100% { box-shadow: 0 0 0 22px rgba(200, 55, 45, 0); } }
+  .spin { animation: rot 0.9s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+}
+
+/* ---- EA-UX-02 新增：状态样式与修订后的令牌（只新增，不改上面已批准的值） ---- */
+:root {
+  --line-strong: #7c8c86;   /* 输入框边框：对白 3.53:1，满足 WCAG 1.4.11 非文字 3:1 */
+  --flow-ink: #1d4874;      /* 浅蓝底上的文字：对 flow-tint 8.01:1 */
+  --disabled-bg: #e6eae7;
+  --disabled-ink: #5a6b66;  /* 对 disabled-bg 4.64:1，禁用文字仍可读 */
+  --on-dark-2: #b9c6c2;     /* 深色录音屏次要文字：对 ink 8.71:1 */
+}
+.input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 10px 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.input.error { border: 2px solid var(--alert); }
+.err-text { display: flex; gap: 6px; align-items: flex-start; color: var(--alert-ink); font-size: 14px; margin: 6px 2px 0; }
+.err-text::before { content: "!"; flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%; background: var(--alert); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
+.btn.danger-solid { background: var(--alert); color: #fff; }
+.btn.danger-v2 { background: var(--surface); color: var(--alert); border: 1.5px solid var(--alert); }
+.btn:disabled, .btn[aria-disabled="true"] { background: var(--disabled-bg); color: var(--disabled-ink); border-color: var(--disabled-bg); cursor: not-allowed; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"] .spin { width: 16px; height: 16px; border-width: 2.5px; }
+.btn.text { min-height: 44px; min-width: 44px; padding: 0 8px; background: none; color: var(--booth-deep); font-weight: 600; }
+.skel { background: #dfe5e0; border-radius: 6px; height: 14px; }
+.skel.w40 { width: 40%; } .skel.w60 { width: 60%; } .skel.w80 { width: 80%; } .skel.h20 { height: 20px; }
+.skel-row { display: grid; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line); }
+@media (prefers-reduced-motion: no-preference) {
+  .skel { animation: skel 1.4s ease-in-out infinite; }
+  @keyframes skel { 50% { opacity: 0.55; } }
+}
+.empty-state { text-align: center; padding: 36px 20px 20px; display: grid; gap: 10px; justify-items: center; }
+.empty-state h2 { font-size: 18px; margin: 0; }
+.empty-state p { margin: 0; color: var(--ink-2); font-size: 15px; max-width: 30ch; }
+.empty-state .btn { margin-top: 6px; }
+.state-block { background: var(--surface); border-radius: var(--radius-l); padding: 20px 18px; display: grid; gap: 10px; }
+.state-block h2 { font-size: 18px; margin: 0; }
+.state-block p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.state-icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 20px; }
+.state-icon.alert { background: var(--alert-tint); color: var(--alert-ink); }
+.state-icon.done { background: var(--booth-tint); color: var(--booth-deep); }
+.state-icon.flow { background: var(--flow-tint); color: var(--flow-ink); }
+.state-icon.local { background: var(--signal-tint); color: var(--signal-ink); }
+.toast.ok b { color: #9fe0c3; }
+.toast.fail { background: var(--alert-ink); }
+.toast.fail b { color: #fff; }
+.toast .btn.text { color: #fff; text-decoration: underline; margin-left: auto; }
+.lock-note { display: flex; gap: 8px; align-items: flex-start; background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
+.lock-note::before { content: ""; flex-shrink: 0; width: 14px; height: 16px; margin-top: 3px; border: 2px solid var(--ink-2); border-radius: 3px; border-top-width: 6px; }
+.long { overflow-wrap: anywhere; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin-bottom: 8px; display: grid; gap: 4px; }
+.timeline .t-h { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
+.timeline p { margin: 0; font-size: 15px; color: var(--ink-2); }
+.kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; padding: 14px 16px; font-size: 15px; }
+.kv dt { color: var(--muted); font-size: 14px; }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.steps { display: flex; gap: 6px; margin: 4px 0 14px; }
+.steps i { flex: 1; height: 4px; border-radius: 2px; background: #d6ddd6; }
+.steps i.on { background: var(--booth); }
+.meter { display: flex; gap: 4px; align-items: center; justify-content: center; height: 48px; }
+.meter i { width: 6px; border-radius: 3px; background: var(--booth); }
+.meter.dead i { background: #c3ccc6; height: 6px !important; }
+.banner .act { min-height: 44px; min-width: 44px; } /* 修订：原 43px，补足 44px 触控高度 */
+
+/* EA-UX-02 修订（PO 2026-12-22 同意改原样稿）：计时字号、录音屏、提示条图形、输入框边框 */
+:root { --text-timer: clamp(48px, 9dvh, 72px); } /* 行高 1；用 dvh 是因为手机浏览器地址栏会占高度 */
+.timer-v2 { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: var(--text-timer); line-height: 1; font-weight: 700; text-align: center; margin: 14px 0 10px; }
+@media (max-height: 699px) { .hide-short { display: none !important; } } /* P0-1：矮屏隐藏口述标签 */
+.toast .ok-ic { width: 22px; height: 22px; flex-shrink: 0; color: #9fe0c3; }
+.search-input { width: 100%; min-height: 48px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 0 14px; font: inherit; font-size: 16px; background: #fff; color: var(--ink); }
+.export-row { display: flex; justify-content: space-between; align-items: center; min-height: 52px; padding: 0 6px 0 16px; background: #fff; border-radius: var(--radius-m); margin: 4px 0 10px; font-size: 15px; }
+.export-row small { color: var(--muted); font-size: 14px; }
+.chip-filters { display: flex; gap: 8px; padding: 2px 0 6px; }
+.chip-filters button { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line-strong); background: #fff; font: inherit; font-size: 15px; white-space: nowrap; color: var(--ink); }
+.chip-filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 6px; }
+
+/* 2026-12-22：邀请流程已登录页面最上面的“当前账号”一行（states.md §8.1“当前账号”）。
+   像一行页面抬头，不套卡片；14px（text-meta）。“换一个账号”是 text-current + 下划线的 ghost 文字按钮：
+   可点区域 44px 高，用上下 -12px 的负外边距抵掉，行本身只占一行字的高度（20px），不撑高首屏。 */
+.acct { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 4px; padding: 12px 8px 0; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.acct .who { flex: 1 1 auto; min-width: 0; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.acct .who b { color: var(--ink-2); font-weight: 600; }
+.acct .switch { margin: -12px -8px -12px auto; min-height: 44px; min-width: 44px; padding: 0 8px; border: none; background: none; font: inherit; font-weight: 600; color: currentColor; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+.acct .switch:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; background: none; }
+.acct .switch:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+
+/* 2026-12-22：没上传的内容 · 7 天到期（EA-08，states.md §1.1，样稿 17）。
+   .chip.due：第 5 天起，标签写具体删除时间（warn 语气，和“在手机上”同色但不带实心点）；最后 24 小时用 .chip.fail。
+   .tab-dot：底部导航“记录”标签的红点，不带数字。放在图标右上，顶边离项顶 3px，
+   和当前项指示条（项顶 −7 到 −4px）至少隔 7px，不重叠（tokens.md §6 BottomNav）。 */
+.chip.due { background: var(--signal-tint); color: var(--signal-ink); }
+.tab-dot { position: absolute; top: 3px; left: calc(50% + 7px); width: 10px; height: 10px; border-radius: 50%; background: var(--alert); box-shadow: 0 0 0 2px var(--surface); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.when { white-space: nowrap; } /* 删除时间“3月14日 16:20”整体不拆行（states.md 通用规则“删除时间的说法”） */
+
+/* 2026-12-22：记录首页同一屏有横幅（任何一种）时，录音大按钮从 200px 降到 160px，保证“打字记录 / 拍名片”仍在首屏内
+   （states.md §1、tokens.md §4“大录音按钮高”）。字号、麦克风圆大小不变，只减留白：去掉顶部装饰条、麦克风上边距归零、
+   标题和副文案的行高收紧。选择器带 .scroll 和 .banner ~，优先级高于各页 <style> 里的 .capture { height: 200px }。 */
+.scroll .banner ~ .capture { height: 160px; gap: 4px; }
+.scroll .banner ~ .capture::before { display: none; }
+.scroll .banner ~ .capture .mic { margin-top: 0; }
+.scroll .banner ~ .capture strong { line-height: 1.2; }
+.scroll .banner ~ .capture > span:not(.mic) { line-height: 1.3; }
+
+/* 2026-12-22：手机时区和展会时区不一致时，删除时间后面加“（手机时间）”，删除时间标签会变长（states.md 通用规则“删除时间的说法”）。
+   标签放不下时在标签内部折行，不省略；日期时间（.when）不拆开。带删除时间标签的行，标题列至少留 7.5em，避免把客户名称挤成一两个字一行。 */
+.chip.due, .chip.fail { white-space: normal; }
+.chip.due:has(.when), .chip.fail:has(.when) { display: inline-block; line-height: 1.35; padding: 3px 10px; } /* inline-flex 会把每段文字当成独立的一列，不能折行；改成普通行内块 */
+.chip.due:has(.when), .chip.fail:has(.when) { border-radius: 12px; }
+.row:has(> .chip.due, > .chip.fail), .sync-item:has(> .chip.due, > .chip.fail) { grid-template-columns: minmax(7.5em, 1fr) auto; }
+/* 同一行里的客户名称优先在空格处折行（“未命名客户 ·”/“录音”），单个词放不下时仍任意折行。 */
+.row:has(> .chip.due, > .chip.fail) > .title, .sync-item:has(> .chip.due, > .chip.fail) > span:first-child { word-break: keep-all; overflow-wrap: anywhere; }
+.sync-pill.flow { background: var(--flow-tint); color: var(--flow-ink); } /* “上传中”：带转圈（tokens.md §6 SyncPill） */
+
+/* 2026-12-22：返回条（BackBar，tokens.md §6）。二级页面顶部，只有一个返回链接，不放标题（标题是正文 h1）。
+   底色用 paper（和页面底色相同），不用 surface 白底（UI/UX Designer 2026-12-22）；下边线、高度、文字不变。
+   用在 /team（“‹ 我的”）和已登录用户的 /join（“‹ 回到首页”，EA-03b）。 */
+.backbar { flex-shrink: 0; display: flex; align-items: center; min-height: 56px; padding: 6px 8px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.backbar a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: var(--radius-s); color: var(--booth-deep); font-weight: 600; text-decoration: none; font-size: 16px; }
+.backbar a::before { content: "‹"; font-size: 24px; line-height: 1; margin-top: -2px; }
+.backbar a:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+.page-h1 { font-size: 20px; margin: 16px 4px 12px; }
+
+/* 2026-12-23：EA-19 客户列表卡片（样稿 05-01、22，states.md §4）。整张卡片是一个链接（到客户详情），可点高度 ≥ 48px。
+   三行：① 联系人（600）接公司名（400、muted），合起来最多两行，右端状态标签；② 国家 · 产品，都没有不占行；
+   ③ 录入人 · 时间，右端最多一个标签（整理中 > 整理失败 > 时间已校正）。名字太长只省略录入人名字，时间和标签完整。
+   默认不画录入人前的头像圆点（.lc-rec.with-dot 是 22-08 的对照画法）。 */
+.lead-cards { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius-l); overflow: hidden; }
+.lead-cards > li + li { border-top: 1px solid var(--line); }
+.lead-card { display: grid; gap: 4px; min-height: 48px; padding: 14px 16px; color: inherit; text-decoration: none; }
+.lead-card:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-l); }
+.lc-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: start; }
+.lc-name { font-size: 16px; line-height: 1.5; font-weight: 400; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.lc-name b { font-weight: 600; color: var(--ink); }
+.lc-top .chip { margin-top: 0; }
+.lc-sub { font-size: 14px; line-height: 1.5; color: var(--ink-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lc-rec { display: flex; align-items: center; min-width: 0; min-height: 24px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.lc-rec .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-rec .when { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lc-rec .tag { flex-shrink: 0; margin-left: auto; padding-left: 8px; }
+.lc-rec.with-dot .who-dot { flex-shrink: 0; width: 18px; height: 18px; margin-right: 4px; border-radius: 50%; background: var(--booth-tint); color: var(--booth-deep); font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.chip-note { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; background: #e6eae7; color: var(--ink-2); font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.chip .ic { width: 14px; height: 14px; flex-shrink: 0; }
+/* 切换筛选 / 搜索时的读取中：筛选行下面 2px 的细进度条（flow），不占布局（画在筛选行下内边距里），旧列表原样留着。 */
+.chip-filters.loading { position: relative; }
+.chip-filters.loading::after { content: ""; position: absolute; left: 0; right: 0; bottom: 1px; height: 2px; border-radius: 1px;
+  background: linear-gradient(90deg, var(--flow-tint) 0 20%, var(--flow) 20% 58%, var(--flow-tint) 58% 100%); }
+.lc-rec .sep { padding: 0 0.35em; }
+
+</style>
+</head>
+<body>
+<!-- title: 25 EA-09 拍名片、核对名片文字、名片和口述不一致 -->
+<style>
+  /* 核对页的块和字段：抄自样稿 04 */
+  .src { background: #fff; border-radius: var(--radius-m); padding: 12px 14px; margin: 8px 0; border-left: 4px solid var(--line); }
+  .src summary { cursor: pointer; font-weight: 600; font-size: 15px; display: flex; justify-content: space-between; min-height: 44px; align-items: center; }
+  .src p { margin: 8px 0 0; font-size: 15px; color: var(--ink-2); }
+  .conflict { background: var(--signal-tint); border-radius: var(--radius-m); padding: 12px 14px; margin: 10px 0; }
+  .conflict h3 { margin: 0 0 6px; font-size: 15px; color: var(--signal-ink); }
+  .conflict .opt { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; background: #fff; border-radius: 10px; margin-top: 6px; border: 1.5px solid transparent; }
+  .conflict .opt[aria-checked="true"] { border-color: var(--booth); font-weight: 600; }
+  .conflict .opt small { color: var(--muted); font-weight: 400; margin-left: auto; }
+  .backbar .bb-chip { margin-left: auto; margin-right: 8px; }
+  .rv-lead { padding: 12px 4px 4px; }
+  .rv-lead h1 { font-size: 24px; margin: 0; line-height: 1.25; overflow-wrap: anywhere; }
+  .rv-lead p { margin: 2px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
+  .rv-h { font-size: 18px; margin: 14px 4px 2px; line-height: 1.4; }
+  .rv-h:focus-visible, .rv-h.focus, .multi h3.focus { outline: 3px solid var(--flow); outline-offset: 3px; border-radius: 4px; }
+  .ai-note { font-size: 14px; color: var(--ink-2); margin: 0 4px 8px; }
+  .multi { background: var(--signal-tint); border-radius: var(--radius-m); padding: 12px 14px; margin: 4px 0 10px; }
+  .multi h3 { margin: 0 0 6px; font-size: 15px; line-height: 1.45; color: var(--signal-ink); }
+  .multi p { margin: 0; font-size: 15px; color: var(--ink-2); }
+  .multi ul { list-style: none; margin: 4px 0 0; padding: 0; }
+  .multi li { display: flex; align-items: baseline; gap: 8px; min-width: 0; line-height: 24px; font-size: 15px; }
+  .multi li b { font-weight: 600; flex-shrink: 0; max-width: 100%; overflow-wrap: anywhere; color: var(--ink); }
+  .multi li span { min-width: 0; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .multi .more { margin-top: 8px; }
+  .multi .acts { display: grid; gap: 8px; margin-top: 12px; }
+  .multi .note { font-size: 14px; color: var(--ink-2); margin-top: 10px; }
+  .multi .err-text { margin: 0 0 8px; }
+  .field .raw { font-size: 14px; color: var(--muted); }
+  .field .fix { font-size: 14px; color: var(--signal-ink); font-weight: 600; }
+  .field.focus { outline: 3px solid var(--flow); outline-offset: -3px; border-radius: var(--radius-s); }
+  .field input:placeholder-shown { min-height: 26px; }
+  /* 首页按钮、三个数字：抄自样稿 01 */
+  .today { display: flex; gap: 18px; padding: 6px 4px 14px; font-size: 14px; color: var(--muted); }
+  .today b { font-family: var(--font-num); font-size: 26px; color: var(--ink); display: block; line-height: 1.1; }
+  .alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 4px; }
+  .alt .btn { min-height: 64px; flex-direction: column; gap: 2px; font-size: 16px; }
+  .alt .btn small { font-weight: 400; font-size: 13px; color: var(--muted); }
+  .capture { position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%; height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; cursor: pointer; box-shadow: inset 0 -6px 0 var(--booth-deep); }
+  .capture::before { content: ""; position: absolute; top: 14px; width: 56px; height: 10px; border-radius: 6px; background: var(--paper); opacity: 0.9; }
+  .capture .mic { width: 76px; height: 76px; border-radius: 50%; background: #fff; color: var(--booth); display: grid; place-items: center; margin-top: 8px; }
+  .capture .mic svg { width: 36px; height: 36px; }
+  .capture strong { font-size: 24px; }
+  .capture > span:not(.mic) { font-size: 15px; color: #e3efe8; }
+  /* 核对文字：抄自样稿 03、21 */
+  .src-meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 12px; font-size: 14px; color: var(--muted); }
+  .target-pick { display: grid; gap: 8px; margin: 14px 0; }
+  .radio { display: flex; gap: 10px; align-items: center; min-height: 52px; padding: 8px 14px; background: #fff; border-radius: var(--radius-m); border: 1.5px solid var(--line); font-size: 16px; }
+  .radio .lbl { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .radio[aria-checked="true"] { border-color: var(--booth); background: var(--booth-tint); font-weight: 600; }
+  .radio i { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--muted); flex-shrink: 0; }
+  .radio[aria-checked="true"] i { border: 6px solid var(--booth); }
+  .radio .lbl:has(.pk-co) { display: grid; gap: 2px; }
+  .pk-co { font-size: 14px; font-weight: 400; color: var(--muted); }
+  .radio .swap { flex-shrink: 0; margin-right: -8px; }
+  .row-act { grid-column: 1 / -1; display: flex; gap: 8px; margin-top: 6px; }
+  .row-act .btn { min-height: 44px; font-size: 15px; }
+  /* 核对文字里每条来源一段：小标题 + 文本框（文本框同 03 的 .transcript，高度随内容） */
+  .piece { margin: 0 0 14px; }
+  .piece label { display: flex; align-items: baseline; gap: 8px; margin: 0 2px 6px; font-size: 15px; font-weight: 600; }
+  .piece label small { font-size: 14px; font-weight: 400; color: var(--muted); }
+  .piece textarea { display: block; width: 100%; border: 1.5px solid var(--line-strong); border-radius: var(--radius-m); padding: 12px 14px; font: inherit; font-size: 16px; line-height: 1.6; background: #fff; color: var(--ink); resize: none; }
+  .fineprint { font-size: 14px; color: var(--muted); margin: 6px 2px 0; }
+  /* 看原文展开：录音和名片各一段 */
+  .src .from { display: block; margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--ink); }
+  .src .from + p { margin-top: 2px; white-space: pre-line; overflow-wrap: anywhere; }
+  /* 名片和口述不一致，多项：每一项的画法和 04-01 的 .conflict 相同，这里只补多项时的间距和长内容折行 */
+  .conflict .sum { margin: 0 0 4px; font-size: 14px; line-height: 1.5; color: var(--signal-ink); }
+  .conflict h4 { margin: 12px 0 0; font-size: 15px; line-height: 1.4; color: var(--ink); }
+  .conflict h4 small { font-size: 14px; font-weight: 400; color: var(--ink-2); }
+  .conflict .opt { padding-top: 10px; padding-bottom: 10px; line-height: 1.45; }
+  .conflict .opt span { min-width: 0; overflow-wrap: anywhere; }
+  .conflict .opt small { flex-shrink: 0; }
+  .conflict .more { width: 100%; margin-top: 12px; text-align: left; justify-content: space-between; }
+  .conflict .own, .field .note { margin: 6px 2px 0; font-size: 14px; color: var(--ink-2); }
+  .conflict .opt small { align-self: flex-start; line-height: 1.6; }
+  .conflict .opt { min-height: 48px; }
+  .scroll[data-end] { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+  .scroll[data-end] > * { flex-shrink: 0; }
+  .toast .info-ic { width: 22px; height: 22px; flex-shrink: 0; color: #fff; }
+  .toast > span { flex: 1; min-width: 0; }
+  .toast .btn.text { flex-shrink: 0; padding: 0 4px 0 8px; margin: -6px -4px -6px 0; }
+  /* 数据去向说明面板：抄自样稿 21 */
+  .sheet.tall { max-height: 85dvh; display: flex; flex-direction: column; }
+  .sheet.dd h2 { margin: 0 0 10px; padding-top: 4px; flex-shrink: 0; }
+  .sheet.dd h2:focus-visible { outline: 3px solid var(--flow); outline-offset: 3px; }
+  .dd-body { min-height: 0; overflow-y: auto; font-size: 16px; color: var(--ink); }
+  .dd-body p { margin: 0 0 10px; }
+  .dd-body .dd-lead { font-weight: 600; }
+  .dd-body:focus-visible { outline: 3px solid var(--flow); outline-offset: 2px; }
+  .dd-acts { flex-shrink: 0; display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .shot { margin: 8px 0 12px; border-radius: var(--radius-m); background: #fff; padding: 14px; display: flex; gap: 12px; align-items: center; font-size: 15px; }
+  .shot .btn.text { padding: 0; }
+  .next-choices { display: grid; gap: 10px; }
+  .next-choices .btn { min-height: 72px; flex-direction: column; gap: 2px; }
+  .next-choices small { font-weight: 400; font-size: 14px; opacity: 0.85; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
+  .sheet .fineprint { margin: 12px 0 0; }
+  .sheet .err-text { margin: 0 0 12px; color: var(--alert-ink); }
+  .shot .mini { width: 96px; height: 60px; border-radius: 8px; background: linear-gradient(135deg, #f7f7f2, #e3e6dc); border: 1px solid var(--line); flex-shrink: 0; }
+  .dup { display: grid; gap: 12px; padding: 4px 4px 0; }
+  .dup h1 { font-size: 24px; line-height: 1.25; margin: 8px 0 0; }
+  .dup p { margin: 0; }
+  .add-h { font-size: 16px; font-weight: 600; margin: 18px 4px 8px; }
+  .add3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .add3 .btn { padding: 0 8px; }
+  .fail-note { color: var(--alert-ink); }
+</style>
+<div class="board-title">
+  <h1>25 EA-09：拍名片、核对名片文字、名片和口述不一致</h1>
+  <p>补齐样稿 06、04-01 没画的状态。入口见 01-01，拍完的正常状态见 06-02。用系统相机，也可以从相册选；识别在后台进行。服务器不保留照片，文字存到手机后，应用里的照片也删除。识别正确率不在界面上显示。说明见 docs/ux/states.md §2.1、§3.2。</p>
+</div>
+<div class="board">
+
+  <!-- 01 拍名片面板 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill local" type="button"><span class="dot"></span>2 条未上传</button>
+</div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="today"><div><b>14</b>今天已记</div><div><b>5</b>等你处理</div><div><b>9</b>已确认</div></div>
+        <div class="capture"><span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><strong>说一位客户</strong><span>点一下开始，说完再点一下</span></div>
+      </div>
+      <div class="sheet-scrim"><div class="sheet" role="dialog" aria-labelledby="sh-t-1"><div class="grab"></div><div class="sh"><h2 id="sh-t-1">拍名片</h2><button class="btn ghost" type="button">关闭</button></div><div style="display:grid;gap:8px"><button class="btn primary block" type="button">拍照</button><button class="btn secondary block" type="button">从相册选</button></div><p class="fineprint">照片会发给识别服务商认出上面的文字，服务器不保留照片。</p></div></div>
+    </div>
+    <p class="frame-caption">点“拍名片”打开的面板（记录首页和“补充一条”都用它）：“拍照”直接打开系统相机的后置镜头，“从相册选”打开手机相册。打开时焦点在“关闭”。在相机或相册里取消：面板关上，回到原处，不出提示。</p>
+  </div>
+
+  <!-- 02 拍名片面板 · 图片用不了 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill local" type="button"><span class="dot"></span>2 条未上传</button>
+</div>
+      <div class="scroll" style="filter:saturate(.7)">
+        <div class="today"><div><b>14</b>今天已记</div><div><b>5</b>等你处理</div><div><b>9</b>已确认</div></div>
+        <div class="capture"><span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><strong>说一位客户</strong><span>点一下开始，说完再点一下</span></div>
+      </div>
+      <div class="sheet-scrim"><div class="sheet" role="dialog" aria-labelledby="sh-t-2"><div class="grab"></div><div class="sh"><h2 id="sh-t-2">拍名片</h2><button class="btn ghost" type="button">关闭</button></div><p class="err-text" role="alert">这个文件不是图片，请换一张。</p><div style="display:grid;gap:8px"><button class="btn primary block" type="button">拍照</button><button class="btn secondary block" type="button">从相册选</button></div><p class="fineprint">照片会发给识别服务商认出上面的文字，服务器不保留照片。</p></div></div>
+    </div>
+    <p class="frame-caption">选的文件读不了或不是图片：面板留着，红色一行说明。转成 JPEG 失败时这一行写“这张照片处理不了，请重拍。”；压缩后仍然太大时写“这张照片太大，处理不了。请重拍，或换一张。”。再选一张时这一行去掉。</p>
+  </div>
+
+  <!-- 03 名片已存到手机 · 已识别 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>名片已存到手机</h1></div>
+      <div class="scroll">
+        <div class="shot" role="status"><span>已识别，在“待处理”里核对。</span></div>
+        <p style="font-weight:700;margin:16px 4px 10px">还想说几句吗？</p>
+        <div class="next-choices"><button class="btn primary" type="button">说说需求<small>和这张名片记成同一位客户</small></button><button class="btn secondary" type="button">打字补充<small>同一位客户</small></button><button class="btn ghost" type="button">先这样，接待下一位</button></div>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">6</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">06-02 这一页开着时已经识别完：卡片换成一句话，没有缩略图和“重拍”（照片已经从应用里删掉）。下面三个按钮不变，仍可以说说需求，记成同一位客户。正常状态见 06-02。</p>
+  </div>
+
+  <!-- 04 名片已存到手机 · 没认出文字 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>名片已存到手机</h1></div>
+      <div class="scroll">
+        <div class="shot" role="status"><span>没认出文字，照片可能太暗或反光。<br><button class="btn text" type="button">重拍</button></span></div>
+        <p style="font-weight:700;margin:16px 4px 10px">还想说几句吗？</p>
+        <div class="next-choices"><button class="btn primary" type="button">说说需求<small>和这张名片记成同一位客户</small></button><button class="btn secondary" type="button">打字补充<small>同一位客户</small></button><button class="btn ghost" type="button">先这样，接待下一位</button></div>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">6</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">06-02 这一页开着时识别完了、没认出文字：卡片说明原因，留“重拍”。“重拍”重新打开拍名片面板，新照片换掉这一张。</p>
+  </div>
+
+  <!-- 05 补充一条 · 三个按钮 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip done bb-chip">✓ 已确认</span></nav>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <div class="group-h">记录 <small>1 条</small></div>
+        <ul class="timeline"><li><div class="t-h"><span>王小雨 · <span class="num">03-12 10:14</span> 中欧时间</span></div><p>德国汉堡的 Nordlicht 公司，Lena，做进口批发。想要折叠硅胶收纳盒，3 种颜色，每色 2000 个，主要卖北欧。下周二前发报价。</p></li></ul>
+        <p class="add-h">补充一条</p>
+        <div class="add3"><button class="btn secondary" type="button">录音</button><button class="btn secondary" type="button">打字</button><button class="btn secondary" type="button">拍名片</button></div>
+        <p class="fineprint">存到手机后自动上传，补充给这位客户，不用等。</p>
+      </div>
+      <div class="toast ok" role="status" style="bottom:112px"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>名片已存到手机，识别后补充给这位客户。</span></div>
+      <div class="actionbar"><button class="btn primary block" type="button">写跟进邮件</button></div>
+    </div>
+    <p class="frame-caption">客户详情 · 补充一条：录音、打字、拍名片三个等宽（360 宽下每个约 104px）。拍完不出 06-02，留在这一页，出提示条；还没传上去的名片照现有写法列在按钮下面。名片识别不可用时只有前两个，和现在一样。底部操作栏是 EA-10 加的。</p>
+  </div>
+
+  <!-- 06 待处理 · 名片的各种状态 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
+</div>
+      <div class="scroll">
+        <div class="section-h" style="margin-top:6px"><h2>需要重试</h2><span>2</span></div>
+        <ul class="list"><li class="row"><span class="title">未命名客户 · 名片</span><span class="chip fail">没认出文字</span><span class="meta"><span class="num">10:19</span><span>照片可能太暗或反光</span></span><span class="row-act"><button class="btn primary" type="button">重拍</button><button class="btn ghost" type="button">手动填写</button></span></li><li class="row"><span class="title">未命名客户 · 名片</span><span class="chip fail">识别失败</span><span class="meta"><span class="num">10:12</span><span>照片还在这台手机上，不用重拍</span></span><span class="row-act"><button class="btn primary" type="button">重新识别</button><button class="btn ghost" type="button">手动填写</button></span></li></ul>
+        <div class="section-h"><h2>核对文字</h2><span>2 · 看一眼再整理</span></div>
+        <ul class="list"><li class="row"><span class="title">未命名客户</span><span class="chip review">待核对</span><span class="excerpt">德国汉堡的 Nordlicht 公司，Lena，做进口批发……</span><span class="meta"><span class="num">10:14</span><span>录音 0:55 + 名片</span></span></li>
+        <li class="row"><span class="title">未命名客户</span><span class="chip review">待核对</span><span class="excerpt">Marco Ruiz，Casa Brisa，Valencia……</span><span class="meta"><span class="num">10:08</span><span>名片</span></span></li></ul>
+        <div class="section-h"><h2>处理中</h2><span>不用管，好了会出现在上面</span></div>
+        <ul class="list"><li class="row"><span class="title">未命名客户 · 名片</span><span class="chip flow"><span class="spin"></span>识别中</span><span class="meta"><span class="num">10:21</span></span></li></ul>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">4</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">待处理里的名片。没认出文字：重拍，或手动填写。识别失败（超时、服务不可用）：照片还在，重新识别就行。处理中写“识别中”。名片和录音同一位客户时是一项，类型写“录音 0:55 + 名片”（打字时“打字 + 名片”）。</p>
+  </div>
+
+  <!-- 07 核对文字 · 录音和名片 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1><span class="chip review">1 / 3</span></div>
+      <div class="scroll">
+        <div class="src-meta"><span class="num">10:14</span><span>录音 0:55 + 名片</span><span>录入人 王小雨</span></div>
+        <div class="piece"><label for="p-v-7">录音转写的文字</label><textarea id="p-v-7" rows="5">德国汉堡的 Nordlicht 公司，Lena，做进口批发。想要折叠硅胶收纳盒，3 种颜色，每色 2000 个，主要卖北欧。下周二前发报价。</textarea></div><div class="piece"><label for="p-c-7">名片上识别出的文字</label><textarea id="p-c-7" rows="7">Lena Vogt&#10;Head of Purchasing&#10;Nordlicht Haushalt GmbH&#10;lena.vogt@example.com&#10;+49 421 000 0000&#10;Hafenstraße 12, 28195 Bremen, Germany</textarea></div><p class="fineprint">识别有误直接改。改好后 AI 才开始整理。名片照片识别后已删除，这里只有文字。</p>
+        <div class="target-pick" role="radiogroup" aria-label="这段记录属于"><strong style="font-size:15px">这段记录属于</strong><div class="radio" role="radio" aria-checked="true"><i></i><span class="lbl">新客户</span></div><div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">补充给已有客户…</span></div><div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">只是展会笔记，不是客户</span></div></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">稍后</button><button class="btn primary" type="button">文字没问题，开始整理</button></div></div>
+    </div>
+    <p class="frame-caption">核对文字 · 录音加名片：两条在同一页，每条一个文本框，标题写清来源，各改各的。归属只选一次，两条一起走。打字那一条的标题写“打字的内容”。名片的文字按识别出来的行显示。</p>
+  </div>
+
+  <!-- 08 核对文字 · 只有名片 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1><span class="chip review">1 / 3</span></div>
+      <div class="scroll">
+        <div class="src-meta"><span class="num">10:14</span><span>名片</span><span>录入人 王小雨</span></div>
+        <div class="piece"><label for="p-c-8">名片上识别出的文字</label><textarea id="p-c-8" rows="7">Lena Vogt&#10;Head of Purchasing&#10;Nordlicht Haushalt GmbH&#10;lena.vogt@example.com&#10;+49 421 000 0000&#10;Hafenstraße 12, 28195 Bremen, Germany</textarea></div><p class="fineprint">识别有误直接改。改好后 AI 才开始整理。名片照片识别后已删除，这里只有文字。</p>
+        <div class="target-pick" role="radiogroup" aria-label="这段记录属于"><strong style="font-size:15px">这段记录属于</strong><div class="radio" role="radio" aria-checked="true"><i></i><span class="lbl">新客户</span></div><div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">补充给已有客户…</span></div><div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">只是展会笔记，不是客户</span></div></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">稍后</button><button class="btn primary" type="button">文字没问题，开始整理</button></div></div>
+    </div>
+    <p class="frame-caption">核对文字 · 只有一张名片：用同一页。看不到照片，所以下面说明照片已经删了、只有文字。</p>
+  </div>
+
+  <!-- 09 同组后到 · 确认归属 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>核对文字</h1><span class="chip review">1 / 3</span></div>
+      <div class="scroll">
+        <div class="src-meta"><span class="num">10:14</span><span>名片</span><span>录入人 王小雨</span></div>
+        <div class="banner info"><p>这张名片和 <span class="num">10:14</span> 的录音是一起拍的，默认补充给 Lena Vogt。</p></div><div class="piece"><label for="p-c-9">名片上识别出的文字</label><textarea id="p-c-9" rows="7">Lena Vogt&#10;Head of Purchasing&#10;Nordlicht Haushalt GmbH&#10;lena.vogt@example.com&#10;+49 421 000 0000&#10;Hafenstraße 12, 28195 Bremen, Germany</textarea></div>
+        <div class="target-pick" role="radiogroup" aria-label="这段记录属于"><strong style="font-size:15px">这段记录属于</strong><div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">新客户</span></div><div class="radio" role="radio" aria-checked="true"><i></i><span class="lbl"><span>补充给 Lena Vogt</span><span class="pk-co">Nordlicht Haushalt GmbH</span></span><button class="btn text swap" type="button">换一位</button></div><div class="radio" role="radio" aria-checked="false"><i></i><span class="lbl">只是展会笔记，不是客户</span></div></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">稍后</button><button class="btn primary" type="button">确认归属</button></div></div>
+    </div>
+    <p class="frame-caption">同组后到（states.md §2 的规则，原来没画）：录音先归到了 Lena Vogt，名片后来才传上来，单独成一项，已经选好同一位客户。要用户点“确认归属”，不自动分配；也可以换一位或改选新客户。</p>
+  </div>
+
+  <!-- 10 1 处不一致 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></nav>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span aria-hidden="true">▾</span></summary></details>
+        <section class="conflict" role="radiogroup" aria-label="城市：名片和口述不一致"><h3>城市：名片和口述不一致</h3><p class="sum">已按默认选好，不对的点另一个。</p><div class="opt" role="radio" aria-checked="true"><span>Bremen</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Hamburg</span><small>口述</small></div></section>
+        <div class="group-h">客户是谁</div>
+        <div class="card"><label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label><label class="field"><span>联系人</span><input value="Lena Vogt"></label><label class="field"><span>国家</span><input value="Germany"></label><label class="field"><span>城市</span><input value="Bremen"></label></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">1 处不一致：标题带字段名（04-01 的画法），下面加一行“已按默认选好，不对的点另一个。”。这一块一直展开，确认之前一直在。不改也能直接确认。</p>
+  </div>
+
+  <!-- 11 3 处不一致 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></nav>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span aria-hidden="true">▾</span></summary></details>
+        <section class="conflict" aria-label="名片和口述不一致"><h3>名片和口述有 3 处不一致</h3><p class="sum">已按默认选好，不对的点另一个。</p><div role="radiogroup" aria-label="城市"><h4>城市</h4><div class="opt" role="radio" aria-checked="true"><span>Bremen</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Hamburg</span><small>口述</small></div></div><div role="radiogroup" aria-label="电话"><h4>电话</h4><div class="opt" role="radio" aria-checked="true"><span>+49 421 000 0000</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>+49 170 000 0000</span><small>口述</small></div></div><div role="radiogroup" aria-label="数量"><h4>数量</h4><div class="opt" role="radio" aria-checked="true"><span>每色 2000 个</span><small>口述（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>每色 1000 个</span><small>名片</small></div></div></section>
+        <div class="group-h">客户是谁</div>
+        <div class="card"><label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label><label class="field"><span>联系人</span><input value="Lena Vogt"></label><label class="field"><span>国家</span><input value="Germany"></label><label class="field"><span>城市</span><input value="Bremen"></label></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">2 处及以上：合成一块，全部列出，每处一个小标题。联系方式、城市、国家、职位默认用名片的；需求和意向默认用口述的（数量这一处）。默认的那个排在上面，“（默认）”跟着它。</p>
+  </div>
+
+  <!-- 12 改选以后 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></nav>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span aria-hidden="true">▾</span></summary></details>
+        <section class="conflict" role="radiogroup" aria-label="城市：名片和口述不一致"><h3>城市：名片和口述不一致</h3><p class="sum">已按默认选好，不对的点另一个。</p><div class="opt" role="radio" aria-checked="false"><span>Bremen</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="true"><span>Hamburg</span><small>口述</small></div></section>
+        <div class="group-h">客户是谁</div>
+        <div class="card"><label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label><label class="field"><span>联系人</span><input value="Lena Vogt"></label><label class="field"><span>国家</span><input value="Germany"></label><label class="field edited"><span>城市</span><input value="Hamburg"></label></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">改选以后：选中的换到“口述”那一行，“（默认）”还标在名片那一行，不挪。下面“城市”字段马上换成 Hamburg，标“你改过”，算一次修改（存草稿和未保存离开按现有规则）。</p>
+  </div>
+
+  <!-- 13 在字段里填了别的内容 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></nav>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span aria-hidden="true">▾</span></summary></details>
+        <section class="conflict" role="radiogroup" aria-label="城市：名片和口述不一致"><h3>城市：名片和口述不一致</h3><p class="sum">已按默认选好，不对的点另一个。</p><div class="opt" role="radio" aria-checked="false"><span>Bremen</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Hamburg</span><small>口述</small></div><p class="own">你在下面填了别的内容。</p></section>
+        <div class="group-h">客户是谁</div>
+        <div class="card"><label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label><label class="field"><span>联系人</span><input value="Lena Vogt"></label><label class="field"><span>国家</span><input value="Germany"></label><label class="field edited"><span>城市</span><input value="Berlin"></label></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">用户在下面的“城市”里填了第三个值：两行都不选中，下面一行小字。再点某一行，字段就换回那个值，小字去掉。</p>
+  </div>
+
+  <!-- 14 6 处不一致 · 长内容 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></nav>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt- und Gartenwaren Vertriebsgesellschaft mbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span aria-hidden="true">▾</span></summary></details>
+        <section class="conflict" aria-label="名片和口述不一致"><h3>名片和口述有 6 处不一致</h3><p class="sum">已按默认选好，不对的点另一个。</p><div role="radiogroup" aria-label="公司"><h4>公司</h4><div class="opt" role="radio" aria-checked="true"><span>Nordlicht Haushalt- und Gartenwaren Vertriebsgesellschaft mbH</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Nordlicht Haushalt 德国总公司</span><small>口述</small></div></div><div role="radiogroup" aria-label="邮箱"><h4>邮箱</h4><div class="opt" role="radio" aria-checked="true"><span>lena.vogt-petersen@nordlicht-haushaltswaren.example.com</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>lena@nordlicht.example.com</span><small>口述</small></div></div><div role="radiogroup" aria-label="电话"><h4>电话</h4><div class="opt" role="radio" aria-checked="true"><span>+49 421 000 0000</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>+49 170 000 0000</span><small>口述</small></div></div><div role="radiogroup" aria-label="城市"><h4>城市</h4><div class="opt" role="radio" aria-checked="true"><span>Bremen</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Hamburg</span><small>口述</small></div></div><div role="radiogroup" aria-label="职位"><h4>职位</h4><div class="opt" role="radio" aria-checked="true"><span>Head of Purchasing, Household &amp; Garden</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>采购经理</span><small>口述</small></div></div><div role="radiogroup" aria-label="产品"><h4>产品</h4><div class="opt" role="radio" aria-checked="true"><span>折叠硅胶收纳盒，要带盖和不带盖两种，客户说带盖的先看样品</span><small>口述（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Küchenhelfer, Aufbewahrung</span><small>名片</small></div></div></section>
+        <div class="group-h">客户是谁</div>
+        <div class="card"><label class="field"><span>公司</span><input value="Nordlicht Haushalt GmbH"></label><label class="field"><span>联系人</span><input value="Lena Vogt"></label><label class="field"><span>国家</span><input value="Germany"></label><label class="field"><span>城市</span><input value="Bremen"></label></div>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">6 处、内容很长：不折叠，全部列出，用户往下滚。值在左边折行，不省略；来源固定在右上。确认按钮一直在底部，不用滚完也能点。</p>
+  </div>
+
+  <!-- 15 6 处不一致 · 滚到后半 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></nav>
+      <div class="scroll" data-end="1">
+        <section class="conflict" aria-label="名片和口述不一致"><h3>名片和口述有 6 处不一致</h3><p class="sum">已按默认选好，不对的点另一个。</p><div role="radiogroup" aria-label="公司"><h4>公司</h4><div class="opt" role="radio" aria-checked="true"><span>Nordlicht Haushalt- und Gartenwaren Vertriebsgesellschaft mbH</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Nordlicht Haushalt 德国总公司</span><small>口述</small></div></div><div role="radiogroup" aria-label="邮箱"><h4>邮箱</h4><div class="opt" role="radio" aria-checked="true"><span>lena.vogt-petersen@nordlicht-haushaltswaren.example.com</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>lena@nordlicht.example.com</span><small>口述</small></div></div><div role="radiogroup" aria-label="电话"><h4>电话</h4><div class="opt" role="radio" aria-checked="true"><span>+49 421 000 0000</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>+49 170 000 0000</span><small>口述</small></div></div><div role="radiogroup" aria-label="城市"><h4>城市</h4><div class="opt" role="radio" aria-checked="true"><span>Bremen</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Hamburg</span><small>口述</small></div></div><div role="radiogroup" aria-label="职位"><h4>职位</h4><div class="opt" role="radio" aria-checked="true"><span>Head of Purchasing, Household &amp; Garden</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>采购经理</span><small>口述</small></div></div><div role="radiogroup" aria-label="产品"><h4>产品</h4><div class="opt" role="radio" aria-checked="true"><span>折叠硅胶收纳盒，要带盖和不带盖两种，客户说带盖的先看样品</span><small>口述（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Küchenhelfer, Aufbewahrung</span><small>名片</small></div></div></section>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">同上一屏，滚到这一块的后半。职位没有单独的字段，选中的值写进备注；邮箱、电话写进联系方式。</p>
+  </div>
+
+  <!-- 16 多位客户和名片不一致同时出现 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></nav>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <section class="multi" aria-labelledby="mc-t-16"><h3 id="mc-t-16" tabindex="-1">这段记录里好像有 2 位客户</h3><p>一条资料只能记一位客户。AI 识别到：</p><ul><li><b>Lena Vogt</b><span>Nordlicht · 采购</span></li><li><b>Piotr</b><span>超市采购</span></li></ul><div class="acts"><button class="btn secondary block" type="button">拆成 2 条，我来分文字</button><button class="btn secondary block" type="button">不是，只有 1 位客户</button></div><p class="note">同事或我方人员说的话不算客户。选“不是”会记下来，用来改进识别。</p></section>
+        <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span aria-hidden="true">▾</span></summary></details>
+        <section class="conflict" role="radiogroup" aria-label="城市：名片和口述不一致"><h3>城市：名片和口述不一致</h3><p class="sum">已按默认选好，不对的点另一个。</p><div class="opt" role="radio" aria-checked="true"><span>Bremen</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Hamburg</span><small>口述</small></div></section>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">两块同时出现：多位客户在上，名片和口述不一致在“看原文”下面。多位客户没处理时不能确认，是它自己的规则，和名片这一块无关。</p>
+  </div>
+
+  <!-- 17 看原文 · 标明来源 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></nav>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <details class="src" open><summary><span>看原文：录音 1 段 · 名片 1 张</span><span aria-hidden="true">▴</span></summary><span class="from">录音</span><p>德国汉堡的 Nordlicht 公司，Lena，做进口批发。想要折叠硅胶收纳盒，3 种颜色，每色 2000 个，主要卖北欧。下周二前发报价。</p><span class="from">名片</span><p>Lena Vogt
+      Head of Purchasing
+      Nordlicht Haushalt GmbH
+      lena.vogt@example.com
+      +49 421 000 0000
+      Hafenstraße 12, 28195 Bremen, Germany</p></details>
+        <section class="conflict" role="radiogroup" aria-label="城市：名片和口述不一致"><h3>城市：名片和口述不一致</h3><p class="sum">已按默认选好，不对的点另一个。</p><div class="opt" role="radio" aria-checked="true"><span>Bremen</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-checked="false"><span>Hamburg</span><small>口述</small></div></section>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">看原文展开：每条前面标“录音”“打字”或“名片”。名片只有识别出的文字，没有照片。</p>
+  </div>
+
+  <!-- 18 备注放不下 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></nav>
+      <div class="scroll" data-end="1">
+        <div class="group-h">下一步</div>
+        <div class="card"><label class="field"><span>下一步</span><input value="发报价和样品照片"></label><label class="field"><span>备注</span><textarea rows="6">目标市场：北欧。职位：Head of Purchasing。Lena 说他们在瑞典和丹麦有 40 多家门店，去年换过一次供应商，对色差很在意，要求每批留样。包装要能直接上货架……</textarea><span class="note">备注放不下了：名片上的地址、网站没写进去，在“看原文”里能看到。</span></label></div>
+        <p class="fineprint">录入人 王小雨 · 记录时间 03-12 10:14 中欧时间</p>
+      </div>
+      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
+    </div>
+    <p class="frame-caption">备注加上名片的内容会超过 2000 字时：放不下的那几项不写进去，备注下面一行小字列出是哪几项。只列没写进去的。</p>
+  </div>
+
+  <!-- 19 数据去向说明 · 面板 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
+</div>
+      <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim"><div class="sheet tall dd" role="dialog" aria-labelledby="dd-t-19"><div class="grab"></div><h2 id="dd-t-19" tabindex="-1">录音和文字会去哪里</h2><div class="dd-body" tabindex="0" role="region" aria-label="说明正文"><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。</p><p>写邮件草稿时，这位客户已确认的资料会发给 OpenRouter 的 AI 模型。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div><div class="dd-acts"><button class="btn primary block" type="button">知道了，开始录音</button><button class="btn ghost block" type="button">先不录</button></div></div></div>
+    </div>
+    <p class="frame-caption">首次录音前的面板，加了名片和跟进邮件两段，标题和按钮不变（21-12）。两段在“文字会发给……”后面，这里要往下滚才看得到，全文见下一屏。已经看过这个面板的人不会因为加了这两段再看到一次；第一次拍名片、第一次写邮件之前也不弹。</p>
+  </div>
+
+  <!-- 20 数据去向说明 · “我的”里的页面 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <nav class="backbar" aria-label="返回"><a href="#">这台手机</a></nav>
+      <div class="scroll"><div class="dup"><h1>录音和文字会去哪里</h1><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。</p><p>写邮件草稿时，这位客户已确认的资料会发给 OpenRouter 的 AI 模型。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div></div>
+    </div>
+    <p class="frame-caption">“我的 › 这台手机 › 数据去向说明”：和面板同一份文字。名片一段只在名片识别可用时显示。服务商的名字按服务器给的写，这里的“示例识别服务”是占位，不是真实的服务商。</p>
+  </div>
+
+  <!-- 21 名片已存到手机 · 暂时识别不了 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">‹</button><h1>名片已存到手机</h1></div>
+      <div class="scroll">
+        <div class="shot" role="status"><span class="mini"></span><span>暂时识别不了，稍后会自动再试。照片还在手机上。<br><button class="btn text" type="button">重拍</button></span></div>
+        <p style="font-weight:700;margin:16px 4px 10px">还想说几句吗？</p>
+        <div class="next-choices"><button class="btn primary" type="button">说说需求<small>和这张名片记成同一位客户</small></button><button class="btn secondary" type="button">打字补充<small>同一位客户</small></button><button class="btn ghost" type="button">先这样，接待下一位</button></div>
+      </div>
+      <nav class="tabbar" aria-label="主导航"><a class="tab" href="#" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>记录</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/></svg><span class="badge">6</span><span>待处理</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span>客户</span></a><a class="tab" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.4 4.2-6.5 8-6.5s7 2.1 8 6.5"/></svg><span>我的</span></a></nav>
+    </div>
+    <p class="frame-caption">06-02 这一页开着时识别暂时失败（超时、服务不可用，会自动重试）：缩略图和“重拍”留着，只换文字。重试成功后换成第 3 屏的“已识别，在‘待处理’里核对。”。</p>
+  </div>
+
+  <!-- 22 名片没存进手机 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="context-bar">
+  <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>第 2 天 · 中欧时间</span></button>
+  <button class="sync-pill local" type="button"><span class="dot"></span>1 条未上传</button>
+</div>
+      <div class="scroll" style="opacity:.55"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim"><div class="sheet" role="alertdialog" aria-labelledby="wf-t-22"><div class="grab"></div><div class="state-icon alert" style="margin-bottom:8px" aria-hidden="true">!</div><h2 id="wf-t-22">这张名片没存进手机</h2><p>手机存储写入失败，照片还在这一页上。请先别关掉页面。</p><div style="display:grid;gap:8px"><button class="btn primary block" type="button">再存一次</button><button class="btn secondary block" type="button">改为打字记下要点</button></div></div></div>
+    </div>
+    <p class="frame-caption">手机存储写入失败：和录音同一个阻断面板（08-05）。再存成功后照常进 06-02；从“补充一条”进来的回客户页，出第 5 屏的提示条。</p>
+  </div>
+</div>
+
+</body>
+</html>
