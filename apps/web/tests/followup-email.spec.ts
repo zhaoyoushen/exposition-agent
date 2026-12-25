@@ -222,10 +222,10 @@ for (const [name, fail, reason, shot] of [
   [
     "模型超时",
     (route: Route) => apiError(route, 503, "EMAIL_GENERATION_TIMEOUT", "x"),
-    "AI 服务暂时没响应。客户资料没有任何改动。",
+    "AI 服务暂时没响应。",
     "23-regenerate-failed-ai",
   ],
-  ["200 但读不懂", portal, "出了点问题，请刷新页面再试。", null],
+  ["200 但读不懂", portal, "服务暂时不可用，请稍后再试。", "24-regenerate-failed-unreadable"],
 ] as const)
   test(`重新生成失败（${name}）：原来的草稿还在，红色横幅在按钮上方`, async ({ page }) => {
     let broken = false;

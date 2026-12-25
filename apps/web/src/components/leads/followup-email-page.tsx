@@ -8,6 +8,7 @@ import {
   copyText,
   CUSTOMER_EMAIL,
   emailFailureText,
+  keptDraftFailureText,
   openMailApp,
   openPlan,
   SENDER_ITEMS,
@@ -172,7 +173,7 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
               </Banner>
             ) : notice ? (
               <Banner tone="alert" title="没能重新生成，原来的草稿还在">
-                {emailFailureText(notice.reason)}
+                {keptDraftFailureText(notice.reason)}
               </Banner>
             ) : null}
             <div className="grid grid-cols-[8rem_1fr] gap-2">

@@ -270,7 +270,8 @@ describe("邮件页", () => {
   });
 
   const KEPT = "没能重新生成，原来的草稿还在";
-  const AI = "AI 服务暂时没响应。客户资料没有任何改动。";
+  // 横幅里的说法比整页短；读不懂时不叫人刷新，刷新会丢掉草稿（Designer 2026-12-25）。
+  const AI = "AI 服务暂时没响应。";
   it.each([
     [
       "没有回应",
@@ -284,9 +285,9 @@ describe("邮件页", () => {
     [
       "没有配置",
       new FakeApiError("x", 503, undefined, "EMAIL_MODEL_NOT_CONFIGURED"),
-      "AI 服务暂时用不了，请稍后再试。客户资料没有任何改动。",
+      "AI 服务暂时用不了，请稍后再试。",
     ],
-    ["200 但读不懂", null, "出了点问题，请刷新页面再试。"],
+    ["200 但读不懂", null, "服务暂时不可用，请稍后再试。"],
   ])("重新生成失败（%s）：原来的草稿还在，红色横幅写原因", async (_name, failure, reason) => {
     await show();
     if (failure) api.mockRejectedValue(failure);

@@ -93,9 +93,9 @@ export function usedFieldsText(names: string[]): string {
 
 export const UNCHANGED = "客户资料没有任何改动。";
 const AI_FAILURES: Record<string, string> = {
-  EMAIL_GENERATION_TIMEOUT: `AI 服务暂时没响应。${UNCHANGED}`,
-  EMAIL_GENERATION_FAILED: `AI 服务暂时没响应。${UNCHANGED}`,
-  EMAIL_MODEL_NOT_CONFIGURED: `AI 服务暂时用不了，请稍后再试。${UNCHANGED}`,
+  EMAIL_GENERATION_TIMEOUT: "AI 服务暂时没响应。",
+  EMAIL_GENERATION_FAILED: "AI 服务暂时没响应。",
+  EMAIL_MODEL_NOT_CONFIGURED: "AI 服务暂时用不了，请稍后再试。",
 };
 
 export const TOO_OFTEN = "写得太频繁了，请过一分钟再试。";
@@ -105,11 +105,22 @@ export function writtenTooOften(error: unknown): boolean {
   return error instanceof ApiError && error.status === 429;
 }
 
-/** 生成失败的正文：太频繁和 AI 的问题用自己的说法，其他按全应用统一的原因句。 */
+const aiFailure = (error: unknown) =>
+  error instanceof ApiError && error.code ? AI_FAILURES[error.code] : undefined;
+
+/** 整页失败的正文：太频繁和 AI 的问题用自己的说法，其他按全应用统一的原因句。 */
 export function emailFailureText(error: unknown): string {
-  if (writtenTooOften(error)) return `${TOO_OFTEN}${UNCHANGED}`;
-  const known = error instanceof ApiError && error.code ? AI_FAILURES[error.code] : undefined;
-  return known ?? readFailureText(error);
+  const own = writtenTooOften(error) ? TOO_OFTEN : aiFailure(error);
+  return own ? `${own}${UNCHANGED}` : readFailureText(error);
+}
+
+/**
+ * 重新生成失败、草稿还在时，横幅里的原因（Designer 2026-12-25）：AI 的问题用短的说法；
+ * 返回内容读不懂时不叫人刷新页面，刷新会丢掉草稿。
+ */
+export function keptDraftFailureText(error: unknown): string {
+  const text = aiFailure(error) ?? readFailureText(error);
+  return text === FAILURE_TEXT.unreadable ? FAILURE_TEXT.server : text;
 }
 
 /** 单独一个函数，测试可以替换；跳到 mailto 不会离开页面。 */
