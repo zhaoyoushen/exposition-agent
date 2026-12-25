@@ -485,6 +485,33 @@ body {
     </div>
     <p class="frame-caption">被移除出团队的成员：内容已经传不进团队，只有一步，没有“去同步”，不提供导出。“Nordwind 外贸”是存内容时记下的团队名（后来改名也仍显示这个名字）。背景是被移除后自动得到的新个人团队，不显示原团队的名字和角色。这里画的是“现在不在那个团队里”的写法；被移除后又重新加入的，正文换成“这 N 条内容是你上次离开“X”团队之前存的，无法上传。退出登录后，它们会从这台手机上立即删除，不能恢复。”。焦点在“关闭”。进行中“正在退出”，面板不能关闭。删除失败同 16-04 的写法（横幅“没能删除这 N 条内容，还没有退出。请再试一次。”）。</p>
   </div>
+
+  <!-- 16-06 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div style="flex:1;min-height:0;display:grid;place-content:center;justify-items:center;gap:12px;padding:24px;text-align:center">
+        <h1 style="font-size:18px;margin:0;line-height:1.4">已退出登录</h1>
+        <p style="font-size:14px;margin:0;color:var(--muted);max-width:320px">现在连接不上，登录页暂时打不开。连上后会自动转到登录页。</p>
+        <button class="btn primary" type="button" style="margin-top:4px">去登录</button>
+      </div>
+    </div>
+    <p class="frame-caption">16-06 没有网络时退出之后（2026-12-25 按 PR #49 的实现补画）：“放弃并退出”完成后登录页打不开，就停在这个页面内的“已退出登录”。没有顶部条和底部导航，不出现上一个账号的任何内容。恢复连接时自动转到登录页；自动跳转和“去登录”都先确认登录页连得上再去，不会落到浏览器自己的离线页。打开时焦点在标题上。</p>
+  </div>
+
+  <!-- 16-07 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div style="flex:1;min-height:0;display:grid;place-content:center;justify-items:center;gap:12px;padding:24px;text-align:center">
+        <h1 style="font-size:18px;margin:0;line-height:1.4">已退出登录</h1>
+        <p style="font-size:14px;margin:0;color:var(--muted);max-width:320px">现在连接不上，登录页暂时打不开。连上后会自动转到登录页。</p>
+        <p role="alert" style="font-size:14px;margin:0;color:var(--alert-ink);max-width:320px">还是连接不上，请检查网络后再试一次。</p>
+        <button class="btn primary" type="button" style="margin-top:4px">去登录</button>
+      </div>
+    </div>
+    <p class="frame-caption">16-07 点“去登录”时仍然连接不上：按钮上面出现一行红字，页面不变，可以再点。</p>
+  </div>
 </div>
 
 </body>
