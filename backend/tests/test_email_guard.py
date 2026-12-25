@@ -162,6 +162,17 @@ def test_a_show_written_out_instead_of_the_token_is_rejected(text):
         "We carry our fair share of the work.",
         "We will write to you after Golden Week.",
         "Our fair-trade bottles are popular.",
+        # 架构师 2026-12-25：fair 前面紧挨着一个词才算，逗号后面和句首不算。
+        "Our pricing is honest, fair, and transparent.",
+        "Fair enough.",
+        "Fair, as always.",
+        "That is more than fair.",
+        "That is entirely fair.",
+        "It was really fair of you.",
+        "That is a really fair offer.",
+        "That is so fair.",
+        "It is all fair.",
+        "That seems too fair, pretty fair.",
         "Show me the bottle you like. We Show samples.",
         "It was a pleasure to meet you at <SHOW> and at our booth.",
     ],
@@ -207,12 +218,21 @@ def test_shower_products_are_not_show_equipment():
 
 @pytest.mark.parametrize(
     "token",
-    ["<show>", "< SHOW >", "<SHOW_NAME>", "&lt;SHOW&gt;", "＜SHOW＞", "<SHOW", "SHOW"],
+    ["<show>", "< SHOW >", "</SHOW>", "<SHOW_NAME>", "&lt;SHOW&gt;", "＜SHOW＞", "<SHOW", "SHOW"],
 )
 def test_a_garbled_token_is_rejected(token):
     # 产品里有 shower：缩写规则会把 SHOW 当成输入里有的，所以占位符规则自己要查。
     assert "placeholder" in check(f"We met at {token}.", EmailFacts(product="shower curtain"))
     assert "placeholder" in check("Thank you.", PLAIN, f"After {token}")
+
+
+@pytest.mark.parametrize(
+    "text", ["The thickness is > 2 mm.", "Moisture < 0.5% is fine.", "You need >= 500 pcs."]
+)
+def test_comparison_signs_are_not_a_garbled_token(text):
+    """架构师 2026-12-25：客户的要求可以写成大于、小于，和展会记号无关。"""
+    facts = EmailFacts(requirements="壁厚>2 mm，含水率<0.5%", quantity=">=500 个")
+    assert check(text, facts) == set()
 
 
 def test_bare_show_compares_whole_words_in_the_record():

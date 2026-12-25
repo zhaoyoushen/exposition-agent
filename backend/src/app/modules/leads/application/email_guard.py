@@ -178,15 +178,16 @@ _EVENT = re.compile(
     r"\b(?:expos?|expositions?|exhibitions?|messe|trade[ -]?shows?|trade[ -]?fairs?)\b", re.I
 )
 # “at the fair.”“the gift fair in Shenzhen”：fair 后面是结尾、标点或 in、at 等词。
-# 连字符不算标点（fair-trade）。前一个词单独取出来，用来排除形容词“that sounds fair”。
+# 连字符不算标点（fair-trade）。前面必须紧挨着一个词（“honest, fair, and”和句首不算），
+# 单独取出来，用来排除形容词“that sounds fair”。
 _FAIR = re.compile(
-    r"(?:([\w'’]+)[ \t]+)?\bfair\b"
+    r"([\w'’]+)[ \t]+fair\b"
     r"(?=\s*(?:$|[.,;:!?()\"“”'’…–—/]|(?:in|at|on|last|this|where|when)\b))",
     re.I,
 )
 _ADJECTIVE_AFTER = frozenset(
-    "be is are was were seem seems sound sounds look looks only very quite perfectly more as not "
-    "and it's that's they're we're isn't aren't wasn't weren't".split()
+    "be is are was were seem seems sound sounds look looks only very quite more as not "
+    "than so too pretty all and it's that's they're we're isn't aren't wasn't weren't".split()
 )
 _NAMED_FAIR = re.compile(r"\b[A-Z][\w'’&-]*[ \t]+Fair\b(?!-)")
 _NAMED_SHOW = re.compile(r"\b[A-Z][\w'’&-]*[ \t]+Show\b")
@@ -200,8 +201,9 @@ def _mentions_show(text: str, *, subject: bool) -> bool:
     if _EVENT.search(text):
         return True
     for match in _FAIR.finditer(text):
-        before = (match[1] or "").lower().replace("’", "'")
-        if before not in _ADJECTIVE_AFTER:
+        before = match[1].lower().replace("’", "'")
+        # really、entirely 这类副词后面的 fair 也是形容词。
+        if before not in _ADJECTIVE_AFTER and not before.endswith("ly"):
             return True
     if subject:
         return False
@@ -211,12 +213,14 @@ def _mentions_show(text: str, *, subject: bool) -> bool:
 
 
 def _token_garbled(text: str, record: str) -> bool:
-    """拿掉正确的记号后还有尖括号，或只剩 SHOW：换不成名称，不能发给客户。
+    """拿掉正确的记号后还有像记号的残留，或只剩 SHOW：换不成名称，不能发给客户。
+
+    只查后面跟着字母的 ``<``：客户的要求可以写成“> 50 kg”“< 0.5%”。
 
     SHOW 要在这里查：缩写规则按“输入里出现过这几个字母”放行，产品是 shower curtain 时就漏掉了。
     """
     bare = re.search(r"\bSHOW\b", text) and not re.search(r"\bSHOW\b", record)
-    return bool(bare or re.search(r"[<>]|&[lg]t;", text))
+    return bool(bare or re.search(r"<[\s/]*[A-Za-z]|&[lg]t;", text))
 
 
 def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[str]:

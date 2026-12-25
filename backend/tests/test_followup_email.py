@@ -193,7 +193,8 @@ def test_a_show_written_without_the_token_is_rewritten(written):
     assert "We met at the recent trade show." in email.body
     rule = "placeholder" if "<" in written else "show_name"
     assert RULE_HINTS[rule] in writer.calls[1][1]
-    assert not set("<>") & set(email.subject + email.body)
+    # 发出去的文字里没有记号，也没有记号的残留；大于、小于号可以有。
+    assert "show>" not in (email.subject + email.body).lower()
 
 
 def test_a_letter_that_does_not_mention_the_show_is_fine():
