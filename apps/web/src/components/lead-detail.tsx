@@ -78,7 +78,7 @@ function Editor({ leadId }: { leadId: string }) {
   // PO 决定：放弃修改载入新结果后、删除成功后，焦点分别落到这两个标题（tabindex=-1）。
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const sourceHeading = useRef<HTMLHeadingElement>(null);
-  const focusAfterRender = useRef<"review" | "source" | null>(null);
+  const focusAfterRender = useRef<"review" | "source" | "title" | null>(null);
   // 只为在读取完成后再渲染一次、让上面的焦点 effect 运行（值本身不用）。
   const [, setFocusTick] = useState(0);
   const draftDirtyRef = useRef(false);
@@ -159,9 +159,19 @@ function Editor({ leadId }: { leadId: string }) {
   useEffect(() => {
     const target = focusAfterRender.current;
     if (!target) return;
-    const heading = target === "review" ? reviewHeading.current : sourceHeading.current;
+    // "title"：页面标题（核对页和详情页各自的 h1），只能用代码聚焦、不进 Tab 顺序。
+    const heading =
+      target === "title"
+        ? document.querySelector<HTMLElement>("h1")
+        : target === "review"
+          ? reviewHeading.current
+          : sourceHeading.current;
     if (!heading) return;
     focusAfterRender.current = null;
+    if (target === "title" && !heading.hasAttribute("tabindex")) {
+      heading.setAttribute("tabindex", "-1");
+      heading.classList.add("focus:outline-none");
+    }
     heading.focus();
   });
 
@@ -216,6 +226,24 @@ function Editor({ leadId }: { leadId: string }) {
   }, []);
 
   /** 放弃表单里没保存的修改，载入新的整理结果（不再确认，按钮上的字已说明后果）。 */
+  // “看最新的资料”之后重新挂载核对页：同一份草稿（revision 没变）时表单也要换回服务器的值。
+  const [reviewMount, setReviewMount] = useState(0);
+
+  /**
+   * “这条记录已经被拆分了”面板的“看最新的资料”（EA-12 v2 第 5 条）：放弃这一页的修改，
+   * 读取客户、换上最新内容（提示块消失），焦点到页面标题。读取失败原样抛出，由面板显示原因；
+   * 404（客户随拆分删除了）也抛出，由核对页离开页面。
+   */
+  async function discardAndReload() {
+    const data = (await apiRequest(`/leads/${leadId}`)) as Lead;
+    if (!alive.current) return;
+    markClean();
+    setNewerLead(null);
+    focusAfterRender.current = "title";
+    setReviewMount((n) => n + 1);
+    accept(data);
+  }
+
   function loadNewer() {
     markClean();
     focusAfterRender.current = "review";
@@ -482,7 +510,7 @@ function Editor({ leadId }: { leadId: string }) {
   if (lead?.draft && lead.draft.status !== "confirmed" && lead.draft.status !== "superseded")
     return (
       <DraftReview
-        key={lead.draft.id}
+        key={`${lead.draft.id}:${reviewMount}`}
         lead={lead}
         draft={lead.draft}
         newerDraft={newerLead?.draft ?? null}
@@ -498,6 +526,7 @@ function Editor({ leadId }: { leadId: string }) {
         onHold={holdForm}
         onSaved={savedDraft}
         onToast={setToast}
+        onDiscardAndReload={discardAndReload}
       />
     );
 

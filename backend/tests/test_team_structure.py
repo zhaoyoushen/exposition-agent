@@ -58,8 +58,10 @@ RLS = load_migration("tb0003_rls_grants_triggers")
 # tb0008（EA-07，ADR 0014 增补 A.2）改了 messages 的 UPDATE 策略并给 content 加了列级 UPDATE。
 # tb0009（EA-18、EA-12，增补 C）新建 split_prompts，带自己的矩阵。
 # 期望值是“迁移到 head 之后”的矩阵（增补 A.7）：tb0003 的矩阵加上之后各迁移的增量。
+# tb0010（EA-12 v2，PO 2026-12-24）只替换 leads 的 DELETE 策略：拆空、从没确认过的客户本团队都能删。
 EA07 = load_migration("tb0008_messages_original_capture")
 LATER = (load_migration("tb0009_draft_editor_split_prompts"),)
+EMPTY_DELETE = load_migration("tb0010_split_deletes_empty_customer")
 FORCED_TABLES = {*RLS.BUSINESS_TABLES, *(t for mod in LATER for t in mod.POLICY_MATRIX)}
 
 
@@ -68,6 +70,8 @@ def head_policy_matrix() -> dict[str, dict[str, tuple[str | None, str | None]]]:
     matrix["messages"]["UPDATE"] = (EA07.NEW_UPDATE_USING, EA07.UPDATE_CHECK)
     for mod in LATER:
         matrix.update({table: dict(commands) for table, commands in mod.POLICY_MATRIX.items()})
+    assert matrix["leads"]["DELETE"] == (EMPTY_DELETE.OLD_DELETE_USING, None)
+    matrix["leads"]["DELETE"] = (EMPTY_DELETE.NEW_DELETE_USING, None)
     return matrix
 
 
