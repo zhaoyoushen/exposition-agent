@@ -66,7 +66,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml ps
 docker compose --env-file deploy/.env -f deploy/compose.yaml logs --tail 100 api web gateway
 ```
 
-API 自定义请求日志只记录 request_id、方法、状态和耗时，容器关闭 uvicorn access log，避免默认记录带查询参数的 URL。网关未启用访问日志。未知异常日志仍可能包含技术异常，生产日志访问应受控；本轮未实现按账号调用限额或完整 run_id 关联日志。
+API 自定义请求日志只记录 request_id、方法、状态和耗时，容器关闭 uvicorn access log，避免默认记录带查询参数的 URL。网关未启用访问日志。未知异常日志仍可能包含技术异常，生产日志访问应受控；按账号的次数限制目前只有邀请接口有，模型接口还没有；完整 run_id 关联日志未实现。
 
 ## 无凭证的本地镜像冒烟
 
@@ -92,6 +92,15 @@ python -m uv export --frozen --no-dev --format requirements-txt --no-emit-projec
 新版本使用不同 IMAGE_TAG，构建/保存好旧镜像再执行迁移和 up。只有数据库结构兼容时才可切回旧镜像；不自动执行 alembic downgrade，已有迁移含防止丢数据的限制。备份需覆盖业务数据库、Auth 及 Storage 对象，证书卷只用于恢复网关；具体生产备份方案与恢复演练仍待托管环境确定。
 
 参考：[Compose 启动依赖](https://docs.docker.com/compose/how-tos/startup-order/)、[Compose 生产部署](https://docs.docker.com/compose/how-tos/production/)。
+
+## 进程和实例数量（上线前和扩容前核对）
+
+- [ ] **API 恰好一个进程、一个实例**：`backend/Dockerfile` 只启动一个 uvicorn（不加 `--workers`），API 容器不加副本，也没有第二台机器同时运行 API。后台整理执行器（ADR 0017）和邀请接口的次数限制都在进程内存里，多一个进程次数就各算各的，限制等于失效。
+- [ ] 要加进程或实例，先把次数移到数据库（需要迁移和架构师审阅），并重新评估执行器。
+- [ ] 登录前按 IP 的限制由云端代理负责，和云端部署方案一起定；目前没有。
+
+次数在 API 重启后清零，这是预期行为。
+
 ## 模型供应商配置补充
 
 API 的 `.env.api` 可设置 `AI_PROVIDER=openrouter|deepseek|ollama`；默认 OpenRouter。DeepSeek 官网使用独立 `DEEPSEEK_API_KEY`，Ollama 的 `OLLAMA_BASE_URL` 必须为容器可达的受信服务地址，生产 Compose 不自动部署 Ollama。修改配置后重新创建 API 容器使配置生效；源码更新需 build。切换时同步修改 `EXTRACTION_MODEL` 并清空或修改 `SUMMARY_MODEL`，不重算已有成功结果。详见[模型配置说明](../docs/学习笔记/09_模型供应商切换与本地Ollama.md)。
