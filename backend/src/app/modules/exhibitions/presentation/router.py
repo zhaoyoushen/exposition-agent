@@ -8,7 +8,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.modules.exhibitions.application.service import TEAM_COMPAT_FIELDS, WorkspaceService
 from app.presentation.dependencies import ProfileUpdate, profile_update_service, workspace_service
@@ -53,6 +53,11 @@ class UpdateExhibition(BaseModel):
         return self
 
 
+#: 新写入的签名最多 500 个码点，先去首尾空白再计（EA-10）。以前存下的更长的签名照常读取和使用；
+#: 只在请求带这一项时检查，所以有旧签名的用户仍能单独保存别的字段。
+EmailSignature = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+
+
 class UpdateProfile(BaseModel):
     """个人资料：姓名和签名（EA-10）、上次打开的展会（member_preferences）。
 
@@ -62,7 +67,7 @@ class UpdateProfile(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, max_length=120)
-    email_signature: str | None = Field(default=None, max_length=2000)
+    email_signature: EmailSignature | None = None
     company_background: str | None = Field(default=None, max_length=5000)
     product_glossary: str | None = Field(default=None, max_length=5000)
     last_exhibition_id: UUID | None = None

@@ -9,7 +9,14 @@ from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException
 
 from app.modules.capture.application.contracts import InspectionUnavailable
-from app.shared.domain.errors import Conflict, Forbidden, InvalidInput, InvalidText, NotFound
+from app.shared.domain.errors import (
+    Conflict,
+    Forbidden,
+    InvalidInput,
+    InvalidText,
+    NotFound,
+    Unavailable,
+)
 from app.shared.infrastructure.db_errors import translate_db_error
 from app.shared.infrastructure.role_check import DatabaseNotServable
 
@@ -73,6 +80,16 @@ def register_error_handlers(app: FastAPI) -> None:
             message=str(exc),
             retryable=exc.code in ("RETRY", "TEAM_CHANGED"),
             details=exc.details,
+        )
+
+    @app.exception_handler(Unavailable)
+    async def handle_unavailable(request: Request, exc: Unavailable) -> JSONResponse:
+        return error_response(
+            request,
+            status_code=503,
+            code=exc.code,
+            message=str(exc),
+            retryable=exc.retryable,
         )
 
     @app.exception_handler(DatabaseNotServable)

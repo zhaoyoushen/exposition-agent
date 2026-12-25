@@ -4,8 +4,10 @@
 """
 
 from app.modules.leads.application.contracts import LeadExtractor
+from app.modules.leads.application.followup_email import EmailWriter
 from app.modules.leads.application.summaries import HistorySummarizer
 from app.modules.leads.infrastructure.deepseek import DeepSeekAdapter
+from app.modules.leads.infrastructure.email_writer import JsonEmailWriter, OpenRouterEmailWriter
 from app.modules.leads.infrastructure.extractor import OpenRouterLeadExtractor
 from app.modules.leads.infrastructure.ollama import OllamaAdapter
 from app.modules.leads.infrastructure.summarizer import OpenRouterHistorySummarizer
@@ -39,3 +41,15 @@ def create_models(settings: Settings) -> tuple[LeadExtractor, HistorySummarizer]
         OpenRouterLeadExtractor(settings.openrouter_api_key, model, settings.prompt_version),
         OpenRouterHistorySummarizer(settings.openrouter_api_key, summary),
     )
+
+
+def create_email_writer(settings: Settings) -> EmailWriter:
+    """跟进邮件（EA-10）：同一供应商、同一模型（``EXTRACTION_MODEL``），单独一个对象，方便测试替换。"""
+    model = settings.extraction_model
+    if settings.ai_provider == "deepseek":
+        return JsonEmailWriter(DeepSeekAdapter(settings.deepseek_api_key, model))
+    if settings.ai_provider == "ollama":
+        return JsonEmailWriter(
+            OllamaAdapter(settings.ollama_base_url, model, num_ctx=settings.ollama_num_ctx)
+        )
+    return OpenRouterEmailWriter(settings.openrouter_api_key, model)

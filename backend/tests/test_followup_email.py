@@ -4,19 +4,34 @@
 """
 
 import asyncio
-from dataclasses import asdict
+import hashlib
+import json
+import logging
+from dataclasses import asdict, fields
+from typing import get_args
+from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
 
+from app.modules.leads.application import followup_email
 from app.modules.leads.application.contracts import LeadFieldsV1
+from app.modules.leads.application.email_guard import EmailFacts
 from app.modules.leads.application.followup_email import (
+    EMAIL_FIELDS,
     EmailCopyV1,
     EmailWriteFailed,
     Sender,
-    write_followup_email,
+    UsableField,
+    WrittenCopy,
+    generate_followup_email,
 )
-from app.shared.domain.errors import Conflict
+from app.modules.leads.infrastructure.email_prompt import (
+    EMAIL_PROMPT_VERSION,
+    EMAIL_SYSTEM_V1,
+    EMAIL_TEMPERATURE,
+)
+from app.shared.domain.errors import Conflict, Unavailable
 
 SENDER = Sender(name="Amy Wang", company="Nordwind Trading", signature="Sales Manager\nExport Team")
 
@@ -49,6 +64,9 @@ GOOD = copy("Thank you for your interest in our cotton bags.", "We will send our
 BAD = copy("We need 9000 pieces.")
 
 
+LEAD_ID = UUID("1ead0000-0000-4000-8000-000000000010")
+
+
 class ScriptedWriter:
     def __init__(self, *results):
         self.results, self.calls = list(results), []
@@ -58,11 +76,16 @@ class ScriptedWriter:
         result = self.results.pop(0)
         if isinstance(result, Exception):
             raise result
-        return result
+        return WrittenCopy(result, "stand-in", {"total_tokens": 7})
 
 
 def run(writer, lead=LEAD, sender=SENDER, exhibition="虚构展"):
-    return asyncio.run(write_followup_email(lead, exhibition, sender, writer))
+    async def generate():
+        return await generate_followup_email(
+            LEAD_ID, lead, exhibition, sender, writer, asyncio.Semaphore(2)
+        )
+
+    return asyncio.run(generate())
 
 
 def test_letter_is_assembled_around_the_model_text():
@@ -101,10 +124,10 @@ def test_model_receives_only_the_allowed_fields():
     ("name", "given"),
     [
         ("Canton Fair 2027 (fictional)", "Canton Fair 2027 (fictional)"),
-        ("广交会", "the recent trade show"),
-        ("2027 广交会 Canton Fair", "the recent trade show"),
-        ("2027", "the recent trade show"),
-        (" ", "the recent trade show"),
+        ("广交会", None),
+        ("2027 广交会 Canton Fair", None),
+        ("2027", None),
+        (" ", None),
     ],
 )
 def test_exhibition_name_is_never_left_for_the_model_to_translate(name, given):
@@ -121,19 +144,18 @@ def test_english_exhibition_name_may_appear_in_the_letter():
 def test_missing_sender_and_email_become_placeholders():
     lead = {**LEAD, "contact_details": "WhatsApp only"}
     email = run(ScriptedWriter(GOOD), lead, Sender(name=" ", company="", signature=""))
-    assert email.to == "[Customer Email]"
-    assert email.body.endswith("Best regards,\n[Your Name]\n[Your Company]\n[Your Signature]")
+    assert email.to is None
+    assert email.body.endswith("Best regards,\n[Your Name]\n[Company Name]\n[Your Signature]")
     assert email.placeholders == (
-        "[Customer Email]",
         "[Your Name]",
-        "[Your Company]",
+        "[Company Name]",
         "[Your Signature]",
     )
 
 
 def test_only_the_missing_sender_item_is_a_placeholder():
     email = run(ScriptedWriter(GOOD), sender=Sender("Amy Wang", "", "Sales"))
-    assert email.placeholders == ("[Your Company]",)
+    assert email.placeholders == ("[Company Name]",)
 
 
 def test_sparse_lead_gets_a_neutral_greeting():
@@ -157,25 +179,81 @@ def test_unsupported_fact_is_rewritten_once_with_feedback():
 
 def test_second_unsupported_draft_fails():
     writer = ScriptedWriter(BAD, BAD)
-    with pytest.raises(EmailWriteFailed) as error:
+    with pytest.raises(Unavailable) as error:
         run(writer)
-    assert error.value.code == "EMAIL_UNSUPPORTED_FACTS"
+    assert (error.value.code, error.value.retryable) == ("EMAIL_GENERATION_FAILED", True)
     assert len(writer.calls) == 2
 
 
 def test_malformed_output_is_retried_once():
     malformed = EmailWriteFailed("INVALID_MODEL_OUTPUT")
     assert run(ScriptedWriter(malformed, GOOD)).subject
-    with pytest.raises(EmailWriteFailed) as error:
+    with pytest.raises(Unavailable) as error:
         run(ScriptedWriter(malformed, malformed))
-    assert error.value.code == "INVALID_MODEL_OUTPUT"
+    assert error.value.code == "EMAIL_GENERATION_FAILED"
 
 
-def test_provider_failure_is_not_retried():
-    writer = ScriptedWriter(EmailWriteFailed("PROVIDER_UNAVAILABLE"), GOOD)
-    with pytest.raises(EmailWriteFailed):
+@pytest.mark.parametrize(
+    ("raised", "code", "retryable"),
+    [
+        ("PROVIDER_UNAVAILABLE", "EMAIL_GENERATION_FAILED", True),
+        ("PROVIDER_TIMEOUT", "EMAIL_GENERATION_TIMEOUT", True),
+        ("MODEL_NOT_CONFIGURED", "EMAIL_MODEL_NOT_CONFIGURED", False),
+    ],
+)
+def test_provider_failure_is_not_retried(raised, code, retryable):
+    writer = ScriptedWriter(EmailWriteFailed(raised), GOOD)
+    with pytest.raises(Unavailable) as error:
         run(writer)
+    assert (error.value.code, error.value.retryable) == (code, retryable)
     assert len(writer.calls) == 1
+
+
+def test_only_two_generations_run_at_once_and_waiting_counts_as_time(monkeypatch):
+    monkeypatch.setattr(followup_email, "TOTAL_TIMEOUT", 0.2)
+
+    class Stuck:
+        running = 0
+
+        async def write(self, facts, feedback):
+            self.running += 1
+            await asyncio.Event().wait()
+
+    async def three():
+        writer, slots = Stuck(), asyncio.Semaphore(followup_email.MAX_CONCURRENT)
+        calls = [
+            generate_followup_email(LEAD_ID, LEAD, "x", SENDER, writer, slots) for _ in range(3)
+        ]
+        results = await asyncio.gather(*calls, return_exceptions=True)
+        # 超时后名额要还回来，否则第三次以后永远排队。
+        await asyncio.wait_for(slots.acquire(), 1)
+        return writer.running, results
+
+    running, results = asyncio.run(three())
+    assert running == 2
+    assert [error.code for error in results] == ["EMAIL_GENERATION_TIMEOUT"] * 3
+
+
+def test_log_has_rules_and_usage_but_no_content(caplog):
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        run(ScriptedWriter(BAD, GOOD))
+    line = caplog.messages[-1]
+    for part in (str(LEAD_ID), "outcome=ok", "calls=2", "rules=number", "stand-in", "tokens=14"):
+        assert part in line
+    for content in ("cotton", "9000", "Felsmoor", "Klaus", "Amy", "quotation"):
+        assert content not in line
+
+
+def test_field_list_is_defined_once():
+    assert tuple(field.name for field in fields(EmailFacts)) == (*EMAIL_FIELDS, "exhibition_name")
+    assert get_args(UsableField) == EMAIL_FIELDS
+
+
+def test_changing_prompt_fields_or_temperature_needs_a_new_version():
+    """改了提示词、字段或温度就要升 EMAIL_PROMPT_VERSION，并在这里登记新版本的摘要。"""
+    content = json.dumps([EMAIL_SYSTEM_V1, EMAIL_FIELDS, EMAIL_TEMPERATURE])
+    digest = hashlib.sha256(content.encode()).hexdigest()[:16]
+    assert {"followup-email-v1": "2c3380cc7e5d269e"}[EMAIL_PROMPT_VERSION] == digest
 
 
 def test_unconfirmed_lead_never_reaches_the_model():

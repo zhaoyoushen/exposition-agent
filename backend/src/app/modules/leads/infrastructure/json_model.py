@@ -71,9 +71,18 @@ class JsonModelAdapter:
         return version_family(self.prompt_version).detects_customers
 
     async def complete(
-        self, client: httpx.AsyncClient, messages: list[dict], schema: dict, max_tokens: int
+        self,
+        client: httpx.AsyncClient,
+        messages: list[dict],
+        schema: dict,
+        max_tokens: int,
+        *,
+        temperature: float = 0,
     ) -> tuple[str, str, dict, bool]:
-        """子类返回正文、实际模型、用量和是否正常完成；异常由公共边界转换。"""
+        """子类返回正文、实际模型、用量和是否正常完成；异常由公共边界转换。
+
+        ``temperature`` 按次给：整理和摘要不传，固定为 0；只有跟进邮件（EA-10）传别的值。
+        """
         raise NotImplementedError
 
     def build_chain(

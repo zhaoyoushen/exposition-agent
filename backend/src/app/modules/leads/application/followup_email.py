@@ -11,26 +11,33 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 import unicodedata
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field
+from time import perf_counter
 from typing import Annotated, Literal, Protocol
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.leads.application.contracts import LeadFieldsV1, stored_fields
 from app.modules.leads.application.email_guard import RULE_HINTS, EmailFacts, violations
-from app.shared.domain.errors import Conflict
+from app.shared.domain.errors import Conflict, Unavailable
 
-CUSTOMER_EMAIL = "[Customer Email]"
-#: 展会名称含中文等非拉丁文字、或没有拉丁字母时，给模型的泛称（PO Q6）。
-GENERIC_EXHIBITION = "the recent trade show"
+logger = logging.getLogger("uvicorn.error")
+
 YOUR_NAME = "[Your Name]"
-YOUR_COMPANY = "[Your Company]"
+COMPANY_NAME = "[Company Name]"
 YOUR_SIGNATURE = "[Your Signature]"
 
 #: 第一次加重写一次。
 MAX_ATTEMPTS = 2
+#: 整个请求的上限（秒），排队等名额的时间也算在内。
+TOTAL_TIMEOUT = 45.0
+#: 一个进程里同时写几封；和后台整理的 PROCESSING_CONCURRENCY 分开。
+MAX_CONCURRENT = 2
 MALFORMED = "INVALID_MODEL_OUTPUT"
 UNSUPPORTED = "EMAIL_UNSUPPORTED_FACTS"
 
@@ -43,8 +50,17 @@ UsableField = Literal[
     "next_action",
     "follow_up_date",
 ]
-# 正则里的 \S 保证不是空白；主题不许换行，避免写进 mailto 或邮件头时多出一行。
-Subject = Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[^\r\n]+$")]
+#: 给模型的客户字段，只在这里维护。备注、负责人、目标价等可能是内部信息，不给（QA V5、TC-MAIL-03）。
+EMAIL_FIELDS = (
+    "company",
+    "product",
+    "requirements",
+    "quantity",
+    "delivery_requirement",
+    "next_action",
+    "follow_up_date",
+)
+Subject = Annotated[str, Field(min_length=1, max_length=150)]
 Paragraph = Annotated[str, Field(min_length=1, max_length=1200)]
 
 
@@ -53,15 +69,38 @@ class EmailCopyV1(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     subject: Subject
-    paragraphs: list[Paragraph] = Field(min_length=1, max_length=6)
+    paragraphs: list[Paragraph]
     used_fields: list[UsableField]
+
+    # 下面两条不写进 JSON Schema：部分供应商的严格模式不支持 pattern 和 maxItems。
+    @field_validator("subject")
+    @classmethod
+    def one_line(cls, value: str) -> str:
+        """主题不许换行，避免写进 mailto 时多出一行。"""
+        if len(value.splitlines()) != 1:
+            raise ValueError("subject must be one line")
+        return value
+
+    @field_validator("paragraphs")
+    @classmethod
+    def paragraph_count(cls, value: list[str]) -> list[str]:
+        if not 1 <= len(value) <= 6:
+            raise ValueError("1 to 6 paragraphs")
+        return value
+
+
+@dataclass(frozen=True)
+class WrittenCopy:
+    copy: EmailCopyV1
+    model_id: str
+    token_usage: dict
 
 
 class EmailWriteFailed(Exception):
     """安全的失败码，不包含供应商响应或客户资料。"""
 
-    def __init__(self, code: str):
-        self.code = code
+    def __init__(self, code: str, token_usage: dict | None = None):
+        self.code, self.token_usage = code, token_usage or {}
         super().__init__(code)
 
 
@@ -69,10 +108,10 @@ class EmailWriter(Protocol):
     """模型边界。``feedback`` 第一次为空，重写时说明上次违反了哪些规则。
 
     输出不符合 ``EmailCopyV1`` 时抛 ``EmailWriteFailed("INVALID_MODEL_OUTPUT")``，会重写一次；
-    其他失败（没配置、超时、供应商报错）用各自的码，不在这里重试。
+    没配置用 ``MODEL_NOT_CONFIGURED``，超时用 ``PROVIDER_TIMEOUT``；这些和其他供应商错误都不重试。
     """
 
-    async def write(self, facts: EmailFacts, feedback: str) -> EmailCopyV1: ...
+    async def write(self, facts: EmailFacts, feedback: str) -> WrittenCopy: ...
 
 
 @dataclass(frozen=True)
@@ -90,69 +129,119 @@ class Sender:
 
 @dataclass(frozen=True)
 class FollowupEmail:
-    """``placeholders`` 按出现顺序列出还要用户补的占位符；``used_fields`` 是用到的已确认字段。"""
+    """``to`` 为 None 表示客户资料里没有邮箱；``placeholders`` 是正文里还要用户补的发件人资料；
+    ``used_fields`` 是用到的已确认字段。
+    """
 
-    to: str
+    to: str | None
     subject: str
     body: str
     placeholders: tuple[str, ...]
     used_fields: tuple[str, ...]
 
 
-async def write_followup_email(
-    confirmed_data: object, exhibition_name: str, sender: Sender, writer: EmailWriter
+@dataclass
+class _Trace:
+    """一次生成的诊断数据，只含规则代号、次数和用量，不含任何内容。"""
+
+    calls: int = 0
+    rules: list[str] = field(default_factory=list)
+    model_id: str = "none"
+    tokens: int = 0
+
+
+#: 内部失败码 → (接口错误码, 说明, 能不能重试)。不在表里的都算生成失败。
+_FAILURES = {
+    "MODEL_NOT_CONFIGURED": (
+        "EMAIL_MODEL_NOT_CONFIGURED",
+        "AI 服务暂时用不了，请稍后再试。",
+        False,
+    ),
+    "PROVIDER_TIMEOUT": ("EMAIL_GENERATION_TIMEOUT", "AI 服务暂时没响应。", True),
+}
+_FAILED = ("EMAIL_GENERATION_FAILED", "AI 服务暂时没响应。", True)
+
+
+async def generate_followup_email(
+    lead_id: UUID,
+    confirmed_data: object,
+    exhibition_name: str,
+    sender: Sender,
+    writer: EmailWriter,
+    slots: asyncio.Semaphore,
 ) -> FollowupEmail:
     """写一封草稿；``confirmed_data`` 是客户已确认的资料，不接受待确认草稿。
 
+    ``slots`` 是进程级名额（``MAX_CONCURRENT``）：没有名额时排队，排队也算在 ``TOTAL_TIMEOUT`` 里。
+
     失败：没确认过 → 409 ``LEAD_NOT_CONFIRMED``；已存资料不合规 → 409 ``STORED_DATA_INVALID``；
-    模型失败或两次都没通过检查 → ``EmailWriteFailed``。没通过检查的草稿不会返回给用户。
+    模型没配置、超时、报错或两次都没通过检查 → 503 ``Unavailable``。没通过检查的草稿不会返回给用户。
+    每次调用模型后记一行日志，只有编号、规则代号、次数、耗时、模型和用量。
     """
     if confirmed_data is None:
         raise Conflict("资料确认后才能写跟进邮件，因为邮件只用已确认的内容。", "LEAD_NOT_CONFIRMED")
     lead = LeadFieldsV1.model_validate(stored_fields(confirmed_data))
     facts = email_facts(lead, exhibition_name)
-    copy = await _checked_copy(facts, writer)
+    trace, outcome, started = _Trace(), "cancelled", perf_counter()
+    try:
+        async with asyncio.timeout(TOTAL_TIMEOUT), slots:
+            copy = await _checked_copy(facts, writer, trace)
+        outcome = "ok"
+    except (EmailWriteFailed, TimeoutError) as exc:
+        outcome = exc.code if isinstance(exc, EmailWriteFailed) else "PROVIDER_TIMEOUT"
+        code, message, retryable = _FAILURES.get(outcome, _FAILED)
+        raise Unavailable(code, message, retryable=retryable) from None
+    finally:
+        logger.info(
+            "followup_email lead_id=%s outcome=%s calls=%s rules=%s model=%s tokens=%s "
+            "duration_ms=%.1f",
+            lead_id,
+            outcome,
+            trace.calls,
+            ",".join(trace.rules) or "none",
+            trace.model_id,
+            trace.tokens,
+            (perf_counter() - started) * 1000,
+        )
     return _assemble(copy, lead, facts, sender)
 
 
 def email_facts(lead: LeadFieldsV1, exhibition_name: str) -> EmailFacts:
-    """挑出可以给模型的字段。备注、负责人、目标价等可能是内部信息，不给（QA V5、TC-MAIL-03）。"""
-    return EmailFacts(
-        company=lead.company or None,
-        product=lead.product or None,
-        requirements=lead.requirements or None,
-        quantity=lead.quantity or None,
-        delivery_requirement=lead.delivery_requirement or None,
-        next_action=lead.next_action or None,
-        follow_up_date=lead.follow_up_date,
-        exhibition_name=exhibition_in_english(exhibition_name),
-    )
+    """挑出可以给模型的字段（``EMAIL_FIELDS``），空字符串当作没有。"""
+    values = {name: getattr(lead, name) or None for name in EMAIL_FIELDS}
+    return EmailFacts(**values, exhibition_name=exhibition_in_english(exhibition_name))
 
 
-def exhibition_in_english(name: str) -> str:
-    """展会名称按用户填的写；含非拉丁文字时换成泛称。
+def exhibition_in_english(name: str) -> str | None:
+    """展会名称按用户填的写；含中文等非拉丁文字、或没有字母时返回 None，提示词改用泛称（PO Q6）。
 
     由程序判断而不是写在提示词里：译名（“广交会”译成什么）是记录里没有的事实，守卫也查不出译错。
-    中英混写也用泛称，否则模型会去翻译其中的中文，或把中文留在英文信里。
+    中英混写也不给，否则模型会去翻译其中的中文，或把中文留在英文信里。
     """
     letters = [char for char in name if char.isalpha()]
     latin = all(unicodedata.name(char, "").startswith("LATIN") for char in letters)
-    return name.strip() if letters and latin else GENERIC_EXHIBITION
+    return name.strip() if letters and latin else None
 
 
-async def _checked_copy(facts: EmailFacts, writer: EmailWriter) -> EmailCopyV1:
+async def _checked_copy(facts: EmailFacts, writer: EmailWriter, trace: _Trace) -> EmailCopyV1:
     feedback, code = "", MALFORMED
     for _ in range(MAX_ATTEMPTS):
+        trace.calls += 1
         try:
-            copy = await writer.write(facts, feedback)
+            written = await writer.write(facts, feedback)
         except EmailWriteFailed as exc:
+            trace.tokens += exc.token_usage.get("total_tokens", 0)
             if exc.code != MALFORMED:
                 raise
             code, feedback = MALFORMED, "上次的结果不符合 JSON Schema，请按要求重写。"
             continue
+        trace.model_id = written.model_id
+        trace.tokens += written.token_usage.get("total_tokens", 0)
+        copy = written.copy
         broken = violations(copy.subject, copy.paragraphs, facts)
         if not broken:
             return copy
+        trace.rules += broken
         code = UNSUPPORTED
         feedback = "上次的邮件不能用：" + "；".join(RULE_HINTS[rule] for rule in broken) + "。"
     raise EmailWriteFailed(code)
@@ -162,13 +251,13 @@ def _assemble(
     copy: EmailCopyV1, lead: LeadFieldsV1, facts: EmailFacts, sender: Sender
 ) -> FollowupEmail:
     """拼成整封信。用全名称呼，不猜 Mr./Ms.；没有姓名时用中性的 Hello。"""
-    to = first_email(lead.contact_details) or CUSTOMER_EMAIL
     contact = " ".join((lead.contact_name or "").split())
-    sign_off = (
-        sender.name.strip() or YOUR_NAME,
-        sender.company.strip() or YOUR_COMPANY,
-        sender.signature.strip() or YOUR_SIGNATURE,
+    details = (
+        (sender.name, YOUR_NAME),
+        (sender.company, COMPANY_NAME),
+        (sender.signature, YOUR_SIGNATURE),
     )
+    sign_off = [value.strip() or placeholder for value, placeholder in details]
     body = "\n\n".join(
         [
             f"Dear {contact}," if contact else "Hello,",
@@ -176,24 +265,17 @@ def _assemble(
             "\n".join(["Best regards,", *sign_off]),
         ]
     )
-    used = {name for name in copy.used_fields if getattr(facts, name) is not None}
+    used = [
+        name
+        for name in EMAIL_FIELDS
+        if name in copy.used_fields and getattr(facts, name) is not None
+    ]
     return FollowupEmail(
-        to=to,
+        to=first_email(lead.contact_details),
         subject=copy.subject,
         body=body,
-        placeholders=tuple(
-            value
-            for value, placeholder in zip(
-                (to, *sign_off),
-                (CUSTOMER_EMAIL, YOUR_NAME, YOUR_COMPANY, YOUR_SIGNATURE),
-                strict=True,
-            )
-            if value == placeholder
-        ),
-        used_fields=(
-            *(("contact_name",) if contact else ()),
-            *(field.name for field in fields(facts) if field.name in used),
-        ),
+        placeholders=tuple(placeholder for value, placeholder in details if not value.strip()),
+        used_fields=(*(("contact_name",) if contact else ()), *used),
     )
 
 

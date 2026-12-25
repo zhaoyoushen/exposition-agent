@@ -22,7 +22,13 @@ class DeepSeekAdapter(JsonModelAdapter):
         return super().configured() and bool(self.api_key.get_secret_value())
 
     async def complete(
-        self, client: httpx.AsyncClient, messages: list[dict], schema: dict, max_tokens: int
+        self,
+        client: httpx.AsyncClient,
+        messages: list[dict],
+        schema: dict,
+        max_tokens: int,
+        *,
+        temperature: float = 0,
     ) -> tuple[str, str, dict, bool]:
         """发送 JSON 请求并关闭思考模式；原始供应商错误不离开共享安全边界。"""
         data = await post_json(
@@ -33,7 +39,7 @@ class DeepSeekAdapter(JsonModelAdapter):
                 "messages": messages,
                 "response_format": {"type": "json_object"},
                 "thinking": {"type": "disabled"},
-                "temperature": 0,
+                "temperature": temperature,
                 "max_tokens": max_tokens,
                 "stream": False,
             },
