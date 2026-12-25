@@ -323,6 +323,8 @@ M1 推荐先读[账号、数据库与依赖注入](docs/学习笔记/02_账号�
 
 模型切换：在已有 `backend/.env` 设置 `AI_PROVIDER=openrouter|deepseek|ollama` 和对应 `EXTRACTION_MODEL`。DeepSeek 官网另填 `DEEPSEEK_API_KEY`，Ollama 不需要云端密钥；OpenRouter 原配置保留。提取与摘要同时切换，`SUMMARY_MODEL` 为空时复用提取模型。完整配置块、Compose 重建和单条验证命令见[模型切换与本地 Ollama](docs/学习笔记/09_模型供应商切换与本地Ollama.md)。
 
+访问外部模型或转写供应商需要代理时，在 `backend/.env` 设置 `PROVIDER_HTTP_PROXY=http://主机:端口`。后端不读 `HTTP_PROXY` 等变量，也不读 Windows 系统代理；核对登录令牌和 Ollama 永远直连。各客户端的规则见[部署说明](deploy/README.md#对外-http-请求和代理)。
+
 排查后端请求时，从响应头 `X-Request-ID` 获取编号，在本地 Compose 的 `docker compose --env-file .tools/compose.env logs api` 输出中搜索。HTTP 日志包含路由模板、状态码和总耗时；文字整理的 `processing_result` 同时包含实际 `run_id`、`status` 和 `error_code`。HTTP 200 仍可能对应 `status=failed`，按错误码排查。缓存重放使用已有运行编号，不表示再次调用模型。
 
 默认兜底日志仅保留异常类型，不输出异常正文或堆栈；不打印请求体、认证头及具体查询参数。当前未完成转写/摘要阶段日志和生产日志链路验收。已有 Compose 容器需重新构建 API 才能使用本次代码：`docker compose --env-file .tools/compose.env up -d --build --wait api`。
