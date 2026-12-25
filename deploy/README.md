@@ -56,6 +56,10 @@ API 和 web 都不使用 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`
 | 文字整理和摘要：Ollama（自己的服务器） | 客户原文 | 永远不走 |
 | Next.js 把 `/api/v1` 转发给 API | 用户令牌 | 永远不走 |
 
+**升级注意（EA-SEC-07 起）**：以前靠系统代理（`HTTP_PROXY` 等变量，或 Windows 的代理设置）访问模型服务的机器，升级后必须设置 `PROVIDER_HTTP_PROXY`：服务器写在 `deploy/.env.api`，开发机写在 `backend/.env`，然后重建或重启 API。
+
+没有设置时的现象：能登录，也能保存记录，但录音等很久后显示“转写失败”，文字整理等很久后显示“整理失败”，重试也一样。页面不会提示和代理有关。错误码通常是 `TRANSCRIPTION_TIMEOUT` 和 `PROVIDER_UNAVAILABLE`。这时看 API 启动日志：`outbound_http purpose=provider proxy=off` 表示没有设置代理。本机 Whisper 和 Ollama 不受影响。
+
 - 格式：`http://主机:端口` 或 `https://主机:端口`，可以带 `用户:密码@`，其中的特殊字符要 URL 编码。空值表示不走代理；格式不对时 API 拒绝启动，报错不显示地址。
 - `deploy/compose.yaml` 用 `env_file` 把 `.env.api` 的全部变量传给 API。不要在 `environment:` 里再写一次 `PROVIDER_HTTP_PROXY`，那里的空值会盖住 `.env.api`。
 - 供应商都是 HTTPS，正常的代理只看到主机名，看不到密钥和内容。API 也不读 `SSL_CERT_FILE`、`SSL_CERT_DIR`，所以会解开 HTTPS、换用自签证书的代理不能用，请求会失败。
