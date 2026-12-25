@@ -162,6 +162,9 @@ _FAILURES = {
 _FAILED = ("EMAIL_GENERATION_FAILED", "AI 服务暂时没响应。", True)
 
 
+_STORED_DATA_INVALID = "这位客户已保存的资料格式不正确，暂时写不了邮件，请联系管理员处理。"
+
+
 async def generate_followup_email(
     lead_id: UUID,
     confirmed_data: object,
@@ -180,7 +183,11 @@ async def generate_followup_email(
     """
     if confirmed_data is None:
         raise Conflict("资料确认后才能写跟进邮件，因为邮件只用已确认的内容。", "LEAD_NOT_CONFIRMED")
-    lead = LeadFieldsV1.model_validate(stored_fields(confirmed_data))
+    try:
+        lead = LeadFieldsV1.model_validate(stored_fields(confirmed_data))
+    except Conflict as exc:
+        # 只换成写邮件的说法，错误码不变；整理和修改仍用 stored_fields 原来那句（Designer）。
+        raise Conflict(_STORED_DATA_INVALID, exc.code) from None
     facts = email_facts(lead, exhibition_name)
     trace, outcome, started = _Trace(), "cancelled", perf_counter()
     try:

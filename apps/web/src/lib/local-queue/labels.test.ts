@@ -204,6 +204,10 @@ describe("数据去向说明（按配置选写法，说明键）", () => {
     const anonymous = dataUseNotice({ ...local, extraction: unnamed });
     expect(anonymous.paragraphs[2]).toBe(dataUseNotice(null).paragraphs[2]);
     expect(anonymous.emailNote).toBe("这些资料会发给文字整理的服务商来写草稿。");
+    const abroad = { ...unnamed, outside_mainland_china: true };
+    expect(dataUseNotice({ ...local, extraction: abroad }).emailNote).toBe(
+      "这些资料会发给文字整理的服务商来写草稿。这家服务商在中国大陆以外，内容会传到境外。",
+    );
     expect(notice.emailNote).toBe(
       "这些资料会发给 OpenRouter 来写草稿。这家服务商在中国大陆以外，内容会传到境外。",
     );

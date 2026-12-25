@@ -15,7 +15,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.modules.leads.application import followup_email
-from app.modules.leads.application.contracts import LeadFieldsV1
+from app.modules.leads.application.contracts import LeadFieldsV1, stored_fields
 from app.modules.leads.application.email_guard import EmailFacts
 from app.modules.leads.application.followup_email import (
     EMAIL_FIELDS,
@@ -268,6 +268,13 @@ def test_invalid_stored_data_is_a_conflict():
     with pytest.raises(Conflict) as error:
         run(ScriptedWriter(GOOD), {"company": "x"})
     assert error.value.code == "STORED_DATA_INVALID"
+    assert str(error.value) == (
+        "这位客户已保存的资料格式不正确，暂时写不了邮件，请联系管理员处理。"
+    )
+    # 其他用到 stored_fields 的地方（整理、修改）仍是原来那句。
+    with pytest.raises(Conflict) as other:
+        stored_fields({"company": "x"})
+    assert "暂时无法整理或修改" in str(other.value)
 
 
 @pytest.mark.parametrize(
