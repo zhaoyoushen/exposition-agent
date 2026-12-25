@@ -1,6 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import path from "node:path";
-import { apiError, FAIR, json, stub, USER_ID } from "./support/shell-stub";
+import { apiError, FAIR, json, NOW, stub, USER_ID } from "./support/shell-stub";
 
 /*
  * M1 两处小修（用 playwright.ea08.config.ts 运行；后端是替身，IndexedDB 是浏览器真实的，数据虚构）：
@@ -170,19 +170,46 @@ test("公司背景保存 503 + 回执读不懂：横幅不叫用户刷新，修�
   await expect(page.getByLabel("公司英文名")).toHaveValue("Nordwind Kitchenware");
 });
 
+/** 服务器不处理：429 带上很长的等待时间，自动重试不会在用例里发生。 */
+function refuse(route: Route, status: number) {
+  return route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: status === 429 ? { "Retry-After": "600" } : {},
+    body: JSON.stringify({ error: { code: "UNAVAILABLE", message: "x" } }),
+  });
+}
+
+/** 手机上（浏览器的 IndexedDB）还有几条内容。 */
+const itemsOnPhone = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open("ea-device");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const count = open.result.transaction("items").objectStore("items").count();
+          count.onsuccess = () => {
+            resolve(count.result);
+            open.result.close();
+          };
+        };
+      }),
+  );
+
 /** 打开过应用、存了一条没传上去的内容之后，再打开时 `/me` 失败。 */
-async function openWithQueuedItemAndMeFailing(page: Page) {
-  const state = { meStatus: 200, submitStatus: 503, submits: 0 };
+async function openWithQueuedItemAndMeFailing(page: Page, failure = 503, reopenAt?: Date) {
+  const state = { meStatus: 200, meCalls: 0, submitStatus: 503, submits: 0 };
   await stub(page, (route, method, p) => {
-    if (p === "/me" && state.meStatus !== 200)
-      return apiError(route, state.meStatus, "UNAVAILABLE", "x");
+    if (p === "/me") state.meCalls += 1;
+    if (p === "/me" && state.meStatus !== 200) return refuse(route, state.meStatus);
     if (p === `/exhibitions/${FAIR}/conversation`)
       return json(route, { id: "c0000000-0000-4000-8000-0000000000aa", messages: [] });
     if (p === "/conversations/c0000000-0000-4000-8000-0000000000aa/messages" && method === "POST") {
       state.submits += 1;
       return state.submitStatus === 201
         ? json(route, { id: "m1" }, 201)
-        : apiError(route, state.submitStatus, "UNAVAILABLE", "x");
+        : refuse(route, state.submitStatus);
     }
     if (p === "/sync/receipts") return json(route, { accepted: [] });
     return false;
@@ -205,7 +232,8 @@ async function openWithQueuedItemAndMeFailing(page: Page) {
       characterData: true,
     });
   });
-  state.meStatus = 503;
+  state.meStatus = failure;
+  if (reopenAt) await page.clock.setFixedTime(reopenAt);
   await page.reload();
   await expect(page.getByText("没有读取到你的展会")).toBeVisible();
   return state;
@@ -255,3 +283,46 @@ test("/me 失败、手机上一条都没有：照常显示“已全部上传”"
   await expect(page.getByRole("button", { name: /已全部上传/ })).toBeVisible();
   await shoot(page, "06-me-failed-empty");
 });
+
+for (const [when, reopenAt] of [
+  ["刚存下的", undefined],
+  ["已经过了 7 天保留期的", new Date(NOW.getTime() + 8 * 86_400_000)],
+] as const)
+  test(`/me 回 429、手机上还有 1 条${when}：不删、不说“已全部上传”；等待期间点“立即同步”先读账号，放行后上传`, async ({
+    page,
+  }) => {
+    const state = await openWithQueuedItemAndMeFailing(page, 429, reopenAt);
+    const pill = page.locator("button[data-sync]");
+    const expectKept = async () => {
+      await expect(pill).toHaveText("1 条未上传");
+      expect(await itemsOnPhone(page)).toBe(1);
+      expect(await sawSynced(page)).toBe(false);
+    };
+    await expectKept();
+    const submits = state.submits;
+    await pill.click();
+    const sync = page.getByRole("dialog").getByRole("button", { name: "立即同步" });
+
+    // 账号还是 429：真的又读了一次 /me，没有上传，内容还在。
+    const calls = state.meCalls;
+    await sync.click();
+    await expect.poll(() => state.meCalls).toBeGreaterThan(calls);
+    await expect(page.getByText("没有读取到你的展会")).toBeVisible();
+    await expectKept();
+    expect(state.submits).toBe(submits);
+
+    // 账号读到了，上传又是 429（要等 600 秒）：内容还在。
+    state.meStatus = 200;
+    state.submitStatus = 429;
+    await sync.click();
+    await expect.poll(() => state.submits).toBe(submits + 1);
+    await expect(sync).not.toHaveAttribute("aria-busy", "true");
+    await expectKept();
+
+    // 等待期间再点“立即同步”：不用等满 600 秒，马上再试，这次传上去。
+    state.submitStatus = 201;
+    await sync.click();
+    await expect(pill).toHaveText("已全部上传");
+    expect(state.submits).toBe(submits + 2);
+    expect(await itemsOnPhone(page)).toBe(0);
+  });
