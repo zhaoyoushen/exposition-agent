@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import tomllib
@@ -141,7 +142,18 @@ def test_check_fails_on_any_2xx(request_line):
     assert len(problems) == 1 and request_line in problems[0]
 
 
-@pytest.mark.parametrize(("status", "code"), [(401, "42501"), (404, "PGRST202"), (404, "PGRST205")])
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [
+        (401, "42501"),
+        (404, "PGRST202"),
+        (404, "PGRST205"),
+        (406, "PGRST106"),
+        (503, "PGRST002"),
+        (400, "22P02"),
+        (404, "42P01"),
+    ],
+)
 def test_check_fails_when_postgrest_still_serves_a_schema(status, code):
     """数据库权限已撤销时，开着的 Data API 也不会回 2xx：靠 PostgREST 的错误码认出它还开着。"""
     answer = httpx.Response(status, json={"code": code, "message": "x"})
@@ -167,7 +179,38 @@ def test_check_fails_when_the_project_cannot_be_reached():
     assert problems
 
 
-def test_check_refuses_a_secret_key(capsys):
+@pytest.mark.parametrize("code", ["503", "not_found", "", None, 42501])
+def test_check_ignores_codes_that_are_not_from_postgrest(code):
+    """网关自己的错误码不算“还开着”。"""
+    assert run_check({"GET /rest/v1/": httpx.Response(503, json={"code": code})}) == []
+
+
+def legacy_key(payload: object) -> str:
+    """虚构的旧式 JWT key（签名是假的）；base64url 去掉填充，与真实 key 相同。"""
+    parts = ({"alg": "HS256", "typ": "JWT"}, payload)
+    encoded = [
+        base64.urlsafe_b64encode(json.dumps(part).encode()).rstrip(b"=").decode() for part in parts
+    ]
+    return ".".join([*encoded, "fake-signature"])
+
+
+@pytest.mark.parametrize(
+    "key", ["sb_secret_fake", legacy_key({"role": "service_role", "iss": "supabase"})]
+)
+def test_check_refuses_a_secret_key(key, monkeypatch, capsys):
+    """高权限 key 在发出任何请求之前就拒绝，也不回显。"""
     check = load_script("check-data-api-off.py")
-    assert check.main(["--url", "https://project.example.test", "--key", "sb_secret_fake"]) == 2
-    assert "sb_secret_fake" not in capsys.readouterr().out
+    monkeypatch.setattr(check, "find_problems", lambda *args: pytest.fail("request was sent"))
+    assert check.main(["--url", "https://project.example.test", "--key", key]) == 2
+    assert key not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["sb_publishable_fake", legacy_key({"role": "anon"}), legacy_key(["x"]), "a.%%%.c", "a.YQ.c"],
+)
+def test_check_accepts_public_and_unreadable_keys(key, monkeypatch):
+    """公开 key 放行；像 JWT 但解不开的也放行，由 /auth/v1/settings 那一步判断对不对。"""
+    check = load_script("check-data-api-off.py")
+    monkeypatch.setattr(check, "find_problems", lambda *args: [])
+    assert check.main(["--url", "https://project.example.test", "--key", key]) == 0
