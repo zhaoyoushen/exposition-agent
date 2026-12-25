@@ -6,7 +6,8 @@
 - 用到 httpx 的客户端、传输层或快捷函数（含别名、``from httpx import``、赋值给变量、继承）；
 - 导入 requests、aiohttp、urllib3、httpx2、``urllib.request`` 或 ``http.client``；
 - ``OpenRouter(...)`` 没有同时传 ``client=`` 和 ``async_client=``，``ChatOpenRouter(...)`` 没有传
-  ``client=``：缺了 SDK 会自己建一个读代理变量的客户端。
+  ``client=``：缺了 SDK 会自己建一个读代理变量的客户端；
+- 导入 ``UNREVIEWED_SDKS`` 里的供应商 SDK。
 
 它挡的是无意中写回老写法，不是安全边界：``getattr``、``importlib`` 和 ``subprocess`` 调 curl 不追。
 另外检查 Compose 文件没有让 Next.js 读代理变量；apps/web 的同类检查在
@@ -28,11 +29,20 @@ HTTPX_BUILDERS = {
     *("get", "post", "put", "patch", "delete", "head", "options", "request", "stream"),
 }
 BANNED_MODULES = ("requests", "aiohttp", "urllib3", "httpx2", "urllib.request", "http.client")
+#: 还没有核对过的供应商 SDK：它们会自己建读代理变量的客户端，上面的检查看不见，所以导入就失败。
+#: 要用其中一个：先查清它怎样接收我们工厂构造的 HTTP 客户端，把构造函数和必传参数写进 SDK_CLIENTS，
+#: 再从这里删除，并在 test_outbound_proxy.py 里用假代理证明。
+UNREVIEWED_SDKS = (
+    *("openai", "langchain_openai", "dashscope", "groq", "langchain_groq"),
+    *("ollama", "langchain_ollama", "langchain_deepseek", "langchain_community"),
+    *("anthropic", "langchain_anthropic", "litellm"),
+)
 SDK_CLIENTS = {"OpenRouter": {"client", "async_client"}, "ChatOpenRouter": {"client"}}
 
 
 def banned(module: str) -> bool:
-    return any(module == name or module.startswith(f"{name}.") for name in BANNED_MODULES)
+    names = (*BANNED_MODULES, *UNREVIEWED_SDKS)
+    return any(module == name or module.startswith(f"{name}.") for name in names)
 
 
 def annotation_nodes(tree: ast.AST) -> set[int]:
@@ -65,7 +75,7 @@ def problems(source: str) -> list[tuple[int, str]]:
                     found.append((node.lineno, f"import {alias.name}"))
                 if alias.name.split(".")[0] == "httpx":
                     aliases.add(alias.asname or "httpx")
-        elif isinstance(node, ast.ImportFrom):
+        elif isinstance(node, ast.ImportFrom) and not node.level:  # 相对导入是本项目的模块
             module = node.module or ""
             for alias in node.names:
                 if banned(module) or banned(f"{module}.{alias.name}"):
@@ -156,9 +166,22 @@ def test_guard_detects(source):
     assert problems(source)
 
 
+@pytest.mark.parametrize("module", UNREVIEWED_SDKS)
+def test_guard_rejects_unreviewed_provider_sdks(module):
+    for source in (
+        f"import {module}",
+        f"import {module}.sub as x",
+        f"from {module} import Anything",
+        f"def f():\n    from {module}.sub import Anything",
+    ):
+        assert problems(source), source
+
+
 @pytest.mark.parametrize(
     "source",
     [
+        "from app.modules.capture.infrastructure import dashscope_fun_asr",
+        "from .groq import Adapter",
         "import httpx\ndef f(client: httpx.AsyncClient) -> httpx.Client: ...",
         "import httpx\nclass A:\n    client: httpx.AsyncClient",
         "import httpx\ntry: ...\nexcept httpx.TimeoutException: ...",
