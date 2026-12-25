@@ -135,7 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.audio_inspector = ProcessAudioInspector()
     application.state.extractor, application.state.summarizer = create_models(settings, outbound)
     # 跟进邮件（EA-10）：单独的写信对象和进程级名额，和后台整理的并发数互不影响。
-    application.state.email_writer = create_email_writer(settings)
+    application.state.email_writer = create_email_writer(settings, outbound)
     application.state.email_slots = asyncio.Semaphore(MAX_CONCURRENT)
 
     @application.middleware("http")

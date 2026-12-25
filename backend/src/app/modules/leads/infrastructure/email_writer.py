@@ -2,6 +2,7 @@
 
 ``EmailFacts`` → JSON（human 数据）→ ChatPromptTemplate → 模型 → ``EmailCopyV1``。
 只有 ``await chain.ainvoke`` 联网，每次最多 20 秒，不自动重试；重写一次由用例决定。
+HTTP 客户端只从 ``OutboundHttp`` 工厂拿，能不能走代理由用途决定（EA-SEC-07）。
 
 和整理的区别只有两处：提示词和 schema 不同；温度是 0.3 而不是 0，让“重新生成”能换措辞。
 
@@ -26,7 +27,9 @@ from app.modules.leads.application.email_guard import EmailFacts
 from app.modules.leads.application.followup_email import EmailCopyV1, EmailWriteFailed, WrittenCopy
 from app.modules.leads.infrastructure.email_prompt import EMAIL_SYSTEM_V2, EMAIL_TEMPERATURE
 from app.modules.leads.infrastructure.json_model import JsonModelAdapter, parsed_response
+from app.modules.leads.infrastructure.openrouter_client import openrouter_client
 from app.modules.leads.infrastructure.structured import rejection_code
+from app.shared.infrastructure.outbound import OutboundHttp
 
 #: 单次模型调用的上限（秒）。
 CALL_TIMEOUT = 20.0
@@ -62,13 +65,13 @@ async def _invoke(chain, facts: EmailFacts, feedback: str, model_id: str) -> Wri
 
 
 class JsonEmailWriter:
-    """DeepSeek 和 Ollama：借用整理适配器的 ``complete``（协议、密钥、地址都在那里）。"""
+    """DeepSeek 和 Ollama：借用整理适配器的 ``complete``（协议、密钥、地址都在那里）。
 
-    def __init__(
-        self, adapter: JsonModelAdapter, transport: httpx.AsyncBaseTransport | None = None
-    ):
-        # transport 只给测试注入 HTTP 替身；正式装配不传。
-        self.adapter, self.transport = adapter, transport
+    客户端也按适配器自己的工厂和用途打开，这里不另选用途：Ollama 是自己的服务器，永远不走代理。
+    """
+
+    def __init__(self, adapter: JsonModelAdapter):
+        self.adapter = adapter
 
     @property
     def model_id(self) -> str:
@@ -99,15 +102,17 @@ class JsonEmailWriter:
     async def write(self, facts: EmailFacts, feedback: str) -> WrittenCopy:
         if not self.adapter.configured():
             raise EmailWriteFailed("MODEL_NOT_CONFIGURED")
-        async with httpx.AsyncClient(timeout=CALL_TIMEOUT, transport=self.transport) as client:
+        http, purpose = self.adapter.http, self.adapter.purpose
+        async with http.async_client(purpose, timeout=CALL_TIMEOUT) as client:
             return await _invoke(self.build_chain(client), facts, feedback, self.model_id)
 
 
 class OpenRouterEmailWriter:
     """OpenRouter：供应商端的严格 JSON Schema，SDK 自带的重试关闭。"""
 
-    def __init__(self, api_key: SecretStr, model_id: str):
+    def __init__(self, api_key: SecretStr, model_id: str, *, http: OutboundHttp | None = None):
         self.api_key, self.model_id = api_key, model_id
+        self.http = http or OutboundHttp()
 
     def build_chain(self, client: OpenRouter):
         """构建不联网；测试可以传入带 HTTP 替身的 SDK 客户端。"""
@@ -130,10 +135,5 @@ class OpenRouterEmailWriter:
     async def write(self, facts: EmailFacts, feedback: str) -> WrittenCopy:
         if not self.api_key.get_secret_value() or not self.model_id:
             raise EmailWriteFailed("MODEL_NOT_CONFIGURED")
-        with OpenRouter(
-            api_key=self.api_key.get_secret_value(),
-            retry_config=None,
-            timeout_ms=int(CALL_TIMEOUT * 1000),
-        ) as client:
-            async with client:
-                return await _invoke(self.build_chain(client), facts, feedback, self.model_id)
+        async with openrouter_client(self.http, self.api_key, int(CALL_TIMEOUT * 1000)) as client:
+            return await _invoke(self.build_chain(client), facts, feedback, self.model_id)

@@ -58,13 +58,19 @@ def create_models(
     )
 
 
-def create_email_writer(settings: Settings) -> EmailWriter:
-    """跟进邮件（EA-10）：同一供应商、同一模型（``EXTRACTION_MODEL``），单独一个对象，方便测试替换。"""
+def create_email_writer(settings: Settings, http: OutboundHttp | None = None) -> EmailWriter:
+    """跟进邮件（EA-10）：同一供应商、同一模型（``EXTRACTION_MODEL``），单独一个对象，方便测试替换。
+
+    ``http`` 和 ``create_models`` 的规则相同。
+    """
+    http = http or OutboundHttp(settings.provider_http_proxy)
     model = settings.extraction_model
     if settings.ai_provider == "deepseek":
-        return JsonEmailWriter(DeepSeekAdapter(settings.deepseek_api_key, model))
+        return JsonEmailWriter(DeepSeekAdapter(settings.deepseek_api_key, model, http=http))
     if settings.ai_provider == "ollama":
         return JsonEmailWriter(
-            OllamaAdapter(settings.ollama_base_url, model, num_ctx=settings.ollama_num_ctx)
+            OllamaAdapter(
+                settings.ollama_base_url, model, num_ctx=settings.ollama_num_ctx, http=http
+            )
         )
-    return OpenRouterEmailWriter(settings.openrouter_api_key, model)
+    return OpenRouterEmailWriter(settings.openrouter_api_key, model, http=http)
