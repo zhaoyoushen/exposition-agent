@@ -102,4 +102,18 @@ describe("发件人资料页", () => {
     await screen.findByText("已保存");
     expect(patches()).toHaveLength(1);
   });
+
+  it("读取中“保存”禁用；读取失败没有“保存”，重新读取后出现表单", async () => {
+    let fail: (reason: unknown) => void = () => undefined;
+    api.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    render(<SenderPage />);
+    expect(screen.getByText("正在读取…")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
+    fail(new FakeApiError("x", 0));
+    await screen.findByText("读取不到发件人资料");
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    api.mockResolvedValueOnce(EMPTY);
+    fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+    await screen.findByLabelText("英文姓名");
+  });
 });

@@ -37,6 +37,8 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
   const [email, setEmail] = useState<FollowupEmail | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [toast, setToast] = useState<string | null>(null);
+  // 复制失败、已帮用户选中全文：提示条留到选中被取消（样稿 24-08）。
+  const [selecting, setSelecting] = useState(false);
   // 正文太长时“用手机邮箱打开”的结果：不自动消失（Designer 2026-12-25）。
   const [longMail, setLongMail] = useState<"copied" | "failed" | null>(null);
   const attempt = useRef(0);
@@ -55,6 +57,7 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
     setEmail(null);
     setError(null);
     setToast(null);
+    setSelecting(false);
     try {
       setEmail(await writeFollowupEmail(leadId));
     } catch (reason) {
@@ -68,6 +71,17 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
     started.current = true;
     void generate();
   }, [generate]);
+
+  useEffect(() => {
+    if (!selecting) return;
+    const check = () => {
+      if (!window.getSelection()?.isCollapsed) return;
+      setSelecting(false);
+      setToast(null);
+    };
+    document.addEventListener("selectionchange", check);
+    return () => document.removeEventListener("selectionchange", check);
+  }, [selecting]);
 
   function selectLetter() {
     const selection = window.getSelection();
@@ -88,8 +102,10 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
   async function copyAll(current: FollowupEmail) {
     const left = current.placeholders.length;
     clearLongMail();
+    setSelecting(false);
     if (!(await copy(copyText(current)))) {
       selectLetter();
+      setSelecting(true);
       setToast("没能自动复制，已帮你选中全文，请长按复制。");
     } else if (left) setToast(`已复制。还有 ${left} 处方括号 [ ] 没填，发出前请改掉。`);
     else setToast("已复制，可以粘贴到邮箱或微信");
@@ -119,7 +135,11 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
           href={`/leads/${leadId}`}
           label="这位客户"
           title="跟进邮件草稿"
-          trailing={<span className="text-label font-semibold text-muted">英文</span>}
+          trailing={
+            <span className="rounded-full bg-neutral-tint px-2.5 py-1 text-label font-semibold text-ink-2">
+              英文
+            </span>
+          }
         />
       }
       footer={
@@ -163,7 +183,7 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
       }
       className="grid content-start gap-3"
     >
-      <FloatingToast text={toast} onHide={() => setToast(null)} />
+      <FloatingToast text={toast} stays={selecting} onHide={() => setToast(null)} />
       {missingLead ? (
         // 客户已被删除：照客户详情读取失败的写法（lead-detail.tsx）。
         <div className="grid justify-items-start gap-2">

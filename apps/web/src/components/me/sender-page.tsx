@@ -17,6 +17,7 @@ import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { Field, inputClassName } from "../ui/field";
 import { FloatingToast } from "../ui/floating-toast";
+import { AlertIcon } from "../ui/icons";
 import { SaveProblemBanner } from "../ui/save-problem-banner";
 
 /** 两个字段的上限（架构师 2026-12-25）：先去首尾空白，再按 Unicode 字符计，和服务器一致。 */
@@ -135,41 +136,64 @@ export function SenderPage() {
     <AppPage
       header={<BackBar href="/me" label="我的" />}
       footer={
-        values ? (
+        loadError ? undefined : (
           <ActionBar label="保存发件人资料">
             <Button
               size="lg"
               block
+              disabled={!values}
               loading={submission.busy}
               onClick={() => void (recheck ? submission.recheck().then(settle) : save())}
             >
               {label}
             </Button>
           </ActionBar>
-        ) : undefined
+        )
       }
       className="grid content-start gap-4"
     >
       <div>
         <h1 className="m-0 text-title font-bold">发件人资料</h1>
-        <p className="m-0 mt-1 text-meta text-muted">
-          写英文跟进邮件时用作落款，只用在你自己写的邮件里。
-        </p>
+        {values ? (
+          <p className="m-0 mt-1 text-meta text-muted">
+            写英文跟进邮件时用作落款，只用在你自己写的邮件里。
+          </p>
+        ) : loadError ? null : (
+          <p role="status" className="m-0 mt-1 text-meta text-muted">
+            正在读取…
+          </p>
+        )}
       </div>
       <FloatingToast text={notice || null} onHide={() => setNotice("")} />
 
       {loadError ? (
-        <Card className="grid gap-3" role="alert">
-          <p className="m-0 font-bold">没有读取到发件人资料。</p>
+        // 读取失败时没有“保存”：避免把没读到的内容当成空的存回去（24-15）。
+        <Card className="grid justify-items-start gap-3" role="alert">
+          <span className="grid size-11 place-items-center rounded-full bg-alert-tint text-alert-ink">
+            <AlertIcon />
+          </span>
+          <h2 className="m-0 text-title font-bold">读取不到发件人资料</h2>
           <p className="m-0 text-meta text-ink-2">{FAILURE_TEXT[loadError]}</p>
-          <Button variant="secondary" onClick={() => void load()}>
+          <Button block onClick={() => void load()}>
             重新读取
           </Button>
         </Card>
       ) : !values ? (
-        <p role="status" className="m-0 text-meta text-muted">
-          正在读取…
-        </p>
+        <Card aria-hidden="true" className="grid gap-6">
+          {[
+            ["h-3.5 w-2/5", "h-5 w-4/5"],
+            ["h-3.5 w-2/5", "h-5 w-4/5", "h-5 w-3/5"],
+          ].map((lines, index) => (
+            <div key={index} className="grid gap-2">
+              {lines.map((size, line) => (
+                <span
+                  key={line}
+                  className={`rounded-sm bg-neutral-tint motion-safe:animate-pulse ${size}`}
+                />
+              ))}
+            </div>
+          ))}
+        </Card>
       ) : (
         <>
           <SaveProblemBanner problem={submission.problem} verb="保存" keep="你的修改还在这一页。" />

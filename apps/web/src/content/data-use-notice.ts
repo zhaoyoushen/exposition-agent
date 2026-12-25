@@ -39,7 +39,6 @@ const USAGE = "请只录你自己总结的客户要点，不要录下和客户�
 const SENT =
   "发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。";
 const ABROAD = "这家服务商在中国大陆以外，内容会传到境外。";
-const KEPT = "客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。";
 const TEAM = "整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。";
 const LATER = "这段说明以后可以在“我的 › 数据去向说明”里再看。";
 
@@ -99,14 +98,20 @@ function extraction(flow: Destination | null): Variant {
  */
 function email(flow: Destination | null): { text: string; note: string } {
   const own = flow?.recipient === "own_server";
-  const vendor = flow ? spaced(flow.name) : "文字整理的服务商";
-  const abroad = flow?.outside_mainland_china ? ABROAD : "";
+  const vendor = flow?.name ? spaced(flow.name) : "";
   const where = own
     ? "由本应用服务器上的 AI 模型处理，不发给别的公司"
-    : `会发给${vendor}的 AI 模型`;
+    : vendor
+      ? `会发给${vendor}的 AI 模型`
+      : "会发给文字整理的服务商";
+  const kept = own ? "不交给模型" : "不发";
+  const abroad = flow?.outside_mainland_china ? ABROAD : "";
   return {
-    text: `写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称${where}；${KEPT}邮件由你自己发出，系统不代发。`,
-    note: own ? "" : `这些资料会发给${vendor}来写草稿。${abroad}`,
+    text:
+      `写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称${where}；` +
+      `客户的联系方式和备注${kept}。你的姓名、签名和公司英文名也${kept}，由本应用填进落款。` +
+      "邮件由你自己发出，系统不代发。",
+    note: own ? "" : `这些资料会发给${vendor || "文字整理的服务商"}来写草稿。${abroad}`,
   };
 }
 

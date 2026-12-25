@@ -184,3 +184,21 @@ test("“我的”入口和发件人资料页", async ({ page }) => {
   await page.getByRole("link", { name: "返回我的" }).click();
   await expect(entry).toContainText("Wang Xiaoyu");
 });
+
+test("发件人资料页：读取中“保存”禁用，读取失败可以重新读取", async ({ page }) => {
+  let mode: "pending" | "fail" = "pending";
+  await stub(page, (route, _method, p) => {
+    if (p !== "/profile") return false;
+    if (mode === "fail") return apiError(route, 503, "UNAVAILABLE", "x");
+  });
+  await page.goto("/me/sender");
+  await expect(page.getByText("正在读取…")).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存" })).toBeDisabled();
+  await shoot(page, DIR, "15-sender-loading");
+  mode = "fail";
+  await page.reload();
+  await expect(page.getByText("读取不到发件人资料")).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存" })).toHaveCount(0);
+  await noHorizontalOverflow(page);
+  await shoot(page, DIR, "16-sender-load-failed");
+});

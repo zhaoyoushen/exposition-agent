@@ -143,6 +143,22 @@ describe("邮件页", () => {
     expect(selected).not.toContain("lena@example.com");
   });
 
+  it("复制失败的提示：选中还在就留着，取消选中后消失", async () => {
+    writeText.mockRejectedValue(new Error("denied"));
+    await show();
+    fireEvent.click(button("复制全文"));
+    const text = "没能自动复制，已帮你选中全文，请长按复制。";
+    await screen.findByText(text);
+    vi.useFakeTimers();
+    act(() => void vi.advanceTimersByTime(6000));
+    vi.useRealTimers();
+    fireEvent(document, new Event("selectionchange"));
+    expect(screen.getByText(text)).toBeTruthy();
+    window.getSelection()!.removeAllRanges();
+    fireEvent(document, new Event("selectionchange"));
+    expect(screen.queryByText(text)).toBeNull();
+  });
+
   it("没有剪贴板接口（局域网 http）也按复制失败处理", async () => {
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
     await show();

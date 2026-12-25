@@ -191,15 +191,19 @@ describe("数据去向说明（按配置选写法，说明键）", () => {
     expect(notice.paragraphs.at(-1)).toContain("以后可以在");
     expect(notice.key).toBe("v1|1:own_server|2:outside:OpenRouter");
     expect(notice.title).toBe("记下的内容会去哪里");
-    expect(dataUseNotice(null).paragraphs[2]).toContain("会发给文字整理的服务商的 AI 模型；");
+    expect(dataUseNotice(null).paragraphs[2]).toContain("会发给文字整理的服务商；客户的");
     const own = { recipient: "own_server", name: "", outside_mainland_china: false } as const;
     const ollama = dataUseNotice({ ...local, extraction: own });
     expect(ollama.paragraphs[2]).toBe(
       "写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称由本应用服务器上的 AI 模型处理，不发给别的公司；" +
-        "客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。" +
+        "客户的联系方式和备注不交给模型。你的姓名、签名和公司英文名也不交给模型，由本应用填进落款。" +
         "邮件由你自己发出，系统不代发。",
     );
     expect(ollama.emailNote).toBe("");
+    const unnamed = { recipient: "third_party", name: "", outside_mainland_china: false } as const;
+    const anonymous = dataUseNotice({ ...local, extraction: unnamed });
+    expect(anonymous.paragraphs[2]).toBe(dataUseNotice(null).paragraphs[2]);
+    expect(anonymous.emailNote).toBe("这些资料会发给文字整理的服务商来写草稿。");
     expect(notice.emailNote).toBe(
       "这些资料会发给 OpenRouter 来写草稿。这家服务商在中国大陆以外，内容会传到境外。",
     );
