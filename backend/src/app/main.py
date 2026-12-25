@@ -30,6 +30,7 @@ from app.modules.leads.presentation.router import router as leads_router
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
 from app.presentation.nul_filter import NulFilterMiddleware
+from app.presentation.rate_limit import RateLimiter
 from app.shared.infrastructure.config import Settings, enforce_startup_policies
 from app.shared.infrastructure.role_check import assert_runtime_role, install_role_guard
 from app.shared.infrastructure.text_guard import install_text_guard
@@ -121,6 +122,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if settings.app_env != "production" else None,
     )
     application.state.settings = settings
+    # 按账号的调用次数，只在本进程内存里（条件见 presentation/rate_limit.py）。
+    application.state.rate_limiter = RateLimiter()
     application.state.audio_inspector = ProcessAudioInspector()
     application.state.extractor, application.state.summarizer = create_models(settings)
 
