@@ -11,10 +11,18 @@ export class ApiError extends Error {
     public readonly code?: string,
     /** 给界面显示的附加字段（如切换团队被拒时的 team_name）；没有时为 undefined。 */
     public readonly details?: Record<string, unknown>,
+    /** 429 时服务器要求等待的秒数（`Retry-After` 的整数写法）；没有或读不懂时为 undefined。 */
+    public readonly retryAfter?: number,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/** 只读整数秒；日期写法、小数、负数都当作没有（架构师 PR A 规则 3）。 */
+function retryAfterSeconds(response: Response): number | undefined {
+  const value = response.headers.get("Retry-After")?.trim() ?? "";
+  return /^\d+$/.test(value) ? Number(value) : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -50,7 +58,14 @@ async function loadMembership(token: string, userId: string): Promise<Membership
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok || !isRecord(body) || typeof body.membership_epoch !== "string") {
     if (response.status === 401) window.dispatchEvent(new Event("auth-expired"));
-    throw new ApiError("暂时无法加载团队信息，请稍后重试。", response.status);
+    throw new ApiError(
+      "暂时无法加载团队信息，请稍后重试。",
+      response.status,
+      undefined,
+      undefined,
+      undefined,
+      retryAfterSeconds(response),
+    );
   }
   return { userId, epoch: body.membership_epoch };
 }
@@ -167,6 +182,7 @@ export async function apiRequest(
         response.headers.get("X-Request-ID") ?? undefined,
         typeof error?.code === "string" ? error.code : undefined,
         isRecord(error?.details) ? error.details : undefined,
+        retryAfterSeconds(response),
       );
     }
     return body;
