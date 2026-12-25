@@ -2413,6 +2413,17 @@
     "truncated": []
   },
   {
+    "file": "24-ea10-email-sender.html",
+    "frame": 20,
+    "viewport": "360x640",
+    "shot": "screenshots/states/24-ea10-email-sender-20-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "25-ea09-card.html",
     "frame": 1,
     "viewport": "360x640",
@@ -5330,6 +5341,17 @@
     "frame": 19,
     "viewport": "390x844",
     "shot": "screenshots/states/24-ea10-email-sender-19-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "24-ea10-email-sender.html",
+    "frame": 20,
+    "viewport": "390x844",
+    "shot": "screenshots/states/24-ea10-email-sender-20-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
