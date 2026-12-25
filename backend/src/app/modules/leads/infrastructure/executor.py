@@ -3,9 +3,14 @@
 职责：收下“运行 ID + 执行人 + 等几秒”，到时间后在并发上限内调用 ``runner``
 （由 ``app.main`` 装配成 ``LeadService(...).execute(run_id)``）。
 
-为什么这么简单（.NET 类比：像一个 ``BackgroundService`` 里的 ``Channel`` + ``SemaphoreSlim``，
-但不是持久队列）：任务状态的唯一来源是数据库里的 ``processing_runs`` 行，这里只记“本进程
-打算什么时候执行哪个运行”。进程重启时内存清空，什么都不写；租约（120 秒）过期后，
+空位怎么分：总数不变，空出一个时给“正在执行的最少”的那个执行人，一样多就给等得最久的。
+一个人独自使用时能占满全部空位；一部手机补传一大批时，别人的下一条不用排在它们后面。
+按执行人而不是团队分，因为这里只拿得到执行人的 ID；它只决定先后，不涉及权限。
+供应商对所有人都慢时，空位照样会被占满，那由每次调用的超时来限制，不归这里管。
+
+为什么这么简单（.NET 类比：像一个 ``BackgroundService`` 里的 ``Channel`` 加自己排队的
+``SemaphoreSlim``，但不是持久队列）：任务状态的唯一来源是数据库里的 ``processing_runs`` 行，
+这里只记“本进程打算什么时候执行哪个运行”。进程重启时内存清空，什么都不写；租约（120 秒）过期后，
 同团队成员下一次读取整理状态时接手（``LeadService._resume_stale``）。
 
 asyncio 概念：``create_task`` 把协程排进事件循环，不等待它完成（类似不 await 的 Task.Run，
@@ -39,7 +44,10 @@ class ProcessingExecutor:
     def __init__(self, runner: Runner, *, concurrency: int = DEFAULT_CONCURRENCY):
         self.runner = runner
         self.time_scale = 1.0
-        self._slots = asyncio.Semaphore(concurrency)
+        self._free = concurrency
+        # 执行人 → 正在执行的个数（没有就没有这个键）；等空位的按先来后到排。
+        self._running: dict[UUID, int] = {}
+        self._waiting: list[tuple[UUID, asyncio.Future[None]]] = []
         self._tasks: dict[UUID, asyncio.Task] = {}
         self._closed = False
 
@@ -83,14 +91,51 @@ class ProcessingExecutor:
     async def _run(self, run_id: UUID, user_id: UUID, delay: float) -> None:
         if delay > 0 and self.time_scale > 0:
             await asyncio.sleep(delay * self.time_scale)
-        async with self._slots:
-            try:
-                await self.runner(run_id, user_id)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - 后台任务的最外层，只记类型。
-                logger.error(
-                    "processing_job_failed run_id=%s exception_type=%s",
-                    run_id,
-                    type(exc).__name__,
-                )
+        await self._acquire(user_id)
+        try:
+            await self.runner(run_id, user_id)
+        except Exception as exc:  # noqa: BLE001 - 后台任务的最外层，只记类型。
+            logger.error(
+                "processing_job_failed run_id=%s exception_type=%s",
+                run_id,
+                type(exc).__name__,
+            )
+        finally:
+            self._release(user_id)
+
+    async def _acquire(self, user_id: UUID) -> None:
+        """等到一个空位。返回时空位已经记在这个执行人名下，必须配对调用 ``_release``。"""
+        granted: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        waiter = (user_id, granted)
+        self._waiting.append(waiter)
+        self._grant()
+        try:
+            await granted
+        except asyncio.CancelledError:
+            if granted.cancelled():
+                # 还在排队时被取消；_grant 可能已经先把它清掉了。
+                if waiter in self._waiting:
+                    self._waiting.remove(waiter)
+            else:
+                # 刚分到空位、还没来得及开始就被取消：把空位让给下一个。
+                self._release(user_id)
+            raise
+
+    def _release(self, user_id: UUID) -> None:
+        self._free += 1
+        self._running[user_id] -= 1
+        if not self._running[user_id]:
+            del self._running[user_id]
+        self._grant()
+
+    def _grant(self) -> None:
+        """把空位分出去。``min`` 在并列时取最前面的一个，也就是等得最久的。"""
+        # 已取消、但它的任务还没醒来的，先清掉：给它 set_result 会抛 InvalidStateError。
+        self._waiting = [waiter for waiter in self._waiting if not waiter[1].done()]
+        while self._free and self._waiting:
+            waiter = min(self._waiting, key=lambda item: self._running.get(item[0], 0))
+            self._waiting.remove(waiter)
+            user_id, granted = waiter
+            self._free -= 1
+            self._running[user_id] = self._running.get(user_id, 0) + 1
+            granted.set_result(None)
