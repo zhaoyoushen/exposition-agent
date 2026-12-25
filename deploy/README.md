@@ -57,6 +57,8 @@ uv run --project backend python scripts/check-data-api-off.py --url https://<项
 2. 把命令打印的全部状态码和正文发回给开发和架构师评审。不要当成“Data API 还开着”来处理，也不要跳过这项检查，或在得到退出码 0 之前对外开放。
 3. 评审确认后，用一个小的、经过评审的改动把云端的回应加进 `OFF_ANSWERS`，再运行一次，退出码 0 才算完成。
 
+第一次在云端运行时，不论结果如何（包括退出码 0），都要把全部五个探测请求的状态码和正文保存下来，发回评审。
+
 目前还没有云端项目，控制台位置和这条命令都没有在云端验证过；数据库层的权限撤销和它们的测试不因此减少。
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
