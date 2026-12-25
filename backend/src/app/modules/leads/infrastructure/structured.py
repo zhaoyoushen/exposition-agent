@@ -19,6 +19,7 @@
 
 import asyncio
 import json
+import logging
 from dataclasses import asdict
 
 import httpx
@@ -38,6 +39,8 @@ from app.modules.leads.application.summaries import (
     SummaryInput,
     SummaryResult,
 )
+
+logger = logging.getLogger("uvicorn.error")
 
 
 def rejection_code(status: object) -> str | None:
@@ -61,6 +64,9 @@ async def invoke_extraction(
     只有离线评估脚本经适配器的 ``retry_transient`` 打开。
     ``detect``：EA-12 v2 输出（多一个 ``customers``）。按 v2 schema 校验，``customers`` 剥出来
     放进 ``ExtractionResult.customers``，字段部分仍按 ``LeadFieldsV1`` 校验，存储不受影响。
+    ``customers`` 缺失、null 或不是列表时，``customers`` 为 None（不出提示），照常返回字段，
+    记一条不含内容的警告；列表里不合格的项单独丢掉、重复的客户合并，只剩一位时同样不出提示
+    （见 ``contracts.lenient_mentions``）。
     """
     feedback, repaired, usage = "无。", False, {}
     for call in range(1, 4):
@@ -106,7 +112,16 @@ async def invoke_extraction(
             parsed = output_model(detect, source.baseline is not None).model_validate(
                 result["parsed"]
             )
-            if detect:
+            if detect and parsed.customers_invalid:
+                # 打开 v2 前必须修好的第 2 条：customers 缺失或不合格时照常生成草稿、不出提示，
+                # 不触发格式修复（字段部分已经合格）。日志只写事件名，不写模型输出内容。
+                logger.warning("extraction_customers_invalid treated_as=no_prompt")
+            elif detect:
+                if parsed.customers_dropped:
+                    # 名单里不合格的项单独丢掉（PO 2026-12-24），只记条数，不记内容。
+                    logger.warning(
+                        "extraction_customers_items_dropped count=%d", parsed.customers_dropped
+                    )
                 customers = tuple(mention.model_dump(mode="json") for mention in parsed.customers)
             if source.baseline is not None:
                 changes = tuple(parsed.changed_fields)

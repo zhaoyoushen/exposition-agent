@@ -331,6 +331,9 @@ body {
   .counter { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); margin: 6px 2px 12px; }
   .kbd { height: 250px; background: #d1d6d3; display: grid; place-items: center; color: var(--ink-2); font-size: 14px; }
   .mini-home { opacity: 0.55; pointer-events: none; }
+  .sheet .sh { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  .sheet .sh h2 { margin: 0; padding-top: 10px; overflow-wrap: anywhere; }
+  .sheet .sh .btn.ghost { margin-right: -8px; flex-shrink: 0; }
 </style>
 <div class="board-title">
   <h1>02 录音、打字与“已暂存”</h1>
@@ -390,6 +393,27 @@ body {
       <div class="kbd">系统键盘</div>
     </div>
     <p class="frame-caption">打字：只有一个输入框和一个“存下来”。字数一直可见，超出上限时在输入时就明确说超了多少（EA-14 D-05），“存下来”禁用，删到上限内恢复（只有这一个输入框，原因看得见；tokens.md §6“表单校验 · 字数超限”）。上限 12000 字，按 Unicode 字符计，首尾的空格和换行不去掉、也算字数（Product Owner 2026-12-23，按服务器的规则；和核对资料、公司背景与术语页不同）。样稿里的“74 字”是当前字数，没画超限的样子。</p>
+  </div>
+
+  <!-- 02-04 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
+      <div class="topbar"><button class="icon-btn" aria-label="返回">✕</button><h1>打字记录</h1><button class="btn primary" type="button">存下来</button></div>
+      <div class="scroll typing" style="filter:saturate(.7)">
+        <textarea aria-label="刚才聊了什么">意大利米兰 Casa Verde 的 Giulia，做家居连锁。想要竹纤维餐盘，先要 5 个样品，月底前寄到米兰办公室。价格还没谈，</textarea>
+        <div class="counter"><span>记到：<b style="color:var(--ink)">新客户</b></span><span class="num">74 字</span></div>
+      </div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="t-t" aria-describedby="t-d">
+          <div class="grab"></div>
+          <div class="sh"><h2 id="t-t">放弃这段文字？</h2><button class="btn ghost" type="button">关闭</button></div>
+          <p id="t-d">写好的内容不会保存。</p>
+          <div style="display:grid;gap:8px"><button class="btn danger-solid block" type="button">放弃</button><button class="btn ghost block" type="button">继续写</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">02-04 打字 · 点 ✕（2026-12-25 按 PR #49 的实现补画）：输入框里有文字时先问一次；没有文字时直接关掉。“继续写”、右上“关闭”、Esc、点遮罩都回到打字页，文字还在。打开时焦点在“关闭”。</p>
   </div>
 </div>
 
