@@ -160,9 +160,16 @@ class SplitDecision(RequestBody):
 
 
 class SplitRecords(RequestBody):
-    """``request_id``：提交回执 ID（EA-22），重试同一次拆分时复用。"""
+    """``request_id``：提交回执 ID（EA-22），重试同一次拆分时复用。
+
+    ``draft_id`` / ``revision``：页面显示的那份待确认草稿（QA EA-QA-24，ADR 0014 增补 C.9）。
+    拆分在客户锁下用和编辑、确认同一个 ``draft_conflict`` 核对；别人这段时间改过草稿、
+    有了新的整理结果或记录被删时 409 ``DRAFT_STATE_CHANGED``，不会悄悄丢掉别人的修改。
+    """
 
     request_id: UUID
+    draft_id: UUID
+    revision: int = Field(ge=1)
 
 
 #: 客户列表筛选（EA-19，架构师 Q11），与 repository.LEAD_FILTERS 一致。
@@ -362,7 +369,7 @@ async def decide_split(prompt_id: UUID, body: SplitDecision, service: Service) -
 @router.post("/split-prompts/{prompt_id}/split")
 async def split_records(prompt_id: UUID, body: SplitRecords, service: Service) -> dict:
     """拆分（EA-12 第 4 条）：副本进拆分人的待处理，原记录从客户里删除。"""
-    return await service.split(prompt_id, body.request_id)
+    return await service.split(prompt_id, body.request_id, body.draft_id, body.revision)
 
 
 @router.get("/exhibitions/{exhibition_id}/export/summary")

@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import path from "node:path";
 import { NOT_MULTIPLE_NOTE } from "../src/components/leads/multi-customer-block";
 import { FAIR, apiError, json, noHorizontalOverflow, shoot, stub } from "./support/shell-stub";
@@ -851,4 +851,681 @@ test("跟进日期为空：已确认客户详情页记录上仍有“时间已�
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Lena Vogt");
   await expect(page.getByRole("heading", { name: "核对整理结果" })).toHaveCount(0);
   await expectRecordMarkAndReloadTarget(page);
+});
+
+/*
+ * 打开 v2 前必须修好的第 4 条（QA 最终报告 4aa7082）：多位客户提示块里的长名字在 360 宽下溢出
+ * （40 个不带空格的拉丁字母、60 个带空格的、24 个汉字起，最多横向滚动 92px）。
+ * 现在名字在块里折行，页面和块都不横向滚动；普通长度的名字和说明跟原来一样排在一行。
+ */
+const LONG_NAMES = [
+  { name: "A".repeat(40), detail: "波兰 · 家居网店" },
+  { name: Array.from({ length: 20 }, () => "Ab").join(" ") + " " + "Cd ".repeat(7), detail: null },
+  { name: "王".repeat(24), detail: "超市采购" },
+  { name: "W".repeat(100), detail: "德国 · 进口批发商，主要做硅胶厨房用品和收纳" },
+  { name: "张".repeat(100), detail: null },
+];
+
+test("多位客户提示：长名字在块里折行，360、390 宽都没有横向滚动；普通名字仍和说明排在一行", async ({
+  page,
+}) => {
+  await open(page, multiLead({ mentions: [...LONG_NAMES, ...prompt().mentions] }));
+  const block = page.getByRole("region", { name: /这段记录里好像有 \d 位客户/ });
+  await expect(block).toBeVisible();
+  for (const viewport of [
+    { width: 360, height: 640 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await noHorizontalOverflow(page);
+    const fits = await block.evaluate((el) => {
+      const outer = el.getBoundingClientRect();
+      // 说明本来就会省略（truncate），只看它的框不超出块；名字和每一行还要没有被撑出的内容。
+      const lines = [...el.querySelectorAll("li")];
+      const names = lines.map((li) => li.firstElementChild as HTMLElement);
+      return (
+        el.scrollWidth <= el.clientWidth &&
+        [...lines, ...names].every((item) => item.scrollWidth <= item.clientWidth + 0.5) &&
+        [...el.querySelectorAll("li > span")].every(
+          (item) => item.getBoundingClientRect().right <= outer.right + 0.5,
+        )
+      );
+    });
+    expect(fits).toBe(true);
+    // 普通名字（Anna Nowak）只占一行，说明跟在同一行、看得见。
+    const normal = block.getByRole("listitem").filter({ hasText: "Anna Nowak" });
+    const [name, detail] = await normal
+      .locator("span")
+      .evaluateAll((spans) => spans.map((s) => s.getBoundingClientRect()));
+    expect(name.height).toBeLessThanOrEqual(26);
+    expect(detail.width).toBeGreaterThan(40);
+    expect(Math.abs(detail.bottom - name.bottom)).toBeLessThan(4);
+    // 名字很长时说明也看得到（至少 6em 宽，省略号）。
+    const widths = await block
+      .getByRole("listitem")
+      .evaluateAll((items) =>
+        items.map(
+          (li) => (li.children[1] as HTMLElement | undefined)?.getBoundingClientRect().width,
+        ),
+      );
+    for (const width of widths) if (width !== undefined) expect(width).toBeGreaterThan(60);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shoot(page, DIR, "31-long-names", block);
+});
+
+/*
+ * 打开 v2 前必须修好的第 5 条（Designer 2026-12-24）：两人同时处理同一条提示，后到的人按“拆成 N 条”
+ * 或“不是，只有 1 位客户”，服务器回答 409 SPLIT_PROMPT_DECIDED。阻断面板“这条记录已经被拆分了”
+ * （或“这条提示已经处理过了”），一个按钮“看最新的资料”，三种结果。“确认客户资料”到不了这里
+ * （页面上有提示块时确认不发请求，见开发记录）。展会时区 Europe/Berlin，页面时间固定在 03-12。
+ */
+const NOW = new Date("2026-03-12T12:00:00Z");
+const SAME_DAY = "2026-03-12T09:32:00Z"; // 柏林 10:32
+const OTHER_DAY = "2026-03-11T09:32:00Z"; // 柏林 03-11 10:32
+
+function decided(details: Record<string, unknown>) {
+  return {
+    decision: "split",
+    by_name: "陈一",
+    at: SAME_DAY,
+    by_me: false,
+    record_count: 1,
+    ...details,
+  };
+}
+
+type Answer = (route: Route) => Promise<void> | void;
+
+/** 有提示块的核对页；拆分和选择都回答 409；“看最新的资料”的读取由 `reread` 决定。 */
+async function openDecided(
+  page: Page,
+  details: Record<string, unknown>,
+  reread: Answer,
+  edited = false,
+) {
+  await page.clock.setFixedTime(NOW);
+  // 服务器回答 409 之后的读取才是“看最新的资料”（页面加载时可能读两次）。
+  let answered = false;
+  await open(page, multiLead(), (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}` && answered) return reread(route);
+    if (p === `/split-prompts/${PROMPT_ID}/split` || p === `/split-prompts/${PROMPT_ID}/decision`) {
+      answered = true;
+      return apiError(
+        route,
+        409,
+        "SPLIT_PROMPT_DECIDED",
+        "这条提示已经处理过了，请重新加载。",
+        decided(details),
+      );
+    }
+    return false;
+  });
+  if (edited) await page.getByLabel("国家", { exact: true }).fill("Germany");
+}
+
+async function pressSplit(page: Page) {
+  await page.getByRole("button", { name: "拆成 2 条，我来分文字" }).click();
+  await page
+    .getByRole("dialog", { name: "拆成 2 条？" })
+    .getByRole("button", { name: "拆成 2 条", exact: true })
+    .click();
+}
+
+async function expectBlocking(page: Page, sheet: Locator, title: string) {
+  await expect(page.getByRole("heading", { name: title })).toBeFocused();
+  await expect(sheet.getByRole("button")).toHaveText(["看最新的资料"]); // 没有“关闭”“先不拆”
+  await page.keyboard.press("Escape");
+  await page.mouse.click(10, 10); // 遮罩
+  await expect(sheet).toBeVisible();
+}
+
+const LATEST = () =>
+  lead({
+    draft: draft({
+      candidate_data: MULTI_FIELDS,
+      ai_candidate_data: MULTI_FIELDS,
+      split_prompt: null,
+    }),
+  });
+
+test("拆成 N 条、别人已拆分（谁、何时当天、条数都知道）：面板内容换掉，最后一句“你不用再拆。”；看最新的资料后提示块消失、焦点到页面标题", async ({
+  page,
+}) => {
+  await openDecided(page, {}, (route) => json(route, LATEST()), true);
+  await pressSplit(page);
+  const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
+  // 有没保存的修改：“你不用再拆。”后面加一句（Designer 2026-12-24 修正）。
+  await expect(sheet.locator("p").first()).toHaveText(
+    "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。这一页上没保存的修改不会保留。",
+  );
+  await expect(sheet).not.toContainText("你的修改");
+  await expect(sheet.getByText("手动改过的内容会丢掉")).toHaveCount(0); // 黄色提醒不再显示
+  await expectBlocking(page, sheet, "这条记录已经被拆分了");
+  await shoot(page, DIR, "32-decided-split-known");
+  await sheet.getByRole("button", { name: "看最新的资料" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: /这段记录里好像有/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  // 这一页上改过的内容不保留：换成服务器的值。
+  await expect(page.getByLabel("国家", { exact: true })).toHaveValue("Poland");
+  // 没有提示条（“已记下”“已拆成”之类都不出现）。
+  await expect(page.getByText(/已记下|已拆成|已经随拆分/)).toHaveCount(0);
+});
+
+test("不是，只有 1 位客户、别人已拆分（不知道谁、何时）：同样的面板，没有最后一句；读取 404 离开并提示", async ({
+  page,
+}) => {
+  await openDecided(page, { by_name: null, at: null }, (route) =>
+    apiError(route, 404, "NOT_FOUND", "请求的资源不存在。"),
+  );
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
+  await expect(sheet.locator("p").first()).toHaveText(
+    "别人已经把它拆成了 2 条，放进了自己的待处理。",
+  );
+  await expectBlocking(page, sheet, "这条记录已经被拆分了");
+  await shoot(page, DIR, "33-decided-not-multiple-unknown");
+  await sheet.getByRole("button", { name: "看最新的资料" }).click();
+  await expect(page).toHaveURL(/\/leads$/);
+  await expect(page.getByText("这位客户没有别的记录，已经随拆分一起删除。")).toBeVisible();
+  await expect(page.getByText("请求的资源不存在。")).toHaveCount(0);
+});
+
+test("别人已拆分（不是当天）：读取失败时面板留着、红条写原因、按钮变“再试一次”；正在读取时宽度不变；再试成功后关闭", async ({
+  page,
+}) => {
+  const answers: Answer[] = [
+    (route) => route.abort("connectionfailed"),
+    (route) => json(route, { error: { code: "UNAVAILABLE", message: "x", retryable: true } }, 503),
+  ];
+  let release: () => void = () => undefined;
+  await openDecided(page, { at: OTHER_DAY }, async (route) => {
+    const next = answers.shift();
+    if (next) return next(route);
+    await new Promise<void>((resolve) => (release = resolve));
+    return json(route, LATEST());
+  });
+  await pressSplit(page);
+  const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
+  // 没有修改：没有最后那句。
+  await expect(sheet.locator("p").first()).toHaveText(
+    "陈一 在 03-11 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。",
+  );
+  const button = sheet.getByRole("button");
+  const width = (await button.boundingBox())!.width;
+
+  await button.click();
+  await expect(sheet.getByText("连接不上，请检查网络后再试一次。")).toBeVisible();
+  await expect(button).toHaveText("再试一次");
+  await expect(sheet).toContainText("陈一 在 03-11 10:32 把它拆成了 2 条");
+  await shoot(page, DIR, "34-decided-read-failed");
+  await button.click();
+  await expect(sheet.getByText("服务暂时不可用，请稍后再试。")).toBeVisible();
+
+  await button.click();
+  await expect(button).toHaveText("正在读取…");
+  expect((await button.boundingBox())!.width).toBe(width);
+  await shoot(page, DIR, "35-decided-reading");
+  release();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("别人已选“只有 1 位客户”、我再拆：标题“这条提示已经处理过了”，正文写谁、何时", async ({
+  page,
+}) => {
+  await openDecided(page, { decision: "not_multiple", at: OTHER_DAY }, (route) =>
+    json(route, LATEST()),
+  );
+  await pressSplit(page);
+  const sheet = page.getByRole("dialog", { name: "这条提示已经处理过了" });
+  await expect(sheet.locator("p").first()).toHaveText(
+    "陈一 在 03-11 10:32 选了“只有 1 位客户”，这条记录没有拆分。",
+  );
+  await expectBlocking(page, sheet, "这条提示已经处理过了");
+  await shoot(page, DIR, "36-decided-not-multiple");
+});
+
+test("不是，只有 1 位客户、有没保存的修改：正文最后加“这一页上没保存的修改不会保留。”", async ({
+  page,
+}) => {
+  await openDecided(page, {}, (route) => json(route, LATEST()), true);
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
+  await expect(sheet.locator("p").first()).toHaveText(
+    "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。这一页上没保存的修改不会保留。",
+  );
+  await shoot(page, DIR, "37-decided-not-multiple-unsaved");
+});
+
+/*
+ * 面板打开之后，后台读取（同一位客户有记录在整理中时每 4 秒一次）发现提示没了、草稿也没了：
+ * 面板不关、标题和正文不变，直到按“看最新的资料”（Designer 验收 7a71e41 第 2 条）。
+ */
+for (const entry of ["split", "not_multiple"] as const) {
+  test(`后台读取拿掉提示和草稿时，面板内容不变（${entry === "split" ? "拆成 N 条" : "不是"}）`, async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(NOW);
+    const processing = {
+      state: "processing",
+      count: 1,
+      run_id: null,
+      error_code: null,
+      failure_kind: null,
+      has_pending_draft: true,
+    };
+    const first = { ...multiLead(), processing };
+    let stage = 0; // 0：提示还在；1：提示没了；2：草稿也没了
+    let reads = 0;
+    await open(page, first, (route, method, p) => {
+      if (p === `/leads/${LEAD_ID}`) {
+        reads += 1;
+        if (stage === 0) return json(route, first);
+        if (stage === 1) return json(route, { ...LATEST(), processing });
+        return json(route, { ...lead({ draft: null }), processing });
+      }
+      if (p === `/split-prompts/${PROMPT_ID}/split` || p === `/split-prompts/${PROMPT_ID}/decision`)
+        return apiError(route, 409, "SPLIT_PROMPT_DECIDED", "已处理", decided({}));
+      return false;
+    });
+    if (entry === "split") await pressSplit(page);
+    else await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+    const sheet = page.getByRole("dialog", { name: "这条记录已经被拆分了" });
+    const body =
+      entry === "split"
+        ? "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。"
+        : "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。";
+    await expect(sheet.locator("p").first()).toHaveText(body);
+    for (const next of [1, 2]) {
+      stage = next;
+      const before = reads;
+      await expect.poll(() => reads, { timeout: 12_000 }).toBeGreaterThan(before);
+      await page.waitForTimeout(300);
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator("p").first()).toHaveText(body);
+      await expect(sheet.getByRole("button")).toHaveText(["看最新的资料"]);
+    }
+    await expect(page.getByText("别人已经把它拆开")).toHaveCount(0);
+  });
+}
+
+/*
+ * Designer 验收 7a71e41 第 1 条（回归）：改过字段再确认，存草稿成功、确认被 DRAFT_SUPERSEDED /
+ * RECORD_DELETED / DRAFT_EDITED 拒绝。和 main 一样：第一次就显示冲突提示，修改算没保存，离开先问。
+ */
+async function openConflictAfterSave(page: Page, details: Record<string, unknown>) {
+  await page.clock.setFixedTime(NOW);
+  let current = lead();
+  await open(page, current, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p === `/lead-drafts/${DRAFT_ID}` && method === "PATCH") {
+      const body = route.request().postDataJSON();
+      const saved = draft({ revision: body.revision + 1, candidate_data: body.fields });
+      current = lead({ draft: saved });
+      return json(route, saved);
+    }
+    if (p === `/lead-drafts/${DRAFT_ID}/confirm`) {
+      if (details.reason === "RECORD_DELETED")
+        current = lead({ draft: null, processing: { ...lead().processing, state: "processing" } });
+      else if (details.reason === "DRAFT_SUPERSEDED")
+        current = lead({
+          draft: draft({ id: "d0000000-0000-4000-8000-000000000099", revision: 1 }),
+        });
+      return apiError(route, 409, "DRAFT_STATE_CHANGED", "x", {
+        by_name: "陈一",
+        at: SAME_DAY,
+        by_me: false,
+        ...details,
+      });
+    }
+    return false;
+  });
+  await page.getByLabel("数量", { exact: true }).fill("每色 3000 个");
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+}
+
+async function expectLeaveAsks(page: Page) {
+  await page.getByRole("link", { name: "客户列表" }).click();
+  await expect(page.getByRole("dialog", { name: "改了 1 处，还没保存" })).toBeVisible();
+}
+
+test("存成功后确认被 DRAFT_SUPERSEDED 拒绝：第一次就显示“有新的整理结果（陈一，10:32）”和按钮；离开先问", async ({
+  page,
+}) => {
+  await openConflictAfterSave(page, { reason: "DRAFT_SUPERSEDED" });
+  const bar = page.getByRole("region", { name: "确认操作" });
+  await expect(bar.getByRole("alert")).toContainText(
+    "这次没有保存。有新的整理结果（陈一，10:32），你正在改的是旧的一份。",
+  );
+  await expect(bar.getByRole("button", { name: "放弃我的修改，载入新结果" })).toBeVisible();
+  await expectLeaveAsks(page);
+});
+
+test("存成功后确认被 RECORD_DELETED 拒绝：第一次就显示“有记录被删除”；离开先问", async ({
+  page,
+}) => {
+  await openConflictAfterSave(page, { reason: "RECORD_DELETED", by_name: null, at: null });
+  const bar = page.getByRole("region", { name: "确认操作" });
+  await expect(bar.getByRole("alert")).toContainText(
+    "这次没有保存。有记录被删除，资料正在重新整理。",
+  );
+  await expectLeaveAsks(page);
+});
+
+test("存成功后确认被 DRAFT_EDITED 拒绝，按“先回去看看我改了什么”：修改仍算没保存，离开先问", async ({
+  page,
+}) => {
+  await openConflictAfterSave(page, { reason: "DRAFT_EDITED" });
+  const sheet = page.getByRole("dialog", { name: "这份资料刚被别人改过" });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "先回去看看我改了什么" }).click();
+  await expect(page.getByLabel("数量", { exact: true })).toHaveValue("每色 3000 个");
+  await expectLeaveAsks(page);
+});
+
+/*
+ * QA EA-QA-24（ADR 0014 增补 C.9）：管理员 A 先存了修改，B 的页面还是旧的一份，B 拆分。
+ * 拆分请求带上页面显示的草稿和 revision；服务器回答 DRAFT_EDITED，页面按确认被拒绝的办法处理
+ * （冲突面板），A 的修改不丢；载入最新的之后再拆分，带新的 revision，成功。
+ */
+test("别人刚存了修改、我再拆分：冲突面板；载入最新的之后带新 revision 再拆分成功", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(NOW);
+  const older = multiLead();
+  const olderDraft = older.draft as Record<string, unknown>;
+  const newerDraft = {
+    ...olderDraft,
+    revision: 2,
+    candidate_data: { ...MULTI_FIELDS, moq: "A 改的 500 个" },
+    updated_by_name: "陈一",
+    updated_at: SAME_DAY,
+  };
+  let current: unknown = older;
+  const sent: { draft_id: string; revision: number }[] = [];
+  await open(page, older, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p === `/split-prompts/${PROMPT_ID}/split`) {
+      const body = route.request().postDataJSON();
+      sent.push({ draft_id: body.draft_id, revision: body.revision });
+      if (body.revision !== newerDraft.revision)
+        return apiError(route, 409, "DRAFT_STATE_CHANGED", "这份资料刚被别人改过。", {
+          reason: "DRAFT_EDITED",
+          by_name: "陈一",
+          at: SAME_DAY,
+          by_me: false,
+        });
+      return json(route, {
+        copies: [{ id: "c1" }, { id: "c2" }],
+        lead_deleted: false,
+        holder_name: "王小雨",
+      });
+    }
+    return false;
+  });
+  current = { ...older, draft: newerDraft }; // A 已经存好；B 的页面还是旧的
+  await pressSplit(page);
+  const sheet = page.getByRole("dialog", { name: "这份资料刚被别人改过" });
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText("陈一 在 10:32");
+  await expect(sheet).toContainText("起订量");
+  await expect(page.getByRole("dialog", { name: "拆成 2 条？" })).toHaveCount(0);
+  await shoot(page, DIR, "38-split-draft-edited");
+  await sheet.getByRole("button", { name: "放弃我的修改，用最新的" }).click();
+  await expect(page.getByLabel("起订量", { exact: true })).toHaveValue("A 改的 500 个");
+  await pressSplit(page);
+  await expect(page).toHaveURL(/\/inbox$/);
+  expect(sent).toEqual([
+    { draft_id: DRAFT_ID, revision: 1 },
+    { draft_id: DRAFT_ID, revision: 2 },
+  ]);
+});
+
+/*
+ * Designer 复核 1f44ebc：整理还在进行（页面每 4 秒读一次），拆分面板开着、没有本地修改时，后台读取
+ * 可能把表单换成同事刚存的新草稿。拆分仍要带面板打开时那一份的 revision，服务器拒绝，走冲突处理。
+ */
+test("拆分面板开着时后台读取带来同事的新草稿：拆分仍带打开时的 revision，出现冲突面板", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(NOW);
+  const processing = {
+    state: "processing",
+    count: 1,
+    run_id: null,
+    error_code: null,
+    failure_kind: null,
+    has_pending_draft: true,
+  };
+  const older = { ...multiLead(), processing };
+  const newer = {
+    ...older,
+    draft: {
+      ...(older.draft as Record<string, unknown>),
+      revision: 2,
+      candidate_data: { ...MULTI_FIELDS, moq: "陈一改的 800 个" },
+      updated_by_name: "陈一",
+      updated_at: SAME_DAY,
+    },
+  };
+  let current: unknown = older;
+  let reads = 0;
+  const sent: number[] = [];
+  await open(page, older, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) {
+      reads += 1;
+      return json(route, current);
+    }
+    if (p === `/split-prompts/${PROMPT_ID}/split`) {
+      const body = route.request().postDataJSON();
+      sent.push(body.revision);
+      if (body.revision !== 2)
+        return apiError(route, 409, "DRAFT_STATE_CHANGED", "这份资料刚被别人改过。", {
+          reason: "DRAFT_EDITED",
+          by_name: "陈一",
+          at: SAME_DAY,
+          by_me: false,
+        });
+      return json(route, { copies: [{ id: "c1" }, { id: "c2" }], lead_deleted: false });
+    }
+    return false;
+  });
+  await page.getByRole("button", { name: "拆成 2 条，我来分文字" }).click();
+  const splitSheet = page.getByRole("dialog", { name: "拆成 2 条？" });
+  await expect(splitSheet).toBeVisible();
+  // 同事存了修改；等后台读取把新草稿带回来（表单没有修改，会被换成新的一份）。
+  current = newer;
+  const before = reads;
+  await expect.poll(() => reads, { timeout: 12_000 }).toBeGreaterThan(before);
+  await expect(page.getByLabel("起订量", { exact: true })).toHaveValue("陈一改的 800 个");
+  await splitSheet.getByRole("button", { name: "拆成 2 条", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "这份资料刚被别人改过" })).toBeVisible();
+  expect(sent).toEqual([1]);
+  await expect(page).not.toHaveURL(/\/inbox$/);
+});
+
+/*
+ * QA EA-QA-24 之后：拆分因同事的修改被拒绝，用户先回去看自己的修改（表单还是旧的一份），再按
+ * “不是，只有 1 位客户”。服务器记下（200）后提示块消失，确认不再被它挡住；表单和修改不动。
+ */
+test("拆分被拒绝后在旧表单上选“不是”：提示块消失、确认不再被挡，表单和修改不动", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(NOW);
+  const older = multiLead();
+  const newer = {
+    ...older,
+    draft: {
+      ...(older.draft as Record<string, unknown>),
+      revision: 2,
+      candidate_data: { ...MULTI_FIELDS, moq: "陈一改的 800 个" },
+    },
+  };
+  let current: unknown = older;
+  const sent: string[] = [];
+  await open(page, older, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, current);
+    if (p === `/split-prompts/${PROMPT_ID}/split`)
+      return apiError(route, 409, "DRAFT_STATE_CHANGED", "这份资料刚被别人改过。", {
+        reason: "DRAFT_EDITED",
+        by_name: "陈一",
+        at: SAME_DAY,
+        by_me: false,
+      });
+    if (p === `/split-prompts/${PROMPT_ID}/decision`)
+      return json(route, { draft: { ...newer.draft, split_prompt: null } });
+    if (p.startsWith(`/lead-drafts/${DRAFT_ID}`)) {
+      // 改过字段时先存草稿：拿着旧 revision，服务器按版本冲突拒绝。
+      sent.push(`${method} ${route.request().postDataJSON().revision}`);
+      return apiError(route, 409, "DRAFT_STATE_CHANGED", "这份资料刚被别人改过。", {
+        reason: "DRAFT_EDITED",
+        by_name: "陈一",
+        at: SAME_DAY,
+        by_me: false,
+      });
+    }
+    return false;
+  });
+  await page.getByLabel("国家", { exact: true }).fill("Poland（华沙）"); // 用户自己的修改
+  current = newer; // 同事已经存了修改；页面还是旧的一份
+  await pressSplit(page);
+  const conflict = page.getByRole("dialog", { name: "这份资料刚被别人改过" });
+  await conflict.getByRole("button", { name: "先回去看看我改了什么" }).click();
+  await expect(conflict).toBeHidden();
+
+  const block = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
+  await block.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  await expect(page.getByText("已记下：只有 1 位客户。")).toBeVisible();
+  await expect(block).toHaveCount(0);
+  // 表单仍是旧的一份（没被换成同事的那份）。
+  await expect(page.getByLabel("国家", { exact: true })).toHaveValue("Poland（华沙）");
+  await expect(page.getByText("陈一改的 800 个")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  await expect(page.getByText("请先选一个，再确认。")).toHaveCount(0);
+  // 确认真的发出去了（先存草稿，带旧的 revision 1），由服务器按版本冲突处理。
+  await expect.poll(() => sent).toEqual(["PATCH 1"]);
+  await expect(page.getByRole("dialog", { name: "这份资料刚被别人改过" })).toBeVisible();
+});
+
+/*
+ * Designer 复核 e58133a：“不是”得到 SPLIT_PROMPT_STALE（提示已经不挂在当前的待确认草稿上）时，
+ * 不写“请重新加载”，重新读取，走“有新的整理结果”的处理。红字只属于出错的那条提示。
+ */
+const NEW_PROMPT_ID = "5b1e0000-0000-4000-8000-000000000002";
+const REBUILT = () =>
+  multiLead(
+    {
+      id: NEW_PROMPT_ID,
+      mentions: [
+        { name: "Jan Kowalski", detail: "波兰 · 五金批发" },
+        { name: "Ewa", detail: "网店" },
+      ],
+    },
+    { id: "d0000000-0000-4000-8000-000000000077" },
+  );
+
+const REBUILT_SAME_DRAFT = () =>
+  multiLead({
+    id: NEW_PROMPT_ID,
+    mentions: [
+      { name: "Jan Kowalski", detail: "波兰 · 五金批发" },
+      { name: "Ewa", detail: "网店" },
+    ],
+  });
+
+async function openStale(page: Page, after: () => unknown) {
+  let stale = false;
+  await open(page, multiLead(), (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, stale ? after() : multiLead());
+    if (p === `/split-prompts/${PROMPT_ID}/decision`) {
+      stale = true;
+      return apiError(route, 409, "SPLIT_PROMPT_STALE", "这份草稿已有变化，请重新加载。");
+    }
+    return false;
+  });
+}
+
+test("“不是”遇到过期提示、没有修改：直接换成最新内容，新提示照常出现，没有红字", async ({
+  page,
+}) => {
+  await openStale(page, REBUILT);
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  const block = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
+  await expect(block).toContainText("Jan Kowalski");
+  await expect(block).not.toContainText("Anna Nowak");
+  await expect(page.getByText("这份草稿已有变化，请重新加载。")).toHaveCount(0);
+  await expect(block.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByText(/有新的整理结果/)).toHaveCount(0);
+});
+
+test("“不是”遇到过期提示、有修改：显示“有新的整理结果”和按钮，修改不丢", async ({ page }) => {
+  await openStale(page, REBUILT);
+  await page.getByLabel("国家", { exact: true }).fill("Poland（华沙）");
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  await expect(page.getByText(/有新的整理结果/).first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "放弃我的修改，载入新结果" }).first(),
+  ).toBeVisible();
+  await expect(page.getByLabel("国家", { exact: true })).toHaveValue("Poland（华沙）");
+  await expect(page.getByText("这份草稿已有变化，请重新加载。")).toHaveCount(0);
+  await page.getByRole("button", { name: "放弃我的修改，载入新结果" }).first().click();
+  await expect(page.getByRole("region", { name: "这段记录里好像有 2 位客户" })).toContainText(
+    "Jan Kowalski",
+  );
+});
+
+test("“不是”的红字不跟到另一条提示上（后台读取换了提示）", async ({ page }) => {
+  const processing = {
+    state: "processing",
+    count: 1,
+    run_id: null,
+    error_code: null,
+    failure_kind: null,
+    has_pending_draft: true,
+  };
+  let swapped = false;
+  let reads = 0;
+  await open(page, { ...multiLead(), processing }, (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) {
+      reads += 1;
+      // 同一份草稿上换了一条提示（草稿 ID 不变，核对页不会重新挂载）。
+      return json(
+        route,
+        swapped ? { ...REBUILT_SAME_DRAFT(), processing } : { ...multiLead(), processing },
+      );
+    }
+    if (p === `/split-prompts/${PROMPT_ID}/decision`)
+      return apiError(route, 403, "FORBIDDEN", "只有录入人或管理员能处理。");
+    return false;
+  });
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  const block = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
+  await expect(block.getByText("只有录入人或管理员能处理。")).toBeVisible();
+  swapped = true;
+  const before = reads;
+  await expect.poll(() => reads, { timeout: 12_000 }).toBeGreaterThan(before);
+  await expect(block).toContainText("Jan Kowalski");
+  await expect(page.getByText("只有录入人或管理员能处理。")).toHaveCount(0);
+});
+
+test("拆分遇到已作废的提示（SPLIT_PROMPT_STALE）：拆分面板关上、重新读取，新提示照常出现，没有红字", async ({
+  page,
+}) => {
+  let stale = false;
+  await open(page, multiLead(), (route, method, p) => {
+    if (p === `/leads/${LEAD_ID}`) return json(route, stale ? REBUILT() : multiLead());
+    if (p === `/split-prompts/${PROMPT_ID}/split`) {
+      stale = true;
+      return apiError(route, 409, "SPLIT_PROMPT_STALE", "这份草稿已有变化，请重新加载。");
+    }
+    return false;
+  });
+  await pressSplit(page);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const block = page.getByRole("region", { name: "这段记录里好像有 2 位客户" });
+  await expect(block).toContainText("Jan Kowalski");
+  await expect(page.getByText("这份草稿已有变化，请重新加载。")).toHaveCount(0);
+  await expect(block.getByRole("alert")).toHaveCount(0);
 });
