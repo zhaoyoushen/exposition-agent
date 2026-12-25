@@ -17,8 +17,10 @@ from app.modules.leads.application.contracts import (
     output_model,
     version_family,
 )
+from app.modules.leads.infrastructure.openrouter_client import openrouter_client
 from app.modules.leads.infrastructure.prompts import extraction_system
 from app.modules.leads.infrastructure.structured import invoke_extraction
+from app.shared.infrastructure.outbound import OutboundHttp
 
 
 class OpenRouterLeadExtractor:
@@ -26,8 +28,16 @@ class OpenRouterLeadExtractor:
     #: 只有离线评估脚本打开。
     retry_transient = False
 
-    def __init__(self, api_key: SecretStr, model_id: str, prompt_version: str):
+    def __init__(
+        self,
+        api_key: SecretStr,
+        model_id: str,
+        prompt_version: str,
+        *,
+        http: OutboundHttp | None = None,
+    ):
         self.api_key, self.model_id, self.prompt_version = api_key, model_id, prompt_version
+        self.http = http or OutboundHttp()
 
     @property
     def detects_customers(self) -> bool:
@@ -64,19 +74,15 @@ class OpenRouterLeadExtractor:
         """失败只抛安全错误码；不把供应商原始响应记录到业务日志。"""
         if not self.api_key.get_secret_value() or not self.model_id:
             raise ExtractionFailed("MODEL_NOT_CONFIGURED")
-        # SDK 的“省略重试配置”仍可能启用默认重试；显式 None 禁用，并关闭两种客户端。
-        with OpenRouter(
-            api_key=self.api_key.get_secret_value(), retry_config=None, timeout_ms=30000
-        ) as client:
-            async with client:
-                return await self.invoke_chain(
-                    self.build_chain(
-                        client,
-                        update=source.baseline is not None,
-                        summary=source.omitted_history_count > 0,
-                    ),
-                    source,
-                )
+        async with openrouter_client(self.http, self.api_key, 30000) as client:
+            return await self.invoke_chain(
+                self.build_chain(
+                    client,
+                    update=source.baseline is not None,
+                    summary=source.omitted_history_count > 0,
+                ),
+                source,
+            )
 
     async def invoke_chain(self, chain, source: ExtractionInput) -> ExtractionResult:
         """复用统一输出校验；保留原入口供已有契约测试调用。"""
