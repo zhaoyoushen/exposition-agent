@@ -246,6 +246,15 @@ def test_the_card_limit_is_the_only_size_limit_on_the_real_app(api):
     assert refused.json()["error"]["message"] == "名片照片不能超过 5 MB。"
 
 
+@pytest.mark.parametrize("length", ["9" * 21, "9" * 5000])
+def test_an_absurd_content_length_is_too_large_not_a_server_error(api, length):
+    """Python 的 int() 拒绝几千位的数字；声明的长度由客户端写，不能让请求变成 500。"""
+    api.api.state.card_recognizer = Unreachable()
+    response = api.post(api.path, content=IMAGE, headers={**JPEG, "Content-Length": length})
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "CARD_IMAGE_TOO_LARGE"
+
+
 def test_recognition_is_off_by_default():
     app = create_app(Settings(_env_file=None, app_env="test"))
     assert app.state.card_provider == app.state.card_recognizer.model_id == "disabled"

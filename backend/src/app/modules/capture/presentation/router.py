@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 
 from app.modules.capture.application.card_recognition import (
     CARD_CONTENT_TYPE,
+    MAX_CARD_IMAGE_BYTES,
     TransientCardRecognitionService,
 )
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
@@ -88,6 +89,17 @@ async def transient_transcribe(
     return await handler.transcribe(bytes(content), kind)
 
 
+def declared_card_length(header: str) -> int | None:
+    """Content-Length 的值；没有或读不懂时为 None（之后照样边读边数）。
+
+    超过 20 位直接算超限：位数极多时 ``int()`` 会抛 ValueError，请求就变成 500。
+    """
+    if not header.isdecimal():
+        return None
+    digits = header.lstrip("0")
+    return MAX_CARD_IMAGE_BYTES + 1 if len(digits) > 20 else int(digits or "0")
+
+
 @router.post(
     "/conversations/{conversation_id}/transient-card-recognition",
     openapi_extra={
@@ -105,7 +117,6 @@ async def transient_card_recognition(
 ):
     """识别一张名片照片，返回文字；照片只在这次请求的内存里，处理完就丢弃。"""
     await authorize_conversation(request, principal, conversation_id)
-    declared = request.headers.get("content-length", "")
     handler = TransientCardRecognitionService(
         request.app.state.card_recognizer, request.app.state.card_slots
     )
@@ -113,5 +124,5 @@ async def transient_card_recognition(
     return await handler.recognize(
         request.stream(),
         request.headers.get("content-type", ""),
-        int(declared) if declared.isdecimal() else None,
+        declared_card_length(request.headers.get("content-length", "")),
     )
