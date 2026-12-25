@@ -31,6 +31,8 @@ type Backend = {
   submits: Record<string, unknown>[];
   reviews: Record<string, unknown>[];
   review: Record<string, unknown>[];
+  /** `GET /leads/{id}` 的回答：客户页的用例才需要。 */
+  lead?: Record<string, unknown>;
 };
 
 function backend(values: Partial<Backend> = {}): Backend {
@@ -136,6 +138,7 @@ async function open(page: Page, state: Backend, url = "/record") {
       state.submits.push(request.postDataJSON() as Record<string, unknown>);
       return json(route, { id: "m1" }, 201);
     }
+    if (state.lead && p === `/leads/${state.lead.id}`) return json(route, state.lead);
     if (p === "/sync/receipts") return json(route, { accepted: [] });
     return json(route, { error: { code: "NOT_STUBBED", message: p } }, 500);
   });
@@ -452,16 +455,22 @@ test("同组后到的名片：默认选中同一位客户，点“确认归属�
   expect(JSON.stringify(state.reviews[0])).toContain(LEAD);
 });
 
-for (const [name, card, text] of [
+function denyMicrophone(page: Page) {
+  return page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      throw new DOMException("denied", "NotAllowedError");
+    };
+  });
+}
+
+const MIC_DENIED = [
   ["能拍名片", undefined, "可以先打字或拍名片。"],
   ["没有配置名片识别", null, "可以先打字。"],
-] as const)
+] as const;
+
+for (const [name, card, text] of MIC_DENIED)
   test(`浏览器不让用麦克风，${name}：横幅写“${text}”`, async ({ page }) => {
-    await page.addInitScript(() => {
-      navigator.mediaDevices.getUserMedia = async () => {
-        throw new DOMException("denied", "NotAllowedError");
-      };
-    });
+    await denyMicrophone(page);
     await open(page, card === null ? backend({ card }) : backend());
     await page.getByRole("button", { name: /说一位客户/ }).click();
     await page.getByRole("button", { name: "知道了，开始录音" }).click();
@@ -469,4 +478,43 @@ for (const [name, card, text] of [
     await expect(banner).toContainText(`浏览器不让用麦克风。${text}要录音，`);
     await expect(page.getByRole("button", { name: /拍名片/ })).toHaveCount(card === null ? 0 : 1);
     if (card !== null) await shoot(page, "17-mic-denied");
+  });
+
+for (const [name, card, text] of MIC_DENIED)
+  test(`客户页“补充一条”，浏览器不让用麦克风，${name}：写“${text}”`, async ({ page }) => {
+    const id = "1ead0000-0000-4000-8000-000000000018";
+    const lead = {
+      id,
+      exhibition_id: FAIR,
+      exhibition_name: "法兰克福春季家居展",
+      exhibition_timezone: "Europe/Berlin",
+      conversation_id: "c0000000-0000-4000-8000-0000000000bb",
+      version: 0,
+      confirmed_data: null,
+      recorder_name: "王小雨",
+      first_captured_at: "2026-03-12T09:14:00Z",
+      draft: null,
+      older_messages_before: null,
+      messages: [],
+      processing: {
+        state: "idle",
+        count: 0,
+        run_id: null,
+        error_code: null,
+        failure_kind: null,
+        has_pending_draft: false,
+      },
+    };
+    await denyMicrophone(page);
+    await open(page, backend(card === null ? { card, lead } : { lead }), `/leads/${id}`);
+    await page.getByRole("button", { name: "录音", exact: true }).click();
+    await page.getByRole("button", { name: "知道了，开始录音" }).click();
+    const line = page.getByRole("alert").filter({ hasText: "浏览器不让用麦克风" });
+    await expect(line).toHaveText(
+      `浏览器不让用麦克风。${text}要录音，请在浏览器的网站设置里允许使用麦克风。`,
+    );
+    await expect(page.getByRole("button", { name: "拍名片" })).toHaveCount(card === null ? 0 : 1);
+    if (card === null) return;
+    await line.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await shoot(page, "18-append-mic-denied");
   });

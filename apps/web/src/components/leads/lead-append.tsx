@@ -105,7 +105,7 @@ export function LeadAppend({
       )}
       {micError ? (
         <p role="alert" className="m-0 text-meta text-alert-ink">
-          浏览器不让用麦克风。可以先打字；要录音，请在浏览器的网站设置里允许使用麦克风。
+          {`浏览器不让用麦克风。${cardFlow ? "可以先打字或拍名片。" : "可以先打字。"}要录音，请在浏览器的网站设置里允许使用麦克风。`}
         </p>
       ) : null}
       {mine.length ? (
