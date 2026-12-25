@@ -346,7 +346,9 @@ def test_a_bar_after_a_made_up_fair_counts():
     assert check("the gift fair | booth 12", PLAIN) == {"show_name", "number"}
 
 
-@pytest.mark.parametrize("token", ["<TRADE SHOW>", "<the show>", "<EXPO>", "<b>", "<SHOW_NAME"])
+@pytest.mark.parametrize(
+    "token", ["<TRADE SHOW>", "<the show>", "<EXPO>", "<b>", "<SHOW_NAME", "<shows>"]
+)
 def test_other_tag_like_remnants_are_rejected(token):
     assert "placeholder" in check(f"We met at {token}.", PLAIN)
     assert "placeholder" in check("Thank you.", PLAIN, f"After {token}")
@@ -372,6 +374,9 @@ def test_an_exact_token_passes(text):
         "You need a price < USD 5.",
         "You need a price <USD 5.",
         "You need a lead time < two weeks.",
+        # show 后面还有字母，是别的词。
+        "The cost is < shower heads.",
+        "It is < two mm as shown, and weight > two kg.",
     ],
 )
 def test_a_comparison_with_a_word_is_not_a_garbled_token(text):

@@ -232,10 +232,11 @@ def _sentence_case(subject: str) -> bool:
 # 记号紧挨着多余的尖括号：换成名称以后会留下来。在拿掉记号之前查。
 _TOKEN_WITH_REMNANT = re.compile(rf"<\s*{SHOW_TOKEN}|{SHOW_TOKEN}\s*>")
 # 拿掉正确的记号以后，像记号或标签的残留。其他的 < 和 > 是大于、小于，可以写（“price < USD 5”）。
+# show 后面还有字母的不算（shower、shown）；不用 \b，否则没有关上的 <SHOW_NAME 会漏掉。
 _REMNANT = re.compile(
-    r"<[\s/]*show|"  # <show>、< SHOW >、没有关上的 <SHOW
+    r"<[\s/]*show(?![a-z])|"  # <show>、< SHOW >、没有关上的 <SHOW
     r"<[a-z_/]+>|"  # <SHOW_NAME>、<EXPO>、<b>
-    r"<[^<>\n]{0,30}show[^<>\n]{0,30}>|"  # <TRADE SHOW>
+    r"<[^<>\n]{0,30}show(?![a-z])[^<>\n]{0,30}>|"  # <TRADE SHOW>
     r"&[lg]t;",
     re.I,
 )
