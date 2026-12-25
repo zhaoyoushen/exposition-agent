@@ -4,8 +4,6 @@ import { defineConfig, devices } from "@playwright/test";
  * e2e 用的端口。默认值就是原来写死的 8100（后端）、3100（前端）、3101（外壳测试的前端）；
  * 设置 E2E_BACKEND_PORT / E2E_WEB_PORT / E2E_SHELL_PORT 可以换端口，让两套 e2e 同时在一台电脑上跑
  * （例如两个 git worktree）。三个 playwright.*.config.ts 都从这里取，不各自写数字。
- * 注意：需要邮件确认的测试会跳回前端的 /auth/callback，Supabase 只允许 config.toml 里
- * additional_redirect_urls 列出的地址；换了 E2E_WEB_PORT 时，所用的 Supabase 栈也要允许这个端口。
  */
 export const e2ePorts = {
   backend: process.env.E2E_BACKEND_PORT || "8100",

@@ -1,12 +1,20 @@
 import { createClient } from "@supabase/supabase-js";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import {
+  codeHeading,
   codeMails,
+  confirmFromLogin,
   createUser,
+  enterCode,
+  failWith,
+  navigationHistory,
   requireLocalStack,
+  signInToRecord,
   stackStatus,
+  submitCode,
+  submitLogin,
   testEmail,
   testPassword,
 } from "./support/invite-stack";
@@ -16,7 +24,8 @@ import {
  *
  * 前半部分直接用 supabase-js 核对 Auth 服务的行为（页面的状态和文案依赖这些事实）：用哪种 type、
  * 验证码错误和过期的回答、重新发送后旧码失效、没注册的邮箱得到什么回答。升级 supabase-js 或 CLI
- * 时，如果这些行为变了，这里先失败。后半部分核对页面不从地址里读登录凭证。
+ * 时，如果这些行为变了，这里先失败。后半部分在页面上走完注册和找回密码，并核对地址栏、浏览历史、
+ * 请求地址里从头到尾没有能用的登录凭证。
  *
  * 本机栈没有设 GoTrue 的客户端地址请求头，所以按地址的次数限制（429）在这里不会出现，
  * “尝试次数过多”只能用替身回答测。
@@ -179,3 +188,285 @@ for (const address of ["fragment", "code"] as const)
     expect(await page.evaluate((key) => localStorage.getItem(key), URL_KEY)).toBeNull();
     expect(authCalls).toEqual([]);
   });
+
+const RECOVERY_MARK = "recovery-verified";
+const WRONG_TEXT = "验证码不对，或者已经过期。请核对最新一封邮件，或重新发送。";
+
+/** 记录主框架到过的每个地址和发出的每个请求地址（含 Referer）。 */
+function watchAddresses(page: Page) {
+  const seen: string[] = [];
+  page.on("framenavigated", (frame) => frame === page.mainFrame() && seen.push(frame.url()));
+  page.on("request", (r) => seen.push(r.url(), r.headers()["referer"] ?? ""));
+  return seen;
+}
+
+/** 地址和历史里没有任何一个能用的凭证：验证码、密码、会话的两个 token、PKCE verifier。 */
+async function expectNoCredentialInAddresses(page: Page, seen: string[], secrets: string[]) {
+  const stored = await page.evaluate(
+    (key) =>
+      Object.entries({ ...localStorage })
+        .filter(([name]) => name.startsWith(key))
+        .map(([, value]) => value),
+    URL_KEY,
+  );
+  const session = stored.map((v) => JSON.parse(v)).find((v) => v?.access_token);
+  expect(session, "signed in").toBeTruthy();
+  const all = [...seen, page.url(), ...((await navigationHistory(page)) ?? [])];
+  for (const secret of [...secrets, session.access_token, session.refresh_token])
+    expect(all.filter((address) => address.includes(secret))).toEqual([]);
+  expect(
+    all.filter((a) => /[?&#](code|token|token_hash|access_token|refresh_token)=/.test(a)),
+  ).toEqual([]);
+}
+
+async function register(page: Page, email: string, password: string) {
+  await page.goto("/register");
+  await page.getByLabel("邮箱", { exact: true }).fill(email);
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await expect(codeHeading(page)).toBeVisible({ timeout: 30_000 });
+}
+
+async function startRecovery(page: Page, email: string) {
+  await page.goto("/forgot-password");
+  await page.getByLabel("邮箱", { exact: true }).fill(email);
+  await page.getByRole("button", { name: "发送验证码" }).click();
+  await expect(codeHeading(page)).toBeVisible({ timeout: 30_000 });
+}
+
+const signInResult = async (email: string, password: string) =>
+  (await authClient().signInWithPassword({ email, password })).error?.code ?? "ok";
+const newPasswordField = (page: Page) => page.getByLabel("新密码", { exact: true });
+
+test("页面：注册从头到尾，填错、过期、对的码；地址和历史里没有凭证", async ({ page }) => {
+  const seen = watchAddresses(page);
+  const email = testEmail("ui-signup");
+  const password = testPassword();
+  await register(page, email, password);
+  const [mail] = await codeMails(email, 1);
+  await submitCode(page, wrong(mail.code));
+  await expect(page.getByText(WRONG_TEXT)).toBeVisible();
+  ageCode(email, "confirmation", 601);
+  const late = page.waitForResponse("**/auth/v1/verify*");
+  await submitCode(page, mail.code);
+  expect((await late).status()).toBe(403);
+  await expect(page.getByText(WRONG_TEXT)).toBeVisible();
+  ageCode(email, "confirmation", 570);
+  await submitCode(page, mail.code);
+  await page.waitForURL(/\/record$/);
+  await expectNoCredentialInAddresses(page, seen, [mail.code, password]);
+  expect(await signInResult(email, password)).toBe("ok");
+});
+
+test("页面：找回密码从头到尾；刷新仍在设置页；改好直接进应用，标记和 verifier 都清掉", async ({
+  page,
+  request,
+}) => {
+  const user = await createUser(request, "ui-recovery");
+  const seen = watchAddresses(page);
+  await startRecovery(page, user.email);
+  const [mail] = await codeMails(user.email, 1);
+  await submitCode(page, mail.code);
+  await page.waitForURL(/\/reset-password$/);
+  await expect(newPasswordField(page)).toBeVisible();
+  await page.reload();
+  await expect(newPasswordField(page)).toBeVisible();
+  const password = testPassword("Bb2!");
+  await newPasswordField(page).fill(password);
+  await page.getByLabel("再输一次新密码").fill(password);
+  await page.getByRole("button", { name: "保存新密码" }).click();
+  await page.waitForURL(/\/record$/);
+  await expect(page.getByText("密码已经改好")).toBeVisible();
+  expect(await page.evaluate((key) => sessionStorage.getItem(key), RECOVERY_MARK)).toBeNull();
+  await expectNoCredentialInAddresses(page, seen, [mail.code, password]);
+  expect(await signInResult(user.email, user.password)).toBe("invalid_credentials");
+  expect(await signInResult(user.email, password)).toBe("ok");
+
+  // 改好之后再直接打开：没有表单
+  await page.goto("/reset-password");
+  await page.waitForURL(/\/record$/);
+  await page.goto("/me");
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await page.waitForURL(/\/login/);
+  const left = await page.evaluate(() => Object.keys({ ...localStorage, ...sessionStorage }));
+  expect(left.filter((k) => k.startsWith(URL_KEY) || k === RECOVERY_MARK)).toEqual([]);
+});
+
+test("页面：重新发送后，前一封的验证码不行，最新一封行", async ({ page, request }) => {
+  const user = await createUser(request, "ui-resend");
+  await page.clock.install();
+  await startRecovery(page, user.email);
+  const [first] = await codeMails(user.email, 1);
+  await expect(page.getByRole("button", { name: /^重新发送（\d+ 秒后）$/ })).toBeDisabled();
+  await waitForResend();
+  await page.clock.runFor(61_000);
+  await page.getByRole("button", { name: "重新发送", exact: true }).click();
+  await expect(page.getByText("已重新发送。")).toBeVisible();
+  const [latest] = await codeMails(user.email, 2);
+  expect(latest.code).not.toBe(first.code);
+  await submitCode(page, first.code);
+  await expect(page.getByText(WRONG_TEXT)).toBeVisible();
+  await submitCode(page, latest.code);
+  await expect(newPasswordField(page)).toBeVisible();
+});
+
+test("页面：没注册的邮箱找回密码，看到的和注册过的一样", async ({ page, request }) => {
+  const user = await createUser(request, "ui-known");
+  const screens: string[] = [];
+  for (const email of [user.email, testEmail("ui-nobody")]) {
+    await startRecovery(page, email);
+    await submitCode(page, "12345");
+    screens.push(
+      (await page.locator("main").innerText())
+        .replaceAll(email, "<email>")
+        .replace(/\d+ 秒后/, "N 秒后"),
+    );
+  }
+  expect(screens[1]).toBe(screens[0]);
+});
+
+test("页面：尝试太频繁（替身 429）显示黄色横幅，之后对的码仍然能用", async ({ page, request }) => {
+  const user = await createUser(request, "ui-429");
+  await startRecovery(page, user.email);
+  await page.route("**/auth/v1/verify*", (route) =>
+    route.fulfill({
+      status: 429,
+      contentType: "application/json",
+      body: JSON.stringify({ code: 429, error_code: "over_request_rate_limit", msg: "x" }),
+    }),
+  );
+  await enterCode(page, user.email);
+  await expect(page.getByText("试得太频繁了")).toBeVisible();
+  await page.unroute("**/auth/v1/verify*");
+  await page.getByRole("button", { name: "下一步" }).click();
+  await expect(newPasswordField(page)).toBeVisible();
+});
+
+// ---- 注册时“最后一次填的密码就是密码”（架构师 2026-12-25）----
+
+test("同一个没确认的邮箱注册两次（A、B）：Auth 服务自己留着 A", async () => {
+  const { auth, email, password: a } = await signUp("twice-api");
+  const b = testPassword("Bb2!");
+  await waitForResend();
+  expect((await auth.signUp({ email, password: b })).error).toBeNull();
+  const [mail] = await codeMails(email, 2);
+  expect((await auth.verifyOtp({ email, token: mail.code, type: "signup" })).error).toBeNull();
+  expect(await signInResult(email, a)).toBe("ok");
+  expect(await signInResult(email, b)).toBe("invalid_credentials");
+});
+
+test("页面：注册两次（A、B），输入验证码以后 B 能登录、A 不能", async ({ page }) => {
+  const { email, password: a } = await signUp("twice-ui");
+  const b = testPassword("Bb2!");
+  await waitForResend();
+  await register(page, email, b);
+  await enterCode(page, email, 2);
+  await page.waitForURL(/\/record$/);
+  expect(await signInResult(email, b)).toBe("ok");
+  expect(await signInResult(email, a)).toBe("invalid_credentials");
+});
+
+test("页面：验证码对了但密码没设好：说明原因、仍登录着，再试一次成功", async ({ page }) => {
+  const { email, password: a } = await signUp("twice-fail");
+  const b = testPassword("Bb2!");
+  await waitForResend();
+  await register(page, email, b);
+  await page.route("**/auth/v1/user*", (route) =>
+    route.request().method() === "PUT" ? failWith(route, "server") : route.continue(),
+  );
+  await enterCode(page, email, 2);
+  await expect(page.getByRole("heading", { name: "完成注册" })).toBeVisible();
+  await expect(page.getByText("邮箱已确认，密码还没设好")).toBeVisible();
+  await expect(page.getByRole("button", { name: "先进入应用" })).toBeVisible();
+  const session = await page.evaluate((key) => localStorage.getItem(key), URL_KEY);
+  expect(JSON.parse(session!).user.email).toBe(email);
+  expect(await signInResult(email, a)).toBe("ok");
+  await page.unroute("**/auth/v1/user*");
+  await page.getByRole("button", { name: "再试一次" }).click();
+  await page.waitForURL(/\/record$/);
+  expect(await signInResult(email, b)).toBe("ok");
+  expect(await signInResult(email, a)).toBe("invalid_credentials");
+});
+
+test("页面：没确认就登录 → 发送验证码 → 进入应用", async ({ page }) => {
+  const { email, password } = await signUp("ui-unconfirmed");
+  await waitForResend();
+  await page.goto("/login");
+  await confirmFromLogin(page, email, password);
+  await page.waitForURL(/\/record$/);
+  expect(await signInResult(email, password)).toBe("ok");
+});
+
+// ---- 设置新密码页不对“任何已经登录的浏览器”开放 ----
+
+test("直接打开 /reset-password：已登录没有表单，回应用；没登录去找回密码", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/reset-password");
+  await page.waitForURL(/\/forgot-password$/);
+  await signInToRecord(page, await createUser(request, "ui-direct"));
+  await page.goto("/reset-password");
+  await page.waitForURL(/\/record$/);
+  await expect(newPasswordField(page)).toHaveCount(0);
+});
+
+test("输对验证码 10 分钟以后：设置新密码页不再显示表单", async ({ page, request }) => {
+  const user = await createUser(request, "ui-window");
+  await startRecovery(page, user.email);
+  await enterCode(page, user.email);
+  await expect(newPasswordField(page)).toBeVisible();
+  const age = (ms: number) =>
+    page.evaluate(
+      ([key, by]) => {
+        const mark = JSON.parse(sessionStorage.getItem(key as string)!);
+        sessionStorage.setItem(
+          key as string,
+          JSON.stringify({ ...mark, at: mark.at - Number(by) }),
+        );
+      },
+      [RECOVERY_MARK, ms] as const,
+    );
+  await age(9 * 60_000);
+  await page.reload();
+  await expect(newPasswordField(page)).toBeVisible();
+  await age(60_000);
+  await page.reload();
+  await page.waitForURL(/\/record$/);
+});
+
+for (const suffix of ["?code=abc", "?token=abc&type=recovery", "?error=x", "#access_token=abc"])
+  test(`旧的找回密码链接（${suffix}）：已登录也只显示说明，参数从地址里去掉`, async ({
+    page,
+    request,
+  }) => {
+    await signInToRecord(page, await createUser(request, "ui-old-link"));
+    await page.goto(`/reset-password${suffix}`);
+    await expect(page.getByRole("heading", { name: "这个链接不再使用" })).toBeVisible();
+    await expect(newPasswordField(page)).toHaveCount(0);
+    await expect.poll(() => page.url()).toMatch(/\/reset-password$/);
+    const history = await navigationHistory(page);
+    if (history) expect(history.filter((u) => u.includes("abc"))).toEqual([]);
+  });
+
+test("登录页的“忘记密码”带上邮箱；从邀请来的找回密码改好后回到邀请", async ({ page, request }) => {
+  const user = await createUser(request, "ui-next");
+  await page.goto("/login?next=/join");
+  await page.getByLabel("邮箱", { exact: true }).fill(user.email);
+  await page.getByRole("link", { name: "忘记密码" }).click();
+  await page.waitForURL(/\/forgot-password\?next=(%2F|\/)join/);
+  await expect(page.getByLabel("邮箱", { exact: true })).toHaveValue(user.email);
+  await page.getByRole("button", { name: "发送验证码" }).click();
+  await enterCode(page, user.email);
+  const password = testPassword("Bb2!");
+  await newPasswordField(page).fill(password);
+  await page.getByLabel("再输一次新密码").fill(password);
+  await page.getByRole("button", { name: "保存新密码" }).click();
+  await page.waitForURL(/\/join$/);
+  await expect(page.getByText("密码已经改好")).toBeVisible();
+  await page.context().clearCookies();
+  await page.evaluate(() => localStorage.clear());
+  await page.goto("/login");
+  await submitLogin(page, user.email, password);
+  await page.waitForURL(/\/record$/);
+});

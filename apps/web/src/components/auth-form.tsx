@@ -214,31 +214,33 @@ export function AuthForm({ mode }: { mode: Mode }) {
           </p>
         )}
         {unconfirmed ? (
-          unconfirmed.failed ? (
-            <SendFailedBanner
-              reason={unconfirmed.failed}
-              action={
-                <BannerAction onClick={() => void sendToUnconfirmed(unconfirmed.email)}>
-                  发送验证码
-                </BannerAction>
-              }
-            />
-          ) : (
-            <Banner
-              tone="warn"
-              title="这个邮箱还没确认"
-              action={
-                <BannerAction
-                  aria-disabled={busy || undefined}
-                  onClick={() => void sendToUnconfirmed(unconfirmed.email)}
-                >
-                  发送验证码
-                </BannerAction>
-              }
-            >
-              输入邮件里的验证码，就能完成注册。
-            </Banner>
-          )
+          <div className="mt-4">
+            {unconfirmed.failed ? (
+              <SendFailedBanner
+                reason={unconfirmed.failed}
+                action={
+                  <BannerAction onClick={() => void sendToUnconfirmed(unconfirmed.email)}>
+                    发送验证码
+                  </BannerAction>
+                }
+              />
+            ) : (
+              <Banner
+                tone="warn"
+                title="这个邮箱还没确认"
+                action={
+                  <BannerAction
+                    aria-disabled={busy || undefined}
+                    onClick={() => void sendToUnconfirmed(unconfirmed.email)}
+                  >
+                    发送验证码
+                  </BannerAction>
+                }
+              >
+                输入邮件里的验证码，就能完成注册。
+              </Banner>
+            )}
+          </div>
         ) : null}
         <form
           onSubmit={submit}
