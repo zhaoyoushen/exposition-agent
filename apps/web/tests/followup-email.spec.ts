@@ -158,6 +158,21 @@ test("生成失败", async ({ page }) => {
   await shoot(page, DIR, "08-failed");
 });
 
+test("明确拒绝（409）：服务器的原因和“回到客户资料”", async ({ page }) => {
+  const reason = "资料确认后才能写跟进邮件，因为邮件只用已确认的内容。";
+  await stub(page, (route, _method, p) => {
+    if (p !== `/leads/${LEAD}/followup-email`) return false;
+    return apiError(route, 409, "LEAD_NOT_CONFIRMED", reason);
+  });
+  await page.goto(`/leads/${LEAD}/email`);
+  await expect(page.getByText(reason)).toBeVisible();
+  await expect(page.getByRole("link", { name: "回到客户资料" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "再试一次" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "复制全文" })).toHaveCount(0);
+  await noHorizontalOverflow(page);
+  await shoot(page, DIR, "17-refused");
+});
+
 test("“我的”入口和发件人资料页", async ({ page }) => {
   let saved = { sender_name: "", email_signature: "" };
   await stub(page, (route, method, p) => {

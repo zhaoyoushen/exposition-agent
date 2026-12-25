@@ -226,6 +226,18 @@ describe("邮件页", () => {
     await screen.findByText("Follow-up on boxes");
   });
 
+  it("明确拒绝（409）：显示服务器的原因，只能回到客户资料，不能再试", async () => {
+    const reason = "资料确认后才能写跟进邮件，因为邮件只用已确认的内容。";
+    api.mockRejectedValue(new FakeApiError(reason, 409, undefined, "LEAD_NOT_CONFIRMED"));
+    render(<FollowupEmailPage leadId="lead-1" />);
+    await screen.findByText("草稿没写出来");
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "回到客户资料" }).getAttribute("href")).toBe(
+      "/leads/lead-1",
+    );
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
   it("客户已删除：照客户详情的写法只显示原因", async () => {
     api.mockRejectedValue(new FakeApiError("请求的资源不存在。", 404, undefined, "NOT_FOUND"));
     render(<FollowupEmailPage leadId="lead-1" />);

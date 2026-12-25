@@ -20,7 +20,7 @@ import { AppPage, BackBar } from "../shell/app-page";
 import { useShell } from "../shell/shell-provider";
 import { ActionBar } from "../ui/action-bar";
 import { Banner, bannerActionBelowClassName } from "../ui/banner";
-import { Button } from "../ui/button";
+import { Button, buttonClassName } from "../ui/button";
 import { Card } from "../ui/card";
 import { FloatingToast } from "../ui/floating-toast";
 import { AlertIcon, SpinnerIcon } from "../ui/icons";
@@ -128,6 +128,8 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
   }
 
   const missingLead = error instanceof ApiError && error.status === 404;
+  // 服务器明确拒绝（没确认过、已存资料格式不对）：再试也一样，所以只给回去的路（Designer 2026-12-25）。
+  const refused = error instanceof ApiError && error.status === 409;
   return (
     <AppPage
       header={
@@ -201,9 +203,18 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
           </span>
           <h2 className="m-0 text-title font-bold">草稿没写出来</h2>
           <p className="m-0 max-w-xs text-ink-2">{emailFailureText(error)}</p>
-          <Button block onClick={() => void generate()}>
-            再试一次
-          </Button>
+          {refused ? (
+            <Link
+              href={`/leads/${leadId}`}
+              className={buttonClassName({ variant: "secondary", block: true })}
+            >
+              回到客户资料
+            </Link>
+          ) : (
+            <Button block onClick={() => void generate()}>
+              再试一次
+            </Button>
+          )}
         </div>
       ) : !email ? (
         <Writing />
