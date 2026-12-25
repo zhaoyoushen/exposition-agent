@@ -36,7 +36,15 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 
 ## Supabase 准备
 
-使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。上线前（迁移完成、对外开放之前）须核对 Data API 暴露（ADR 0014 第 4 节）：对 public 及其他 Data API 暴露的 schema 中的每个表和函数，分别用 publishable key、登录用户的 JWT、service key 请求 `https://<项目>/rest/v1/<表>`（读、插入、修改、删除）和 `https://<项目>/rest/v1/rpc/<函数>`（调用），必须全部被权限拒绝（42501，不能只是“找不到”）；并对该库运行 `tests/test_team_structure.py` 中的行为元测试、清单断言和授权检查。Supabase 管理角色 `supabase_admin` 在 public 中创建的对象仍会自动授予三个 API 角色，本项目迁移管不到，这些检查会发现它们，必须处理。云端项目的默认权限可能与本地 CLI 栈不同。业务迁移由项目管理员执行，团队基线 tb0001–tb0003（ADR 0014）会建立 app schema、身份表与 SECURITY DEFINER 函数、业务表、逐表逐命令授权、FORCE RLS 和触发器。迁移链已于 EA-02a 重置：曾按旧 0001–0009 迁移的库没有真实数据时新建空库再迁移；不要对有数据的库执行。不要在生产运行 scripts/configure-local.py。
+使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。上线前（迁移完成、对外开放之前）须核对 Data API 暴露（ADR 0014 第 4 节）：对 public 及其他 Data API 暴露的 schema 中的每个表和函数，分别用 publishable key、登录用户的 JWT、service key 请求 `https://<项目>/rest/v1/<表>`（读、插入、修改、删除）和 `https://<项目>/rest/v1/rpc/<函数>`（调用），必须全部被权限拒绝（42501，不能只是“找不到”）；并对该库运行 `tests/test_team_structure.py` 中的行为元测试、清单断言和授权检查。Supabase 管理角色 `supabase_admin` 在 public 中创建的对象仍会自动授予三个 API 角色，本项目迁移管不到，这些检查会发现它们，必须处理。云端项目的默认权限可能与本地 CLI 栈不同。上面的 42501 核对要在 Data API 还开着时做，做完再按下面的步骤关闭它。业务迁移由项目管理员执行，团队基线 tb0001–tb0003（ADR 0014）会建立 app schema、身份表与 SECURITY DEFINER 函数、业务表、逐表逐命令授权、FORCE RLS 和触发器。迁移链已于 EA-02a 重置：曾按旧 0001–0009 迁移的库没有真实数据时新建空库再迁移；不要对有数据的库执行。不要在生产运行 scripts/configure-local.py。
+
+**关闭 Data API（EA-SEC-03，对外开放前必做）**：应用只经自己的后端读写数据，从不调用 `/rest/v1` 或 `/graphql/v1`。在 Supabase 控制台打开该项目的 Integrations → Data API，关掉 “Enable Data API”，保存后在仓库根目录运行（publishable key 是公开值，不要用 secret key）：
+
+```powershell
+uv run --project backend python scripts/check-data-api-off.py --url https://<项目>.supabase.co --key <publishable key>
+```
+
+退出码 0 才算完成。任何一个请求返回 2xx、PostgREST 仍在提供 schema（错误码 42501、PGRST202、PGRST205），或地址、key 不对、连不上而无法判断时，命令都会失败。目前还没有云端项目，控制台位置和这条命令都没有在云端验证过；数据库层的权限撤销和它们的测试不因此减少。
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 

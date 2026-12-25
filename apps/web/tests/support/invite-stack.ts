@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext, type Page, type Route } from "@pl
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { withApiUrl } from "./status-api-url";
 
 /**
  * 邀请流程端到端测试（tests/team-invites*.spec.ts）共用的辅助函数。
@@ -66,13 +67,13 @@ export function stackStatus(): Status {
         [path.join(ROOT, "node_modules/supabase/dist/supabase.js"), ...args],
         { cwd: ROOT, encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] },
       );
-  const status = JSON.parse(out.slice(out.indexOf("{"))) as Status;
+  const status = withApiUrl(JSON.parse(out.slice(out.indexOf("{")))) as Status;
   if (new URL(status.API_URL).hostname !== "127.0.0.1")
     throw new Error("Only a local Supabase stack is allowed");
   cached = status;
   return status;
 }
-const anonKey = () => stackStatus().PUBLISHABLE_KEY ?? stackStatus().ANON_KEY;
+export const anonKey = () => stackStatus().PUBLISHABLE_KEY ?? stackStatus().ANON_KEY;
 
 /** 本次运行的编号：playwright.invites.config.ts 在主进程里生成，工作进程继承同一个值。 */
 export const runId = () => process.env.E2E_RUN_ID || "local";
