@@ -57,7 +57,10 @@ export type LocalItem = {
   /** 录音或照片的二进制分成几块（每块一条 `chunks` 记录）；0 = 没有二进制（打字，或录音已转写删除）。 */
   chunkCount: number;
   state: ItemState;
-  /** no_speech：没认出文字（录音、名片都用）；not_configured：服务器没有配置名片识别。 */
+  /**
+   * 转写或识别失败的原因。no_speech：没认出文字（录音、名片都用）；not_configured：服务器没有配置名片识别。
+   * 点了“重新转写”“重新识别”后（`state` 回到 saved）仍留着上一次的，得到文字才清掉。
+   */
   transcribeFailure: TranscribeFailure | null;
   blocked: Blocked | null;
   rejectReason: RejectReason | null;

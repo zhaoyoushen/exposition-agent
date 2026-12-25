@@ -406,6 +406,27 @@ test("同步面板：被明确拒绝的标“无法上传”，有原因和“�
   await expect(page.getByText("已放弃 1 条内容")).toBeVisible();
 });
 
+test("服务器回 429：胶囊仍是“1 条未上传”，标签仍是“在手机上”；“立即同步”又遇到 429 也一样，放行后传上去", async ({
+  page,
+}) => {
+  const state = backend({ submitStatus: 429 });
+  await stub(page, state);
+  await page.goto("/record");
+  await typeRecord(page, "传得太快的那一条");
+  await expect.poll(() => state.submits.length).toBe(1);
+  await page.getByRole("button", { name: /1 条未上传/ }).click();
+  const panel = page.getByRole("dialog", { name: "还有 1 条在这台手机上" });
+  await expect(panel.getByText("在手机上", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "立即同步" }).click();
+  await expect.poll(() => state.submits.length).toBeGreaterThan(1);
+  await expect(panel.getByText("在手机上", { exact: true })).toBeVisible();
+  await expect(panel.getByText(/上传失败|无法上传/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /条无法上传/ })).toHaveCount(0);
+  state.submitStatus = 201;
+  await panel.getByRole("button", { name: "立即同步" }).click();
+  await expect(panel).toBeHidden();
+});
+
 test("第一次录音前：数据去向说明（按配置选写法），“先不录”不录音", async ({ page }) => {
   await stub(page, backend());
   await page.goto("/record");

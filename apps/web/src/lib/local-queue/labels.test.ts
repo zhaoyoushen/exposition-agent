@@ -281,6 +281,10 @@ describe("名片（EA-09）", () => {
     expect(cardState({ ...card, attempts: 1 })).toBe("retrying");
     expect(cardState({ ...card, attempts: 1, text: "Lena" })).toBe("recognized");
     expect(cardState(null)).toBe("recognized");
+    // 429：等一会儿再试，不算失败；已经识别出文字、已经明确失败的不受影响。
+    expect(cardState(card, true)).toBe("retrying");
+    expect(cardState({ ...card, text: "Lena" }, true)).toBe("recognized");
+    expect(cardState({ ...card, state: "transcribe_failed" }, true)).toBe("failed");
     expect(cardState({ ...card, state: "transcribe_failed", transcribeFailure: "no_speech" })).toBe(
       "no_speech",
     );

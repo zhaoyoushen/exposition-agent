@@ -15,6 +15,9 @@
  * 一次提交、一个编号、一张回执（EA-22）：内容的 id 就是 `client_message_id`；重试、补传、“立即同步”
  * 都用它。没有回应、超时、5xx 时按这个编号查回执，查到就是成功，绝不“猜”。
  *
+ * 429（请求太频繁）只表示“等一会儿”：内容原样留在队列里，这一轮结束，这个账号等 `Retry-After` 秒后
+ * 再试；不算失败次数，不标“无法上传”，不删除。
+ *
  * 依赖都从构造函数注入（网络、时钟、当前账号），单元测试用假的实现，不碰真实网络。
  * .NET 类比：相当于一个注入了 HttpClient 抽象和 ISystemClock 的后台服务类，但只在页面开着时运行，
  * 没有后台计时器（手机浏览器会冻结后台页面）。
@@ -31,6 +34,7 @@ import {
   notifyChanged,
   readAudio,
   removeUploaded,
+  restoreFailedRetries,
   setExpiryWaiting,
   setMaybeSent,
   storeTranscript,
@@ -39,7 +43,13 @@ import { deleteAt, hardLimitAt, isUnuploadable, NEW_OPEN_AFTER_HIDDEN_MS } from 
 import type { LocalItem, RejectReason, TranscribeFailure } from "./types";
 
 /** 网络错误的形状：`status` 0 = 没有回应或超时；`code` 是服务器错误码。与 `ApiError` 兼容。 */
-export type SyncError = { status: number; code?: string; message?: string };
+export type SyncError = {
+  status: number;
+  code?: string;
+  message?: string;
+  /** 429 时服务器要求等待的秒数（`Retry-After`）；没有时不给。 */
+  retryAfter?: number;
+};
 
 export type MeInfo = { userId: string; epoch: string; teamId: string };
 
@@ -108,7 +118,16 @@ const RECEIPT_BATCH = 200;
 /** 同一条连续暂时失败后的等待（毫秒）：5 秒、30 秒、2 分钟，之后每 10 分钟。 */
 const BACKOFF_MS = [5_000, 30_000, 120_000, 600_000];
 
-type Classified = "unclear" | "auth" | "blocked" | "not_found" | "rejected";
+/** 429 等待时间的上下限（毫秒）：`Retry-After` 至少按 1 秒、最多按 10 分钟算。 */
+const LIMIT_WAIT_MIN_MS = 1_000;
+const LIMIT_WAIT_MAX_MS = 600_000;
+
+/** 第 `failures` 次（从 1 数）连续失败后等多久。 */
+function backoff(failures: number): number {
+  return BACKOFF_MS[Math.min(failures, BACKOFF_MS.length) - 1];
+}
+
+type Classified = "unclear" | "limited" | "auth" | "blocked" | "not_found" | "rejected";
 
 function classify(error: unknown): Classified {
   const e = error as Partial<SyncError> | null;
@@ -116,6 +135,7 @@ function classify(error: unknown): Classified {
   if (e?.code === "ACCOUNT_CHANGED" || e?.code === "CANCELLED") return "auth";
   const status = typeof e?.status === "number" ? e.status : 0;
   if (status === 0 || status >= 500) return "unclear";
+  if (status === 429) return "limited";
   if (status === 401) return "auth";
   if (
     (status === 409 && e?.code === "MEMBERSHIP_EPOCH_MISMATCH") ||
@@ -138,7 +158,14 @@ function transcribeFailure(code: string | undefined): TranscribeFailure {
 }
 
 export type UploadOutcome =
-  "uploaded" | "blocked" | "rejected" | "transcribe_failed" | "unclear" | "lost" | "auth";
+  | "uploaded"
+  | "blocked"
+  | "rejected"
+  | "transcribe_failed"
+  | "unclear"
+  | "limited"
+  | "lost"
+  | "auth";
 
 export class SyncEngine {
   private readonly api: SyncApi;
@@ -149,6 +176,11 @@ export class SyncEngine {
   /** 本次打开里补传过的到期内容（架构师 Q12：页面加载或后台满 10 分钟回来算一次新的打开）。 */
   private readonly triedThisOpen = new Set<string>();
   private readonly nextAttemptAt = new Map<string, number>();
+  /**
+   * 收到 429 的账号等到什么时候。限流按账号算，换一条内容也会得到同样的回答，所以整个账号一起等，
+   * 不是只等那一条。`withoutHeader`：没给 `Retry-After` 的 429 连续几次（用退避表），传成功一条就清零。
+   */
+  private readonly limits = new Map<string, { until: number; withoutHeader: number }>();
   /**
    * 随手记会话 id，按“账号 + 展会”缓存（D1 同因，架构师）：只按展会缓存时，别的账号登录期间
    * 读到的会话 id 之后会被所有人拿来用，服务器回 404，内容就被错标成“无法上传”。
@@ -188,10 +220,39 @@ export class SyncEngine {
 
   /** 最早一条退避结束的时刻（没有在退避的返回 null）：页面据此安排下一轮，让 5 秒、30 秒的退避真的生效。 */
   nextRetryAt(): number | null {
+    const owner = this.sessionUser();
+    if (owner && this.isLimited(owner)) return this.limits.get(owner)!.until;
     let earliest: number | null = null;
     for (const at of this.nextAttemptAt.values())
       if (at > this.now() && (earliest === null || at < earliest)) earliest = at;
     return earliest;
+  }
+
+  /**
+   * 当前账号收到过 429，之后还没有传成功过一条。比 `isLimited` 宽：等满了、正在再试的那一会儿也算，
+   * 界面的说明不会来回变。
+   */
+  waitingAfterLimit(): boolean {
+    const owner = this.sessionUser();
+    return owner !== null && this.limits.has(owner);
+  }
+
+  private isLimited(owner: string): boolean {
+    return (this.limits.get(owner)?.until ?? 0) > this.now();
+  }
+
+  /** 收到 429：记下这个账号等到什么时候。调用方随后结束这一轮。 */
+  private async limit(owner: string, error: unknown): Promise<void> {
+    const seconds = (error as SyncError).retryAfter;
+    const previous = this.limits.get(owner)?.withoutHeader ?? 0;
+    const withoutHeader = seconds === undefined ? previous + 1 : previous;
+    const wait =
+      seconds === undefined
+        ? backoff(withoutHeader)
+        : Math.min(Math.max(seconds * 1000, LIMIT_WAIT_MIN_MS), LIMIT_WAIT_MAX_MS);
+    this.limits.set(owner, { until: this.now() + wait, withoutHeader });
+    await restoreFailedRetries(owner);
+    notifyChanged(); // 等待不写进内容，页面靠这一次通知知道
   }
 
   /** 新的一次打开（测试和页面加载时用）。 */
@@ -205,7 +266,10 @@ export class SyncEngine {
    */
   run(options: { manual?: boolean } = {}): Promise<void> {
     if (this.stopped) return Promise.resolve();
-    if (options.manual) this.nextAttemptAt.clear();
+    if (options.manual) {
+      this.nextAttemptAt.clear();
+      for (const limit of this.limits.values()) limit.until = 0;
+    }
     if (this.current) return this.current;
     const work = async () => {
       if (this.lock) await this.lock(() => this.round(options.manual === true));
@@ -281,6 +345,8 @@ export class SyncEngine {
     // 这台手机上没有这个账号的内容：什么都不做，也不读 /me（/me 会给还没有团队的人建个人团队，
     // 邀请页不能因为同步而多出一个团队，EA-03b 第 30 条）。
     if ((await listItems(owner)).length === 0) return;
+    // 还在等 429 的时间：什么都不发（到期的内容也不动，最多晚 10 分钟处理）。
+    if (this.isLimited(owner)) return restoreFailedRetries(owner);
     let me: MeInfo | null = null;
     try {
       me = await this.api.me(owner);
@@ -290,6 +356,8 @@ export class SyncEngine {
       // 其他失败（没网、令牌过期读不到会话、5xx）照旧 me = null，走到期处理：离线满 7 天、令牌也过期
       // 是正常情况，提案 5.2 第 2 步要在这里执行（R1，架构师 2026-12-23）。
       if ((error as Partial<SyncError> | null)?.code === "ACCOUNT_CHANGED") return;
+      // 429 不是“没网”：不能走下面的到期处理，否则到期的内容会被直接删除。
+      if (classify(error) === "limited") return this.limit(owner, error);
       me = null;
     }
     if (me && me.userId !== owner) return; // 账号刚换过：这一轮作废。
@@ -298,13 +366,13 @@ export class SyncEngine {
       await this.compareEpochs(owner, me);
     }
     await this.handleExpired(owner, me, manual);
-    if (!me) return;
+    if (!me || this.isLimited(owner)) return;
     const items = await listItems(owner);
     for (const item of items) {
       if (this.cancelled() || this.sessionUser() !== owner) return;
       if (!this.uploadable(item, manual)) continue;
       const outcome = await this.uploadOne(item);
-      if (outcome === "auth") return;
+      if (outcome === "auth" || outcome === "limited") return;
     }
   }
 
@@ -328,7 +396,8 @@ export class SyncEngine {
             owner,
           ),
         );
-      } catch {
+      } catch (error) {
+        if (classify(error) === "limited") await this.limit(owner, error);
         return false;
       }
       for (const item of batch) {
@@ -387,7 +456,7 @@ export class SyncEngine {
           this.now(),
         );
       }
-      if (outcome === "auth") return;
+      if (outcome === "auth" || outcome === "limited") return;
     }
   }
 
@@ -400,7 +469,9 @@ export class SyncEngine {
     this.setUploading(true);
     notifyChanged();
     try {
-      return await this.upload(item, options.expired === true);
+      const outcome = await this.upload(item, options.expired === true);
+      if (outcome === "uploaded") this.limits.delete(item.ownerUserId);
+      return outcome;
     } finally {
       this.inFlight = null;
       notifyChanged();
@@ -422,7 +493,8 @@ export class SyncEngine {
 
   /**
    * 404 时分清是展会被删还是客户被删（架构师 Q16，服务器不改）：用存下的 exhibition_id 读一次
-   * 展会会话，404 → 展会已被删除；其他明确结果 → 客户已被删除；读不清 → null（保留到下一轮）。
+   * 展会会话，404 → 展会已被删除；其他明确结果 → 客户已被删除；读不清 → null（保留到下一轮）；
+   * 429 → 原样抛出，由 `refused` 按限流处理。
    */
   private async deletedReason(item: LocalItem): Promise<RejectReason | null> {
     if (item.target.kind === "inbox") return "exhibition_deleted";
@@ -432,6 +504,7 @@ export class SyncEngine {
     } catch (error) {
       const kind = classify(error);
       if (kind === "not_found") return "exhibition_deleted";
+      if (kind === "limited") throw error;
       if (kind === "unclear") return null;
       return "lead_deleted";
     }
@@ -439,10 +512,7 @@ export class SyncEngine {
 
   private async temporaryFailure(item: LocalItem, code: string): Promise<UploadOutcome> {
     const attempts = item.attempts + 1;
-    this.nextAttemptAt.set(
-      item.id,
-      this.now() + BACKOFF_MS[Math.min(attempts, BACKOFF_MS.length) - 1],
-    );
+    this.nextAttemptAt.set(item.id, this.now() + backoff(attempts));
     await markAttemptFailed(item.id, code);
     return "unclear";
   }
@@ -460,6 +530,15 @@ export class SyncEngine {
     const kind = classify(error);
     if (kind === "auth") return "auth";
     if (!(await this.stillOwner(item))) return "auth";
+    if (kind === "limited") {
+      await this.limit(item.ownerUserId, error);
+      if (expired) {
+        // 到期补传碰到 429 不算试过：这次不删，等满后在同一次打开里再试。
+        this.triedThisOpen.delete(item.id);
+        await setExpiryWaiting(item.id);
+      }
+      return "limited";
+    }
     if (kind === "blocked") {
       await markBlocked(item.id, {
         reason:
@@ -469,7 +548,12 @@ export class SyncEngine {
       return "blocked";
     }
     if (kind === "not_found") {
-      const reason = await this.deletedReason(item);
+      let reason: RejectReason | null;
+      try {
+        reason = await this.deletedReason(item);
+      } catch (limited) {
+        return this.refused(item, limited, expired);
+      }
       if (reason === null) return this.temporaryFailure(item, errorCode(error));
       if (!expired) await markRejected(item.id, reason, errorCode(error));
       return "rejected";
@@ -582,8 +666,9 @@ export class SyncEngine {
     let accepted: string[];
     try {
       accepted = await this.api.receipts([item.id], item.ownerUserId);
-    } catch {
+    } catch (receiptError) {
       if (!(await this.stillOwner(item))) return "auth"; // 账号换了：保持 maybe_sent，原样留着
+      if (classify(receiptError) === "limited") return this.refused(item, receiptError, expired);
       // 查询也没有结果：保持 maybe_sent，下一轮第 2 步再查；到期补传时这次不删。
       if (expired) await setExpiryWaiting(item.id);
       else await this.temporaryFailure(item, errorCode(error));

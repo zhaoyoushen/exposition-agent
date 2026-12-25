@@ -234,11 +234,14 @@ export function CardCapture({
 
 type CardState = "waiting" | "retrying" | "recognized" | TranscribeFailure;
 
-/** 这张名片现在怎样了。不在队列里 = 已经识别并传上去了（文字写回之后才会删）。 */
-export function cardState(item: LocalItem | null): CardState {
+/**
+ * 这张名片现在怎样了。不在队列里 = 已经识别并传上去了（文字写回之后才会删）。
+ * `limited`：服务器说请求太频繁（429），等一会儿会自动再试，和暂时失败写同一句（25-21）。
+ */
+export function cardState(item: LocalItem | null, limited = false): CardState {
   if (!item || item.text !== null) return "recognized";
   if (item.state === "transcribe_failed") return item.transcribeFailure ?? "failed";
-  return item.attempts > 0 ? "retrying" : "waiting";
+  return item.attempts > 0 || limited ? "retrying" : "waiting";
 }
 
 const STATE_TEXT: Record<CardState, string> = {
@@ -266,14 +269,17 @@ export function CardSavedPage({
   onType: () => void;
   onLeave: () => void;
 }) {
-  const [state, setState] = useState(() => cardState(card.item));
+  const queue = useDeviceQueue();
+  const [item, setItem] = useState<LocalItem | null>(card.item);
+  // 没网时写“联网后自动识别”，不写等待。
+  const state = cardState(item, queue.limited && queue.online);
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     let active = true;
     const load = () =>
       void getItem(card.item.id)
-        .then((item) => active && setState(cardState(item)))
+        .then((latest) => active && setItem(latest))
         .catch(() => undefined);
     load();
     const unsubscribe = subscribe(load);

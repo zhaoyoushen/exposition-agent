@@ -88,6 +88,8 @@ export type DeviceQueue = {
   kick: () => void;
   /** 正在上传的那一条（同步面板“上传中”）。 */
   inFlight: string | null;
+  /** 服务器说请求太频繁（429），正在等一会儿再试。 */
+  limited: boolean;
   /**
    * 同步面板（点胶囊或横幅的“立即同步”）。`sync`：打开时立即开始上传。
    * `discardBlocked`：打开就是“放弃这 N 条”的二次确认（首页横幅下的按钮，states.md 05-03）。
@@ -204,6 +206,7 @@ export function DeviceQueueProvider({
   );
   const [recovered, setRecovered] = useState<number | null>(null);
   const [inFlight, setInFlight] = useState<string | null>(null);
+  const [limited, setLimited] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelIntent, setPanelIntent] = useState<"discard_blocked" | null>(null);
   const session = currentSession;
@@ -224,6 +227,7 @@ export function DeviceQueueProvider({
         setDeleted(removed);
         setUploading(engine.uploading);
         setInFlight(engine.inFlight);
+        setLimited(engine.waitingAfterLimit());
         setReady(true);
       } catch {
         if (!active) return;
@@ -384,6 +388,7 @@ export function DeviceQueueProvider({
       markNotified,
       kick,
       inFlight,
+      limited,
       panelOpen,
       openPanel: (options) => {
         setPanelIntent(options?.discardBlocked ? "discard_blocked" : null);
@@ -412,6 +417,7 @@ export function DeviceQueueProvider({
     discard,
     kick,
     inFlight,
+    limited,
     panelOpen,
     panelIntent,
   ]);

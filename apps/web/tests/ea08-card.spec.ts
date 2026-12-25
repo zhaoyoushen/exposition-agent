@@ -26,7 +26,7 @@ const OWN = { recipient: "own_server", name: "", outside_mainland_china: false }
 type Backend = {
   card: { recipient: string; name: string; outside_mainland_china: boolean } | null;
   /** 识别接口的回答；设成错误码就是失败。 */
-  recognition: { text: string } | { code: string };
+  recognition: { text: string } | { code: string } | { limited: number };
   photos: { type: string | undefined; body: Buffer }[];
   submits: Record<string, unknown>[];
   reviews: Record<string, unknown>[];
@@ -127,6 +127,13 @@ async function open(page: Page, state: Backend, url = "/record") {
         type: request.headers()["content-type"],
         body: request.postDataBuffer() ?? Buffer.alloc(0),
       });
+      if ("limited" in state.recognition)
+        return route.fulfill({
+          status: 429,
+          contentType: "application/json",
+          headers: { "Retry-After": String(state.recognition.limited) },
+          body: JSON.stringify({ error: { code: "RATE_LIMITED", message: "" } }),
+        });
       return json(
         route,
         "text" in state.recognition
@@ -518,3 +525,55 @@ for (const [name, card, text] of MIC_DENIED)
     await line.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await shoot(page, "18-append-mic-denied");
   });
+
+test("识别收到 429：照片留着，写“稍后会自动再试”，标签“在手机上”，不算失败；放行后识别成功", async ({
+  page,
+}) => {
+  const state = backend({ recognition: { limited: 600 } });
+  await open(page, state);
+  await openSheet(page);
+  await takePhoto(page);
+  await expect(
+    status(page).filter({ hasText: "暂时识别不了，稍后会自动再试。照片还在手机上。" }),
+  ).toBeVisible();
+  await expect(page.getByAltText("名片照片")).toBeVisible();
+  await shoot(page, "19-rate-limited");
+  await page.getByRole("link", { name: /待处理/ }).click();
+  await expect(page.getByRole("main").getByText(/未命名客户 · 名片|识别失败|需要重试/)).toHaveCount(
+    0,
+  );
+  await page.getByRole("link", { name: "记录" }).click();
+  await page.getByRole("button", { name: /1 条未上传/ }).click();
+  const panel = page.getByRole("dialog", { name: "还有 1 条在这台手机上" });
+  await expect(panel.getByText("在手机上", { exact: true })).toBeVisible();
+  await expect(panel.getByText(/失败|无法上传/)).toHaveCount(0);
+  expect(state.photos).toHaveLength(1);
+  state.recognition = { text: CARD_TEXT };
+  await panel.getByRole("button", { name: "立即同步" }).click();
+  await expect.poll(() => state.submits.length).toBe(1);
+  await expect(panel).toBeHidden();
+  expect(state.photos).toHaveLength(2);
+});
+
+test("等 429 的时候点“重新识别”：不发请求，还是原来那一条失败", async ({ page }) => {
+  const state = backend({ recognition: { code: "CARD_RECOGNITION_NOT_CONFIGURED" } });
+  await open(page, state);
+  await openSheet(page);
+  await takePhoto(page);
+  await expect(status(page).filter({ hasText: "名片识别暂时用不了，请稍后再试。" })).toBeVisible();
+  await page.getByRole("link", { name: /待处理/ }).click();
+  const main = page.getByRole("main");
+  const retry = main.getByRole("button", { name: "重新识别" });
+  state.recognition = { limited: 600 };
+  // 第一次真的发出去，得到 429；第二次还在等，不发。
+  await retry.click();
+  await expect.poll(() => state.photos.length).toBe(2);
+  await expect(main.getByText("识别失败")).toBeVisible();
+  await retry.click();
+  await expect(main.getByText("识别失败")).toBeVisible();
+  await expect(main.getByText(/名片识别暂时用不了，请稍后再试。/)).toBeVisible();
+  await expect(retry).toHaveCount(1);
+  await page.waitForTimeout(500); // 给不该发出的请求留时间
+  expect(state.photos).toHaveLength(2);
+  expect(state.submits).toHaveLength(0);
+});
