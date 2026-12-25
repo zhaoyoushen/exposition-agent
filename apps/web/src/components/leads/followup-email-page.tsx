@@ -43,9 +43,9 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
   // 复制失败、已帮用户选中全文：提示条留到选中被取消（样稿 24-08）。
   const [selecting, setSelecting] = useState(false);
   // 操作栏上方的提示，不自动消失：正文太长时“用手机邮箱打开”的结果（Designer 2026-12-25），
-  // 或重新生成得太频繁。
-  const [notice, setNotice] = useState<"copied" | "failed" | "too-often" | null>(null);
-  // 最近写好的一封：重新生成被限制次数时放回来，不丢已有的草稿。
+  // 或重新生成失败的原因。
+  const [notice, setNotice] = useState<"copied" | "failed" | { reason: unknown } | null>(null);
+  // 最近写好的一封：重新生成失败时放回来，不丢已有的草稿（Designer 2026-12-25）。
   const last = useRef<FollowupEmail | null>(null);
   const attempt = useRef(0);
   const started = useRef(false);
@@ -68,9 +68,11 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
       last.current = await writeFollowupEmail(leadId);
       setEmail(last.current);
     } catch (reason) {
-      if (last.current && writtenTooOften(reason)) {
+      // 客户已删除或服务器明确拒绝：原来的草稿也不能用了，换成整页说明，之后也不放回来。
+      if (missingLead(reason) || refusedByServer(reason)) last.current = null;
+      if (last.current) {
         setEmail(last.current);
-        setNotice("too-often");
+        setNotice({ reason });
         return;
       }
       setError(reason ?? new Error());
@@ -139,9 +141,6 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
     openMailApp(plan.url);
   }
 
-  const missingLead = error instanceof ApiError && error.status === 404;
-  // 服务器明确拒绝（没确认过、已存资料格式不对）：再试也一样，所以只给回去的路（Designer 2026-12-25）。
-  const refused = error instanceof ApiError && error.status === 409;
   return (
     <AppPage
       header={
@@ -167,9 +166,13 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
               <Banner tone="alert" title="正文太长，没有带进邮箱，也没复制成功。">
                 点“复制全文”，再到邮箱里粘贴。
               </Banner>
-            ) : notice === "too-often" ? (
+            ) : notice && writtenTooOften(notice.reason) ? (
               <Banner tone="warn" title={TOO_OFTEN}>
                 {UNCHANGED}
+              </Banner>
+            ) : notice ? (
+              <Banner tone="alert" title="没能重新生成，原来的草稿还在">
+                {emailFailureText(notice.reason)}
               </Banner>
             ) : null}
             <div className="grid grid-cols-[8rem_1fr] gap-2">
@@ -202,7 +205,7 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
       className="grid content-start gap-3"
     >
       <FloatingToast text={toast} stays={selecting} onHide={() => setToast(null)} />
-      {missingLead ? (
+      {missingLead(error) ? (
         // 客户已被删除：照客户详情读取失败的写法（lead-detail.tsx）。
         <div className="grid justify-items-start gap-2">
           <p role="alert" className="error-message m-0">
@@ -219,7 +222,7 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
           </span>
           <h2 className="m-0 text-title font-bold">草稿没写出来</h2>
           <p className="m-0 max-w-xs text-ink-2">{emailFailureText(error)}</p>
-          {refused ? (
+          {refusedByServer(error) ? (
             <Link
               href={`/leads/${leadId}`}
               className={buttonClassName({ variant: "secondary", block: true })}
@@ -269,12 +272,18 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
   );
 }
 
+const missingLead = (error: unknown) => error instanceof ApiError && error.status === 404;
+
+/** 服务器明确拒绝（没确认过、已存资料格式不对）：再试也一样，所以只给回去的路（Designer 2026-12-25）。 */
+const refusedByServer = (error: unknown) => error instanceof ApiError && error.status === 409;
+
 /** 生成中（12-04）：一行说明加邮件骨架。 */
 function Writing() {
   return (
     <div aria-busy="true" className="grid gap-3">
       <p role="status" className="mx-1 my-0 flex items-center gap-2 text-ink-2">
-        <span className="text-flow">
+        {/* flex：旋转圈是 span，放在行内元素里宽高和旋转都不生效。 */}
+        <span className="flex text-flow">
           <SpinnerIcon size="md" />
         </span>
         正在根据已确认资料写草稿，大约 10 秒

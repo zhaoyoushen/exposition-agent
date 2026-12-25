@@ -254,6 +254,79 @@ describe("邮件页", () => {
     expect(screen.queryByText(/太频繁/)).toBeNull();
   });
 
+  // 200 但读不懂（例如展馆 Wi-Fi 的登录页）：apiRequest 读不出 JSON 时返回 null。
+  it.each([
+    ["不是 JSON", null],
+    ["别的 JSON", { status: "ok" }],
+    ["缺字段", { ...EMAIL, used_fields: undefined }],
+  ])("第一次生成回 200 但读不懂（%s）：按生成失败处理，可以再试", async (_name, body) => {
+    api.mockResolvedValue(body);
+    render(<FollowupEmailPage leadId="lead-1" />);
+    await screen.findByText("草稿没写出来");
+    expect(screen.getByText("出了点问题，请刷新页面再试。")).toBeTruthy();
+    api.mockResolvedValue(EMAIL);
+    fireEvent.click(button("再试一次"));
+    await screen.findByText("Follow-up on boxes");
+  });
+
+  const KEPT = "没能重新生成，原来的草稿还在";
+  const AI = "AI 服务暂时没响应。客户资料没有任何改动。";
+  it.each([
+    [
+      "没有回应",
+      new FakeApiError("x", 0, undefined, "NETWORK"),
+      "连接不上，请检查网络后再试一次。",
+    ],
+    ["超时", new FakeApiError("x", 0, undefined, "TIMEOUT"), "连接超时，请再试一次。"],
+    ["5xx", new FakeApiError("x", 502), "服务暂时不可用，请稍后再试。"],
+    ["模型超时", new FakeApiError("x", 503, undefined, "EMAIL_GENERATION_TIMEOUT"), AI],
+    ["模型报错", new FakeApiError("x", 503, undefined, "EMAIL_GENERATION_FAILED"), AI],
+    [
+      "没有配置",
+      new FakeApiError("x", 503, undefined, "EMAIL_MODEL_NOT_CONFIGURED"),
+      "AI 服务暂时用不了，请稍后再试。客户资料没有任何改动。",
+    ],
+    ["200 但读不懂", null, "出了点问题，请刷新页面再试。"],
+  ])("重新生成失败（%s）：原来的草稿还在，红色横幅写原因", async (_name, failure, reason) => {
+    await show();
+    if (failure) api.mockRejectedValue(failure);
+    else api.mockResolvedValue(null);
+    fireEvent.click(button("重新生成"));
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toBe(KEPT + reason);
+    expect(screen.getByText("Follow-up on boxes")).toBeTruthy();
+    expect(screen.queryByText("草稿没写出来")).toBeNull();
+    for (const name of ["重新生成", "复制全文", "用手机邮箱打开"])
+      expect(button(name).disabled).toBe(false);
+  });
+
+  it.each(["复制全文", "用手机邮箱打开", "重新生成"])(
+    "重新生成失败的横幅：点“%s”后去掉",
+    async (name) => {
+      await show();
+      api.mockRejectedValueOnce(new FakeApiError("x", 0, undefined, "NETWORK"));
+      fireEvent.click(button("重新生成"));
+      await screen.findByText(KEPT);
+      fireEvent.click(button(name));
+      await waitFor(() => expect(button("复制全文").disabled).toBe(false));
+      expect(screen.queryByText(KEPT)).toBeNull();
+    },
+  );
+
+  it.each([409, 404])("重新生成时 %d：草稿不能用了，仍是整页，之后也不放回来", async (status) => {
+    await show();
+    api.mockRejectedValue(new FakeApiError("服务器的原因", status));
+    fireEvent.click(button("重新生成"));
+    await screen.findByText("服务器的原因");
+    expect(screen.queryByText("Follow-up on boxes")).toBeNull();
+    expect(screen.queryByText(KEPT)).toBeNull();
+    if (status === 409) return;
+    api.mockRejectedValue(new FakeApiError("x", 0, undefined, "NETWORK"));
+    fireEvent.click(button("再试一次"));
+    await screen.findByText("草稿没写出来");
+    expect(screen.queryByText("Follow-up on boxes")).toBeNull();
+  });
+
   it("明确拒绝（409）：显示服务器的原因，只能回到客户资料，不能再试", async () => {
     const reason = "资料确认后才能写跟进邮件，因为邮件只用已确认的内容。";
     api.mockRejectedValue(new FakeApiError(reason, 409, undefined, "LEAD_NOT_CONFIRMED"));

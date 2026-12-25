@@ -4,6 +4,7 @@
  * 草稿不保存：每次打开、每次“重新生成”都请求一次。系统不代发，也不改客户资料。
  */
 import { ApiError, apiRequest } from "./api-client";
+import { FAILURE_TEXT } from "./failure-text";
 import { leadFields } from "./lead-fields";
 import { readFailureText } from "./request-failure";
 
@@ -30,12 +31,34 @@ export const SENDER_ITEMS = [
 /** 服务器最多用 45 秒（排队加两次模型调用），前端多等一点，避免服务器有结果时先放弃。 */
 const REQUEST_TIMEOUT_MS = 50_000;
 
-export const writeFollowupEmail = (leadId: string) =>
-  apiRequest(
+const isText = (value: unknown) => typeof value === "string";
+const isTexts = (value: unknown) => Array.isArray(value) && value.every(isText);
+
+function isFollowupEmail(body: unknown): body is FollowupEmail {
+  if (typeof body !== "object" || body === null) return false;
+  const row = body as Record<string, unknown>;
+  return (
+    (row.to === null || isText(row.to)) &&
+    isText(row.subject) &&
+    isText(row.body) &&
+    isTexts(row.placeholders) &&
+    isTexts(row.used_fields)
+  );
+}
+
+/**
+ * 生成一封。回 200 但内容读不懂也算失败（Designer 2026-12-25）：展馆 Wi-Fi 的登录页会用 200 加
+ * 一段网页回答任何请求，`apiRequest` 这时返回 null。
+ */
+export async function writeFollowupEmail(leadId: string): Promise<FollowupEmail> {
+  const body = await apiRequest(
     `/leads/${leadId}/followup-email`,
     { method: "POST" },
     { timeoutMs: REQUEST_TIMEOUT_MS },
-  ) as Promise<FollowupEmail>;
+  );
+  if (!isFollowupEmail(body)) throw new ApiError(FAILURE_TEXT.unreadable, 200);
+  return body;
+}
 
 /** “复制全文”的内容：不含收件人（Designer 定稿第 5 条）。 */
 export function copyText(email: FollowupEmail): string {

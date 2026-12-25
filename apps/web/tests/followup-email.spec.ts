@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import path from "node:path";
 import {
   FAIR,
@@ -155,6 +155,12 @@ test("正文太长、复制也失败：红色提示", async ({ page }) => {
 test("生成中", async ({ page }) => {
   await open(page, "pending");
   await expect(page.getByText("正在根据已确认资料写草稿，大约 10 秒")).toBeVisible();
+  // 16×16 的圆圈在转（offsetWidth 不受旋转影响）。
+  const spinner = await page.locator("[data-spinner]").evaluate((el: HTMLElement) => {
+    const style = getComputedStyle(el);
+    return [el.offsetWidth, el.offsetHeight, style.display, style.animationName];
+  });
+  expect(spinner).toEqual([16, 16, "block", "spin"]);
   await expect(page.getByRole("button", { name: "复制全文" })).toBeDisabled();
   await shoot(page, DIR, "07-writing");
 });
@@ -187,6 +193,62 @@ test("写得太频繁（429）：打开时用失败页；重新生成时原来�
   await noHorizontalOverflow(page);
   await shoot(page, DIR, "20-too-often-draft-kept");
 });
+
+const portal = (route: Route) =>
+  route.fulfill({ status: 200, contentType: "text/html", body: "<html>Wi-Fi 登录</html>" });
+
+test("回 200 但读不懂（展馆 Wi-Fi 登录页）：第一次生成按失败处理，可以再试", async ({ page }) => {
+  let blocked = true;
+  await stub(page, (route, _method, p) => {
+    if (p !== `/leads/${LEAD}/followup-email`) return false;
+    return blocked ? portal(route) : json(route, EMAIL);
+  });
+  await page.goto(`/leads/${LEAD}/email`);
+  await expect(page.getByText("草稿没写出来")).toBeVisible();
+  await expect(page.getByText("出了点问题，请刷新页面再试。")).toBeVisible();
+  await shoot(page, DIR, "21-unreadable");
+  blocked = false;
+  await page.getByRole("button", { name: "再试一次" }).click();
+  await expect(page.getByText(EMAIL.subject)).toBeVisible();
+});
+
+for (const [name, fail, reason, shot] of [
+  [
+    "没有回应",
+    (route: Route) => route.abort(),
+    "连接不上，请检查网络后再试一次。",
+    "22-regenerate-failed",
+  ],
+  [
+    "模型超时",
+    (route: Route) => apiError(route, 503, "EMAIL_GENERATION_TIMEOUT", "x"),
+    "AI 服务暂时没响应。客户资料没有任何改动。",
+    "23-regenerate-failed-ai",
+  ],
+  ["200 但读不懂", portal, "出了点问题，请刷新页面再试。", null],
+] as const)
+  test(`重新生成失败（${name}）：原来的草稿还在，红色横幅在按钮上方`, async ({ page }) => {
+    let broken = false;
+    await stub(page, (route, _method, p) => {
+      if (p !== `/leads/${LEAD}/followup-email`) return false;
+      return broken ? fail(route) : json(route, EMAIL);
+    });
+    await page.goto(`/leads/${LEAD}/email`);
+    await expect(page.getByText(EMAIL.subject)).toBeVisible();
+    broken = true;
+    await page.getByRole("button", { name: "重新生成" }).click();
+    const bar = page.getByRole("region", { name: "邮件草稿操作" });
+    const title = bar.getByText("没能重新生成，原来的草稿还在");
+    await expect(title).toBeInViewport({ ratio: 1 });
+    await expect(bar.getByText(reason)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText(EMAIL.subject)).toBeVisible();
+    await noHorizontalOverflow(page);
+    if (shot) await shoot(page, DIR, shot);
+    broken = false;
+    await bar.getByRole("button", { name: "重新生成" }).click();
+    await expect(page.getByText(EMAIL.subject)).toBeVisible();
+    await expect(title).toHaveCount(0);
+  });
 
 test("明确拒绝（409）：服务器的原因和“回到客户资料”", async ({ page }) => {
   const reason = "资料确认后才能写跟进邮件，因为邮件只用已确认的内容。";
