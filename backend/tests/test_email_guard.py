@@ -219,12 +219,60 @@ def test_next_week_is_not_a_show(text):
         ("We Will Show You Our Bottles", set()),
         ("Bottles From the Gift Fair", {"show_name"}),
         ("After the Shenzhen Expo", {"show_name"}),
-        # 已知限制：主题里首字母大写的 Show 分不清是名称还是动词。
+        ("We Will Show You Our Samples", set()),
+        ("Quotation for Bottles from Our Factory", set()),
+        ("Follow-Up from the Family Fair", {"show_name"}),
+        # 已知限制：主题每个词都大写时，Show 和中间的 Fair 分不清是不是名称。
         ("Bottles From the Sample Gift Show", set()),
+        ("Family Show Follow-Up", set()),
+        ("Shenzhen Gift Fair Follow-up", set()),
+        ("Shenzhen Gift Fair and Your Bottles", set()),
+        # 连字符（两边有空格）、破折号和竖线隔开主题的两部分，和冒号一样。
+        ("Shenzhen Gift Fair: Glass Bottles", {"show_name"}),
+        ("Shenzhen Gift Fair - Glass Bottles", {"show_name"}),
+        ("Shenzhen Gift Fair – Glass Bottles", {"show_name"}),
+        ("Shenzhen Gift Fair | Glass Bottles", {"show_name"}),
+        ("Fair-Trade Glass Bottles", set()),
     ],
 )
 def test_show_words_in_a_title_case_subject(subject, rules):
     assert check("Thank you.", PLAIN, subject) == rules
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "It was great to meet you at the Family Fair",
+        "Nice meeting you at our Family Show",
+        "Following up after the July Fair in Guangzhou",
+        "Samples we discussed at the Family Show last month",
+        "Great meeting you at the Shenzhen Gift Fair",
+        "Great meeting you at the Sample Gift Show",
+        "Glass bottles from the Gift Fair booth",
+        "Our eco-friendly Gift Show bottles",
+    ],
+)
+def test_a_sentence_case_subject_follows_the_paragraph_rules(subject):
+    """QA EA-QA-30：普通句子写法的主题里，大写的 Fair 和 Show 就是名称。"""
+    assert "show_name" in check("Thank you.", PLAIN, subject)
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "A fair price for your bottle order",
+        "What we can show you next",
+        "Show me the bottle you like",
+    ],
+)
+def test_ordinary_show_words_in_a_sentence_case_subject_pass(subject):
+    assert check("Thank you.", PLAIN, subject) == set()
+
+
+def test_the_only_fair_is_a_known_limit():
+    """only、all 这类词留在名单里：“It is only fair.”是常用句子（架构师 2026-12-25）。"""
+    assert check("It is only fair.", PLAIN) == set()
+    assert check("It was the only fair.", PLAIN) == set()
 
 
 def test_a_made_up_week_is_a_known_limit():

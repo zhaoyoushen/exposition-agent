@@ -178,11 +178,11 @@ _EVENT = re.compile(
     r"\b(?:expos?|expositions?|exhibitions?|messe|trade[ -]?shows?|trade[ -]?fairs?)\b", re.I
 )
 # “at the fair.”“the gift fair in Shenzhen”：fair 后面是结尾、标点或 in、at 等词。
-# 连字符不算标点（fair-trade）。前面必须紧挨着一个词（“honest, fair, and”和句首不算），
-# 单独取出来，用来排除形容词“that sounds fair”。
+# 单词里的连字符不算标点（fair-trade），“Gift Fair - Bottles”这种隔开两部分的算。
+# 前面必须紧挨着一个词（“honest, fair, and”和句首不算），取出来排除形容词“that sounds fair”。
 _FAIR = re.compile(
     r"([\w'’]+)[ \t]+fair\b"
-    r"(?=\s*(?:$|[.,;:!?()\"“”'’…–—/]|(?:in|at|on|last|this|where|when)\b))",
+    r"(?=\s*(?:$|[.,;:!?()\"“”'’…–—/|]|(?<=\s)-\s|(?:in|at|on|last|this|where|when)\b))",
     re.I,
 )
 _ADJECTIVE_AFTER = frozenset(
@@ -197,19 +197,43 @@ _ADJECTIVE_AFTER = frozenset(
 _NAMED_FAIR = re.compile(r"\b[A-Z][\w'’&-]*[ \t]+Fair\b(?!-)")
 _NAMED_SHOW = re.compile(r"\b[A-Z][\w'’&-]*[ \t]+Show\b")
 _SENTENCE_START = re.compile(r"(?:^|[.!?:\n])[\s\"“”'’(]*$")
+#: 主题首字母大写的写法（title case）里，这些词也常常小写，不能用来判断是普通句子。
+_TITLE_LOWERCASE = frozenset(
+    "with from into onto over upon than that about after before between through under during "
+    "without within across along among around behind below beside beyond toward towards until "
+    "versus while".split()
+)
 #: 客户的产品就是展会用品时，不查展会写法，否则这类客户永远写不出草稿。
 _SHOW_PRODUCT = re.compile(rf"{_EVENT.pattern}|\b(?:fair|show)\b|展会|展览|博览|会展", re.I)
 
 
+def _sentence_case(subject: str) -> bool:
+    """主题是不是普通句子的写法：第一个词以后，有四个字母以上的小写实词（架构师 2026-12-25）。
+
+    是的话，大写的 Fair 和 Show 就是名称；每个词都大写，或太短看不出来时，大写没有意义。
+    带连字符的词算一个词。
+    """
+    words = [word.strip(".,;:!?()\"“”'’…–—/") for word in subject.split()[1:]]
+    return any(
+        re.fullmatch(r"[a-z'’-]+", word)
+        and len(re.findall(r"[a-z]", word)) >= 4
+        and word not in _TITLE_LOWERCASE
+        for word in words
+    )
+
+
 def _mentions_show(text: str, *, subject: bool) -> bool:
-    """文字里是否自己写了展会；调用前已拿掉记号和公司名称。主题常用首字母大写，规则更松。"""
+    """文字里是否自己写了展会；调用前已拿掉记号和公司名称。
+
+    普通句子写法的主题和正文规则相同；其他主题只查展会用词和 ``fair`` 的位置。
+    """
     if _EVENT.search(text):
         return True
     for match in _FAIR.finditer(text):
         before = match[1].lower().replace("’", "'")
         if before not in _ADJECTIVE_AFTER:
             return True
-    if subject:
+    if subject and not _sentence_case(text):
         return False
     return bool(_NAMED_FAIR.search(text)) or any(
         not _SENTENCE_START.search(text[: match.start()]) for match in _NAMED_SHOW.finditer(text)
