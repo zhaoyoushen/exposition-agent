@@ -14,7 +14,6 @@ from fastapi.responses import StreamingResponse
 
 from app.modules.capture.application.card_recognition import (
     CARD_CONTENT_TYPE,
-    CardImageTooLarge,
     TransientCardRecognitionService,
 )
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
@@ -111,11 +110,8 @@ async def transient_card_recognition(
         request.app.state.card_recognizer, request.app.state.card_slots
     )
     response.headers["Cache-Control"] = "no-store"
-    try:
-        return await handler.recognize(
-            request.stream(),
-            request.headers.get("content-type", ""),
-            int(declared) if declared.isdecimal() else None,
-        )
-    except CardImageTooLarge:
-        raise HTTPException(413) from None
+    return await handler.recognize(
+        request.stream(),
+        request.headers.get("content-type", ""),
+        int(declared) if declared.isdecimal() else None,
+    )

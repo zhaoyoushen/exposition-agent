@@ -232,6 +232,20 @@ def test_endpoint_rejects_bad_requests_before_recognition(api):
     assert api.post(api.path, content=IMAGE, headers=JPEG).status_code == 401
 
 
+def test_the_card_limit_is_the_only_size_limit_on_the_real_app(api):
+    """中间件都在：恰好 5 MB 收下，多一个字节回名片接口自己的错误码。
+
+    手机队列把 413 当成“服务器永远不收”，所以应用里别的请求体上限不能拦住合格的照片。
+    """
+    exact = IMAGE + b"x" * (MAX_CARD_IMAGE_BYTES - len(IMAGE))
+    accepted = api.post(api.path, content=exact, headers=JPEG)
+    assert accepted.status_code == 200 and accepted.json()["status"] == "succeeded"
+    refused = api.post(api.path, content=exact + b"x", headers=JPEG)
+    assert refused.status_code == 413
+    assert refused.json()["error"]["code"] == "CARD_IMAGE_TOO_LARGE"
+    assert refused.json()["error"]["message"] == "名片照片不能超过 5 MB。"
+
+
 def test_recognition_is_off_by_default():
     app = create_app(Settings(_env_file=None, app_env="test"))
     assert app.state.card_provider == app.state.card_recognizer.model_id == "disabled"

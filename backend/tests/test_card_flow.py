@@ -20,6 +20,8 @@ from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
 from app.modules.capture.application.card_recognition import MAX_CARD_IMAGE_BYTES
+from app.modules.leads.application.card_contracts import CardExtractionResult
+from app.modules.leads.application.card_merge import CardFacts, SpokenExtras
 
 pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
 
@@ -27,12 +29,19 @@ pytestmark = pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason=
 PHOTO = b"\xff\xd8\xff\xe0fictional-card-photo"
 
 
+class CardModel(Model):
+    """名片上什么都没有提取到：这里只看分组和归属，合并规则见 test_card_merge.py。"""
+
+    async def extract_card(self, source):
+        return CardExtractionResult(CardFacts(), SpokenExtras(), frozenset(), self.model_id, {}, 1)
+
+
 @pytest.fixture
 def env(local_users):  # noqa: F811
     settings, _ = local_users
     world = World(settings)
     app = create_app(settings)
-    app.state.extractor = Model()
+    app.state.extractor = CardModel()
     try:
         with TestClient(app) as client:
             yield world, Api(client), app
