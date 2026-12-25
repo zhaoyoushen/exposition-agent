@@ -182,10 +182,15 @@ _EVENT = re.compile(
 # 前面必须紧挨着一个词（“honest, fair, and”和句首不算），取出来排除形容词“that sounds fair”。
 _FAIR = re.compile(
     r"([\w'’]+)[ \t]+fair\b"
-    r"(?=\s*(?:$|[.,;:!?()\"“”'’…–—/|]|(?<=\s)-\s|(?:in|at|on|last|this|where|when)\b|"
+    r"(?=\s*(?:$|[.!?…]|(?:in|at|on|last|this|where|when)\b|"
     # 后面带连字符的不算：“a fair after-sales policy”。
-    r"(?:during|after|from)\b(?!-)))",
+    r"(?:during|after|from)\b(?!-)|"
+    # 弱分隔：前面是冠词、our 这类词时不算，“a fair, competitive price”。
+    r"(?P<weak>[,;:()\"“”'’–—/|]|(?<=\s)-\s)))",
     re.I,
+)
+_DETERMINERS = frozenset(
+    "a an the our your my their its his her this that these those any every each such no".split()
 )
 _ADJECTIVE_AFTER = frozenset(
     "be is are was were seem seems sound sounds look looks only very quite more as not "
@@ -224,6 +229,18 @@ def _sentence_case(subject: str) -> bool:
     )
 
 
+# 记号紧挨着多余的尖括号：换成名称以后会留下来。在拿掉记号之前查。
+_TOKEN_WITH_REMNANT = re.compile(rf"<\s*{SHOW_TOKEN}|{SHOW_TOKEN}\s*>")
+# 拿掉正确的记号以后，像记号或标签的残留。其他的 < 和 > 是大于、小于，可以写（“price < USD 5”）。
+_REMNANT = re.compile(
+    r"<[\s/]*show|"  # <show>、< SHOW >、没有关上的 <SHOW
+    r"<[a-z_/]+>|"  # <SHOW_NAME>、<EXPO>、<b>
+    r"<[^<>\n]{0,30}show[^<>\n]{0,30}>|"  # <TRADE SHOW>
+    r"&[lg]t;",
+    re.I,
+)
+
+
 def _mentions_show(text: str, *, subject: bool) -> bool:
     """文字里是否自己写了展会；调用前已拿掉记号和公司名称。
 
@@ -233,8 +250,9 @@ def _mentions_show(text: str, *, subject: bool) -> bool:
         return True
     for match in _FAIR.finditer(text):
         before = match[1].lower().replace("’", "'")
-        if before not in _ADJECTIVE_AFTER:
-            return True
+        if before in _ADJECTIVE_AFTER or (match["weak"] and before in _DETERMINERS):
+            continue
+        return True
     if subject and not _sentence_case(text):
         return False
     return bool(_NAMED_FAIR.search(text)) or any(
@@ -245,12 +263,10 @@ def _mentions_show(text: str, *, subject: bool) -> bool:
 def _token_garbled(text: str, record: str) -> bool:
     """拿掉正确的记号后还有像记号的残留，或只剩 SHOW：换不成名称，不能发给客户。
 
-    只查后面跟着字母的 ``<``：客户的要求可以写成“> 50 kg”“< 0.5%”。
-
     SHOW 要在这里查：缩写规则按“输入里出现过这几个字母”放行，产品是 shower curtain 时就漏掉了。
     """
     bare = re.search(r"\bSHOW\b", text) and not re.search(r"\bSHOW\b", record)
-    return bool(bare or re.search(r"<[\s/]*[A-Za-z]|&[lg]t;", text))
+    return bool(bare or _REMNANT.search(text))
 
 
 def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[str]:
@@ -298,7 +314,8 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
         "acronym": any(not _acronym_known(a, everything) for a in _ACRONYM.findall(letter)),
         "show_name": not _SHOW_PRODUCT.search(_normalize(facts.product or ""))
         and any(_mentions_show(part, subject=index == 0) for index, part in enumerate(parts)),
-        "placeholder": _token_garbled(letter, everything),
+        "placeholder": _token_garbled(letter, everything)
+        or any(_TOKEN_WITH_REMNANT.search(_normalize(text)) for text in (subject, *paragraphs)),
         "language": bool(_NON_LATIN.search(letter)),
         "layout": bool(_LAYOUT.search(letter)),
     }

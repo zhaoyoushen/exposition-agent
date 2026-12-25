@@ -140,6 +140,11 @@ PLAIN = EmailFacts(product="玻璃瓶", next_action="寄样品，报价格")
         "It was good to see you at the gift fair during our visit.",
         "We spoke at the gift fair after lunch.",
         "These are the bottles you know from the gift fair from our booth.",
+        # 逗号、破折号这类弱分隔：前面是名词就算（架构师 2026-12-25）。
+        "We met at the Shenzhen Gift Fair - it was busy.",
+        "It was good to be at the home and gift fair, where we met.",
+        "It was good to see you at the fair.",
+        "We met at a fair in Shenzhen.",
         "Messe days are long.",
     ],
 )
@@ -180,6 +185,13 @@ def test_a_show_written_out_instead_of_the_token_is_rejected(text):
         "That seems fair after all.",
         "It is only fair from our side.",
         "The bottles are blue, as the photos show.",
+        # 弱分隔前面是冠词、our 这类词时，fair 是形容词或没有名字的 the fair。
+        "This is a fair - and final - offer.",
+        "This is a fair — and final — offer.",
+        "We offer a fair, competitive price.",
+        "You can count on our fair, transparent pricing.",
+        "At the fair, we discussed your packaging.",
+        "Our service is fair | reasonable | fast.",
         "Show me the bottle you like. We Show samples.",
         "It was a pleasure to meet you at <SHOW> and at our booth.",
     ],
@@ -326,6 +338,44 @@ def test_a_garbled_token_is_rejected(token):
 def test_comparison_signs_are_not_a_garbled_token(text):
     """架构师 2026-12-25：客户的要求可以写成大于、小于，和展会记号无关。"""
     facts = EmailFacts(requirements="壁厚>2 mm，含水率<0.5%", quantity=">=500 个")
+    assert check(text, facts) == set()
+
+
+def test_a_bar_after_a_made_up_fair_counts():
+    # 展位号不在输入里，所以数字规则也会报。
+    assert check("the gift fair | booth 12", PLAIN) == {"show_name", "number"}
+
+
+@pytest.mark.parametrize("token", ["<TRADE SHOW>", "<the show>", "<EXPO>", "<b>", "<SHOW_NAME"])
+def test_other_tag_like_remnants_are_rejected(token):
+    assert "placeholder" in check(f"We met at {token}.", PLAIN)
+    assert "placeholder" in check("Thank you.", PLAIN, f"After {token}")
+
+
+@pytest.mark.parametrize("token", ["<<SHOW>>", "<SHOW>>", "<<SHOW>", "< <SHOW> >", "＜<SHOW>"])
+def test_a_remnant_next_to_an_exact_token_is_rejected(token):
+    """换成名称以后会留下多余的尖括号。"""
+    assert "placeholder" in check(f"We met at {token}.", PLAIN)
+    assert "placeholder" in check("Thank you.", PLAIN, f"Meeting at {token}")
+
+
+@pytest.mark.parametrize("text", ["We met at <SHOW>.", "At <SHOW>, we met.", "We met (<SHOW>)."])
+def test_an_exact_token_passes(text):
+    assert check(text, PLAIN) == set()
+    assert check("Thank you.", PLAIN, text) == set()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Option A < B in cost.",
+        "You need a price < USD 5.",
+        "You need a price <USD 5.",
+        "You need a lead time < two weeks.",
+    ],
+)
+def test_a_comparison_with_a_word_is_not_a_garbled_token(text):
+    facts = EmailFacts(requirements="价格<USD 5", delivery_requirement="两周内交货")
     assert check(text, facts) == set()
 
 
