@@ -255,7 +255,7 @@ test("打字记录离线存进手机，联网后带存下时的 epoch 和首次�
   await stub(page, state);
   await page.goto("/record");
   await expect(page.getByRole("button", { name: /说一位客户/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /拍名片/ })).toHaveCount(0); // EA-09 之前不显示
+  await expect(page.getByRole("button", { name: /拍名片/ })).toHaveCount(0); // data_flow 里没有 card：没配置名片识别
   await shoot(page, "01-record-home");
 
   state.online = false;
@@ -410,7 +410,7 @@ test("第一次录音前：数据去向说明（按配置选写法），“先�
   await stub(page, backend());
   await page.goto("/record");
   await page.getByRole("button", { name: /说一位客户/ }).click();
-  const notice = page.getByRole("dialog", { name: "录音和文字会去哪里" });
+  const notice = page.getByRole("dialog", { name: "记下的内容会去哪里" });
   await expect(notice).toBeVisible();
   await expect(notice.getByText(/文字会发给 OpenRouter 的 AI 模型/)).toBeVisible();
   await expect(

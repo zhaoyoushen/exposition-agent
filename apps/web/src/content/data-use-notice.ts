@@ -11,6 +11,10 @@
  * 键变了（例如离线看过兜底写法、联网后读到实际配置；或服务器换了服务商）就在下一次录音前再弹一次。
  * 只改措辞不改键，不会再弹；需要所有人重看时把 `NOTICE_VERSION` 加 1。
  *
+ * 名片（EA-09）：`data_flow.card` 有值时第 2 段后面多一段，并且进说明键（架构师、Designer 2026-12-25），
+ * 所以打开名片识别后，看过旧说明的人在下一次录音或拍名片前再看一次。没有配置名片识别时没有这一段，
+ * 键和原来完全一样。“拍名片”面板里另有一行一直显示的小字（`cardPhotoLine`），取同样两个值。
+ *
  * 改服务器的 STT_PROVIDER 或 AI_PROVIDER 时，核对这里的写法（运行说明见 backend/.env.example）。
  */
 
@@ -22,17 +26,22 @@ export type Destination = {
   outside_mainland_china: boolean;
 };
 
-export type DataFlow = { transcription: Destination; extraction: Destination };
+export type DataFlow = {
+  transcription: Destination;
+  extraction: Destination;
+  /** 名片识别；null 或没有这一项（旧服务器）= 没配置，界面不显示“拍名片”。 */
+  card?: Destination | null;
+};
 
 export type NoticeText = {
   title: string;
   usage: string;
-  paragraphs: [string, string, string, string];
+  paragraphs: string[];
   /** 说明键：存在手机上，变了就再弹一次。 */
   key: string;
 };
 
-const TITLE = "录音和文字会去哪里";
+const TITLE = "记下的内容会去哪里";
 const USAGE = "请只录你自己总结的客户要点，不要录下和客户的对话。";
 const SENT =
   "发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。";
@@ -87,14 +96,40 @@ function extraction(flow: Destination | null): Variant {
   };
 }
 
+const OUTSIDE = "这家服务商在中国大陆以外，内容会传到境外。";
+
+/** 名片照片发给谁；没有名字时（本机替身）写“识别服务商”。 */
+function cardRecipient(flow: Destination): string {
+  return flow.name ? spaced(flow.name) : "识别服务商";
+}
+
+/** “拍名片”面板里一直显示的一行（拍第一张之前就看得到，所以不用另外弹说明）。 */
+export function cardPhotoLine(flow: Destination): string {
+  const line = `照片会发给${cardRecipient(flow)}认出上面的文字，服务器不保留照片。`;
+  return flow.outside_mainland_china ? line + OUTSIDE : line;
+}
+
+function cardParagraph(flow: Destination): Variant {
+  const name = flow.name ? spaced(flow.name) : "识别服务商";
+  const abroad = flow.outside_mainland_china ? OUTSIDE : "";
+  const terms =
+    flow.recipient === "third_party" ? `${name.trimStart()}那边怎么处理，按它自己的条款。` : "";
+  const where = flow.outside_mainland_china ? "outside" : "mainland";
+  return {
+    id: flow.recipient === "own_server" ? "own_server" : `${where}:${flow.name}`,
+    text: `名片照片会发给${name.trimEnd()}，认出上面的文字。${abroad}服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。${terms}`,
+  };
+}
+
 /** 按服务器的数据去向拼出说明；`flow` 为 null 表示登录后从没读到过配置（兜底写法）。 */
 export function dataUseNotice(flow: DataFlow | null): NoticeText {
   const first = transcription(flow?.transcription ?? null);
   const second = extraction(flow?.extraction ?? null);
+  const card = flow?.card ? cardParagraph(flow.card) : null;
   return {
     title: TITLE,
     usage: USAGE,
-    paragraphs: [first.text, second.text, TEAM, LATER],
-    key: `v${NOTICE_VERSION}|1:${first.id}|2:${second.id}`,
+    paragraphs: [first.text, second.text, ...(card ? [card.text] : []), TEAM, LATER],
+    key: `v${NOTICE_VERSION}|1:${first.id}|2:${second.id}${card ? `|3:${card.id}` : ""}`,
   };
 }

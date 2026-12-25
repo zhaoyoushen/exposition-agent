@@ -72,8 +72,12 @@ export type DeviceQueue = {
   recovered: number | null;
   clearRecovered: () => void;
   /** 存下时需要的上下文（团队、epoch、展会、目标）。没有当前展会时返回 null。 */
-  captureContext: (target?: ItemTarget) => CaptureContext | null;
-  saveTyped: (text: string, target?: ItemTarget) => Promise<LocalItem>;
+  captureContext: (target?: ItemTarget, captureGroupId?: string | null) => CaptureContext | null;
+  saveTyped: (
+    text: string,
+    target?: ItemTarget,
+    captureGroupId?: string | null,
+  ) => Promise<LocalItem>;
   syncNow: () => Promise<void>;
   /** ea08b 第 2 点：删除当前账号的本机内容（缺省全部）。删不干净返回失败和剩余条数。 */
   discard: (filter?: (item: LocalItem) => boolean) => Promise<DiscardResult>;
@@ -296,7 +300,7 @@ export function DeviceQueueProvider({
   }, [userId, engine, runAll]);
 
   const captureContext = useCallback(
-    (target: ItemTarget = { kind: "inbox" }) => {
+    (target: ItemTarget = { kind: "inbox" }, captureGroupId: string | null = null) => {
       const current = session.base;
       if (!current?.exhibition) return null;
       return {
@@ -307,6 +311,7 @@ export function DeviceQueueProvider({
         exhibitionId: current.exhibition.id,
         exhibitionTimeZone: current.exhibition.timezone,
         target,
+        captureGroupId,
       } satisfies CaptureContext;
     },
     [session],
@@ -320,8 +325,8 @@ export function DeviceQueueProvider({
   }, [engine]);
 
   const saveTyped = useCallback(
-    async (text: string, target?: ItemTarget) => {
-      const context = captureContext(target);
+    async (text: string, target?: ItemTarget, captureGroupId?: string | null) => {
+      const context = captureContext(target, captureGroupId);
       if (!context) throw new Error("没有当前展会");
       const item = await saveText(context, text);
       kick();

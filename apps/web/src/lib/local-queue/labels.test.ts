@@ -3,12 +3,22 @@
  */
 import { describe, expect, it } from "vitest";
 import { chooseHomeBanner } from "@/components/record/home-banner";
-import { dataUseNotice, NOTICE_VERSION, type DataFlow } from "@/content/data-use-notice";
+import { groupDeleted } from "@/components/device/deleted-page";
+import { lostText } from "@/components/device/deletion-notice";
+import { cardState } from "@/components/record/card-capture";
+import { cardPhotoSize } from "../card-photo";
+import { groupRecords, type PendingRecord } from "../pending-api";
+import {
+  cardPhotoLine,
+  dataUseNotice,
+  NOTICE_VERSION,
+  type DataFlow,
+} from "@/content/data-use-notice";
 import { checkRecordText, overLimitMessage, RECORD_TEXT_MAX, textLength } from "../text-limit";
 import { itemTitle, rejectReasonText, syncRow, UNUPLOADABLE_LABEL } from "./labels";
 import { recordingWriteMode } from "./recording-mode";
 import { DAY_MS } from "./time";
-import type { LocalItem } from "./types";
+import type { DeletedEntry, LocalItem } from "./types";
 
 const T0 = Date.parse("2026-03-05T15:20:00Z");
 const ZONE = "Europe/Berlin";
@@ -190,6 +200,111 @@ describe("数据去向说明（按配置选写法，说明键）", () => {
     expect(a).not.toBe(b);
     expect(a).not.toBe(dataUseNotice(null).key);
     expect(dataUseNotice(local).key).toBe(a);
+  });
+});
+
+describe("名片（EA-09）", () => {
+  const stub = { recipient: "own_server", name: "", outside_mainland_china: false } as const;
+  const bailian = {
+    recipient: "third_party",
+    name: "阿里云百炼",
+    outside_mainland_china: false,
+  } as const;
+  const abroad = { recipient: "third_party", name: "Acme", outside_mainland_china: true } as const;
+  const base: DataFlow = { transcription: stub, extraction: stub };
+
+  it("面板里的一行跟着 data_flow 走：换服务商、在境外都会变", () => {
+    expect(cardPhotoLine(stub)).toBe("照片会发给识别服务商认出上面的文字，服务器不保留照片。");
+    expect(cardPhotoLine(bailian)).toBe("照片会发给阿里云百炼认出上面的文字，服务器不保留照片。");
+    expect(cardPhotoLine(abroad)).toBe(
+      "照片会发给 Acme 认出上面的文字，服务器不保留照片。这家服务商在中国大陆以外，内容会传到境外。",
+    );
+  });
+
+  it("数据去向说明：只在能识别名片时多出名片段，并进说明键；没配置时键和原来一样", () => {
+    const plain = dataUseNotice(base);
+    const withCard = dataUseNotice({ ...base, card: bailian });
+    expect(dataUseNotice({ ...base, card: null })).toEqual(plain);
+    expect(plain.paragraphs.join()).not.toContain("名片");
+    expect(withCard.paragraphs[2]).toBe(
+      "名片照片会发给阿里云百炼，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。阿里云百炼那边怎么处理，按它自己的条款。",
+    );
+    expect(dataUseNotice({ ...base, card: abroad }).paragraphs[2]).toContain("内容会传到境外");
+    expect(plain.key).toBe(`v${NOTICE_VERSION}|1:own_server|2:own_server`);
+    const keys = [
+      plain.key,
+      withCard.key,
+      dataUseNotice({ ...base, card: { ...bailian, name: "Acme" } }).key,
+      dataUseNotice({ ...base, card: abroad }).key, // 同名、在境外：也算变了
+    ];
+    expect(new Set(keys).size).toBe(4);
+  });
+
+  it("标签：名片写“识别失败”，没认出文字和录音一样", () => {
+    const failed = { captureKind: "card", state: "transcribe_failed" } as const;
+    const chip = (values: Partial<LocalItem>) => syncRow(item(values), ctx(T0), ZONE).chip.text;
+    expect(chip({ ...failed, transcribeFailure: "failed" })).toBe("识别失败");
+    expect(chip({ ...failed, transcribeFailure: "not_configured" })).toBe("识别失败");
+    expect(chip({ ...failed, transcribeFailure: "no_speech" })).toBe("没认出文字");
+    const working = ctx(T0, { inFlight: "i1" });
+    expect(syncRow(item({ captureKind: "card" }), working, ZONE).chip.text).toBe("识别中");
+    expect(syncRow(item({ captureKind: "card", text: "x" }), working, ZONE).chip.text).toBe(
+      "上传中",
+    );
+  });
+
+  it("06-02 的状态：等待、自动再试、已识别、失败", () => {
+    const card = item({ captureKind: "card" });
+    expect(cardState(card)).toBe("waiting");
+    expect(cardState({ ...card, attempts: 1 })).toBe("retrying");
+    expect(cardState({ ...card, attempts: 1, text: "Lena" })).toBe("recognized");
+    expect(cardState(null)).toBe("recognized");
+    expect(cardState({ ...card, state: "transcribe_failed", transcribeFailure: "no_speech" })).toBe(
+      "no_speech",
+    );
+  });
+
+  it("缩放：长边最多 2048，不放大", () => {
+    expect(cardPhotoSize(4096, 3072)).toEqual({ width: 2048, height: 1536 });
+    expect(cardPhotoSize(1000, 4000)).toEqual({ width: 512, height: 2048 });
+    expect(cardPhotoSize(800, 600)).toEqual({ width: 800, height: 600 });
+  });
+
+  it("照片读不出：标题按丢的种类写；已删除页里和录音分成两组", () => {
+    const lost = (captureKind: "voice" | "card", itemId: string): DeletedEntry => ({
+      itemId,
+      ownerUserId: "alice",
+      leadName: null,
+      capturedAt: new Date(T0).toISOString(),
+      exhibitionTimeZone: ZONE,
+      captureKind,
+      deletedAt: new Date(T0).toISOString(),
+      reason: "storage_lost",
+      notified: false,
+    });
+    const voice = lost("voice", "a");
+    const card = lost("card", "b");
+    expect(lostText([voice]).title).toBe("1 条录音读不出来了");
+    expect(lostText([card]).title).toBe("1 张名片照片读不出来了");
+    expect(lostText([voice, card]).title).toBe("2 条内容读不出来了");
+    expect(groupDeleted([voice, card]).map((group) => group.title.split(" · ")[1])).toEqual([
+      "录音读不出",
+      "名片照片读不出",
+    ]);
+  });
+
+  it("待处理：同组的录音和名片算一项，录音在前；没有组编号的各自一项", () => {
+    const record = (id: string, kind: "voice" | "card", group?: string) =>
+      ({ id, capture_kind: kind, capture_group_id: group ?? null }) as PendingRecord;
+    const groups = groupRecords([
+      record("card", "card", "g"),
+      record("alone", "voice"),
+      record("voice", "voice", "g"),
+    ]);
+    expect(groups.map((group) => group.map((row) => row.id))).toEqual([
+      ["voice", "card"],
+      ["alone"],
+    ]);
   });
 });
 

@@ -34,7 +34,7 @@ type RecordingDone = CaptureDone | { kind: "switch_to_text" };
 const noticeKey = noticeSeenKey;
 
 /** 说明还要不要弹：手机上存的说明键和当前的不同就弹（架构师 E2）。 */
-async function noticeNeeded(userId: string, flow: DataFlow | null): Promise<boolean> {
+export async function noticeNeeded(userId: string, flow: DataFlow | null): Promise<boolean> {
   const seen = await getMeta<string>(noticeKey(userId)).catch(() => null);
   return seen !== dataUseNotice(flow).key;
 }
@@ -53,13 +53,26 @@ export function DataUseNoticeBody({ flow }: { flow: DataFlow | null }) {
   );
 }
 
-function DataUseSheet({
+/** 用户点了“知道了”：记下这一版的说明键。 */
+export function rememberNotice(userId: string, flow: DataFlow | null): void {
+  void setMeta(noticeKey(userId), dataUseNotice(flow).key).catch(() => undefined);
+}
+
+const NOTICE_ACTIONS = {
+  voice: { accept: "知道了，开始录音", decline: "先不录" },
+  card: { accept: "知道了，继续", decline: "先不拍" },
+};
+
+export function DataUseSheet({
   open,
+  before = "voice",
   flow,
   onAccept,
   onDecline,
 }: {
   open: boolean;
+  /** 录音前还是拍名片前弹的：只影响两个按钮的字。 */
+  before?: keyof typeof NOTICE_ACTIONS;
   flow: DataFlow | null;
   onAccept: () => void;
   onDecline: () => void;
@@ -72,10 +85,10 @@ function DataUseSheet({
       </div>
       <div className="grid gap-2 border-t border-line pt-3">
         <Button size="lg" block onClick={onAccept}>
-          知道了，开始录音
+          {NOTICE_ACTIONS[before].accept}
         </Button>
         <Button variant="ghost" block onClick={onDecline}>
-          先不录
+          {NOTICE_ACTIONS[before].decline}
         </Button>
       </div>
     </Sheet>
@@ -96,16 +109,18 @@ const GUIDE_TAGS = ["公司和人", "国家城市", "要什么产品", "数量�
 function RecordingScreen({
   exhibitionName,
   target,
+  captureGroupId,
   onDone,
 }: {
   exhibitionName: string;
   target: ItemTarget;
+  captureGroupId: string | null;
   onDone: (done: RecordingDone) => void;
 }) {
   const queue = useDeviceQueue();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const recorder = useRecorder({
-    getContext: () => queue.captureContext(target),
+    getContext: () => queue.captureContext(target, captureGroupId),
     onSaved: (result: RecorderResult) => {
       queue.kick();
       onDone({
@@ -266,10 +281,12 @@ function RecordingScreen({
 
 function TypingScreen({
   target,
+  captureGroupId,
   replaceItemId,
   onDone,
 }: {
   target: ItemTarget;
+  captureGroupId: string | null;
   /** “改为打字”：打的字代替这条录音（首次保存时间不变）。 */
   replaceItemId?: string;
   onDone: (done: CaptureDone) => void;
@@ -292,7 +309,7 @@ function TypingScreen({
         onDone({ kind: "cancelled" });
         return;
       }
-      const item = await queue.saveTyped(text, target);
+      const item = await queue.saveTyped(text, target, captureGroupId);
       onDone({ kind: "saved", item, interrupted: false, durationMs: null });
     } catch {
       setFailed(true);
@@ -397,8 +414,11 @@ export function CaptureFlow({
   online,
   onDone,
   replaceItemId,
+  captureGroupId = null,
 }: {
   replaceItemId?: string;
+  /** 从名片的 06-02 进来时，这一条和那张名片同一组（EA-09）。 */
+  captureGroupId?: string | null;
   mode: CaptureMode | null;
   target: ItemTarget;
   exhibitionName: string;
@@ -439,7 +459,14 @@ export function CaptureFlow({
   );
 
   if (mode === "text" || (mode === "voice" && switchedToText))
-    return <TypingScreen target={target} replaceItemId={replaceItemId} onDone={finish} />;
+    return (
+      <TypingScreen
+        target={target}
+        captureGroupId={captureGroupId}
+        replaceItemId={replaceItemId}
+        onDone={finish}
+      />
+    );
   if (mode !== "voice") return null;
   return (
     <>
@@ -447,13 +474,18 @@ export function CaptureFlow({
         open={stage === "notice"}
         flow={online || dataFlow ? dataFlow : null}
         onAccept={() => {
-          void setMeta(noticeKey(userId), dataUseNotice(dataFlow).key).catch(() => undefined);
+          rememberNotice(userId, dataFlow);
           setStage("capturing");
         }}
         onDecline={() => finish({ kind: "cancelled" })}
       />
       {stage === "capturing" ? (
-        <RecordingScreen exhibitionName={exhibitionName} target={target} onDone={finishRecording} />
+        <RecordingScreen
+          exhibitionName={exhibitionName}
+          target={target}
+          captureGroupId={captureGroupId}
+          onDone={finishRecording}
+        />
       ) : null}
     </>
   );

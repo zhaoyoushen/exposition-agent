@@ -11,14 +11,17 @@
  * 查到已处理按成功；确认没处理显示“没提交成功，请再试一次”，再提交复用同一个编号；查询也失败显示
  * “没能确认是否提交成功”，主按钮“重新确认”只再查一次、不重新提交。文字一直保留在页面上。
  *
+ * 一起记的录音（或打字）和名片是一项（EA-09）：每条一个文字框，一个归属，一起提交。
+ *
  * 从“展会笔记”打开时，第三项“只是展会笔记，不是客户”已选中；改选别的再开始整理就完成分配。
  */
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { setFlashNotice } from "@/lib/flash-notice";
 import { formatShortTime } from "@/lib/lead-title";
-import { KIND_LABEL } from "@/lib/local-queue/labels";
+import { kindsLabel } from "@/lib/local-queue/labels";
 import {
+  groupRecords,
   loadNotes,
   loadPending,
   submitReview,
@@ -94,7 +97,8 @@ export function ReviewPage({ messageId, fromNotes }: { messageId: string; fromNo
         正在读取…
       </p>
     );
-  const index = records.findIndex((item) => item.id === messageId);
+  const groups = groupRecords(records);
+  const index = groups.findIndex((group) => group.some((item) => item.id === messageId));
   if (index < 0)
     return (
       <EmptyState
@@ -103,20 +107,20 @@ export function ReviewPage({ messageId, fromNotes }: { messageId: string; fromNo
         action={<Button onClick={() => router.replace("/inbox")}>回到待处理</Button>}
       />
     );
-  const record = records[index];
-  const next = fromNotes ? null : (records[index + 1] ?? records[0]);
+  const group = groups[index];
+  const next = fromNotes ? null : (groups[index + 1] ?? groups[0]);
   return (
     <ReviewForm
-      key={record.id}
-      record={record}
-      position={fromNotes ? null : `${index + 1} / ${records.length}`}
+      key={group.map((item) => item.id).join()}
+      records={group}
+      position={fromNotes ? null : `${index + 1} / ${groups.length}`}
       zone={zone}
       exhibitionId={current.id}
       account={me?.user_id}
       fromNotes={fromNotes}
       onDone={() => {
         setFlashNotice("已开始整理");
-        if (next && next.id !== record.id) router.replace(`/inbox/review/${next.id}`);
+        if (next && next !== group) router.replace(`/inbox/review/${next[0].id}`);
         else router.replace(fromNotes ? "/inbox/notes" : "/inbox");
       }}
     />
@@ -124,7 +128,7 @@ export function ReviewPage({ messageId, fromNotes }: { messageId: string; fromNo
 }
 
 function ReviewForm({
-  record,
+  records,
   position,
   zone,
   exhibitionId,
@@ -132,7 +136,7 @@ function ReviewForm({
   fromNotes,
   onDone,
 }: {
-  record: PendingRecord;
+  records: PendingRecord[];
   position: string | null;
   zone?: string;
   exhibitionId: string;
@@ -142,7 +146,8 @@ function ReviewForm({
   onDone: () => void;
 }) {
   const router = useRouter();
-  const [text, setText] = useState(record.content);
+  const record = records[0];
+  const [texts, setTexts] = useState(() => records.map((item) => item.content));
   const [choice, setChoice] = useState<Choice>(fromNotes ? "note" : "new");
   const [customer, setCustomer] = useState<ChosenCustomer | null>(null);
   const [picking, setPicking] = useState(false);
@@ -151,10 +156,11 @@ function ReviewForm({
   // 一次用户操作一个编号；新客户的 ID 也是这次操作生成的（重试复用，不会建出两位客户）。
   const submission = useMemo(() => createSubmission(), []);
   const [newLeadId] = useState(() => crypto.randomUUID());
-  const check = checkRecordText(text);
-  const over = !check.ok && check.reason === "too_long" ? check.over : 0;
+  const valid = texts.every((text) => checkRecordText(text).ok);
+  const hasCard = records.some((item) => item.capture_kind === "card");
+  // 只有一条录音或打字时照旧，不加小标题。
+  const titled = hasCard || records.length > 1;
   const busy = outcome.kind === "submitting" || outcome.kind === "checking";
-  const edited = text !== record.content;
 
   function target(): ReviewTarget | null {
     if (choice === "note") return { target: "note" };
@@ -163,7 +169,7 @@ function ReviewForm({
   }
 
   async function submit() {
-    if (busy || !check.ok) return;
+    if (busy || !valid) return;
     const chosen = target();
     if (!chosen) {
       setMissingCustomer(true);
@@ -172,7 +178,12 @@ function ReviewForm({
     }
     setOutcome({ kind: "submitting" });
     const result = await submitWithReceipt(submission, (id) =>
-      submitReview(id, { id: record.id, content: text }, chosen, account),
+      submitReview(
+        id,
+        records.map((item, i) => ({ id: item.id, content: texts[i] })),
+        chosen,
+        account,
+      ),
     );
     if (result.status === "succeeded" || result.status === "confirmed") return onDone();
     if (result.status === "rejected")
@@ -212,7 +223,8 @@ function ReviewForm({
           {position ? <span className="text-meta text-muted">{position}</span> : null}
         </div>
         <p className="m-0 text-meta text-muted">
-          {formatShortTime(record.captured_at, zone)} · {KIND_LABEL[record.capture_kind]}
+          {formatShortTime(record.captured_at, zone)} ·{" "}
+          {kindsLabel(records.map((item) => item.capture_kind))}
           {record.created_by_name ? ` · 录入人 ${record.created_by_name}` : null}
         </p>
         {outcome.kind === "rejected" ? (
@@ -228,31 +240,29 @@ function ReviewForm({
             {outcome.reason}改过的文字还在这一页。
           </Banner>
         ) : null}
-        <label htmlFor="review-text" className="sr-only">
-          记录文字
-        </label>
-        <textarea
-          id="review-text"
-          value={text}
-          readOnly={busy}
-          onChange={(event) => setText(event.target.value)}
-          rows={8}
-          className="w-full rounded-md border border-line-strong bg-surface p-3 text-body text-ink"
-        />
-        <div className="flex items-center justify-between text-meta">
-          <span className="text-muted">识别有误直接改。改好后 AI 才开始整理。</span>
-          <span className={cx("font-num tabular-nums", over ? "text-alert-ink" : "text-muted")}>
-            {textLength(text)} 字
+        {records.map((item, i) => (
+          <RecordText
+            key={item.id}
+            record={item}
+            id={i === 0 ? "review-text" : `review-text-${i}`}
+            titled={titled}
+            text={texts[i]}
+            busy={busy}
+            onChange={(value) => setTexts((all) => all.map((old, j) => (j === i ? value : old)))}
+          />
+        ))}
+
+        <div className="flex items-center justify-between gap-2 text-meta">
+          <span className="text-muted">
+            识别有误直接改。改好后 AI 才开始整理。
+            {hasCard ? "名片照片识别后已删除，这里只有文字。" : null}
           </span>
+          {titled ? null : (
+            <span className={cx("font-num tabular-nums", valid ? "text-muted" : "text-alert-ink")}>
+              {textLength(texts[0])} 字
+            </span>
+          )}
         </div>
-        {over ? (
-          <p role="alert" className="m-0 text-meta text-alert-ink">
-            {overLimitMessage(over)}
-          </p>
-        ) : null}
-        {edited ? (
-          <OriginalText original={record.original_content} id={`review-original-${record.id}`} />
-        ) : null}
 
         <fieldset className="m-0 grid gap-2 border-0 p-0" disabled={busy}>
           <legend className="mb-1 text-body font-semibold text-ink">这段记录属于</legend>
@@ -320,7 +330,7 @@ function ReviewForm({
           <Button
             size="lg"
             loading={busy}
-            disabled={!check.ok}
+            disabled={!valid}
             onClick={() => void (unknown ? recheck() : submit())}
             className="whitespace-nowrap"
           >
@@ -339,6 +349,55 @@ function ReviewForm({
         }}
       />
     </>
+  );
+}
+
+const TEXT_TITLE: Record<PendingRecord["capture_kind"], string> = {
+  voice: "录音转写的文字",
+  text: "打字的内容",
+  card: "名片上识别出的文字",
+};
+
+/** 一条记录的文字框；`titled` 时标题写清来源（25-07、25-08）。 */
+function RecordText({
+  record,
+  id,
+  titled,
+  text,
+  busy,
+  onChange,
+}: {
+  record: PendingRecord;
+  id: string;
+  titled: boolean;
+  text: string;
+  busy: boolean;
+  onChange: (value: string) => void;
+}) {
+  const check = checkRecordText(text);
+  const over = !check.ok && check.reason === "too_long" ? check.over : 0;
+  return (
+    <div className="grid gap-1.5">
+      <label htmlFor={id} className={titled ? "text-body font-semibold text-ink" : "sr-only"}>
+        {titled ? TEXT_TITLE[record.capture_kind] : "记录文字"}
+      </label>
+      <textarea
+        id={id}
+        value={text}
+        readOnly={busy}
+        onChange={(event) => onChange(event.target.value)}
+        rows={titled ? 6 : 8}
+        className="w-full rounded-md border border-line-strong bg-surface p-3 text-body text-ink"
+      />
+      {over ? (
+        <p role="alert" className="m-0 text-meta text-alert-ink">
+          {overLimitMessage(over)}
+        </p>
+      ) : null}
+      {text !== record.content ? (
+        <OriginalText original={record.original_content} id={`review-original-${record.id}`} />
+      ) : null}
+    </div>
   );
 }
 

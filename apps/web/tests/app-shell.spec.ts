@@ -454,7 +454,7 @@ test("已登录打开首页直接到记录页；展期内自动选中当天的�
   await expect(page.getByRole("status").filter({ hasText: "已全部上传" })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "主导航" });
   await expect(nav.getByRole("link", { name: "记录" })).toHaveAttribute("aria-current", "page");
-  // EA-17 记录首页：“说一位客户”大按钮和“打字记录”；EA-09 之前没有“拍名片”。
+  // EA-17 记录首页：“说一位客户”大按钮和“打字记录”；没配置名片识别时没有“拍名片”（EA-09）。
   await expect(page.getByRole("button", { name: /说一位客户/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
   await expectBottomBar(page, nav);

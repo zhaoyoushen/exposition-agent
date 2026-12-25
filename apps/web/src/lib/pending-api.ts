@@ -16,6 +16,8 @@ export type PendingRecord = {
   content: string;
   original_content: string;
   capture_kind: "voice" | "text" | "card";
+  /** 和名片一起记的那一条同组（EA-09）；旧服务器没有这一项。 */
+  capture_group_id?: string | null;
   captured_at: string;
   captured_at_corrected?: boolean;
   created_by: string;
@@ -24,6 +26,21 @@ export type PendingRecord = {
   is_mine: boolean;
   resolution: "needs_selection" | "note" | "customer";
 };
+
+/**
+ * 一起记的录音（或打字）和名片算待处理里的一项（Designer 2026-12-25）。组的位置是组里最早那条的位置，
+ * 组内先说的或打的、后名片。没有组编号的各自一项。
+ */
+export function groupRecords(records: PendingRecord[]): PendingRecord[][] {
+  const groups = new Map<string, PendingRecord[]>();
+  for (const record of records) {
+    const key = record.capture_group_id ?? record.id;
+    groups.set(key, [...(groups.get(key) ?? []), record]);
+  }
+  return [...groups.values()].map((group) =>
+    group.sort((a, b) => Number(a.capture_kind === "card") - Number(b.capture_kind === "card")),
+  );
+}
 
 export type PendingCustomer = {
   lead_id: string;
@@ -68,12 +85,12 @@ export type ReviewTarget =
   { target: "new"; lead_id: string } | { target: "existing"; lead_id: string } | { target: "note" };
 
 /**
- * 提交核对后的文字。`requestId` 由调用方的 `createSubmission()` 给出，重试复用。
+ * 提交核对后的文字（一项里的全部记录一起提交，进同一位客户）。`requestId` 由调用方的 `createSubmission()` 给出，重试复用。
  * `account`：打开这一页时登录的账号；别的标签页换了账号时什么都不发（D1，见 `apiRequest`）。
  */
 export function submitReview(
   requestId: string,
-  record: { id: string; content: string },
+  records: { id: string; content: string }[],
   choice: ReviewTarget,
   account?: string,
 ): Promise<unknown> {
@@ -83,7 +100,7 @@ export function submitReview(
       method: "POST",
       body: JSON.stringify({
         request_id: requestId,
-        records: [{ message_id: record.id, content: record.content }],
+        records: records.map(({ id, content }) => ({ message_id: id, content })),
         ...choice,
       }),
     },
