@@ -67,6 +67,27 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
  */
 export const AUTH_STORAGE_KEY = "ea-auth-session";
 
+/**
+ * auth-js 存 PKCE code verifier 的键（EA-SEC-06）。2.116.0 有三种：`<键>-code-verifier`（最近一次）、
+ * `<键>-flow-<编号>-code-verifier`（每次注册、找回密码、重新发送各一个）、`<键>-flows-code-verifier`（编号索引）。
+ */
+function isVerifierKey(key: string): boolean {
+  return key.startsWith(`${AUTH_STORAGE_KEY}-`) && key.endsWith("-code-verifier");
+}
+
+/**
+ * 退出时删掉所有 verifier。按键名删，不看 auth-js 的索引：两个标签页同时发起时索引会漏掉一个
+ * （auth-js 源码 `storePKCEVerifier` 的说明），离线退出时 auth-js 根本没机会清。
+ */
+export function removeStoredVerifiers(storage: Storage | undefined = safeLocalStorage()): void {
+  if (!storage) return;
+  try {
+    for (const key of Object.keys(storage)) if (isVerifierKey(key)) storage.removeItem(key);
+  } catch {
+    // 存储读写不了：verifier 单独不能登录，不影响退出。
+  }
+}
+
 /** supabase-js 默认存储键（改成固定键之前用的）：`sb-<主机名第一段>-auth-token`，PKCE 时还有 `-code-verifier`。 */
 const LEGACY_AUTH_KEY = /^sb-.+-auth-token(-code-verifier)?$/;
 
@@ -120,7 +141,10 @@ export function getSupabase(): SupabaseClient {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: true,
+      // EA-SEC-06：任何页面都不从地址里读登录凭证（implicit 的 #access_token、PKCE 的 ?code= 都不读）。
+      // 注册确认和找回密码只用邮件里的验证码（verifyOtp）。
+      flowType: "pkce",
+      detectSessionInUrl: false,
       storageKey: AUTH_STORAGE_KEY,
     },
     global: { fetch: authFetch },

@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import base from "./playwright.config";
 
 /**
- * 邀请流程（EA-03、EA-03b）的端到端测试：tests/team-invites*.spec.ts，真实后端 + 本机 Supabase + Mailpit。
+ * 邀请流程（EA-03、EA-03b）和邮件验证码（EA-SEC-06，tests/auth-codes.spec.ts）的端到端测试：
+ * tests/team-invites*.spec.ts，真实后端 + 本机 Supabase + Mailpit。
  *
  *   TEST_LOCAL_SUPABASE=1 npx playwright test -c playwright.invites.config.ts --project=edge
  *
@@ -21,7 +22,7 @@ process.env.E2E_RUN_ID ||= randomUUID().slice(0, 6);
 
 export default defineConfig({
   ...base,
-  testMatch: ["team-invites*.spec.ts"],
+  testMatch: ["team-invites*.spec.ts", "auth-codes.spec.ts"],
   testIgnore: [],
   forbidOnly: !!process.env.CI,
   globalTeardown: "./tests/support/invites-teardown.ts",

@@ -230,7 +230,8 @@ max_frequency = "1s"
 # Number of characters used in the email OTP.
 otp_length = 6
 # Number of seconds before the email OTP expires (defaults to 1 hour).
-otp_expiry = 3600
+# EA-SEC-06：注册确认和找回密码的验证码 10 分钟有效；云端项目要设成同样的值（deploy/README.md）。
+otp_expiry = 600
 
 # Use a production-ready SMTP server
 # [auth.email.smtp]
@@ -242,10 +243,14 @@ otp_expiry = 3600
 # admin_email = "admin@email.com"
 # sender_name = "Admin"
 
-# Uncomment to customize email template
-# [auth.email.template.invite]
-# subject = "You have been invited"
-# content_path = "./supabase/templates/invite.html"
+# EA-SEC-06：确认和找回密码的邮件只有验证码，没有链接（同一封邮件里两者共用一个凭证）。
+[auth.email.template.confirmation]
+subject = "展会线索助手：注册验证码"
+content_path = "./supabase/templates/confirmation.html"
+
+[auth.email.template.recovery]
+subject = "展会线索助手：找回密码的验证码"
+content_path = "./supabase/templates/recovery.html"
 
 # Uncomment to customize notification email template
 # [auth.email.notification.password_changed]

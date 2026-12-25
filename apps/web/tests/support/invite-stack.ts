@@ -251,6 +251,34 @@ export async function mailFor(request: APIRequestContext, email: string) {
   };
 }
 
+/**
+ * 某个收件人的验证码邮件（EA-SEC-06），最新的在前；等到至少 `atLeast` 封为止。
+ * 用 Node 的 fetch 读：验证码是登录凭证，不进 Playwright 的 trace。
+ */
+export async function codeMails(email: string, atLeast: number) {
+  const mail = stackStatus().MAILPIT_URL ?? stackStatus().INBUCKET_URL;
+  const query = encodeURIComponent(`to:"${email}"`);
+  let ids: string[] = [];
+  await expect
+    .poll(
+      async () => {
+        const found = await (await fetch(`${mail}/api/v1/search?query=${query}`)).json();
+        ids = found.messages.map((m: { ID: string }) => m.ID);
+        return ids.length;
+      },
+      { timeout: 30_000, intervals: [100, 200, 500] },
+    )
+    .toBeGreaterThanOrEqual(atLeast);
+  return Promise.all(
+    ids.map(async (id) => {
+      const html = (await (await fetch(`${mail}/api/v1/message/${id}`)).json()).HTML as string;
+      const code = html.match(/\b\d{6}\b/)?.[0];
+      if (!code) throw new Error("no six-digit code in the mail");
+      return { html, code };
+    }),
+  );
+}
+
 /** 从邀请页（15-14）走注册，停在“去邮箱确认，再回到这一页”（15-15）。 */
 export async function registerFromInvite(page: Page, email: string, password: string) {
   await page.getByRole("link", { name: "还没有账号，先注册" }).click();
