@@ -2,7 +2,8 @@
 
 在 backend/ 下运行：``python tests/age_auth_code.py <email> <confirmation|recovery> <seconds>``。
 
-GoTrue 用 ``auth.users.<种类>_sent_at`` 加 ``otp_expiry`` 判断过期。只改 ``@example.test`` 邮箱的一行；
+GoTrue 用 ``auth.users.<种类>_sent_at`` 加 ``otp_expiry`` 判断过期。
+只改 ``@example.test`` 邮箱的一行；
 连接经 ``local_stack.connect_local``，只到 ``supabase status`` 报告的本机栈（EA-SEC-05）。
 没有正好改到一行时退出码 1。
 """

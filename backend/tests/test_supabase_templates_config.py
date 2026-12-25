@@ -1,6 +1,7 @@
 """EA-SEC-06 守卫：config.toml 引用的邮件模板在仓库里，也会进集成测试栈。不需要数据库。
 
-模板文件缺失时 Supabase CLI 拒绝加载整份配置（``Invalid config for … content_path``），测试栈起不来；
+模板文件缺失时 Supabase CLI 拒绝加载整份配置（``Invalid config for … content_path``），
+测试栈起不来；
 邮件里出现链接则会让验证码失效（两者共用一个凭证），所以两件事都在这里检查。
 """
 

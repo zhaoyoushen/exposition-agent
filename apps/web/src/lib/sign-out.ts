@@ -14,6 +14,7 @@
  * 最后登录的账号 `last_session_user`，以及已删除的内容清单和提醒标记（`clearAccountRecords`）。主动退出就是“这台手机不再给这个人用”，这些不该留给下一个人；
  * 被动的登录过期不删（还是同一个人，重新登录后要接着用）。删不掉（存储坏了）不影响退出。
  */
+import { clearRecoveryMark } from "./email-code";
 import { clearAccountRecords, deleteMeta, getMeta } from "./local-queue/store";
 import {
   AUTH_STORAGE_KEY,
@@ -85,6 +86,8 @@ export async function signOutWithStatus(): Promise<{ failure: string | null; off
   removeLegacyAuthKeys();
   // 不管会话是 auth-js 删的还是上面直接删的，PKCE 的 verifier 都一起清（EA-SEC-06）。
   removeStoredVerifiers();
+  // 直接删存储时没有 SIGNED_OUT 事件，标记要在这里清。
+  clearRecoveryMark();
   if (userId) await forgetAccount(userId).catch(() => undefined);
   return { failure: null, offline };
 }

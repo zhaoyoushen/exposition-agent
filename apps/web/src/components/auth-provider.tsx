@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
+import { clearRecoveryMark } from "@/lib/email-code";
 import { getSupabase } from "@/lib/supabase";
 
 const AuthContext = createContext<{
@@ -23,7 +24,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async function init() {
       try {
         const auth = getSupabase().auth;
-        const { data } = auth.onAuthStateChange((_event, session) => {
+        const { data } = auth.onAuthStateChange((event, session) => {
+          // 任何方式的退出（主动、登录过期、别的标签页）都收回“可以设置新密码”（EA-SEC-06）。
+          if (event === "SIGNED_OUT") clearRecoveryMark();
           if (active) setState({ session, loading: false, error: null });
         });
         unsubscribe = () => data.subscription.unsubscribe();

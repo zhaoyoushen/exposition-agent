@@ -24,18 +24,6 @@ const confirm = (extra: Partial<Extract<JoinViewState, { kind: "confirm" }>> = {
 const joinStates: Record<string, JoinViewState> = {
   "join-opening": { kind: "opening" },
   "join-signed-out": { kind: "signed-out" }, // 15-14
-  "join-awaiting-email": { kind: "awaiting-email", email: "lena.vogt@example.com" }, // 15-15
-  "join-awaiting-unconfirmed": {
-    kind: "awaiting-email",
-    email: "lena.vogt@example.com",
-    banner: { kind: "unconfirmed" },
-  }, // 15-16
-  "join-awaiting-rejected": {
-    kind: "awaiting-email",
-    email: "lena.vogt@example.com",
-    banner: { kind: "rejected" },
-  },
-  "join-awaiting-busy": { kind: "awaiting-email", email: "lena.vogt@example.com", busy: true },
   "join-checking": { kind: "checking" }, // 15-01
   "join-check-failed": { kind: "check-failed", reason: "network" }, // 15-06
   "join-check-failed-server": { kind: "check-failed", reason: "server" }, // 15-06
