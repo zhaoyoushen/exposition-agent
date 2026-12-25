@@ -252,6 +252,16 @@ describe("名片（EA-09）", () => {
     expect(new Set(keys).size).toBe(5);
   });
 
+  it("给不出服务商名字但在境外：面板小字和说明都照样写会传到境外", () => {
+    const unnamed = { ...abroad, name: "" };
+    expect(cardPhotoLine(unnamed)).toBe(
+      "照片会发给识别服务商认出上面的文字，服务器不保留照片。这家服务商在中国大陆以外，照片会传到境外。",
+    );
+    expect(dataUseNotice({ ...base, card: unnamed }).paragraphs[2]).toContain(
+      "名片照片会发给识别服务商，认出上面的文字。这家服务商在中国大陆以外，照片会传到境外。识别服务商那边怎么处理，按它自己的条款。",
+    );
+  });
+
   it("标签：名片写“识别失败”，没认出文字和录音一样", () => {
     const failed = { captureKind: "card", state: "transcribe_failed" } as const;
     const chip = (values: Partial<LocalItem>) => syncRow(item(values), ctx(T0), ZONE).chip.text;
