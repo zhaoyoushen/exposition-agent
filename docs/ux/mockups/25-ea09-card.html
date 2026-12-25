@@ -437,9 +437,9 @@ body {
         <div class="today"><div><b>14</b>今天已记</div><div><b>5</b>等你处理</div><div><b>9</b>已确认</div></div>
         <div class="capture"><span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><strong>说一位客户</strong><span>点一下开始，说完再点一下</span></div>
       </div>
-      <div class="sheet-scrim"><div class="sheet" role="dialog" aria-labelledby="sh-t-1"><div class="grab"></div><div class="sh"><h2 id="sh-t-1">拍名片</h2><button class="btn ghost" type="button">关闭</button></div><div style="display:grid;gap:8px"><button class="btn primary block" type="button">拍照</button><button class="btn secondary block" type="button">从相册选</button></div><p class="fineprint">照片会发给识别服务商认出上面的文字，服务器不保留照片。</p></div></div>
+      <div class="sheet-scrim"><div class="sheet" role="dialog" aria-labelledby="sh-t-1"><div class="grab"></div><div class="sh"><h2 id="sh-t-1">拍名片</h2><button class="btn ghost" type="button">关闭</button></div><div style="display:grid;gap:8px"><button class="btn primary block" type="button">拍照</button><button class="btn secondary block" type="button">从相册选</button></div><p class="fineprint">照片会发给示例识别服务认出上面的文字，服务器不保留照片。这家服务商在中国大陆以外，照片会传到境外。</p></div></div>
     </div>
-    <p class="frame-caption">点“拍名片”打开的面板（记录首页和“补充一条”都用它）：“拍照”直接打开系统相机的后置镜头，“从相册选”打开手机相册。打开时焦点在“关闭”。在相机或相册里取消：面板关上，回到原处，不出提示。</p>
+    <p class="frame-caption">点“拍名片”打开的面板（记录首页和“补充一条”都用它）：“拍照”直接打开系统相机的后置镜头，“从相册选”打开手机相册。打开时焦点在“关闭”。在相机或相册里取消：面板关上，回到原处，不出提示。最下面的小字跟着服务器给的数据去向写，这里画的是有名字、在中国大陆以外的写法，“示例识别服务”是占位；在中国大陆时没有最后一句，给不出名字时写“识别服务商”，在本应用自己的服务器上识别时写“照片上传到本应用的服务器认出上面的文字，服务器不保留照片。”（states.md §2.1）。</p>
   </div>
 
   <!-- 02 拍名片面板 · 图片用不了 -->
@@ -454,9 +454,9 @@ body {
         <div class="today"><div><b>14</b>今天已记</div><div><b>5</b>等你处理</div><div><b>9</b>已确认</div></div>
         <div class="capture"><span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><strong>说一位客户</strong><span>点一下开始，说完再点一下</span></div>
       </div>
-      <div class="sheet-scrim"><div class="sheet" role="dialog" aria-labelledby="sh-t-2"><div class="grab"></div><div class="sh"><h2 id="sh-t-2">拍名片</h2><button class="btn ghost" type="button">关闭</button></div><p class="err-text" role="alert">这个文件不是图片，请换一张。</p><div style="display:grid;gap:8px"><button class="btn primary block" type="button">拍照</button><button class="btn secondary block" type="button">从相册选</button></div><p class="fineprint">照片会发给识别服务商认出上面的文字，服务器不保留照片。</p></div></div>
+      <div class="sheet-scrim"><div class="sheet" role="dialog" aria-labelledby="sh-t-2"><div class="grab"></div><div class="sh"><h2 id="sh-t-2">拍名片</h2><button class="btn ghost" type="button">关闭</button></div><p class="err-text" role="alert">这个文件不是图片，请换一张。</p><div style="display:grid;gap:8px"><button class="btn primary block" type="button">拍照</button><button class="btn secondary block" type="button">从相册选</button></div><p class="fineprint">照片会发给示例识别服务认出上面的文字，服务器不保留照片。这家服务商在中国大陆以外，照片会传到境外。</p></div></div>
     </div>
-    <p class="frame-caption">选的文件读不了或不是图片：面板留着，红色一行说明。转成 JPEG 失败时这一行写“这张照片处理不了，请重拍。”；压缩后仍然太大时写“这张照片太大，处理不了。请重拍，或换一张。”。再选一张时这一行去掉。</p>
+    <p class="frame-caption">选的文件读不了或不是图片：面板留着，红色一行说明。转成 JPEG 失败时这一行写“这张照片处理不了，请重拍。”；重新编码后仍超过 5 MB 时写“这张照片太大，处理不了。请重拍，或换一张。”。再选一张时这一行去掉。</p>
   </div>
 
   <!-- 03 名片已存到手机 · 已识别 -->
@@ -747,9 +747,9 @@ body {
   <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
 </div>
       <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
-      <div class="sheet-scrim"><div class="sheet tall dd" role="dialog" aria-labelledby="dd-t-19"><div class="grab"></div><h2 id="dd-t-19" tabindex="-1">记下的内容会去哪里</h2><div class="dd-body" tabindex="0" role="region" aria-label="说明正文"><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。示例识别服务那边怎么处理，按它自己的条款。</p><p>写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称会发给 OpenRouter 的 AI 模型；客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div><div class="dd-acts"><button class="btn primary block" type="button">知道了，开始录音</button><button class="btn ghost block" type="button">先不录</button></div></div></div>
+      <div class="sheet-scrim"><div class="sheet tall dd" role="dialog" aria-labelledby="dd-t-19"><div class="grab"></div><h2 id="dd-t-19" tabindex="-1">记下的内容会去哪里</h2><div class="dd-body" tabindex="0" role="region" aria-label="说明正文"><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。这家服务商在中国大陆以外，照片会传到境外。示例识别服务那边怎么处理，按它自己的条款。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。</p><p>写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称会发给 OpenRouter 的 AI 模型；客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div><div class="dd-acts"><button class="btn primary block" type="button">知道了，开始录音</button><button class="btn ghost block" type="button">先不录</button></div></div></div>
     </div>
-    <p class="frame-caption">点“说一位客户”时出现的面板，加了名片和跟进邮件两段（21-12）。两段在“文字会发给……”后面，这里要往下滚才看得到，全文见下一屏。名片一段算进“看过的版本”：名片识别打开，或换了识别服务商以后，每个人在下一次录音或拍名片前再看到一次。邮件一段不算，第一次写邮件之前不弹。拍名片前的样子见第 23 屏。</p>
+    <p class="frame-caption">点“说一位客户”时出现的面板，加了名片和跟进邮件两段（21-12）。两段在“文字会发给……”后面，这里要往下滚才看得到，全文见下一屏。名片一段算进“看过的版本”：名片识别打开，识别服务商换了名字、境内外变了，或换成本应用的服务器以后，每个人在下一次录音或拍名片前再看到一次。邮件一段不算，第一次写邮件之前不弹。拍名片前的样子见第 23 屏。</p>
   </div>
 
   <!-- 20 数据去向说明 · “我的”里的页面 -->
@@ -757,9 +757,9 @@ body {
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
       <nav class="backbar" aria-label="返回"><a href="#">这台手机</a></nav>
-      <div class="scroll"><div class="dup"><h1>记下的内容会去哪里</h1><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。示例识别服务那边怎么处理，按它自己的条款。</p><p>写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称会发给 OpenRouter 的 AI 模型；客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div></div>
+      <div class="scroll"><div class="dup"><h1>记下的内容会去哪里</h1><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。这家服务商在中国大陆以外，照片会传到境外。示例识别服务那边怎么处理，按它自己的条款。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。</p><p>写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称会发给 OpenRouter 的 AI 模型；客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div></div>
     </div>
-    <p class="frame-caption">“我的 › 这台手机 › 数据去向说明”：和面板同一份文字。名片一段只在名片识别可用时显示。服务商的名字按服务器给的写，这里的“示例识别服务”是占位，不是真实的服务商。</p>
+    <p class="frame-caption">“我的 › 这台手机 › 数据去向说明”：和面板同一份文字。名片一段只在名片识别可用时显示。服务商的名字按服务器给的写，这里的“示例识别服务”是占位，不是真实的服务商。名片一段画的是有名字、在中国大陆以外的写法，其他三种见 states.md §1.2。</p>
   </div>
 
   <!-- 21 名片已存到手机 · 暂时识别不了 -->
@@ -800,9 +800,9 @@ body {
   <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
 </div>
       <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
-      <div class="sheet-scrim"><div class="sheet tall dd" role="dialog" aria-labelledby="dd-t-23"><div class="grab"></div><h2 id="dd-t-23" tabindex="-1">记下的内容会去哪里</h2><div class="dd-body" tabindex="0" role="region" aria-label="说明正文"><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。示例识别服务那边怎么处理，按它自己的条款。</p><p>写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称会发给 OpenRouter 的 AI 模型；客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div><div class="dd-acts"><button class="btn primary block" type="button">知道了，继续</button><button class="btn ghost block" type="button">先不拍</button></div></div></div>
+      <div class="sheet-scrim"><div class="sheet tall dd" role="dialog" aria-labelledby="dd-t-23"><div class="grab"></div><h2 id="dd-t-23" tabindex="-1">记下的内容会去哪里</h2><div class="dd-body" tabindex="0" role="region" aria-label="说明正文"><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。这家服务商在中国大陆以外，照片会传到境外。示例识别服务那边怎么处理，按它自己的条款。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。</p><p>写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称会发给 OpenRouter 的 AI 模型；客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div><div class="dd-acts"><button class="btn primary block" type="button">知道了，继续</button><button class="btn ghost block" type="button">先不拍</button></div></div></div>
     </div>
-    <p class="frame-caption">在“拍名片”面板里点“拍照”或“从相册选”，还没看过当前版本的说明时，先出这个面板，换掉“拍名片”面板。正文和第 19 屏一样，只有两个按钮不同。“知道了，继续”直接进刚才选的相机或相册；“先不拍”、Esc 和点遮罩都关掉面板、回到原处，下次拍之前还会出现。</p>
+    <p class="frame-caption">在“拍名片”面板里点“拍照”或“从相册选”，还没看过当前版本的说明时，先出这个面板，换掉“拍名片”面板。正文和第 19 屏一样，只有两个按钮不同。“知道了，继续”直接进刚才选的相机或相册，打开的动作在这次点按里同步发起，不等“已看过”的标记存好；“先不拍”、Esc 和点遮罩都关掉面板、回到原处，下次拍之前还会出现。</p>
   </div>
 
   <!-- 24 不一致 · 只读查看者 -->
