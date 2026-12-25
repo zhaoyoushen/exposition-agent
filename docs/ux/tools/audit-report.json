@@ -2655,6 +2655,28 @@
     "truncated": []
   },
   {
+    "file": "25-ea09-card.html",
+    "frame": 23,
+    "viewport": "360x640",
+    "shot": "screenshots/states/25-ea09-card-23-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "25-ea09-card.html",
+    "frame": 24,
+    "viewport": "360x640",
+    "shot": "screenshots/states/25-ea09-card-24-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "26-ea-sec-06-reset-callback.html",
     "frame": 1,
     "viewport": "360x640",
@@ -2890,6 +2912,17 @@
     "frame": 22,
     "viewport": "360x640",
     "shot": "screenshots/states/26-ea-sec-06-reset-callback-22-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "26-ea-sec-06-reset-callback.html",
+    "frame": 23,
+    "viewport": "360x640",
+    "shot": "screenshots/states/26-ea-sec-06-reset-callback-23-360x640.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
@@ -5546,6 +5579,28 @@
     "truncated": []
   },
   {
+    "file": "25-ea09-card.html",
+    "frame": 23,
+    "viewport": "390x844",
+    "shot": "screenshots/states/25-ea09-card-23-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "25-ea09-card.html",
+    "frame": 24,
+    "viewport": "390x844",
+    "shot": "screenshots/states/25-ea09-card-24-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "26-ea-sec-06-reset-callback.html",
     "frame": 1,
     "viewport": "390x844",
@@ -5781,6 +5836,17 @@
     "frame": 22,
     "viewport": "390x844",
     "shot": "screenshots/states/26-ea-sec-06-reset-callback-22-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "26-ea-sec-06-reset-callback.html",
+    "frame": 23,
+    "viewport": "390x844",
+    "shot": "screenshots/states/26-ea-sec-06-reset-callback-23-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],

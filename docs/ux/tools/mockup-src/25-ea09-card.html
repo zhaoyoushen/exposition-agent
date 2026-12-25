@@ -73,6 +73,7 @@
   .conflict .opt span { min-width: 0; overflow-wrap: anywhere; }
   .conflict .opt small { flex-shrink: 0; }
   .conflict .more { width: 100%; margin-top: 12px; text-align: left; justify-content: space-between; }
+  .readonly { background: #e6eae7; border-radius: var(--radius-m); padding: 12px 14px; font-size: 15px; color: var(--ink-2); margin: 8px 0; }
   .conflict .own, .field .note { margin: 6px 2px 0; font-size: 14px; color: var(--ink-2); }
   .conflict .opt small { align-self: flex-start; line-height: 1.6; }
   .conflict .opt { min-height: 48px; }
@@ -199,7 +200,7 @@
       {{CTX:ok:已全部上传}}
       <div class="scroll">
         <div class="section-h" style="margin-top:6px"><h2>需要重试</h2><span>2</span></div>
-        <ul class="list"><li class="row"><span class="title">未命名客户 · 名片</span><span class="chip fail">没认出文字</span><span class="meta"><span class="num">10:19</span><span>照片可能太暗或反光</span></span><span class="row-act"><button class="btn primary" type="button">重拍</button><button class="btn ghost" type="button">手动填写</button></span></li><li class="row"><span class="title">未命名客户 · 名片</span><span class="chip fail">识别失败</span><span class="meta"><span class="num">10:12</span><span>照片还在这台手机上，不用重拍</span></span><span class="row-act"><button class="btn primary" type="button">重新识别</button><button class="btn ghost" type="button">手动填写</button></span></li></ul>
+        <ul class="list"><li class="row"><span class="title">未命名客户 · 名片</span><span class="chip fail">没认出文字</span><span class="meta"><span class="num">10:19</span><span>照片可能太暗或反光</span></span><span class="row-act"><button class="btn primary" type="button">重拍</button><button class="btn ghost" type="button">改为打字</button></span></li><li class="row"><span class="title">未命名客户 · 名片</span><span class="chip fail">识别失败</span><span class="meta"><span class="num">10:12</span><span>照片还在这台手机上，不用重拍</span></span><span class="row-act"><button class="btn primary" type="button">重新识别</button><button class="btn ghost" type="button">改为打字</button></span></li></ul>
         <div class="section-h"><h2>核对文字</h2><span>2 · 看一眼再整理</span></div>
         <ul class="list"><li class="row"><span class="title">未命名客户</span><span class="chip review">待核对</span><span class="excerpt">德国汉堡的 Nordlicht 公司，Lena，做进口批发……</span><span class="meta"><span class="num">10:14</span><span>录音 0:55 + 名片</span></span></li>
         <li class="row"><span class="title">未命名客户</span><span class="chip review">待核对</span><span class="excerpt">Marco Ruiz，Casa Brisa，Valencia……</span><span class="meta"><span class="num">10:08</span><span>名片</span></span></li></ul>
@@ -208,7 +209,7 @@
       </div>
       {{TABBAR:inbox:4}}
     </div>
-    <p class="frame-caption">待处理里的名片。没认出文字：重拍，或手动填写。识别失败（超时、服务不可用）：照片还在，重新识别就行。处理中写“识别中”。名片和录音同一位客户时是一项，类型写“录音 0:55 + 名片”（打字时“打字 + 名片”）。</p>
+    <p class="frame-caption">待处理里的名片。没认出文字：重拍，或改为打字。识别失败（超时、服务不可用）：照片还在，重新识别就行。名片识别没有配置时标签也是“识别失败”，说明写“名片识别暂时用不了，请稍后再试。”，按钮同识别失败，没有“重拍”。处理中写“识别中”。名片和录音同一位客户时是一项，类型写“录音 0:55 + 名片”（打字时“打字 + 名片”）。</p>
   </div>
 
   <!-- 07 核对文字 · 录音和名片 -->
@@ -253,7 +254,7 @@
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button">稍后</button><button class="btn primary" type="button">确认归属</button></div></div>
     </div>
-    <p class="frame-caption">同组后到（states.md §2 的规则，原来没画）：录音先归到了 Lena Vogt，名片后来才传上来，单独成一项，已经选好同一位客户。要用户点“确认归属”，不自动分配；也可以换一位或改选新客户。</p>
+    <p class="frame-caption">同组后到（states.md §2 的规则，原来没画）：录音先归到了 Lena Vogt，名片后来才传上来，单独成一项，已经选好同一位客户。要用户点“确认归属”，不自动分配；也可以换一位或改选新客户。点了以后同时开始整理，和“文字没问题，开始整理”一样。</p>
   </div>
 
   <!-- 10 1 处不一致 -->
@@ -329,7 +330,7 @@
       </div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button">存草稿</button><button class="btn primary" type="button">确认客户资料</button></div></div>
     </div>
-    <p class="frame-caption">用户在下面的“城市”里填了第三个值：两行都不选中，下面一行小字。再点某一行，字段就换回那个值，小字去掉。</p>
+    <p class="frame-caption">用户在下面的“城市”里填了第三个值：两行都不选中，下面一行小字。再点某一行，字段就换回那个值，小字去掉。邮箱、电话、职位的值是“联系方式”“备注”里的一段文字，判断和替换的办法见 states.md §3.2。</p>
   </div>
 
   <!-- 14 6 处不一致 · 长内容 -->
@@ -419,15 +420,15 @@
     <p class="frame-caption">备注加上名片的内容会超过 2000 字时：放不下的那几项不写进去，备注下面一行小字列出是哪几项。只列没写进去的。</p>
   </div>
 
-  <!-- 19 数据去向说明 · 面板 -->
+  <!-- 19 数据去向说明 · 录音前 -->
   <div class="frame-wrap">
     <div class="phone">
       {{STATUS}}
       {{CTX:ok:已全部上传}}
       <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
-      <div class="sheet-scrim"><div class="sheet tall dd" role="dialog" aria-labelledby="dd-t-19"><div class="grab"></div><h2 id="dd-t-19" tabindex="-1">录音和文字会去哪里</h2><div class="dd-body" tabindex="0" role="region" aria-label="说明正文"><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。</p><p>写邮件草稿时，这位客户已确认的资料会发给 OpenRouter 的 AI 模型。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div><div class="dd-acts"><button class="btn primary block" type="button">知道了，开始录音</button><button class="btn ghost block" type="button">先不录</button></div></div></div>
+      <div class="sheet-scrim"><div class="sheet tall dd" role="dialog" aria-labelledby="dd-t-19"><div class="grab"></div><h2 id="dd-t-19" tabindex="-1">记下的内容会去哪里</h2><div class="dd-body" tabindex="0" role="region" aria-label="说明正文"><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。示例识别服务那边怎么处理，按它自己的条款。</p><p>写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称会发给 OpenRouter 的 AI 模型；客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div><div class="dd-acts"><button class="btn primary block" type="button">知道了，开始录音</button><button class="btn ghost block" type="button">先不录</button></div></div></div>
     </div>
-    <p class="frame-caption">首次录音前的面板，加了名片和跟进邮件两段，标题和按钮不变（21-12）。两段在“文字会发给……”后面，这里要往下滚才看得到，全文见下一屏。已经看过这个面板的人不会因为加了这两段再看到一次；第一次拍名片、第一次写邮件之前也不弹。</p>
+    <p class="frame-caption">点“说一位客户”时出现的面板，加了名片和跟进邮件两段（21-12）。两段在“文字会发给……”后面，这里要往下滚才看得到，全文见下一屏。名片一段算进“看过的版本”：名片识别打开，或换了识别服务商以后，每个人在下一次录音或拍名片前再看到一次。邮件一段不算，第一次写邮件之前不弹。拍名片前的样子见第 23 屏。</p>
   </div>
 
   <!-- 20 数据去向说明 · “我的”里的页面 -->
@@ -435,7 +436,7 @@
     <div class="phone">
       {{STATUS}}
       <nav class="backbar" aria-label="返回"><a href="#">这台手机</a></nav>
-      <div class="scroll"><div class="dup"><h1>录音和文字会去哪里</h1><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。</p><p>写邮件草稿时，这位客户已确认的资料会发给 OpenRouter 的 AI 模型。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div></div>
+      <div class="scroll"><div class="dup"><h1>记下的内容会去哪里</h1><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。示例识别服务那边怎么处理，按它自己的条款。</p><p>写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称会发给 OpenRouter 的 AI 模型；客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div></div>
     </div>
     <p class="frame-caption">“我的 › 这台手机 › 数据去向说明”：和面板同一份文字。名片一段只在名片识别可用时显示。服务商的名字按服务器给的写，这里的“示例识别服务”是占位，不是真实的服务商。</p>
   </div>
@@ -464,5 +465,37 @@
       <div class="sheet-scrim"><div class="sheet" role="alertdialog" aria-labelledby="wf-t-22"><div class="grab"></div><div class="state-icon alert" style="margin-bottom:8px" aria-hidden="true">!</div><h2 id="wf-t-22">这张名片没存进手机</h2><p>手机存储写入失败，照片还在这一页上。请先别关掉页面。</p><div style="display:grid;gap:8px"><button class="btn primary block" type="button">再存一次</button><button class="btn secondary block" type="button">改为打字记下要点</button></div></div></div>
     </div>
     <p class="frame-caption">手机存储写入失败：和录音同一个阻断面板（08-05）。再存成功后照常进 06-02；从“补充一条”进来的回客户页，出第 5 屏的提示条。</p>
+  </div>
+
+  <!-- 23 数据去向说明 · 拍名片前 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:ok:已全部上传}}
+      <div class="scroll" style="filter:saturate(.7)"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim"><div class="sheet tall dd" role="dialog" aria-labelledby="dd-t-23"><div class="grab"></div><h2 id="dd-t-23" tabindex="-1">记下的内容会去哪里</h2><div class="dd-body" tabindex="0" role="region" aria-label="说明正文"><p class="dd-lead" style="font-weight:600">请只录你自己总结的客户要点，不要录下和客户的对话。</p><p>录音上传到本应用的服务器转成文字，转好就删除。手机和服务器上都不保留录音。</p><p>文字会发给 OpenRouter 的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。</p><p>名片照片会发给示例识别服务，认出上面的文字。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。示例识别服务那边怎么处理，按它自己的条款。</p><p>写邮件草稿时，这位客户已确认资料里用来写邮件的几项和展会名称会发给 OpenRouter 的 AI 模型；客户的联系方式和备注不发。你的姓名、签名和公司英文名也不发，由本应用填进落款。邮件由你自己发出，系统不代发。</p><p>整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。</p><p>这段说明以后可以在“我的 › 数据去向说明”里再看。</p></div><div class="dd-acts"><button class="btn primary block" type="button">知道了，继续</button><button class="btn ghost block" type="button">先不拍</button></div></div></div>
+    </div>
+    <p class="frame-caption">在“拍名片”面板里点“拍照”或“从相册选”，还没看过当前版本的说明时，先出这个面板，换掉“拍名片”面板。正文和第 19 屏一样，只有两个按钮不同。“知道了，继续”直接进刚才选的相机或相册；“先不拍”、Esc 和点遮罩都关掉面板、回到原处，下次拍之前还会出现。</p>
+  </div>
+
+  <!-- 24 不一致 · 只读查看者 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <nav class="backbar" aria-label="返回"><a href="#">客户列表</a><span class="chip review bb-chip">待确认</span></nav>
+      <div class="scroll">
+        <div class="rv-lead"><h1>Lena Vogt</h1><p>Nordlicht Haushalt GmbH</p></div>
+        <h2 class="rv-h" tabindex="-1">核对整理结果</h2>
+        <p class="ai-note">以下由 AI 整理，请逐项看一遍。</p>
+        <div class="readonly">这份草稿由 <b>李强</b> 整理，只有李强或管理员可以确认。发现错误时，点下面的“补充一条”来更正。</div>
+        <details class="src"><summary><span>看原文：录音 1 段 · 名片 1 张</span><span aria-hidden="true">▾</span></summary></details>
+        <section class="conflict" aria-label="名片和口述不一致"><h3>名片和口述有 2 处不一致</h3><div role="radiogroup" aria-disabled="true" aria-label="城市"><h4>城市</h4><div class="opt" role="radio" aria-disabled="true" aria-checked="false"><span>Bremen</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-disabled="true" aria-checked="true"><span>Hamburg</span><small>口述</small></div></div><div role="radiogroup" aria-disabled="true" aria-label="电话"><h4>电话</h4><div class="opt" role="radio" aria-disabled="true" aria-checked="true"><span>+49 421 000 0000</span><small>名片（默认）</small></div><div class="opt" role="radio" aria-disabled="true" aria-checked="false"><span>+49 170 000 0000</span><small>口述</small></div></div><p class="own">要由 李强 或管理员处理。</p></section>
+        <div class="group-h">客户是谁</div>
+        <div class="card"><div class="field"><span>公司</span><span class="v">Nordlicht Haushalt GmbH</span></div><div class="field"><span>联系人</span><span class="v">Lena Vogt</span></div><div class="field"><span>国家</span><span class="v">Germany</span></div><div class="field"><span>城市</span><span class="v">Hamburg</span></div></div>
+        <div class="group-h">交流原文 <small>1 条</small></div>
+        <button class="btn secondary block" type="button" style="margin:4px 0 10px">补充一条</button>
+      </div>
+    </div>
+    <p class="frame-caption">只读查看者（不是录入人也不是管理员）：看得到这一块，选项不能点，选中的那行照样标出（这里是李强改选过的 Hamburg）。不写“不对的点另一个”，最后加一句“要由 李强 或管理员处理。”（写法同 23-06）。字段是文字，底部没有操作栏。</p>
   </div>
 </div>

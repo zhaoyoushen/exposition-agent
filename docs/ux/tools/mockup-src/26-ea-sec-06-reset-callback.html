@@ -87,7 +87,7 @@
         <div class="acts"><button class="btn primary block" type="submit">发送验证码</button><button class="btn ghost block" type="button">回到登录</button></div>
       </div></div>
     </div>
-    <p class="frame-caption">发送失败：没有回应时不能说“没发出去”，因为请求可能已经到了。超时：连接超时，请再试一次。5xx：服务暂时不可用，请稍后再试。服务器说发得太频繁时，不停在这一页，见第 6 屏。</p>
+    <p class="frame-caption">发送失败：没有回应时不能说“没发出去”，因为请求可能已经到了。超时：连接超时，请再试一次。5xx：服务暂时不可用，请稍后再试。服务器说发得太频繁时不算失败：照常进入验证码页，见第 6 屏的说明。</p>
   </div>
 
   <!-- 05 验证码页 · 刚发出（找回密码） -->
@@ -119,7 +119,7 @@
         <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
       </div></div>
     </div>
-    <p class="frame-caption">60 秒内又点了“发送验证码”（例如页面被刷新，重新填了邮箱）：不把人挡在上一页，照样进入验证码页，用上一封就行。服务器没给秒数时从 60 开始数。</p>
+    <p class="frame-caption">只在这个浏览器 60 秒内给这个邮箱发过时显示（例如点了“邮箱填错了，改一下”，又填了同一个邮箱）：照样进入验证码页，秒数按浏览器自己记的时间算。服务器说“太频繁”、而浏览器没有记录时，不显示这条横幅，和第 5 屏一模一样，从 60 开始数，免得让人看出这个邮箱注册过。</p>
   </div>
 
   <!-- 07 验证码页 · 不足 6 位 -->
@@ -215,23 +215,23 @@
         <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
       </div></div>
     </div>
-    <p class="frame-caption">重新发送成功：蓝色横幅，输入框清空，重新数 60 秒。找回密码时这句话对没注册过的邮箱也一样。长邮箱任意位置折行。发送中按钮写“正在发送”；失败时横幅换成第 4 屏那条红色的。</p>
+    <p class="frame-caption">重新发送成功：蓝色横幅，输入框清空，重新数 60 秒。找回密码时这句话对没注册过的邮箱也一样。长邮箱任意位置折行。发送中按钮写“正在发送”；失败见第 13 屏。服务器说“太频繁”时也显示这一屏，不另外提示。</p>
   </div>
 
-  <!-- 13 验证码页 · 重新发送被拒绝 -->
+  <!-- 13 验证码页 · 重新发送失败 -->
   <div class="frame-wrap">
     <div class="phone">
       {{STATUS}}
       <div class="scroll"><div class="auth">
         <h1>输入验证码</h1>
         <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
-        <div class="banner warn" role="alert"><p><b>发得太频繁了</b>请用已经收到的验证码，或过一会儿再重新发送。</p></div>
+        <div class="banner alert" role="alert"><p><b>没能确认邮件有没有发出</b>连接不上，请检查网络后再试一次。</p></div>
         <div class="fld"><label for="c-13">验证码</label><input id="c-13" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="" aria-describedby="c-d-13"><p class="hint" id="c-d-13">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
-        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button" disabled>重新发送（60 秒后）</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button">重新发送</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
         <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
       </div></div>
     </div>
-    <p class="frame-caption">点了“重新发送”，服务器仍说太频繁（例如在另一台设备上刚发过）：重新数秒，服务器给了秒数就用它的。</p>
+    <p class="frame-caption">点了“重新发送”，没有回应、超时或 5xx：和第 4 屏同一条红色横幅，“重新发送”可以马上再点。原来的“发得太频繁了”去掉（2026-12-25），因为只有注册过的邮箱会被服务器这样拒绝，显示出来就暴露了注册状态。</p>
   </div>
 
   <!-- 14 设置新密码 · 空 -->
@@ -350,10 +350,10 @@
         <h1>这个链接不再使用</h1>
         <p>现在注册改用邮件里的 6 位验证码。</p>
         <p>请先登录。如果提示邮箱还没确认，就在登录页重新获取验证码。</p>
-        <div class="acts"><button class="btn primary block" type="button">去登录</button><button class="btn ghost block" type="button">重新获取验证码</button></div>
+        <div class="acts"><button class="btn primary block" type="button">去登录</button></div>
       </div></div>
     </div>
-    <p class="frame-caption">打开旧邮件里的注册确认链接（/auth/callback）：只有这一种样子，不判断链接是否有效，不显示任何账号信息。两个按钮都去登录页。</p>
+    <p class="frame-caption">打开旧邮件里的注册确认链接（/auth/callback）：只有这一种样子，不判断链接是否有效，不显示任何账号信息。只有“去登录”一个按钮，重新获取验证码在登录页里（第 19 屏）。</p>
   </div>
 
   <!-- 22 旧的找回密码链接 -->
@@ -367,6 +367,19 @@
         <div class="acts"><button class="btn primary block" type="button">重新获取验证码</button><button class="btn ghost block" type="button">去登录</button></div>
       </div></div>
     </div>
-    <p class="frame-caption">打开旧邮件里的找回密码链接（/reset-password）：同上。“重新获取验证码”去忘记密码页。</p>
+    <p class="frame-caption">打开旧邮件里的找回密码链接（/reset-password）：同上。“重新获取验证码”去忘记密码页。没带旧链接参数打开这个地址时不出这一屏，规则见 states.md §8.3。</p>
+  </div>
+
+  <!-- 23 注册 · 邮箱已确认，密码还没设好 -->
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll"><div class="auth">
+        <h1>完成注册</h1>
+        <div class="banner alert" role="alert"><p><b>邮箱已确认，密码还没设好</b>连接不上，请检查网络后再试一次。没设好的话，下次登录要用“忘记密码”重新设。</p></div>
+        <div class="acts"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先进入应用</button></div>
+      </div></div>
+    </div>
+    <p class="frame-caption">只在注册时出现：验证码输对了（这时已经登录），把密码设成刚填的那个这一步没成功。留在这一页，输入框和原来的按钮换成这两个。“再试一次”只重做设密码，进行中写“正在设置…”；成功后照常继续（回到邀请，或原来要去的页面）。超时写“连接超时，请再试一次。”，5xx 写“服务暂时不可用，请稍后再试。”。正常情况下没有这一屏，也没有任何说明。</p>
   </div>
 </div>

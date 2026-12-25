@@ -498,10 +498,10 @@ body {
       </article>
       <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
       </div>
-      <div class="toast ok up" role="status"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>已复制。还有 2 处黄色占位符，发出前请改掉。</span></div>
+      <div class="toast ok up" role="status"><svg class="ok-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>已复制。还有 2 处方括号 [ ] 没填，发出前请改掉。</span></div>
       <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
     </div>
-    <p class="frame-caption">复制成功，但复制出去的内容里还有占位符：多说一句。这个数不算 To 里的占位符，因为 To 不在复制的内容里。不加确认面板，不拦。</p>
+    <p class="frame-caption">复制成功，但复制出去的内容里还有占位符：多说一句。复制出去以后没有黄色，只剩方括号，所以这里说方括号。这个数不算 To 里的占位符，因为 To 不在复制的内容里。不加确认面板，不拦。</p>
   </div>
 
   <!-- 08 复制失败 -->
@@ -526,7 +526,7 @@ body {
     <p class="frame-caption">复制失败（浏览器不允许写剪贴板）：主题和正文选中。选中还在，提示条就留着；用户点别处取消选中，提示条跟着消失。</p>
   </div>
 
-  <!-- 09 正文太长 · 已复制，再打开邮箱 -->
+  <!-- 09 正文太长 · 已复制 -->
   <div class="frame-wrap">
     <div class="phone">
       <div class="statusbar" aria-hidden="true"><span>10:24</span><span>5G ▮▮▮</span></div>
@@ -543,10 +543,10 @@ body {
       </article>
       <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
       </div>
-      <div class="toast up" role="status"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>正文太长，已经复制好，到邮箱里粘贴。</span></div>
-      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+      
+      <div class="actionbar"><div class="banner info" role="status" style="margin:0"><p>正文太长，没有带进邮箱。已经复制好，到邮箱里粘贴。</p></div><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
     </div>
-    <p class="frame-caption">正文超过阈值（等架构师定）时点“用手机邮箱打开”：先复制正文，复制成功才打开邮箱，只带收件人和主题。提示条留到用户从邮箱切回来以后再过 4 秒，免得没看到就消失。</p>
+    <p class="frame-caption">整条链接编码后超过 1800 个字符时点“用手机邮箱打开”：同时复制正文和打开邮箱，邮箱里只带收件人和主题。用户这时已经切到邮箱，所以不用会消失的提示条，在底部按钮上面留一条蓝色提示，回到这一页时看得到。再点“复制全文”、点“重新生成”或离开页面时去掉。</p>
   </div>
 
   <!-- 10 正文太长 · 复制失败 -->
@@ -557,8 +557,8 @@ body {
       <div class="scroll">
         
         <article class="mail" aria-label="邮件草稿" lang="en">
-        <div class="h">To <b>lena.vogt@example.com</b><br>Subject <b><span class="sel">Following up from the Frankfurt home fair</span></b></div>
-        <div class="sel"><p>Dear Ms. Vogt,</p>
+        <div class="h">To <b>lena.vogt@example.com</b><br>Subject <b>Following up from the Frankfurt home fair</b></div>
+        <div><p>Dear Ms. Vogt,</p>
         <p>Thank you for visiting our booth at the Frankfurt spring home fair. It was a pleasure to discuss the foldable silicone storage boxes for Nordlicht Haushalt.</p>
         <p>As discussed, you are looking for three colours, around 2,000 pieces per colour, with your logo printed on the outer carton.</p>
         <p>You also asked about packaging for retail shelves, a colour sample set, and whether the boxes can be delivered on Euro pallets.</p>
@@ -566,10 +566,10 @@ body {
       </article>
       <p class="facts">只用了已确认资料里的：<b>联系人、公司、产品、数量、需求</b>。不会写进记录里没有的事实。这些资料会发给文字整理的服务商来写草稿。</p>
       </div>
-      <div class="toast up" role="alert"><svg class="info-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>正文太长，带不进邮箱。已帮你选中全文，请长按复制，再到邮箱里粘贴。</span></div>
-      <div class="actionbar"><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
+      
+      <div class="actionbar"><div class="banner alert" role="alert" style="margin:0"><p>正文太长，没有带进邮箱，也没复制成功。点“复制全文”，再到邮箱里粘贴。</p></div><div class="two"><button class="btn secondary" type="button">重新生成</button><button class="btn primary" type="button">复制全文</button></div><button class="btn ghost block open" type="button">用手机邮箱打开</button><p class="mailto-hint">没反应的话，用“复制全文”再粘贴到邮箱。</p></div>
     </div>
-    <p class="frame-caption">正文太长、又没复制成功：不打开邮箱，选中全文，告诉用户怎么自己复制。</p>
+    <p class="frame-caption">正文太长，复制又没成功（例如 iPhone 拦下了复制）：邮箱照样打开，同一个位置换成红色提示，不自动消失。去掉的时机同上一屏。</p>
   </div>
 
   <!-- 11 生成失败 · AI 服务没配置 -->
@@ -682,7 +682,7 @@ body {
       
       <section class="actionbar" aria-label="保存"><button class="btn primary block" type="button">保存</button></section>
     </div>
-    <p class="frame-caption">发件人资料 · 确认没有存进去：红色横幅，填的内容保留，按钮仍是“保存”。查询也失败时，标题换成“没能确认是否保存成功”，主按钮换成“重新确认”（写法同公司背景与术语页，不另画）。</p>
+    <p class="frame-caption">发件人资料 · 确认没有存进去：红色横幅，填的内容保留，按钮仍是“保存”。没有明确结果时先重新读取，读回来的两个值和刚才填的一样就算存好了，不一样才显示这一屏。重新读取也失败时，标题换成“没能确认是否保存成功”，主按钮换成“重新确认”（写法同公司背景与术语页，不另画）。</p>
   </div>
 
   <!-- 19 发件人资料 · 超过字数上限 -->
@@ -699,7 +699,7 @@ body {
       
       <section class="actionbar" aria-label="保存"><button class="btn primary block" type="button">保存</button></section>
     </div>
-    <p class="frame-caption">发件人资料 · 超过字数上限：输入时就显示，删到上限内马上去掉。“保存”不禁用，点了不发请求，焦点回到超出的字段（tokens.md §6）。上限：英文姓名 100 个字符，签名 500 个字符，先去掉首尾的空格和换行再计。</p>
+    <p class="frame-caption">发件人资料 · 超过字数上限：输入时就显示，删到上限内马上去掉。“保存”不禁用，点了不发请求，焦点回到超出的字段（tokens.md §6）。上限：英文姓名 100 个字符，签名 500 个字符，先去掉首尾的空格和换行再计。以前存过更长的签名，没有动它时不显示超限，也不挡保存英文姓名；改了签名才按这一屏提示。</p>
   </div>
 </div>
 
