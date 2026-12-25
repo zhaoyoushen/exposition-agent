@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "./button";
 import { cx } from "./cx";
+import { useStayOnBack } from "./use-stay-on-back";
 
 export type SheetProps = {
   /** 是否打开。受控组件：打开/关闭的状态由调用方持有。 */
@@ -35,7 +36,10 @@ export type SheetProps = {
    * Esc 和点遮罩仍调用 onClose，由调用方决定它们等于哪个按钮。
    */
   hideClose?: boolean;
-  /** 阻断型面板（`alertdialog`，例如 08-05 写入失败）：读屏立即朗读。 */
+  /**
+   * 阻断型面板（`alertdialog`，例如 08-05 写入失败）：读屏立即朗读；开着时浏览器后退也不离开这一页
+   * （`useStayOnBack`），因为离开就会丢掉还没存下的内容。
+   */
   alert?: boolean;
   /**
    * 打开时（以及值从 false 变成 true 时）把焦点放在标题上，而不是“关闭”或第一个按钮
@@ -54,6 +58,10 @@ export type SheetProps = {
  * - Esc 触发 `cancel` 事件，我们拦下来交给 onClose，让 React 状态保持唯一的真实来源。
  * .NET 类比：像 WPF 的 ShowDialog()，模态和焦点由平台管理；区别是这里的“开关”仍由 React 的
  * open 属性驱动，组件只在 effect 里把属性同步到 DOM（showModal/close 是命令式 API）。
+ *
+ * 浏览器强行关闭：Chromium 连按几次 Esc 或安卓返回键（中间没有点按）后，不再给可以拦下的 cancel，
+ * 直接关掉对话框，只有 close 事件。这时只要调用方还要它开着（`open` 仍是 true），就马上重新打开，
+ * 否则页面上没有面板、背后又锁着，还没存下的录音就拿不回来了（M1 item 184）。
  *
  * 失败语义：不支持 showModal 的旧浏览器（iOS 15.4 之前）会退化成内联显示，没有模态遮罩。
  * 外观已由 Designer 确认：顶部圆角 lg、抓手条、遮罩 ink/45、最高 85dvh；不做滑入动画。
@@ -77,6 +85,10 @@ export function Sheet({
   const titleId = useId();
   const descriptionId = useId();
 
+  // 被浏览器强行关掉的次数：加一让下面的 effect 再跑一次，open 仍是 true 就重新打开。
+  const [forcedCloses, setForcedCloses] = useState(0);
+  useStayOnBack(open && alert);
+
   // 把受控的 open 同步到原生对话框。open 已经一致时不重复调用，否则 showModal 会抛 InvalidStateError。
   useEffect(() => {
     const dialog = ref.current;
@@ -94,9 +106,9 @@ export function Sheet({
     } else if (!open && dialog.open) {
       dialog.close();
     }
-    // focusTitle 的变化由下面的 effect 处理；这里只在打开、关闭时运行。
+    // focusTitle 的变化由下面的 effect 处理；这里只在打开、关闭、被强行关掉时运行。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, forcedCloses]);
 
   // 面板开着、内容换成要聚焦标题的那一种（focusTitle 从 false 变成 true）。
   useEffect(() => {
@@ -137,8 +149,11 @@ export function Sheet({
       }}
       // 面板被其他方式关闭（例如内部 <form method="dialog"> 提交）时也通知调用方；
       // 我们自己在 effect 里 close() 时 open 已是 false，不会重复通知。
+      // 调用方同意关闭时 open 随这次更新变成 false，面板不会再打开；busy 时和 Esc 一样不通知。
       onClose={() => {
-        if (open) onClose();
+        if (!open) return;
+        if (!busy) onClose();
+        setForcedCloses((count) => count + 1);
       }}
       // 点击遮罩：showModal 打开时，点在 ::backdrop 上的事件 target 是 dialog 本身。
       onClick={(event) => {
