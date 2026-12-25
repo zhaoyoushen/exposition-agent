@@ -44,6 +44,26 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 
 **删除用户**：曾经加入过团队的用户，在 Supabase 管理后台直接删除会报外键错误（`team_members_user_id_fkey`）。这是预期行为（ADR 0014“删除用户：已定方案，未实现”）：外键有意阻止绕过删除流程。需要删除这类用户时使用删除脚本（脚本还没有实现，见该 ADR 节），**不要**在管理后台删除，也不要改外键。
 
+### 对外 HTTP 请求和代理
+
+API 和 web 都不使用 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`。服务器访问外部模型必须经代理时，只设 `.env.api` 的 `PROVIDER_HTTP_PROXY`，再重建 API 容器。
+
+| 客户端 | 携带的内容 | 代理 |
+|---|---|---|
+| 核对登录令牌（Supabase Auth `/auth/v1/user`） | 用户令牌、公开 key | 永远不走 |
+| 转写：百炼 Fun-ASR、Groq | 供应商密钥、录音 | 只看 `PROVIDER_HTTP_PROXY` |
+| 文字整理和摘要：DeepSeek、OpenRouter | 供应商密钥、客户原文 | 只看 `PROVIDER_HTTP_PROXY` |
+| 文字整理和摘要：Ollama（自己的服务器） | 客户原文 | 永远不走 |
+| Next.js 把 `/api/v1` 转发给 API | 用户令牌 | 永远不走 |
+
+- 格式：`http://主机:端口` 或 `https://主机:端口`，可以带 `用户:密码@`，其中的特殊字符要 URL 编码。空值表示不走代理；格式不对时 API 拒绝启动，报错不显示地址。
+- `deploy/compose.yaml` 用 `env_file` 把 `.env.api` 的全部变量传给 API。不要在 `environment:` 里再写一次 `PROVIDER_HTTP_PROXY`，那里的空值会盖住 `.env.api`。
+- 供应商都是 HTTPS，正常的代理只看到主机名，看不到密钥和内容。API 也不读 `SSL_CERT_FILE`、`SSL_CERT_DIR`，所以会解开 HTTPS、换用自签证书的代理不能用，请求会失败。
+- 启动日志每种用途一行，只写开或关：`outbound_http purpose=auth proxy=off`、`purpose=own_server`、`purpose=provider`。
+- web 容器不要设置 `NODE_USE_ENV_PROXY`，也不要用 `--use-env-proxy`：Node 会因此读代理变量，用户令牌可能经过代理。
+
+数据库连接不是 HTTP，不在此表内。
+
 ## 构建、迁移、启动
 
 在仓库根目录执行；Docker/Compose 已安装，以下会下载依赖和镜像：
