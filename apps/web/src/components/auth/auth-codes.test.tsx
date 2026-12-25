@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
@@ -263,6 +264,18 @@ describe("注册时把密码设成刚填的那个", () => {
 });
 
 describe("找回密码", () => {
+  it("页面脚本还没接管时就填好的邮箱（慢手机、自动填充）不会丢", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    container.innerHTML = renderToString(<ForgotPassword />);
+    const email = freshEmail();
+    container.querySelector("input")!.value = email;
+    render(<ForgotPassword />, { container, hydrate: true });
+    await click("发送验证码");
+    expect(await screen.findByRole("heading", { name: "输入验证码" })).toBeTruthy();
+    expect(auth.resetPasswordForEmail).toHaveBeenCalledWith(email);
+  });
+
   const send = async (email: string) => {
     await userEvent.type(screen.getByLabelText("邮箱"), email);
     await click("发送验证码");

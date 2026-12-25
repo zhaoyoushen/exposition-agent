@@ -28,18 +28,19 @@ export function ForgotPassword() {
   const router = useRouter();
   const { error: configError } = useAuth();
   const [step, setStep] = useState<{ email: string; recent: boolean } | null>(null);
-  const [email, setEmail] = useState("");
   const [fieldError, setFieldError] = useState("");
   const [failed, setFailed] = useState<FailureReason | null>(null);
   const [busy, setBusy] = useState(false);
+  // 不受控的输入框，提交时才读：页面是服务端渲染的，脚本接管之前填的字（慢手机、浏览器自动填充）
+  // 不会触发 onChange，放在 state 里会丢。登录表单也是提交时读。
   const input = useRef<HTMLInputElement>(null);
+  const [lastEmail, setLastEmail] = useState("");
   const errorId = useId();
 
   useEffect(() => {
     // 登录页填过的邮箱（只在内存里带过来）。取出即清空，所以 StrictMode 第二次拿到 null 时不覆盖。
     const prefill = takePrefillEmail();
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (prefill) setEmail(prefill);
+    if (prefill && input.current && !input.current.value) input.current.value = prefill;
   }, []);
 
   const check = (value: string) => validateAuth("forgot", { email: value, password: "" }).email;
@@ -48,13 +49,14 @@ export function ForgotPassword() {
     event.preventDefault();
     if (busy) return;
     setFailed(null);
-    const invalid = check(email) ?? "";
+    const value = input.current?.value ?? "";
+    const invalid = check(value) ?? "";
     setFieldError(invalid);
     if (invalid) {
       input.current?.focus();
       return;
     }
-    const address = email.trim();
+    const address = value.trim();
     setBusy(true);
     const result = await sendCode("recovery", address);
     setBusy(false);
@@ -73,7 +75,7 @@ export function ForgotPassword() {
           router.replace(`/reset-password${nextQuery()}`);
         }}
         onChangeEmail={() => {
-          setEmail(step.email);
+          setLastEmail(step.email);
           setStep(null);
         }}
         onLogin={() => router.push(`/login${nextQuery()}`)}
@@ -97,13 +99,12 @@ export function ForgotPassword() {
               name="email"
               type="email"
               autoComplete="email"
-              value={email}
+              defaultValue={lastEmail}
               disabled={busy}
               aria-invalid={fieldError ? true : undefined}
               aria-describedby={fieldError ? errorId : undefined}
               className={cx(inputClassName, lockedInputClassName)}
               onChange={(event) => {
-                setEmail(event.target.value);
                 if (fieldError) setFieldError(check(event.target.value) ?? "");
               }}
             />
