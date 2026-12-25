@@ -15,7 +15,9 @@ from app.modules.leads.application.summaries import (
     SummaryInput,
     SummaryResult,
 )
+from app.modules.leads.infrastructure.openrouter_client import openrouter_client
 from app.modules.leads.infrastructure.structured import invoke_summary
+from app.shared.infrastructure.outbound import OutboundHttp
 
 SUMMARY_SYSTEM_V1 = """把同一客户的早期交流压缩为不超过3000字符的历史摘要。
 previous_summary是已覆盖更早消息的有损摘要；messages按sequence升序，是后续早期原文。
@@ -27,8 +29,9 @@ previous_summary是已覆盖更早消息的有损摘要；messages按sequence升
 
 
 class OpenRouterHistorySummarizer:
-    def __init__(self, api_key: SecretStr, model_id: str):
+    def __init__(self, api_key: SecretStr, model_id: str, *, http: OutboundHttp | None = None):
         self.api_key, self.model_id = api_key, model_id
+        self.http = http or OutboundHttp()
 
     def build_chain(self, client: OpenRouter):
         """构建不访问网络；离线契约测试可使用真实 SDK 加 HTTP 传输替身。"""
@@ -61,8 +64,5 @@ class OpenRouterHistorySummarizer:
     async def summarize(self, source: SummaryInput) -> SummaryResult:
         if not self.api_key.get_secret_value() or not self.model_id:
             raise SummaryFailed("SUMMARY_NOT_CONFIGURED")
-        with OpenRouter(
-            api_key=self.api_key.get_secret_value(), retry_config=None, timeout_ms=15000
-        ) as client:
-            async with client:
-                return await self.invoke_chain(self.build_chain(client), source)
+        async with openrouter_client(self.http, self.api_key, 15000) as client:
+            return await self.invoke_chain(self.build_chain(client), source)

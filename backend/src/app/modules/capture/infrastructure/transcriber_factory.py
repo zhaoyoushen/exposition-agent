@@ -1,6 +1,7 @@
 """启动时选择语音转写供应商，类似 .NET 在 Program.cs 注册接口实现。
 
-输入为已校验配置和共享 HTTP 客户端；返回 SpeechTranscriber 端口实现。
+输入为已校验配置和转写专用 HTTP 客户端（PROVIDER 用途，见 outbound.py）；
+返回 SpeechTranscriber 端口实现。
 工厂本身不联网，缺密钥仍由适配器返回安全错误码，保留已上传录音。
 新增供应商只需在这里装配适配器，不改转写用例或路由。
 """

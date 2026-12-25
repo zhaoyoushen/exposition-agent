@@ -31,6 +31,7 @@ from app.modules.leads.application.summaries import (
 from app.modules.leads.infrastructure.prompts import extraction_system
 from app.modules.leads.infrastructure.structured import invoke_extraction, invoke_summary
 from app.modules.leads.infrastructure.summarizer import SUMMARY_SYSTEM_V1
+from app.shared.infrastructure.outbound import OutboundHttp, Purpose
 
 
 class ProviderHTTPError(Exception):
@@ -52,6 +53,8 @@ class JsonModelAdapter:
     摘要一次 HTTP 最多 15 秒且不重试。取消会关闭客户端，不自动转发至其他供应商。
     """
 
+    #: 对外请求的用途，决定能不能走代理（EA-SEC-07）；故意没有默认值，每个子类必须写明。
+    purpose: Purpose
     #: 请求内重试瞬态错误。应用（后台整理）保持 False，自动重试由运行负责（QA EA-QA-17 D1）；
     #: 只有离线评估脚本打开。
     retry_transient = False
@@ -59,8 +62,15 @@ class JsonModelAdapter:
     extract_request_timeout = 30.0
     summary_request_timeout = 15.0
 
-    def __init__(self, model_id: str, prompt_version: str = "lead-extraction-v1"):
+    def __init__(
+        self,
+        model_id: str,
+        prompt_version: str = "lead-extraction-v1",
+        *,
+        http: OutboundHttp | None = None,
+    ):
         self.model_id, self.prompt_version = model_id, prompt_version
+        self.http = http or OutboundHttp()
 
     def configured(self) -> bool:
         return bool(self.model_id)
@@ -135,7 +145,10 @@ class JsonModelAdapter:
         if not self.configured():
             raise ExtractionFailed("MODEL_NOT_CONFIGURED")
         try:
-            async with asyncio.timeout(75), httpx.AsyncClient(timeout=30) as client:
+            async with (
+                asyncio.timeout(75),
+                self.http.async_client(self.purpose, timeout=30) as client,
+            ):
                 return await invoke_extraction(
                     self.build_chain(
                         client,
@@ -154,7 +167,7 @@ class JsonModelAdapter:
         """压缩客户早期原文；失败交由用例保留旧摘要，不自动重试。"""
         if not self.configured():
             raise SummaryFailed("SUMMARY_NOT_CONFIGURED")
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with self.http.async_client(self.purpose, timeout=15) as client:
             return await invoke_summary(
                 self.build_chain(client, summary=True), source, self.model_id
             )

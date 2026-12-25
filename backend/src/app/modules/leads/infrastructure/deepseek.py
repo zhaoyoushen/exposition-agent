@@ -7,15 +7,25 @@ import httpx
 from pydantic import SecretStr
 
 from app.modules.leads.infrastructure.json_model import JsonModelAdapter, post_json
+from app.shared.infrastructure.outbound import OutboundHttp, Purpose
+
+_ENDPOINT = "https://api.deepseek.com/chat/completions"
 
 
 class DeepSeekAdapter(JsonModelAdapter):
     """实现 LeadExtractor 和 HistorySummarizer；输入输出与现有 OpenRouter 适配器一致。"""
 
+    purpose = Purpose.PROVIDER
+
     def __init__(
-        self, api_key: SecretStr, model_id: str, prompt_version: str = "lead-extraction-v1"
+        self,
+        api_key: SecretStr,
+        model_id: str,
+        prompt_version: str = "lead-extraction-v1",
+        *,
+        http: OutboundHttp | None = None,
     ):
-        super().__init__(model_id, prompt_version)
+        super().__init__(model_id, prompt_version, http=http)
         self.api_key = api_key
 
     def configured(self) -> bool:
@@ -33,7 +43,7 @@ class DeepSeekAdapter(JsonModelAdapter):
         """发送 JSON 请求并关闭思考模式；原始供应商错误不离开共享安全边界。"""
         data = await post_json(
             client,
-            "https://api.deepseek.com/chat/completions",
+            _ENDPOINT,
             {
                 "model": self.model_id,
                 "messages": messages,
