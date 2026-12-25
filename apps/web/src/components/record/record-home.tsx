@@ -212,7 +212,10 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
       title="麦克风未授权"
       action={<BannerAction onClick={() => setMode("voice")}>再试一次</BannerAction>}
     >
-      {MIC_TEXT[micError]}
+      {/* 刚拍完名片的那一屏（card）没有“拍名片”按钮，不写（states.md §1，08-02）。 */}
+      {micError === "denied" && cardFlow && !card
+        ? MIC_TEXT.denied.replace("可以先打字。", "可以先打字或拍名片。")
+        : MIC_TEXT[micError]}
     </Banner>
   ) : null;
   const capture = (

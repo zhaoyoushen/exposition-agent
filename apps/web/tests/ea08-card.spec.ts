@@ -451,3 +451,22 @@ test("同组后到的名片：默认选中同一位客户，点“确认归属�
   });
   expect(JSON.stringify(state.reviews[0])).toContain(LEAD);
 });
+
+for (const [name, card, text] of [
+  ["能拍名片", undefined, "可以先打字或拍名片。"],
+  ["没有配置名片识别", null, "可以先打字。"],
+] as const)
+  test(`浏览器不让用麦克风，${name}：横幅写“${text}”`, async ({ page }) => {
+    await page.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        throw new DOMException("denied", "NotAllowedError");
+      };
+    });
+    await open(page, card === null ? backend({ card }) : backend());
+    await page.getByRole("button", { name: /说一位客户/ }).click();
+    await page.getByRole("button", { name: "知道了，开始录音" }).click();
+    const banner = page.getByRole("alert").filter({ hasText: "麦克风未授权" });
+    await expect(banner).toContainText(`浏览器不让用麦克风。${text}要录音，`);
+    await expect(page.getByRole("button", { name: /拍名片/ })).toHaveCount(card === null ? 0 : 1);
+    if (card !== null) await shoot(page, "17-mic-denied");
+  });

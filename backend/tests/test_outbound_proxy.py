@@ -165,7 +165,10 @@ SCENARIOS = [
 
 
 def run_api(directory: Path, ai: str, stt: str, proxied: bool) -> dict:
-    """启动一个 API 进程，依次核对令牌、提取、名片提取、摘要、转写；返回各服务器看到的内容和输出。"""
+    """启动一个 API 进程，依次核对令牌、提取、名片提取、摘要、转写。
+
+    返回各服务器看到的内容和进程输出。
+    """
     steps = {}
     with serving(Stub) as stub, serving(Decoy) as decoy:
         with serving(Handler) as probe:  # 只为拿到一个空闲端口
