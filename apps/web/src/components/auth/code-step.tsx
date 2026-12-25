@@ -285,19 +285,24 @@ function CodeNotice({
 }) {
   switch (notice?.kind) {
     case "recent":
-      // 数到 0 就能重新发送了，这句话不再成立。
-      if (wait <= 0) return null;
       return (
         <Banner
           tone="info"
           title={
             <span className="font-normal">
               刚发过一封，请用那封里的验证码。
-              {/* 每秒变的数字不给读屏，否则会一秒读一次；读屏只听到进来时的秒数。 */}
-              <span aria-hidden="true" className="font-num tabular-nums">
-                {wait}
-              </span>
-              <span className="sr-only">{firstWait}</span> 秒后可以重新发送。
+              {wait > 0 ? (
+                <>
+                  {/* 每秒变的数字不给读屏，否则会一秒读一次；读屏只听到进来时的秒数。 */}
+                  <span aria-hidden="true" className="font-num tabular-nums">
+                    {wait}
+                  </span>
+                  <span className="sr-only">{firstWait}</span> 秒后可以重新发送。
+                </>
+              ) : (
+                // 数到 0 只换字、不收起：横幅一消失，“重新发送”就会从手指下面跳走。
+                "现在可以重新发送。"
+              )}
             </span>
           }
         />

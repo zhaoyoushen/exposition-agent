@@ -45,6 +45,7 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 **认证邮件和验证码（EA-SEC-06，上线前逐项核对）**：注册确认和找回密码只用邮件里的 6 位验证码。`supabase/config.toml` 只管本机栈，云端项目要在 Supabase 控制台设成同样的值：
 
 - [ ] “Confirm signup”和“Reset password”两个邮件模板的主题和正文，换成 `supabase/config.toml` 里的主题和 `supabase/templates/confirmation.html`、`recovery.html` 的内容。正文只能有 `{{ .Token }}`，不能有 `{{ .ConfirmationURL }}`、`{{ .TokenHash }}` 或任何链接：链接和验证码共用一个凭证，邮件应用预先打开链接会让验证码失效，链接还会把登录凭证放进地址栏。
+- [ ] **必须：邮箱确认（“Confirm email”）保持开启。** 核对方法：用一个已经有确认过账号的邮箱再注册一次，应当返回 200，不能是 422。返回 422 说明确认被关掉了：注册不用验证码就能登录，还会直接告诉别人这个邮箱注册过。
 - [ ] 邮件验证码有效期 600 秒，长度 6 位。
 - [ ] 同一用户两次发信的最短间隔 60 秒（页面按 60 秒倒计时；本机是 1 秒，只为测试）。
 - [ ] 按客户端地址限制提交验证码的次数（“Token verifications”）保持开启。本机栈没有这项限制，所以要在云端项目上实际试到 429 一次。

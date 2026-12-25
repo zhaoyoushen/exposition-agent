@@ -8,6 +8,7 @@ import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { cx } from "@/components/ui/cx";
 import { FieldError, inputClassName } from "@/components/ui/field";
+import { forgetOldLink } from "@/lib/address-credentials";
 import { markRecovered, sendCode } from "@/lib/email-code";
 import type { FailureReason } from "@/lib/failure-text";
 import { takePrefillEmail } from "@/lib/pending-signup";
@@ -72,6 +73,7 @@ export function ForgotPassword() {
         recent={step.recent}
         onDone={(userId) => {
           markRecovered(userId);
+          forgetOldLink();
           router.replace(`/reset-password${nextQuery()}`);
         }}
         onChangeEmail={() => {

@@ -24,6 +24,7 @@ vi.mock("@/lib/supabase", () => ({
   getSupabase: () => ({ auth }),
   AUTH_TIMED_OUT: "auth request timed out",
   authMessage: (text: string) => text,
+  resolveSupabaseUrl: () => undefined,
 }));
 vi.mock("@/components/auth-provider", () => ({ useAuth: () => authState.value }));
 const router = { push: vi.fn(), replace: vi.fn() };
@@ -36,6 +37,8 @@ const { OldLink } = await import("./old-link");
 const { AuthForm } = await import("@/components/auth-form");
 const { markRecovered, recoveredRecently, recordSent, RECOVERY_MARK_KEY, secondsUntilResend } =
   await import("@/lib/email-code");
+const { arrivedWithOldLink, forgetOldLink, stripAddressCredentials } =
+  await import("@/lib/address-credentials");
 const { setPrefillEmail } = await import("@/lib/pending-signup");
 const { takeFlashNotice } = await import("@/lib/flash-notice");
 
@@ -67,6 +70,7 @@ beforeEach(() => {
   authState.value = { session: null, loading: false, error: null };
   sessionStorage.clear();
   takeFlashNotice();
+  forgetOldLink();
   window.history.replaceState(null, "", "/");
 });
 afterEach(() => {
@@ -171,14 +175,16 @@ describe("输入验证码", () => {
     expect(button().disabled).toBe(false);
   });
 
-  it("刚发过一封：蓝色横幅带剩余秒数，数完就收起", () => {
+  it("刚发过一封：蓝色横幅带剩余秒数，数到 0 换成“现在可以重新发送”，不收起", () => {
     vi.useFakeTimers();
     const email = freshEmail();
     recordSent("recovery", email, Date.now() - 15_000);
     renderCode({ email, recent: true });
     expect(screen.getByRole("status").textContent).toContain("刚发过一封，请用那封里的验证码。45");
     act(() => void vi.advanceTimersByTime(45_000));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe(
+      "刚发过一封，请用那封里的验证码。现在可以重新发送。",
+    );
   });
 
   it.each([
@@ -328,7 +334,8 @@ describe("找回密码", () => {
   });
 
   it("验证通过：留下标记，去设置新密码，next 带着", async () => {
-    window.history.replaceState(null, "", "/forgot-password?next=/join");
+    window.history.replaceState(null, "", "/forgot-password?next=/join&code=old");
+    stripAddressCredentials();
     render(<ForgotPassword />);
     await send(freshEmail());
     await screen.findByRole("heading", { name: "输入验证码" });
@@ -338,6 +345,8 @@ describe("找回密码", () => {
       expect(router.replace).toHaveBeenCalledWith("/reset-password?next=%2Fjoin"),
     );
     expect(recoveredRecently("u-1")).toBe(true);
+    // 从旧链接来、重新获取了验证码：接下来的设置新密码页不能再当成旧链接
+    expect(arrivedWithOldLink()).toBe(false);
   });
 });
 
@@ -378,12 +387,13 @@ describe("设置新密码页什么时候显示表单", () => {
     expect(form()).toBeNull();
   });
 
-  it.each(["?code=abc", "?token=abc&type=recovery", "?error=access_denied", "#access_token=x"])(
-    "带旧链接参数 %s：只显示说明，参数马上从地址里去掉",
+  it.each(["?code=abc", "?token=abc", "?error=x&error_code=otp_expired", "#access_token=x"])(
+    "从旧链接 %s 打开：只显示说明，参数已从地址里去掉",
     async (suffix) => {
       signedIn();
       markRecovered("u-1");
       window.history.replaceState(null, "", `/reset-password${suffix}`);
+      stripAddressCredentials();
       render(<SetPassword />);
       expect(await screen.findByRole("heading", { name: "这个链接不再使用" })).toBeTruthy();
       expect(form()).toBeNull();
@@ -516,9 +526,7 @@ describe("登录页和注册页", () => {
   });
 });
 
-it("旧的注册确认链接：只有“去登录”，凭证从地址里去掉", () => {
-  window.history.replaceState(null, "", "/auth/callback?next=/join#access_token=secret");
+it("旧的注册确认链接：只有“去登录”", () => {
   render(<OldLink kind="signup" />);
   expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["去登录"]);
-  expect(window.location.href).toMatch(/\/auth\/callback$/);
 });

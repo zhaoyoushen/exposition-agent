@@ -186,7 +186,19 @@ for (const address of ["fragment", "code"] as const)
     await expect(page.getByText("正在确认并进入工作区…")).toHaveCount(0);
     expect(new URL(page.url()).pathname).toBe("/auth/callback");
     expect(await page.evaluate((key) => localStorage.getItem(key), URL_KEY)).toBeNull();
-    expect(authCalls).toEqual([]);
+    // 片段里的会话在服务器上结束（只发一次退出）；?code= 不是令牌，什么都不发。
+    const authUrl = `${stackStatus().API_URL}/auth/v1`;
+    await expect
+      .poll(() => authCalls)
+      .toEqual(address === "code" ? [] : [`${authUrl}/logout?scope=local`]);
+    if (address === "fragment")
+      await expect
+        .poll(
+          async () =>
+            (await authClient().refreshSession({ refresh_token: session.refresh_token })).error
+              ?.code,
+        )
+        .toBe("refresh_token_not_found");
   });
 
 const RECOVERY_MARK = "recovery-verified";
@@ -435,7 +447,12 @@ test("输对验证码 10 分钟以后：设置新密码页不再显示表单", a
   await page.waitForURL(/\/record$/);
 });
 
-for (const suffix of ["?code=abc", "?token=abc&type=recovery", "?error=x", "#access_token=abc"])
+for (const suffix of [
+  "?code=abc",
+  "?token_hash=abc",
+  "?error=abc&error_code=otp_expired",
+  "#access_token=abc",
+])
   test(`旧的找回密码链接（${suffix}）：已登录也只显示说明，参数从地址里去掉`, async ({
     page,
     request,
@@ -448,6 +465,45 @@ for (const suffix of ["?code=abc", "?token=abc&type=recovery", "?error=x", "#acc
     const history = await navigationHistory(page);
     if (history) expect(history.filter((u) => u.includes("abc"))).toEqual([]);
   });
+
+for (const route of ["/", "/login", "/record", "/auth/callback", "/reset-password"])
+  test(`控制台发的链接带着会话回到 ${route}：地址马上干净，不登录，后退也回不去，只退出一次`, async ({
+    page,
+  }) => {
+    const logouts: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/auth/v1/logout"))
+        logouts.push(`${r.method()} ${r.headers()["authorization"]}`);
+    });
+    // 在页面自己的任何代码读地址之前就要干净：DOMContentLoaded 时查，不等页面稳定。
+    await page.goto(`${route}#access_token=x&refresh_token=y`, { waitUntil: "domcontentloaded" });
+    await expect.poll(() => page.url()).not.toContain("#");
+    if (route === "/auth/callback" || route === "/reset-password")
+      await expect(page.getByRole("heading", { name: "这个链接不再使用" })).toBeVisible();
+    if (route === "/record") await page.waitForURL(/\/login/);
+    await expect.poll(() => logouts).toEqual(["POST Bearer x"]);
+    expect(await page.evaluate((key) => localStorage.getItem(key), URL_KEY)).toBeNull();
+    await page.goto("/register");
+    await page.goBack();
+    await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+    expect(page.url()).not.toMatch(/access_token|refresh_token/);
+    const history = await navigationHistory(page);
+    if (history) expect(history.filter((u) => u.includes("_token"))).toEqual([]);
+    expect(logouts).toEqual(["POST Bearer x"]);
+  });
+
+test("旧的找回密码链接 → 重新获取验证码 → 同一个标签页里能设置新密码", async ({
+  page,
+  request,
+}) => {
+  const user = await createUser(request, "ui-old-again");
+  await page.goto("/reset-password?token=abc");
+  await page.getByRole("link", { name: "重新获取验证码" }).click();
+  await page.getByLabel("邮箱", { exact: true }).fill(user.email);
+  await page.getByRole("button", { name: "发送验证码" }).click();
+  await enterCode(page, user.email);
+  await expect(newPasswordField(page)).toBeVisible();
+});
 
 test("登录页的“忘记密码”带上邮箱；从邀请来的找回密码改好后回到邀请", async ({ page, request }) => {
   const user = await createUser(request, "ui-next");

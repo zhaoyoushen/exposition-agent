@@ -2517,7 +2517,7 @@ for (const path of [
       }
       expect(facts.targets).toEqual([]);
     }
-    await shoot20c(page, `01-auth${path.replace("/", "-")}`);
+    await shoot20c(page, `01-auth${path.replaceAll("/", "-")}`);
   });
 }
 
@@ -2769,7 +2769,21 @@ test("EA-SEC-06 找回密码：26-01 至 26-13 各屏", async ({ page }) => {
   await pressAuth(page, "发送验证码");
   await expect(page.getByText(/^刚发过一封/)).toBeVisible();
   await checkAuthScreen(page, "26-06-code-recent");
+  // 数到 0：横幅只换字，“重新发送”不从手指下面跳走（Designer 2026-12-25）
+  const resendTops = async () => {
+    const tops: number[] = [];
+    for (const viewport of VIEWPORTS) {
+      await page.setViewportSize(viewport);
+      const box = await page.getByRole("button", { name: /^重新发送/ }).boundingBox();
+      tops.push(Math.round(box!.y));
+    }
+    return tops;
+  };
+  const before = await resendTops();
   await skipMinute(page);
+  await expect(page.getByText("刚发过一封，请用那封里的验证码。现在可以重新发送。")).toBeVisible();
+  expect(await resendTops()).toEqual(before);
+  await checkAuthScreen(page, "26-06b-code-recent-ready");
   await authField(page, "验证码").fill("4821");
   await pressAuth(page, "下一步");
   await expect(page.getByText("请填写邮件里的 6 位数字")).toBeVisible();

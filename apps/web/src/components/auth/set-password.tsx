@@ -8,11 +8,12 @@ import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { cx } from "@/components/ui/cx";
 import { FieldError, inputClassName } from "@/components/ui/field";
+import { arrivedWithOldLink } from "@/lib/address-credentials";
 import { clearRecoveryMark, recoveredRecently, setPassword } from "@/lib/email-code";
 import { FAILURE_TEXT, type FailureReason } from "@/lib/failure-text";
 import { setFlashNotice } from "@/lib/flash-notice";
 import { AuthPage, authLabelClassName, lockedInputClassName } from "./auth-page";
-import { hasOldLinkParams, OldLink } from "./old-link";
+import { OldLink } from "./old-link";
 
 type View = { kind: "opening" } | { kind: "old-link" } | { kind: "form"; userId: string };
 
@@ -21,7 +22,7 @@ type View = { kind: "opening" } | { kind: "old-link" } | { kind: "form"; userId:
  *
  * 展位手机常共用，所以“已经登录”不够：只有这个标签页在最近 10 分钟内输对过找回密码的验证码
  * （`recoveredRecently`）才显示表单，否则拿到别人没退出的手机就能改掉密码。其余情况不出说明页：
- * 已登录回应用首页，没登录去“忘记密码”。带旧链接参数打开时只显示“这个链接不再使用”。
+ * 已登录回应用首页，没登录去“忘记密码”。从带凭证的旧链接打开时（启动时已从地址里去掉并记下）只显示“这个链接不再使用”。
  */
 export function SetPassword() {
   const router = useRouter();
@@ -32,9 +33,9 @@ export function SetPassword() {
   const isOldLink = view.kind === "old-link";
 
   useEffect(() => {
-    // 地址和 sessionStorage 只能在浏览器里读，所以在挂载后的 effect 里决定显示什么。
+    // 旧链接标记和 sessionStorage 只能在浏览器里读，所以在挂载后的 effect 里决定显示什么。
     if (isOldLink) return;
-    if (hasOldLinkParams(window.location)) {
+    if (arrivedWithOldLink()) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setView({ kind: "old-link" });
       return;
