@@ -89,6 +89,18 @@ describe("公司背景与术语页", () => {
     expect((name as HTMLInputElement).value).toBe("Nordwind Trading");
   });
 
+  it("保存被拒绝、回答读不懂：不叫用户刷新，修改还在", async () => {
+    on("GET /team", ok(TEAM));
+    on("PATCH /team", fail(403, "出了点问题，请刷新页面再试。"));
+    render(<CompanyPage />);
+    const name = await screen.findByLabelText<HTMLInputElement>("公司英文名");
+    await userEvent.type(name, "Nordwind Trading");
+    await userEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("服务暂时不可用，请稍后再试。")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("刷新");
+    expect(name.value).toBe("Nordwind Trading");
+  });
+
   it("末尾多敲回车不算修改；去掉首尾空白后比较", () => {
     const saved = { company_name: "", company_background: "a", product_glossary: "b" };
     expect(changedFields({ ...saved, company_background: "a\n\n" }, saved)).toEqual({});

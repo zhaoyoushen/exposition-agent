@@ -197,3 +197,17 @@ test("这条已经被处理：长文字只读、能全选，再读取也不清�
   await button(page, "回到待处理").click();
   await expect(page).toHaveURL(/\/inbox$/);
 });
+
+test("提交被拒绝、回答是一个网页（403）：不叫用户刷新，文字留着", async ({ page }) => {
+  await stubReview(page);
+  await page.route("**/api/v1/me/pending/review", (route) =>
+    route.fulfill({ status: 403, contentType: "text/html", body: "<h1>Forbidden</h1>" }),
+  );
+  await button(page, "文字没问题，开始整理").click();
+  await expect(page.getByText("没有提交", { exact: true })).toBeVisible();
+  await expect(page.getByText("服务暂时不可用，请稍后再试。")).toBeVisible();
+  await expect(page.getByText("刷新")).toHaveCount(0);
+  await expect(text(page)).toHaveValue(EDITED);
+  await expect(text(page)).toBeEditable();
+  await shoot(page, SHOT_DIR, "04-rejected-unreadable", page.locator("h1"));
+});

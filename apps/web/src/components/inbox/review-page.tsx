@@ -22,6 +22,7 @@
  */
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { withoutRefresh } from "@/lib/failure-text";
 import { setFlashNotice } from "@/lib/flash-notice";
 import { formatShortTime } from "@/lib/lead-title";
 import { KIND_LABEL } from "@/lib/local-queue/labels";
@@ -212,7 +213,7 @@ function ReviewForm({
     );
     if (result.status === "succeeded" || result.status === "confirmed") return onDone();
     if (result.status === "rejected")
-      return setOutcome({ kind: "rejected", message: result.error.message });
+      return setOutcome({ kind: "rejected", message: withoutRefresh(result.error.message) });
     if (result.status === "not_done") return setOutcome({ kind: "not_done" });
     setOutcome({ kind: "unknown", reason: RECHECK_TEXT[failureReasonFromQuery(result.reason)] });
   }

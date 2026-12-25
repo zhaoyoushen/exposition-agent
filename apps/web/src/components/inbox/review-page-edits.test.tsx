@@ -188,6 +188,17 @@ describe("回到前台重新读取", () => {
   });
 });
 
+it("提交被拒绝、回答读不懂（例如 403 加一个网页）：不叫用户刷新，文字留着", async () => {
+  answer({ submits: [new ApiError("出了点问题，请刷新页面再试。", 403)] });
+  const { user } = await openPage();
+  await edit(user, EDITED);
+  await user.click(button("文字没问题，开始整理"));
+  expect(await screen.findByText("没有提交")).toBeTruthy();
+  expect(screen.getByText("服务暂时不可用，请稍后再试。")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("刷新");
+  expectEditable(EDITED);
+});
+
 describe("没能确认是否提交成功", () => {
   const receiptCount = () => api.mock.calls.filter(([path]) => path === "/sync/receipts").length;
   async function submitUnknown() {

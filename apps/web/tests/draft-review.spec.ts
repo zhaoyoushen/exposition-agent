@@ -1529,3 +1529,32 @@ test("拆分遇到已作废的提示（SPLIT_PROMPT_STALE）：拆分面板关�
   await expect(page.getByText("这份草稿已有变化，请重新加载。")).toHaveCount(0);
   await expect(block.getByRole("alert")).toHaveCount(0);
 });
+
+test("有没保存的修改时，写入被拒绝且回答是一个网页（403）：都不叫用户刷新，修改还在", async ({
+  page,
+}) => {
+  const M1_DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/m1-review-edits");
+  await open(page, multiLead(), (route, method) => {
+    if (method === "GET") return false;
+    return route.fulfill({ status: 403, contentType: "text/html", body: "<h1>Forbidden</h1>" });
+  });
+  const product = page.getByLabel("产品", { exact: true });
+  const unavailable = page.getByText("服务暂时不可用，请稍后再试。");
+  await product.fill("硅胶折叠收纳盒（大号）");
+
+  // “不是，只有 1 位客户”、拆分、存草稿：三种写入各拒绝一次。
+  await page.getByRole("button", { name: "不是，只有 1 位客户" }).click();
+  await expect(unavailable).toBeVisible();
+
+  await page.getByRole("button", { name: "拆成 2 条，我来分文字" }).click();
+  const split = page.getByRole("dialog", { name: "拆成 2 条？" });
+  await split.getByRole("button", { name: "拆成 2 条", exact: true }).click();
+  await expect(split.getByText("服务暂时不可用，请稍后再试。")).toBeVisible();
+  await split.getByRole("button", { name: "先不拆" }).click();
+
+  await page.getByRole("button", { name: "存草稿" }).click();
+  await expect(unavailable.first()).toBeVisible();
+  await expect(page.getByText("刷新页面")).toHaveCount(0);
+  await expect(product).toHaveValue("硅胶折叠收纳盒（大号）");
+  await shoot(page, M1_DIR, "07-draft-rejected-unreadable", unavailable.first());
+});
