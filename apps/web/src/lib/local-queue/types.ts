@@ -54,6 +54,7 @@ export type LocalItem = {
   /** 录音二进制分成几块（每块一条 `chunks` 记录）；0 = 没有二进制（打字，或录音已转写删除）。 */
   chunkCount: number;
   state: ItemState;
+  /** 转写失败的原因；点了“重新转写”后（`state` 回到 saved）仍留着上一次的，得到文字才清掉。 */
   transcribeFailure: "no_speech" | "failed" | null;
   blocked: Blocked | null;
   rejectReason: RejectReason | null;

@@ -331,14 +331,30 @@ export function markTranscribeFailed(itemId: string, reason: "no_speech" | "fail
   }));
 }
 
-/** “重新转写”：回到待上传，下一轮同步重新转写。 */
+/**
+ * “重新转写”：回到待上传，下一轮同步重新转写。`transcribeFailure` 留着原来的原因（`state` 不是
+ * transcribe_failed 时界面不看它）：服务器回 429 时 `restoreFailedRetries` 靠它回到原来的失败状态。
+ */
 export function retryTranscription(itemId: string) {
   return update(itemId, (item) => ({
     ...item,
     state: "saved",
-    transcribeFailure: null,
     attempts: 0,
   }));
+}
+
+/**
+ * 服务器限流（429）时：用户点了“重新转写”、还没有过结果的录音，回到原来的“没认出文字”或“转写失败”
+ * （Designer 的 429 条件：文字和按钮不变）。已经转写出文字的、第一次转写的不动，照常等下一轮。
+ */
+export async function restoreFailedRetries(ownerUserId: string): Promise<void> {
+  for (const { id } of await listItems(ownerUserId)) {
+    await update(id, (item) =>
+      item.state === "saved" && item.transcribeFailure && item.text === null && item.attempts === 0
+        ? { ...item, state: "transcribe_failed" }
+        : item,
+    );
+  }
 }
 
 /**
