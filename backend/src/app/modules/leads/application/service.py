@@ -340,6 +340,8 @@ class LeadService:
         # 手工草稿等没有列出这条记录、却以它为触发记录的待确认草稿（只剩 status='pending' 的）。
         await repo.supersede_for_message(message["id"])
         await repo.delete_lead_message(message["id"])
+        # 只挂在被删记录上的没决定提示没人能回答了，一起删掉（部分记录还在的保留）。
+        await repo.delete_orphan_open_prompts(lead["id"])
         await repo.delete_summary(message["conversation_id"])
 
     async def submit(

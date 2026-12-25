@@ -88,7 +88,7 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 整理、重放、种类冲突）、校验和展会笔记再分配、我的待处理分组和转交项、按客户合成的需要重试、首页数字、
 # 客户搜索、tb0008 回填，共 137 个）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 181
+MIN_DB_TESTS = 182
 
 
 def write_test_config(port_base: int) -> None:

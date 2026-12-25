@@ -1160,6 +1160,22 @@ class SqlLeadRepository:
         )
         return {row["id"] for row in rows} & set(wanted)
 
+    async def delete_orphan_open_prompts(self, lead_id: UUID) -> None:
+        """删掉这位客户上记录已经全部被删除的没决定提示（QA EA-QA-24 补查）。
+
+        提示挂在记录上，没有外键：删除记录后，只挂在被删记录上的没决定提示不会再显示，却一直留在
+        表里成了没人能回答的行。只删记录全部不在了的；还有记录在的保留——剩下的记录仍被问，拆分时
+        只拆还在的记录（``messages_by_ids`` 只读到存在的记录）。在删除记录的同一事务里调用。
+        """
+        await self.rows(
+            """DELETE FROM app.split_prompts p WHERE p.team_id=:team AND p.lead_id=:lead
+               AND p.decision IS NULL
+               AND NOT EXISTS (SELECT 1 FROM app.messages m
+                               WHERE m.team_id = p.team_id AND m.id = ANY(p.message_ids))
+               RETURNING p.id""",
+            lead=lead_id,
+        )
+
     async def delete_open_split_prompts(self, lead_id: UUID) -> None:
         await self.rows(
             """DELETE FROM app.split_prompts WHERE team_id=:team AND lead_id=:lead

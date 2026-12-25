@@ -1327,3 +1327,80 @@ def test_a_record_detected_with_one_customer_is_not_asked_in_a_rebuild(env):
     assert api("GET", f"/leads/{lead['id']}", a2)["draft"]["split_prompt"] is None
     assert prompts_on(world, x["id"]) == []
     assert [row["decision"] for row in prompts_on(world, a["id"])] == ["not_multiple"]
+
+
+class WholeContextModel(Model):
+    """QA 补查用的替身：整份输入（含历史、基线）里只要有“两位客户”就报两位。
+
+    不取“最后一个标记”：整批确实返回两位，才能测到别的记录带来的客户。
+    """
+
+    async def extract(self, source):
+        result = await super().extract(source)
+        return ExtractionResult(
+            result.fields,
+            result.model_id,
+            {},
+            1,
+            result.changed_fields,
+            TWO if "两位客户" in repr(source) else TWO[:1],
+        )
+
+
+def test_deleting_a_record_removes_undecided_prompts_left_only_on_deleted_records(env):
+    """QA 补查（kq）：A 答“不是”，补 X，再补 Y；替身按整份输入报两位，Y 的补充整理在 Y 上挂了一条
+    没决定的提示。删掉 Y 以后，库里不能留下只挂在已删除记录上的没决定提示；部分记录还在的保留。"""
+    world, api, app = env
+    app.state.extractor = WholeContextModel()
+    a2 = world.a2
+    fair = api.exhibition(a2)
+    lead, a, draft = processed_lead(api, a2, fair["id"], MULTI)
+    api(
+        "POST",
+        f"/split-prompts/{draft['split_prompt']['id']}/decision",
+        a2,
+        {"decision": "not_multiple"},
+    )
+    x = api.message(a2, lead["conversation_id"], "John 需要 500 个")
+    api.process(a2, x["id"])
+    y = api.message(a2, lead["conversation_id"], "John 又补充：要蓝色")
+    api.process(a2, y["id"])
+    assert any(r["decision"] is None for r in prompts_on(world, y["id"]))  # 前提：Y 上有一条
+
+    api("DELETE", f"/lead-messages/{y['id']}", a2, status=204)
+    api.drain()
+    with as_admin(world.settings) as conn:
+        orphans = conn.execute(
+            """SELECT p.id FROM app.split_prompts p WHERE p.lead_id = %s AND p.decision IS NULL
+               AND NOT EXISTS (SELECT 1 FROM app.messages m WHERE m.id = ANY(p.message_ids))""",
+            [lead["id"]],
+        ).fetchall()
+    assert orphans == []
+    assert [row["decision"] for row in prompts_on(world, a["id"])] == ["not_multiple"]
+
+    # 部分记录还在：挂在 {X, 新记录} 上的没决定提示，删掉其中一条后保留，只问剩下的那条。
+    z = api.message(a2, lead["conversation_id"], "John 说同事也来了")
+    api.process(a2, z["id"])
+    with world.sql(a2) as conn:
+        both = str(uuid4())
+        conn.execute(
+            """INSERT INTO app.split_prompts
+               (id, team_id, created_by, lead_id, run_id, message_ids, mentions, prompt_version)
+               VALUES (%s, %s, %s, %s, %s, %s::uuid[], %s::jsonb, 'lead-update-v2')""",
+            [
+                both,
+                a2["team_id"],
+                a2["id"],
+                lead["id"],
+                str(uuid4()),
+                [x["id"], z["id"]],
+                '[{"name": "John", "detail": null}, {"name": "Piotr", "detail": null}]',
+            ],
+        )
+    api("DELETE", f"/lead-messages/{z['id']}", a2, status=204)
+    api.drain()
+    with as_admin(world.settings) as conn:
+        kept = conn.execute(
+            "SELECT decision FROM app.split_prompts WHERE id = %s", [both]
+        ).fetchone()
+    assert kept is not None and kept["decision"] is None
