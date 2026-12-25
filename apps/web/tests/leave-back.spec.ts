@@ -223,7 +223,10 @@ test("确认还没结束时，离开面板里的“存草稿再离开”不能�
   await sheet.getByRole("button", { name: "存草稿再离开" }).click({ force: true });
   await sheet.getByRole("button", { name: "留在这里" }).click();
 
-  // 从浏览器后退打开。
+  // 从浏览器后退打开。先等离开面板真的关了、守卫条目在历史最上面：否则 WebKit 上后退会真的离开页面，
+  // 面板不出现（本机 WebKit 重复 70 次没复现，只能按这个唯一依赖时序的步骤加等待）。
+  await expect(sheet).toBeHidden();
+  await expect.poll(() => guardOnTop(page)).toBe(true);
   await page.goBack();
   sheet = leaveSheet(page);
   await expect(sheet.getByRole("button", { name: "存草稿再离开" })).toBeDisabled();
@@ -263,6 +266,29 @@ async function canScroll(page: Page) {
       getComputedStyle(document.documentElement).overflow !== "hidden" &&
       getComputedStyle(document.body).overflow !== "hidden",
   );
+}
+
+/** 核对页的后退守卫条目（use-back-guard.ts 的 GUARD 标记）在历史最上面。 */
+async function guardOnTop(page: Page) {
+  return page.evaluate(() =>
+    Boolean((window.history.state as Record<string, unknown> | null)?.__eaLeaveGuard),
+  );
+}
+
+/** 页面比视口高、滚动锁已解开（轮询：两个面板一起卸载后才解锁），并且真的能滚下去。 */
+async function expectScrollable(page: Page) {
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollHeight > innerHeight + 200))
+    .toBe(true);
+  await expect.poll(() => canScroll(page)).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        window.scrollTo(0, 200);
+        return window.scrollY;
+      }),
+    )
+    .toBeGreaterThan(0);
 }
 
 /** 页面上一个靠下、但不到底的滚动位置。 */
@@ -344,7 +370,30 @@ test("拆分进行中按后退、两个面板叠在一起：拆分成功到待�
     },
   };
   let release: () => void = () => undefined;
+  // 拆分成功后去的待处理要比视口高，“能滚动”才有意义（WebKit 上待处理还没读到、页面不够高时
+  // 去看，偶尔失败）。12 条要核对的文字，数据都是虚构的。
+  const review = Array.from({ length: 12 }, (_, i) => ({
+    id: `5e0e0000-0000-4000-8000-0000000002${String(i).padStart(2, "0")}`,
+    content: `虚构的展位记录 ${i + 1}：客户问了硅胶收纳盒的报价和交期。`,
+    original_content: `虚构的展位记录 ${i + 1}：客户问了硅胶收纳盒的报价和交期。`,
+    capture_kind: "text",
+    captured_at: "2026-03-12T09:14:00Z",
+    created_by: "u0000000-0000-4000-8000-000000000001",
+    created_by_name: "王小雨",
+    is_mine: true,
+    resolution: "needs_selection",
+  }));
   await openFromList(page, async (route, _method, p) => {
+    if (p === "/me/pending")
+      return json(route, {
+        retry: [],
+        review,
+        confirm: [],
+        processing: [],
+        notes_count: 0,
+        needs_action: review.length,
+        exhibition_timezone: "Europe/Berlin",
+      });
     if (p === `/leads/${LEAD_ID}`) return json(route, multi);
     if (p === `/split-prompts/${PROMPT_ID}/split`) {
       await new Promise<void>((resolve) => (release = resolve));
@@ -362,18 +411,36 @@ test("拆分进行中按后退、两个面板叠在一起：拆分成功到待�
   await expect(leaveSheet(page)).toBeVisible();
   release();
   await expect(page).toHaveURL(/\/inbox$/);
-  expect(await canScroll(page)).toBe(true);
+  // 先等待处理的内容出来、页面比视口高，再看滚动锁已解开、真的能滚。
+  await expect(page.getByText("虚构的展位记录 12", { exact: false })).toBeVisible();
+  await expectScrollable(page);
   await page
     .getByRole("navigation", { name: "主导航" })
     .getByRole("link", { name: "客户" })
     .click();
   await expect(page).toHaveURL(/\/leads$/);
-  expect(await canScroll(page)).toBe(true);
+  await expect.poll(() => canScroll(page)).toBe(true);
 });
 
 test("删除客户进行中按后退、两个面板叠在一起：删除成功回到列表后页面能滚动", async ({ page }) => {
   let release: () => void = () => undefined;
+  // 删除成功后回到的列表要比视口高，“能滚动”才有意义（Designer 复核：WebKit 上列表还没读到、
+  // 页面还不够高时就去滚，偶尔失败）。
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    ...row,
+    id: `1ead0000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
+    conversation_id: `c0000000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
+  }));
+  let deleted = false;
   await openFromList(page, async (route, method, p) => {
+    if (p === `/exhibitions/${FAIR}/leads` && deleted)
+      return json(route, {
+        items: rows,
+        next_offset: null,
+        exhibition_timezone: "Europe/Berlin",
+        counts: { pending: rows.length },
+        filter: "all",
+      });
     if (p === `/leads/${LEAD_ID}/delete-summary`)
       return json(route, {
         record_count: 0,
@@ -383,6 +450,7 @@ test("删除客户进行中按后退、两个面板叠在一起：删除成功�
       });
     if (p === `/leads/${LEAD_ID}` && method === "DELETE") {
       await new Promise<void>((resolve) => (release = resolve));
+      deleted = true;
       return route.fulfill({ status: 204, body: "" });
     }
     return false;
@@ -394,7 +462,9 @@ test("删除客户进行中按后退、两个面板叠在一起：删除成功�
   await expect(leaveSheet(page)).toBeVisible();
   release();
   await expect(page).toHaveURL(/\/leads$/);
-  expect(await canScroll(page)).toBe(true);
+  // 先等列表内容：卡片都出来了、页面比视口高，再看能不能滚。
+  await expect(page.getByTestId("lead-card")).toHaveCount(rows.length);
+  await expectScrollable(page);
 });
 
 test("确认进行中按后退，再出现“已被别人确认”面板，点按钮两个面板一起关：页面能滚动", async ({

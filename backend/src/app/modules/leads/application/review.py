@@ -127,13 +127,67 @@ async def open_prompt(repo, draft: dict | None) -> dict | None:
     return prompts[0] if prompts else None
 
 
+PROMPT_DECIDED_CODE = "SPLIT_PROMPT_DECIDED"
+
+
+async def prompt_decided(repo, prompt: dict) -> Conflict:
+    """提示已经有人决定过（拆分或“不是，只有 1 位客户”）时，拆分和选择返回的 409。
+
+    EA-12 v2 打开前必须修好的第 5 条（两人同时拆分）。
+
+    ``details = {decision, by_name, at, by_me, record_count}``：决定和谁、何时都来自提示行
+    （触发器写的 ``decided_by`` / ``decided_at``），客户被拆分一起删掉之后这一行仍在（没有外键），
+    所以第二个人拿到的是“已经被拆分了”，而不是 404。副本条数这里给不出：写入选择时触发器清空了
+    ``mentions``（客户人数），副本在拆分人自己的随手记里、别人看不到；界面用它正显示的提示里的
+    ``copy_count``。``record_count`` 是这批记录的条数。
+    """
+    names = await repo.member_names()
+    by = prompt["decided_by"]
+    at = prompt["decided_at"]
+    return Conflict(
+        "这条提示已经处理过了，请重新加载。",
+        PROMPT_DECIDED_CODE,
+        {
+            "decision": prompt["decision"],
+            "by_name": names.get(by) if by is not None else None,
+            "at": at.isoformat() if at is not None else None,
+            "by_me": by is not None and by == repo.actor.user_id,
+            "record_count": len(prompt["message_ids"] or []),
+        },
+    )
+
+
+def empties_customer(lead: dict, remaining_records: int, pending_left: bool) -> bool:
+    """拆分之后要不要删除这位客户（打开 v2 前必须修好的第 3 条）。
+
+    PO 2026-12-24 决定 (b)，架构师接受。
+
+    三个条件同时满足才删，和谁拆分无关（拆分的权限仍然是 ``can_split``）：
+
+    - 客户会话里一条记录都不剩（``remaining_records == 0``）；
+    - 客户从没确认过：``confirmed_data`` 为 NULL、``version`` 为 0、``confirmed_draft_id`` 为 NULL；
+    - 没有待确认草稿（``pending_left``）。被替代的草稿不挡，随客户一起删。
+
+    有过确认资料的客户永远不会被自动删除。``split_plan``（给 ``deletes_customer``）和
+    ``split``（真正的决定）都用这一个函数，所以确认面板上的“会删除客户”和实际结果一致。
+    数据库的 ``leads_delete`` 策略（tb0010）用同样的条件放行非创建人的删除。
+    """
+    return (
+        remaining_records == 0
+        and lead["confirmed_data"] is None
+        and lead["version"] == 0
+        and lead["confirmed_draft_id"] is None
+        and not pending_left
+    )
+
+
 async def split_plan(repo, lead: dict, draft: dict, prompt: dict) -> dict:
     """拆分这条提示会发生什么、谁能做（读库，不写）。
 
     - ``records``：这一批里还存在的记录（拆分会复制、删除它们），按序号；
     - ``can_decide``：能确认这份草稿的人（确认人或管理员）才能选择（触发器同样检查）；
     - ``can_split``：还要能删除这一批的每条记录——全部是自己录的，或是管理员（架构师 Q6）；
-    - ``deletes_customer``：拆走后客户没有别的记录、从没确认过、且拆分人能删除客户；
+    - ``deletes_customer``：拆走后客户会被删除（``empties_customer``，和谁拆分无关）；
     - ``other_recorders``：这一批里别人的名字（拆开后录入人会显示成拆分人）。
     """
     actor = repo.actor
@@ -147,9 +201,9 @@ async def split_plan(repo, lead: dict, draft: dict, prompt: dict) -> dict:
         and all(actor.can_act_for(record["created_by"]) for record in records)
     )
     remaining = await repo.count_records(lead["conversation_id"]) - len(records)
-    deletes_customer = (
-        remaining == 0 and lead["confirmed_data"] is None and actor.can_act_for(lead["created_by"])
-    )
+    # 拆分前看“拆分后”：一条记录都不剩时，待确认草稿（只包含这个会话里的记录）一定会被作废，
+    # 所以 pending_left=False；手工草稿只在客户确认过之后才有，那时第二个条件已经不成立。
+    deletes_customer = empties_customer(lead, remaining, pending_left=False)
     return {
         "records": records,
         "can_decide": can_decide,
