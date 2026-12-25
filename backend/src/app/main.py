@@ -4,6 +4,7 @@
 健康接口没有业务规则，M0 不为它创建空的领域层和仓储接口。
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -15,6 +16,8 @@ from fastapi import FastAPI, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
+from app.modules.capture.application.card_recognition import MAX_CONCURRENT_RECOGNITIONS
+from app.modules.capture.infrastructure.card_recognizer import create_card_recognizer
 from app.modules.capture.infrastructure.inspector import ProcessAudioInspector
 from app.modules.capture.infrastructure.transcriber_factory import create_transcriber
 from app.modules.capture.presentation.router import router as audio_router
@@ -122,6 +125,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.state.settings = settings
     application.state.audio_inspector = ProcessAudioInspector()
+    # 名片识别（EA-09）：还没有配置项，固定关闭；测试直接替换 state 里的识别器。
+    application.state.card_provider = "disabled"
+    application.state.card_recognizer = create_card_recognizer(
+        application.state.card_provider, settings.app_env
+    )
+    application.state.card_slots = asyncio.Semaphore(MAX_CONCURRENT_RECOGNITIONS)
     application.state.extractor, application.state.summarizer = create_models(settings)
 
     @application.middleware("http")

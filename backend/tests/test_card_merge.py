@@ -7,6 +7,7 @@ from app.modules.leads.application.card_merge import (
     SourceConflict,
     SpokenExtras,
     carry_conflicts,
+    grounded_card,
     keep_card,
     merge_card,
 )
@@ -104,6 +105,35 @@ def test_same_fields_suppresses_translations_but_never_email_or_phone():
     result = merge_card(spoken, CARD, same_fields=frozenset({"city", "email", "phone"}))
     assert result.fields["city"] == "Bremen"
     assert {item.field for item in result.conflicts} == {"email", "phone"}
+
+
+def test_same_fields_only_applies_to_the_four_identity_fields():
+    card = CardFacts(job_title="Purchasing", needs={"product": "Tote bags"})
+    result = merge_card(
+        fields(product="帆布袋"),
+        card,
+        spoken=SpokenExtras(job_title="采购"),
+        same_fields=frozenset({"product", "job_title"}),
+    )
+    assert {item.field for item in result.conflicts} == {"product", "job_title"}
+
+
+def test_card_contacts_must_appear_in_the_recognised_text():
+    text = "Lena Vogt\nLena.Vogt @example.com\nTel +49 (421) 000-1111\nwww.example.com"
+    card = CardFacts(
+        contact_name="Lena Vogt",
+        emails=("lena.vogt@example.com", "spoken@other.example"),
+        phones=("+49 421 0001111", "0170 5556666", "-"),
+        address="Musterstrasse 1，spoken@other.example",
+        website="www.example.com",
+        needs={"product": "袋子 0170 5556666", "business_type": "进口商"},
+    )
+    checked, dropped = grounded_card(card, text)
+    assert dropped == 5
+    assert checked.emails == ("lena.vogt@example.com",)
+    assert checked.phones == ("+49 421 0001111",)
+    assert checked.address is None and checked.website == "www.example.com"
+    assert checked.needs == {"business_type": "进口商"} and checked.contact_name == "Lena Vogt"
 
 
 def test_email_conflict_replaces_in_place_and_keeps_other_channels():

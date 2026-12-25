@@ -53,6 +53,13 @@ EXTRACTION: dict[str, Destination] = {
     },
 }
 
+#: 名片识别（EA-09）。``disabled`` 不在表里：没有识别就没有去向，``data_flow.card`` 为 null，
+#: 前端据此不显示“拍名片”。真实提供方（百炼）接入时在这里加一行，
+#: 说明里的“识别服务商”会自动换成它的名字。替身不联网，没有名字。
+CARD_RECOGNITION: dict[str, Destination] = {
+    "stub": {"recipient": "own_server", "name": "", "outside_mainland_china": False},
+}
+
 
 def destination(table: dict[str, Destination], provider: str) -> Destination:
     """查表；没有的服务商按最保守处理：第三方、在境外、名字用原始值。"""
@@ -61,8 +68,13 @@ def destination(table: dict[str, Destination], provider: str) -> Destination:
     )
 
 
-def data_flow(stt_provider: str, ai_provider: str) -> dict[str, Destination]:
+def data_flow(
+    stt_provider: str, ai_provider: str, card_provider: str = "disabled"
+) -> dict[str, Destination | None]:
     return {
         "transcription": destination(TRANSCRIPTION, stt_provider),
         "extraction": destination(EXTRACTION, ai_provider),
+        "card": None
+        if card_provider == "disabled"
+        else destination(CARD_RECOGNITION, card_provider),
     }

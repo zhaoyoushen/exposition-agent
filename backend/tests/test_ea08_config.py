@@ -93,6 +93,12 @@ def test_data_flow_rows():
             "outside_mainland_china": False,
         },
         "extraction": {"recipient": "own_server", "name": "", "outside_mainland_china": False},
+        "card": None,
+    }
+    assert data_flow.data_flow("local_whisper", "ollama", "stub")["card"] == {
+        "recipient": "own_server",
+        "name": "",
+        "outside_mainland_china": False,
     }
     assert data_flow.data_flow("local_whisper", "deepseek")["extraction"] == {
         "recipient": "third_party",

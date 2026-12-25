@@ -256,6 +256,54 @@ def _one_line(value: str) -> str:
     return " ".join(value.split())
 
 
+# ---- 名片值的核对 ----
+
+
+def _squash(value: str) -> str:
+    """只留字母和数字，用来判断一个值是不是真的写在名片上。"""
+    return re.sub(r"[\W_]", "", unicodedata.normalize("NFKC", value).casefold())
+
+
+def grounded_card(card: CardFacts, card_text: str) -> tuple[CardFacts, int]:
+    """去掉名片文字里找不到的邮箱和电话，返回 (核对后的名片, 去掉的个数)。
+
+    模型同时看得到口述的内容，可能把口述的号码抄进名片的值里；名片的值会覆盖口述，
+    所以每个邮箱和电话都必须出现在识别出的文字里（去掉空格和标点后比较，架构师 2026-12-25）。
+    其他字段里夹带的邮箱或电话同样检查，不合格时整个字段去掉。
+    """
+    text = _squash(card_text)
+    dropped = 0
+
+    def on_card(value: str) -> bool:
+        return bool(_squash(value)) and _squash(value) in text
+
+    def check(value: str | None) -> str | None:
+        nonlocal dropped
+        if value is None:
+            return None
+        contacts = [item.value for kind in ("email", "phone") for item in _find(value, kind)]
+        if all(on_card(item) for item in contacts):
+            return value
+        dropped += 1
+        return None
+
+    def keep(values: tuple[str, ...]) -> tuple[str, ...]:
+        nonlocal dropped
+        kept = tuple(value for value in values if on_card(value))
+        dropped += len(values) - len(kept)
+        return kept
+
+    needs = {name: check(value) for name, value in card.needs.items()}
+    checked = replace(
+        card,
+        **{name: check(getattr(card, name)) for name in (*IDENTITY_FIELDS, *NOTE_LABELS)},
+        emails=keep(card.emails),
+        phones=keep(card.phones),
+        needs={name: value for name, value in needs.items() if value},
+    )
+    return checked, dropped
+
+
 # ---- 三个入口 ----
 
 
@@ -268,8 +316,9 @@ def merge_card(
 ) -> CardMerge:
     """把名片内容并进 ``base``（口述整理后的完整字段，或客户已有资料）。
 
-    ``same_fields``：模型认为两边说的是同一个东西、只是写法不同的项（“不莱梅”和“Bremen”），
-    这些项不提示，仍用名片的写法。邮箱、电话和网站能精确比较，不采信这个判断。
+    ``same_fields``：模型认为两边说的是同一个东西、只是写法不同的项（“不莱梅”和“Bremen”）。
+    只对 ``IDENTITY_FIELDS`` 有效，而且只去掉提示，不影响用哪个值（架构师 2026-12-25）；
+    其他项即使列在里面也照常比较。
     """
     if not set(card.needs) <= set(NEED_FIELDS):
         raise ValueError("Unknown need field on the card")
@@ -305,7 +354,7 @@ def merge_card(
         current = fields.get(name)
         if not current:
             fields[name] = value
-        elif name not in same_fields and not _same_words(value, current):
+        elif not _same_words(value, current):
             conflicts.append(SourceConflict(name, name, value, current, "spoken"))
 
     notes = fields.get("notes") or ""
@@ -344,8 +393,7 @@ def merge_card(
             continue
         value = _one_line(value)
         same = _same_website if name == "website" else _same_words
-        trusted = name != "website" and name in same_fields
-        if write(name, label, value) and current and not trusted and not same(value, current):
+        if write(name, label, value) and current and not same(value, current):
             conflicts.append(SourceConflict(name, "notes", value, current, "card"))
 
     known = _note_value(notes, TARGET_MARKET_LABEL)

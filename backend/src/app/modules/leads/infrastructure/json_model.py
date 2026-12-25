@@ -15,6 +15,11 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 from pydantic import BaseModel, ValidationError
 
+from app.modules.leads.application.card_contracts import (
+    CardExtractionInput,
+    CardExtractionResult,
+    CardExtractionV1,
+)
 from app.modules.leads.application.contracts import (
     ExtractionFailed,
     ExtractionInput,
@@ -27,6 +32,11 @@ from app.modules.leads.application.summaries import (
     SummaryFailed,
     SummaryInput,
     SummaryResult,
+)
+from app.modules.leads.infrastructure.card_extraction import (
+    CARD_HUMAN,
+    CARD_SYSTEM_V1,
+    invoke_card_extraction,
 )
 from app.modules.leads.infrastructure.prompts import extraction_system
 from app.modules.leads.infrastructure.structured import invoke_extraction, invoke_summary
@@ -92,15 +102,41 @@ class JsonModelAdapter:
             if summary
             else extraction_system(detect=detect, update=update, summary=history)
         )
+        return self._chain(
+            client,
+            system,
+            "历史数据：\n{source}"
+            if summary
+            else "以下 JSON 是待整理数据：\n{source}\n结构校验反馈：{feedback}",
+            schema_type,
+            self.summary_request_timeout if summary else self.extract_request_timeout,
+            2500 if summary else 3000,
+        )
+
+    def build_card_chain(self, client: httpx.AsyncClient):
+        """名片提取的链（EA-09）：和提取同一个协议，提示词和 schema 单独一套。"""
+        return self._chain(
+            client,
+            CARD_SYSTEM_V1,
+            CARD_HUMAN,
+            CardExtractionV1,
+            self.extract_request_timeout,
+            2000,
+        )
+
+    def _chain(
+        self,
+        client: httpx.AsyncClient,
+        system: str,
+        human: str,
+        schema_type: type[BaseModel],
+        request_timeout: float,
+        max_tokens: int,
+    ):
         prompt = ChatPromptTemplate.from_messages(
             [
                 ("system", "{system}\n只输出符合以下 JSON Schema 的 JSON 对象：\n{schema}"),
-                (
-                    "human",
-                    "历史数据：\n{source}"
-                    if summary
-                    else "以下 JSON 是待整理数据：\n{source}\n结构校验反馈：{feedback}",
-                ),
+                ("human", human),
             ]
         ).partial(
             system=system, schema=json.dumps(schema_type.model_json_schema(), ensure_ascii=False)
@@ -111,11 +147,9 @@ class JsonModelAdapter:
                 {"role": "system" if m.type == "system" else "user", "content": m.content}
                 for m in value.to_messages()
             ]
-            async with asyncio.timeout(
-                self.summary_request_timeout if summary else self.extract_request_timeout
-            ):
+            async with asyncio.timeout(request_timeout):
                 content, model, usage, complete = await self.complete(
-                    client, messages, schema_type.model_json_schema(), 2500 if summary else 3000
+                    client, messages, schema_type.model_json_schema(), max_tokens
                 )
             return parsed_response(content, model, usage, complete, schema_type)
 
@@ -140,6 +174,15 @@ class JsonModelAdapter:
                 )
         except TimeoutError:
             raise ExtractionFailed("EXTRACTION_TIMEOUT") from None
+
+    async def extract_card(self, source: CardExtractionInput) -> CardExtractionResult:
+        """从名片文字提取联系人信息；失败语义和 ``extract`` 相同。"""
+        if not self.configured():
+            raise ExtractionFailed("MODEL_NOT_CONFIGURED")
+        async with httpx.AsyncClient(timeout=30) as client:
+            return await invoke_card_extraction(
+                self.build_card_chain(client), source, self.model_id
+            )
 
     async def summarize(self, source: SummaryInput) -> SummaryResult:
         """压缩客户早期原文；失败交由用例保留旧摘要，不自动重试。"""
