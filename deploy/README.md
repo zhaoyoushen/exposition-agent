@@ -44,7 +44,20 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 uv run --project backend python scripts/check-data-api-off.py --url https://<项目>.supabase.co --key <publishable key>
 ```
 
-退出码 0 才算完成。任何一个请求返回 2xx、回应带 PostgREST 的错误码（PGRST 开头，或五位 SQLSTATE，例如 42501），或地址、key 不对、连不上而无法判断时，命令都会失败。目前还没有云端项目，控制台位置和这条命令都没有在云端验证过；数据库层的权限撤销和它们的测试不因此减少。
+退出码 0 才算完成。命令打印每个请求的状态码和回应正文的前 300 个字符（不打印 key），失败时写明是哪一种：
+
+- `still on`：Data API 还开着。有请求返回 2xx，或回应带 PostgREST 的错误码（PGRST 开头，或五位 SQLSTATE，例如 42501）。回控制台关闭后重新运行。
+- `cannot tell`：无法判断，不等于“还开着”，也不等于“已关闭”。只要有一个回应不在脚本的已知“已关闭”回应（`OFF_ANSWERS`）里就是这个结果，例如没有错误码的 401、重定向、HTML 错误页、连不上。先核对地址和 key 再运行一次。
+
+地址或 key 写错时：地址不是能连上的 Supabase 项目，结果是 `cannot tell`。`/auth/v1/settings` 不检查 key，所以命令不会直接指出 key 写错；Data API 开着而 key 写错时，本地网关不检查 key，结果仍是 `still on`；云端网关可能只回没有错误码的 401（未验证），结果是 `cannot tell`。两种都不会当成已关闭。Data API 确实关着时，key 写错也会通过，这个结论仍然是对的。
+
+**第一次在云端运行可能得到 `cannot tell`，这是有意的**：已知的“已关闭”回应目前只有本地栈实测的一种（503，`{"message":"name resolution failed"}`），云端关闭后的回应可能不同，还没有人见过。这时：
+
+1. 看打印出的状态码和正文，并在控制台确认 “Enable Data API” 已经关闭。
+2. 把命令打印的全部状态码和正文发回给开发和架构师评审。不要当成“Data API 还开着”来处理，也不要跳过这项检查，或在得到退出码 0 之前对外开放。
+3. 评审确认后，用一个小的、经过评审的改动把云端的回应加进 `OFF_ANSWERS`，再运行一次，退出码 0 才算完成。
+
+目前还没有云端项目，控制台位置和这条命令都没有在云端验证过；数据库层的权限撤销和它们的测试不因此减少。
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 

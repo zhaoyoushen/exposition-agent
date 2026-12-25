@@ -7,12 +7,17 @@
 输入：项目地址和 publishable key（公开值，前端也在用；
 sb_secret_ 开头的 key 和旧式 service_role JWT 会被拒绝）。
 副作用：只发读取请求和一次对不存在函数的调用，不改任何数据；不读代理环境变量，不跟随重定向。
-退出码：0 已关闭；1 还开着，或地址/key 不对、连不上而无法判断；2 参数错误。
+每个请求都打印状态码和回应正文的前 300 个字符（不打印 key）。
+退出码：0 已关闭；1 还开着（still on）或无法判断（cannot tell），输出里写明是哪一种；2 参数错误。
 
-为什么不能只看“不是 2xx”：
-- 地址或 key 写错时所有请求也都失败，所以先要求 /auth/v1/settings 返回 200；
-- 数据库权限已撤销（迁移 tb0004），Data API 开着时也只会回 401/404。因此看到 PostgREST 自己的
-  错误码（PGRST 开头，或五位 SQLSTATE）也判为还开着：说明请求仍然到了 PostgREST。
+判断规则（上线前的关口，所以“没看到开着的证据”不等于“已关闭”）：
+- 已关闭：回应与 OFF_ANSWERS 里某个实际见过的回应完全一致。全部探测请求都是这样才退出 0；
+- 还开着：2xx，或带 PostgREST 自己的错误码。数据库权限已撤销（迁移 tb0004），
+  Data API 开着时也只会回 401/404，有错误码说明请求仍然到了 PostgREST；
+- 无法判断：其余一切，例如没有错误码的 401（云端 key 写错时可能这样）、3xx、HTML 错误页、连不上。
+
+/auth/v1/settings 只用来确认这个地址是能连上的 Supabase 项目；它不检查 key 对不对。
+云端关闭后的回应还没有人见过，第一次在云端运行可能得到 cannot tell，处理步骤见 deploy/README.md。
 
 .NET 类比：相当于部署后跑的一个小型 HttpClient 冒烟程序，用退出码告诉流水线结果。
 """
@@ -35,6 +40,13 @@ PROBES = (
     ("GET", "/graphql/v1"),
     ("POST", "/graphql/v1"),
 )
+# 已知的“这里没有 Data API”回应：（状态码，JSON 正文）。只加实际见过的回应，并注明来源。
+OFF_ANSWERS = (
+    # 本地栈，Supabase CLI 2.117.0，[api] enabled = false，2026-12-25 实测：PostgREST 容器不存在。
+    (503, {"message": "name resolution failed"}),
+)
+STILL_ON = "still on"
+CANNOT_TELL = "cannot tell"
 # PostgREST 自己的错误（PGRST…）或它转发的 PostgreSQL SQLSTATE（五位大写字母或数字，如 42501）。
 POSTGREST_CODE = re.compile(r"PGRST.*|[0-9A-Z]{5}")
 
@@ -57,18 +69,34 @@ def is_privileged_key(key: str) -> bool:
     return isinstance(payload, dict) and payload.get("role") == "service_role"
 
 
-def error_code(response: httpx.Response) -> str | None:
-    """错误 JSON 里 PostgREST 格式的 ``code``；没有或不是 PostgREST 的错误码时返回 None。"""
+def json_body(response: httpx.Response) -> object:
+    """回应正文解析成 JSON；不是 JSON 时返回 None。"""
     try:
-        body = response.json()
+        return response.json()
     except ValueError:
         return None
+
+
+def judge(response: httpx.Response) -> tuple[str, str] | None:
+    """判断一个探测回应：已关闭返回 None，否则返回（STILL_ON 或 CANNOT_TELL，原因）。"""
+    if response.is_success:
+        return STILL_ON, f"HTTP {response.status_code}"
+    body = json_body(response)
     code = body.get("code") if isinstance(body, dict) else None
-    return code if isinstance(code, str) and POSTGREST_CODE.fullmatch(code) else None
+    if isinstance(code, str) and POSTGREST_CODE.fullmatch(code):
+        return STILL_ON, f"PostgREST answered ({code})"
+    if (response.status_code, body) in OFF_ANSWERS:
+        return None
+    return CANNOT_TELL, f"HTTP {response.status_code} is not a known 'off' answer"
 
 
-def find_problems(url: str, key: str, transport: httpx.BaseTransport | None = None) -> list[str]:
-    """发出全部探测请求，返回问题列表；空列表表示 Data API 已关闭。``transport`` 供测试替换。"""
+def find_problems(
+    url: str, key: str, transport: httpx.BaseTransport | None = None
+) -> list[tuple[str, str]]:
+    """发出全部请求并打印每个回应，返回（结论，说明）列表；空列表表示 Data API 已关闭。
+
+    一个请求失败不影响其余请求：输出要够判断用。``transport`` 供测试替换。
+    """
     problems = []
     with httpx.Client(
         base_url=url.rstrip("/"),
@@ -77,21 +105,24 @@ def find_problems(url: str, key: str, transport: httpx.BaseTransport | None = No
         trust_env=False,
         transport=transport,
     ) as client:
-        try:
-            auth = client.get(AUTH_PATH).status_code
-            if auth != 200:
-                return [f"GET {AUTH_PATH}: HTTP {auth}, expected 200 (wrong URL or key?)"]
-            for method, path in PROBES:
-                body = {"query": "{__typename}"} if path == "/graphql/v1" else {}
+        for method, path in (("GET", AUTH_PATH), *PROBES):
+            body = {"query": "{__typename}"} if path == "/graphql/v1" else {}
+            try:
                 response = client.request(method, path, json=body if method == "POST" else None)
-                code = error_code(response)
-                print(f"{method} {path}: HTTP {response.status_code} {code or ''}".rstrip())
-                if response.is_success:
-                    problems.append(f"{method} {path}: HTTP {response.status_code}")
-                elif code:
-                    problems.append(f"{method} {path}: PostgREST is still serving ({code})")
-        except httpx.HTTPError as error:
-            problems.append(f"request failed, cannot tell: {type(error).__name__}")
+            except httpx.HTTPError as error:
+                print(f"{method} {path}: {type(error).__name__}")
+                problems.append((CANNOT_TELL, f"{method} {path}: {type(error).__name__}"))
+                continue
+            # ascii()：正文是外部内容，转义换行、控制字符和控制台编码不支持的字符。
+            print(f"{method} {path}: HTTP {response.status_code} {ascii(response.text[:300])}")
+            if path == AUTH_PATH:
+                problem = None
+                if response.status_code != 200:
+                    problem = CANNOT_TELL, f"HTTP {response.status_code}, expected 200 (wrong URL?)"
+            else:
+                problem = judge(response)
+            if problem:
+                problems.append((problem[0], f"{method} {path}: {problem[1]}"))
     return problems
 
 
@@ -105,8 +136,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     problems = find_problems(args.url, args.key)
     if problems:
-        print("FAIL: the Data API is not confirmed off:")
-        print("\n".join("  " + problem for problem in problems))
+        if any(verdict == STILL_ON for verdict, _ in problems):
+            print("FAIL: the Data API is still on.")
+        else:
+            print("FAIL: cannot tell whether the Data API is off.")
+            print("Send this output back for review (deploy/README.md); do not skip the check.")
+        print("\n".join(f"  {verdict}: {detail}" for verdict, detail in problems))
         return 1
     print("OK: the Data API is off and Auth answers.")
     return 0
