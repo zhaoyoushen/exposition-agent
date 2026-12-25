@@ -25,7 +25,9 @@ EMAIL_SYSTEM_V1 = """你替外贸销售写一封展后英文跟进邮件，只�
 
 subject：一行，写出具体产品或事项。
 paragraphs：2 至 4 段正文，资料充足时共 80 至 200 个英文单词。
-提到在 exhibition_name 见过面，名称照原样写；它为 null 时写 the recent trade show，不猜是哪个展会。
+提到在 exhibition_name 见过面，名称逐字照写，不翻译、不补全、不加地名和届数；
+它为 null 时写 the recent trade show，不猜是哪个展会。
+其他字段里出现的中文展会名称也不翻译，同样写 the recent trade show。
 不写称呼、落款、发件人姓名、方括号、网址、邮箱和附件；这些由程序添加或本来就没有。
 company 保留原文写法。
 used_fields：列出正文和主题实际用到的输入字段名，不含 exhibition_name。

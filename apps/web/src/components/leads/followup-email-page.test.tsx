@@ -226,6 +226,34 @@ describe("邮件页", () => {
     await screen.findByText("Follow-up on boxes");
   });
 
+  it("写得太频繁（429）：失败页写请过一分钟再试，按钮一直能点，再按还是同一句", async () => {
+    api.mockRejectedValue(new FakeApiError("服务器的说法", 429, undefined, "RATE_LIMITED"));
+    render(<FollowupEmailPage leadId="lead-1" />);
+    const sentence = "写得太频繁了，请过一分钟再试。客户资料没有任何改动。";
+    await screen.findByText(sentence);
+    expect(screen.getByText("草稿没写出来")).toBeTruthy();
+    expect(button("再试一次").disabled).toBe(false);
+    fireEvent.click(button("再试一次"));
+    await screen.findByText(sentence);
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(button("再试一次").disabled).toBe(false);
+  });
+
+  it("重新生成时太频繁（429）：原来的草稿还在，能复制；再生成成功后提示消失", async () => {
+    await show();
+    api.mockRejectedValue(new FakeApiError("x", 429));
+    fireEvent.click(button("重新生成"));
+    await screen.findByText("写得太频繁了，请过一分钟再试。");
+    expect(screen.getByText("Follow-up on boxes")).toBeTruthy();
+    expect(screen.queryByText("草稿没写出来")).toBeNull();
+    for (const name of ["重新生成", "复制全文", "用手机邮箱打开"])
+      expect(button(name).disabled).toBe(false);
+    api.mockResolvedValue({ ...EMAIL, subject: "Second" });
+    fireEvent.click(button("重新生成"));
+    await screen.findByText("Second");
+    expect(screen.queryByText(/太频繁/)).toBeNull();
+  });
+
   it("明确拒绝（409）：显示服务器的原因，只能回到客户资料，不能再试", async () => {
     const reason = "资料确认后才能写跟进邮件，因为邮件只用已确认的内容。";
     api.mockRejectedValue(new FakeApiError(reason, 409, undefined, "LEAD_NOT_CONFIRMED"));

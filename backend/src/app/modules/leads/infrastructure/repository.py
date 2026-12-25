@@ -186,6 +186,23 @@ class SqlLeadRepository:
             "SELECT company_background,product_glossary FROM app.teams WHERE id=:team"
         )
 
+    async def email_source(self, lead_id: UUID) -> dict:
+        """写跟进邮件要读的全部内容（EA-10），一次读完，之后不再占用连接。
+
+        只取已确认资料，不碰待确认草稿；发件人资料是调用者本人的，还没有资料行时为空字符串。
+        """
+        return await self.one(
+            """SELECT l.confirmed_data, e.name AS exhibition_name, t.company_name,
+                      coalesce(p.sender_name, '') AS sender_name,
+                      coalesce(p.email_signature, '') AS email_signature
+               FROM app.leads l
+               JOIN app.exhibitions e ON e.team_id = l.team_id AND e.id = l.exhibition_id
+               JOIN app.teams t ON t.id = l.team_id
+               LEFT JOIN app.profiles p ON p.user_id = :me
+               WHERE l.team_id = :team AND l.id = :id""",
+            id=lead_id,
+        )
+
     async def member_names(self) -> dict[UUID, str]:
         """录入人/确认人的当前显示名（Q12），包括已移除成员。"""
         rows = await self.rows("SELECT user_id,display_name FROM app.team_member_names()")

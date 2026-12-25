@@ -6,7 +6,7 @@
 
 为什么用规则而不是再问一次模型：QA 规定出现一条记录之外的事实就整封否决，规则的结果稳定、可以测试。
 代价是只能查数字、日期、链接、承诺用词这类有明确形式的内容。不带这些特征的编造（例如虚构的地名），
-以及把客户的要求写成我方承诺，这里查不出来，靠提示词和真实模型评分。**通过守卫不等于事实正确。**
+展会名称后面多写的地名，以及把客户的要求写成我方承诺，这里查不出来，靠提示词和真实模型评分。**通过守卫不等于事实正确。**
 
 宁严勿宽：误拦的代价是重写一次或让用户再试，漏放的代价是把编造的内容发给客户。
 """
@@ -43,6 +43,7 @@ RULE_HINTS = {
     "link": "写了网址或邮箱地址",
     "attachment": "提到了附件，这封邮件没有附件",
     "acronym": "用了输入里没有的英文缩写",
+    "show_name": "写了输入里没有的展会名称；没有英文名称时写 the recent trade show",
     "language": "正文不是英文",
     "layout": "写了称呼、落款或方括号，这些由程序添加",
     "price": "提到了输入里没有的价格或币种",
@@ -166,10 +167,32 @@ _WORD_SCALES = {"dozen": 12, "hundred": 100, "thousand": 1000, "million": 10**6}
 _ANY_WORD = "|".join((*_WORDS, *_WORD_SCALES))
 _WORD_NUMBER = re.compile(rf"\b(?:{_ANY_WORD})s?\b(?:[\s-]+(?:and\s+)?(?:{_ANY_WORD})s?\b)*")
 
+# 展会名称的样子：首字母大写的词 + Fair、Expo 等。小写的 show 是常用动词，只认 trade show。
+_SHOW_NAME = re.compile(
+    r"((?:\b[A-Z][\w&'’-]*[ \t]+(?:(?:and|of|&)[ \t]+)?)+)"
+    r"((?:[Tt]rade[ \t]+)?(?:[Ff]air|[Ee]xpo|[Ee]xposition|[Ee]xhibition|Show|Messe)|trade show)\b"
+)
+#: 出现在名称前面、本身不算名称的词（句首和标题里会大写）。
+_NOT_A_NAME = frozenset(
+    "a an the this that our your we at in on from after since during recent last trade "
+    "following follow-up up meeting visiting thank thanks and of".split()
+)
+
+
+def _show_name_known(before: str, kind: str, source: str) -> bool:
+    """“the Recent Trade Show”这类泛称放行；其他名称必须在输入里逐字出现（不分大小写）。"""
+    words = before.split()
+    while words and words[0].lower() in _NOT_A_NAME:
+        words.pop(0)
+    name = " ".join([*words, *kind.split()]).lower()
+    return not words or name in " ".join(source.split()).lower()
+
 
 def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[str]:
     """返回违反的规则代号（``RULE_HINTS`` 的键），没有重复；空列表表示通过。"""
     letter = _normalize("\n".join([subject, *paragraphs]))
+    # 展会名称要在拿掉已知名称之前查，否则“China Canton Fair”只剩 China，看不出是补全的。
+    shows = _SHOW_NAME.findall(letter)
     # 照写公司或展会名称总是允许的（PO Q6），先拿掉，免得名称里的词被当成承诺或中文正文。
     for name in (facts.company, facts.exhibition_name):
         if name:
@@ -209,6 +232,7 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
         "link": bool(_LINK.search(letter)),
         "attachment": bool(_ATTACHMENT.search(letter)),
         "acronym": any(not _acronym_known(a, everything) for a in _ACRONYM.findall(letter)),
+        "show_name": any(not _show_name_known(*show, everything) for show in shows),
         "language": bool(_NON_LATIN.search(letter)),
         "layout": bool(_LAYOUT.search(letter)),
     }

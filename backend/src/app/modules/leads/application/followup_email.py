@@ -220,14 +220,38 @@ def email_facts(lead: LeadFieldsV1, exhibition_name: str) -> EmailFacts:
 
 
 def exhibition_in_english(name: str) -> str | None:
-    """展会名称按用户填的写；含中文等非拉丁文字、或没有字母时返回 None，提示词改用泛称（PO Q6）。
+    """展会名称里用户写的英文部分；没有就返回 None，邮件写泛称（PO Q6、2026-12-25 补充）。
 
-    由程序判断而不是写在提示词里：译名（“广交会”译成什么）是记录里没有的事实，守卫也查不出译错。
-    中英混写也不给，否则模型会去翻译其中的中文，或把中文留在英文信里。
+    - 全是拉丁文字：原样返回。
+    - 中英混写：只取英文那一段，一个字不加不改；挨着中文的数字（“第135届”“2027年”）跟着中文去掉。
+      英文不止一段、只有单个字母或括号不成对时，拼不出用户写的名称，返回 None。
+    - 只有中文：返回 None。
+
+    由程序判断而不是写在提示词里：译名（“广交会”译成什么）是记录里没有的事实。模型看不到中文名称，
+    就没有机会翻译；它自己编的名称由守卫的 ``show_name`` 规则拦下。
     """
-    letters = [char for char in name if char.isalpha()]
-    latin = all(unicodedata.name(char, "").startswith("LATIN") for char in letters)
-    return name.strip() if letters and latin else None
+    foreign = "".join({c for c in name if c.isalpha() and not _is_latin(c)})
+    if not foreign:
+        return name.strip() if any(c.isalpha() for c in name) else None
+    other = f"[{re.escape(foreign)}]"
+    bare = re.sub(rf"(?<={other})\d+|\d+(?={other})", " ", name)
+    parts = [part for part in re.split(f"{other}+", bare) if any(c.isalpha() for c in part)]
+    if len(parts) != 1:
+        return None
+    part = parts[0].strip(_SEPARATORS)
+    if part[:1] in "(（" and part[-1:] in ")）":
+        part = part[1:-1]
+    part = part.rstrip("(（").lstrip(")）").strip(_SEPARATORS)
+    balanced = len(re.findall("[(（]", part)) == len(re.findall("[)）]", part))
+    return part if balanced and re.search(r"[^\W\d_]{2}", part) else None
+
+
+#: 中文和英文名称之间常见的分隔符，不属于英文名称。
+_SEPARATORS = " \t\u3000-–—|/·,，、:：;；。《》【】“”"
+
+
+def _is_latin(char: str) -> bool:
+    return unicodedata.name(char, "").startswith("LATIN")
 
 
 async def _checked_copy(facts: EmailFacts, writer: EmailWriter, trace: _Trace) -> EmailCopyV1:

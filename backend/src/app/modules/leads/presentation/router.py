@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.modules.identity.application.ports import Principal
 from app.modules.leads.application.contracts import LeadFieldsV1
+from app.modules.leads.application.followup_email import FollowupEmail
 from app.modules.leads.application.service import LeadService
 from app.modules.leads.domain.capture_time import capture_max_future
 from app.modules.leads.infrastructure.export import export_workbook
@@ -251,6 +252,24 @@ async def delete_lead_message(message_id: UUID, service: Service) -> Response:
 @router.get("/leads/{lead_id}")
 async def get_lead(lead_id: UUID, service: Service) -> dict:
     return await service.details(lead_id)
+
+
+class FollowupEmailResponse(BaseModel):
+    to: str | None
+    subject: str
+    body: str
+    placeholders: list[str]
+    used_fields: list[str]
+
+
+@router.post("/leads/{lead_id}/followup-email", response_model=FollowupEmailResponse)
+async def followup_email(lead_id: UUID, service: Service, request: Request) -> FollowupEmail:
+    """写一封英文跟进邮件草稿（EA-10）。不写库、不发邮件；每次调用都重新生成。
+
+    用 POST 不用 GET：每次都会调用付费模型，不能被预取或缓存。
+    """
+    state = request.app.state
+    return await service.followup_email(lead_id, state.email_writer, state.email_slots)
 
 
 @router.get("/leads/{lead_id}/delete-summary")

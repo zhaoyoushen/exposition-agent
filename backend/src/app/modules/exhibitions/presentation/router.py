@@ -8,7 +8,14 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.modules.exhibitions.application.service import TEAM_COMPAT_FIELDS, WorkspaceService
 from app.presentation.dependencies import ProfileUpdate, profile_update_service, workspace_service
@@ -58,8 +65,20 @@ class UpdateExhibition(BaseModel):
 EmailSignature = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 
 
+def one_line(value: str) -> str:
+    """英文姓名是落款里的一行：有换行就会多出一行，看起来像公司名或签名。"""
+    if len(value.splitlines()) > 1:
+        raise ValueError("sender_name must be one line")
+    return value
+
+
+SenderName = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=100), AfterValidator(one_line)
+]
+
+
 class UpdateProfile(BaseModel):
-    """个人资料：姓名和签名（EA-10）、上次打开的展会（member_preferences）。
+    """个人资料：显示名、邮件落款用的英文姓名和签名（EA-10）、上次打开的展会（member_preferences）。
 
     company_background/product_glossary 是兼容字段：实际存放在团队上，修改只限管理员（Q5）；
     设置表单迁到 /team 之后（EA-16/EA-20）删除。
@@ -67,6 +86,7 @@ class UpdateProfile(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, max_length=120)
+    sender_name: SenderName | None = None
     email_signature: EmailSignature | None = None
     company_background: str | None = Field(default=None, max_length=5000)
     product_glossary: str | None = Field(default=None, max_length=5000)
@@ -75,6 +95,7 @@ class UpdateProfile(BaseModel):
 
 class ProfileResponse(BaseModel):
     name: str
+    sender_name: str
     email_signature: str
     company_background: str
     product_glossary: str

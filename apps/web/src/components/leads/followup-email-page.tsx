@@ -11,8 +11,11 @@ import {
   openMailApp,
   openPlan,
   SENDER_ITEMS,
+  TOO_OFTEN,
+  UNCHANGED,
   usedFieldsText,
   writeFollowupEmail,
+  writtenTooOften,
   type FollowupEmail,
 } from "@/lib/followup-email";
 import { useDocumentTitle } from "@/lib/use-document-title";
@@ -39,31 +42,40 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
   const [toast, setToast] = useState<string | null>(null);
   // 复制失败、已帮用户选中全文：提示条留到选中被取消（样稿 24-08）。
   const [selecting, setSelecting] = useState(false);
-  // 正文太长时“用手机邮箱打开”的结果：不自动消失（Designer 2026-12-25）。
-  const [longMail, setLongMail] = useState<"copied" | "failed" | null>(null);
+  // 操作栏上方的提示，不自动消失：正文太长时“用手机邮箱打开”的结果（Designer 2026-12-25），
+  // 或重新生成得太频繁。
+  const [notice, setNotice] = useState<"copied" | "failed" | "too-often" | null>(null);
+  // 最近写好的一封：重新生成被限制次数时放回来，不丢已有的草稿。
+  const last = useRef<FollowupEmail | null>(null);
   const attempt = useRef(0);
   const started = useRef(false);
   const letter = useRef<HTMLDivElement>(null);
   useDocumentTitle("跟进邮件草稿");
 
-  /** 去掉长邮件提示；还没返回的那次复制作废，之后不再显示它的结果。 */
-  const clearLongMail = useCallback(() => {
+  /** 去掉操作栏上方的提示；还没返回的那次复制作废，之后不再显示它的结果。 */
+  const clearNotice = useCallback(() => {
     attempt.current += 1;
-    setLongMail(null);
+    setNotice(null);
   }, []);
 
   const generate = useCallback(async () => {
-    clearLongMail();
+    clearNotice();
     setEmail(null);
     setError(null);
     setToast(null);
     setSelecting(false);
     try {
-      setEmail(await writeFollowupEmail(leadId));
+      last.current = await writeFollowupEmail(leadId);
+      setEmail(last.current);
     } catch (reason) {
+      if (last.current && writtenTooOften(reason)) {
+        setEmail(last.current);
+        setNotice("too-often");
+        return;
+      }
       setError(reason ?? new Error());
     }
-  }, [clearLongMail, leadId]);
+  }, [clearNotice, leadId]);
 
   useEffect(() => {
     // 每次生成都调用一次模型：开发模式下 effect 会跑两遍，只发第一次。
@@ -101,7 +113,7 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
 
   async function copyAll(current: FollowupEmail) {
     const left = current.placeholders.length;
-    clearLongMail();
+    clearNotice();
     setSelecting(false);
     if (!(await copy(copyText(current)))) {
       selectLetter();
@@ -117,11 +129,11 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
    */
   function openMail(current: FollowupEmail) {
     const plan = openPlan(current);
-    clearLongMail();
+    clearNotice();
     if (plan.copyBody) {
       const mine = attempt.current;
       void copy(current.body).then((done) => {
-        if (attempt.current === mine) setLongMail(done ? "copied" : "failed");
+        if (attempt.current === mine) setNotice(done ? "copied" : "failed");
       });
     }
     openMailApp(plan.url);
@@ -147,13 +159,17 @@ export function FollowupEmailPage({ leadId }: { leadId: string }) {
       footer={
         error ? undefined : (
           <ActionBar label="邮件草稿操作">
-            {longMail === "copied" ? (
+            {notice === "copied" ? (
               <Banner tone="info" title="正文太长，没有带进邮箱。">
                 已经复制好，到邮箱里粘贴。
               </Banner>
-            ) : longMail === "failed" ? (
+            ) : notice === "failed" ? (
               <Banner tone="alert" title="正文太长，没有带进邮箱，也没复制成功。">
                 点“复制全文”，再到邮箱里粘贴。
+              </Banner>
+            ) : notice === "too-often" ? (
+              <Banner tone="warn" title={TOO_OFTEN}>
+                {UNCHANGED}
               </Banner>
             ) : null}
             <div className="grid grid-cols-[8rem_1fr] gap-2">

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from app.modules.leads.application import followup_email
 from app.modules.leads.application.contracts import LeadFieldsV1, stored_fields
-from app.modules.leads.application.email_guard import EmailFacts
+from app.modules.leads.application.email_guard import RULE_HINTS, EmailFacts
 from app.modules.leads.application.followup_email import (
     EMAIL_FIELDS,
     EmailCopyV1,
@@ -125,7 +125,17 @@ def test_model_receives_only_the_allowed_fields():
     [
         ("Canton Fair 2027 (fictional)", "Canton Fair 2027 (fictional)"),
         ("广交会", None),
-        ("2027 广交会 Canton Fair", None),
+        ("广交会 Canton Fair", "Canton Fair"),
+        ("Canton Fair（广交会）", "Canton Fair"),
+        ("广交会(Canton Fair)", "Canton Fair"),
+        ("Canton Fair 2027 广交会", "Canton Fair 2027"),
+        ("第135届Canton Fair", "Canton Fair"),
+        ("Canton Fair 2027年春季", "Canton Fair"),
+        ("上海 CIFF", "CIFF"),
+        # 英文部分不止一段，或只是一个字母：拼起来就不是用户写的名称，用泛称。
+        ("Canton 广交会 Fair", None),
+        ("春季展 E馆", None),
+        ("Canton Fair (Spring 春季)", None),
         ("2027", None),
         (" ", None),
     ],
@@ -139,6 +149,30 @@ def test_exhibition_name_is_never_left_for_the_model_to_translate(name, given):
 def test_english_exhibition_name_may_appear_in_the_letter():
     letter = copy("It was a pleasure to meet you at CES 2031 Free Stock Expo.")
     assert "CES 2031" in run(ScriptedWriter(letter), exhibition="CES 2031 Free Stock Expo").body
+
+
+@pytest.mark.parametrize(
+    ("typed", "translated"),
+    [
+        ("广交会", "Canton Fair"),
+        ("广交会 Canton Fair", "China Import and Export Fair"),
+        ("广交会 Canton Fair", "Guangzhou Canton Fair"),
+    ],
+)
+def test_a_show_name_the_model_made_up_is_rewritten(typed, translated):
+    """PO 2026-12-25、QA V10：模型自己翻译、补全的展会名称不能发出去。"""
+    bad = copy(f"It was a pleasure to meet you at the {translated}.")
+    good = copy("It was a pleasure to meet you at the recent trade show.")
+    writer = ScriptedWriter(bad, good)
+    assert "the recent trade show" in run(writer, exhibition=typed).body
+    assert RULE_HINTS["show_name"] in writer.calls[1][1]
+
+
+def test_only_the_english_part_of_a_mixed_show_name_reaches_the_letter():
+    letter = copy("It was a pleasure to meet you at Canton Fair.")
+    writer = ScriptedWriter(letter)
+    assert "at Canton Fair." in run(writer, exhibition="广交会 Canton Fair").body
+    assert "广交会" not in str(writer.calls)
 
 
 def test_missing_sender_and_email_become_placeholders():
@@ -250,10 +284,13 @@ def test_field_list_is_defined_once():
 
 
 def test_changing_prompt_fields_or_temperature_needs_a_new_version():
-    """改了提示词、字段或温度就要升 EMAIL_PROMPT_VERSION，并在这里登记新版本的摘要。"""
+    """改了提示词、字段或温度就要升 EMAIL_PROMPT_VERSION，并在这里登记新版本的摘要。
+
+    v1 合并前还没有用真实模型评过分，所以展会名称规则（2026-12-25）直接改在 v1 里。
+    """
     content = json.dumps([EMAIL_SYSTEM_V1, EMAIL_FIELDS, EMAIL_TEMPERATURE])
     digest = hashlib.sha256(content.encode()).hexdigest()[:16]
-    assert {"followup-email-v1": "2c3380cc7e5d269e"}[EMAIL_PROMPT_VERSION] == digest
+    assert {"followup-email-v1": "d82cf3d4b1e4b6b2"}[EMAIL_PROMPT_VERSION] == digest
 
 
 def test_unconfirmed_lead_never_reaches_the_model():

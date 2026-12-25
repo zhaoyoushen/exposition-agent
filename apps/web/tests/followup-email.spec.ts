@@ -1,6 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
-import { USER_ID, apiError, json, noHorizontalOverflow, shoot, stub } from "./support/shell-stub";
+import {
+  FAIR,
+  USER_ID,
+  apiError,
+  json,
+  noHorizontalOverflow,
+  shoot,
+  stub,
+} from "./support/shell-stub";
 
 /*
  * EA-10 英文跟进邮件和发件人资料（states.md §6，样稿 07、12）：替身后端，由 playwright.shell.config.ts 运行。
@@ -158,6 +166,28 @@ test("生成失败", async ({ page }) => {
   await shoot(page, DIR, "08-failed");
 });
 
+test("写得太频繁（429）：打开时用失败页；重新生成时原来的草稿还在", async ({ page }) => {
+  let limited = true;
+  await stub(page, (route, _method, p) => {
+    if (p !== `/leads/${LEAD}/followup-email`) return false;
+    return limited ? apiError(route, 429, "RATE_LIMITED", "x") : json(route, EMAIL);
+  });
+  await page.goto(`/leads/${LEAD}/email`);
+  await expect(
+    page.getByText("写得太频繁了，请过一分钟再试。客户资料没有任何改动。"),
+  ).toBeVisible();
+  await shoot(page, DIR, "19-too-often");
+  limited = false;
+  await page.getByRole("button", { name: "再试一次" }).click();
+  await expect(page.getByText(EMAIL.subject)).toBeVisible();
+  limited = true;
+  await page.getByRole("button", { name: "重新生成" }).click();
+  await expect(page.getByText("写得太频繁了，请过一分钟再试。")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText(EMAIL.subject)).toBeVisible();
+  await noHorizontalOverflow(page);
+  await shoot(page, DIR, "20-too-often-draft-kept");
+});
+
 test("明确拒绝（409）：服务器的原因和“回到客户资料”", async ({ page }) => {
   const reason = "资料确认后才能写跟进邮件，因为邮件只用已确认的内容。";
   await stub(page, (route, _method, p) => {
@@ -216,4 +246,98 @@ test("发件人资料页：读取中“保存”禁用，读取失败可以重�
   await expect(page.getByRole("button", { name: "保存" })).toHaveCount(0);
   await noHorizontalOverflow(page);
   await shoot(page, DIR, "16-sender-load-failed");
+});
+
+const CONFIRMED = {
+  id: LEAD,
+  exhibition_id: FAIR,
+  exhibition_name: "法兰克福春季家居展",
+  exhibition_timezone: "Europe/Berlin",
+  conversation_id: "c0000000-0000-4000-8000-000000000010",
+  version: 1,
+  confirmed_data: {
+    company: "Nordlicht Haushalt GmbH",
+    contact_name: "Lena Vogt",
+    product: "硅胶折叠收纳盒",
+    quantity: "每色 2000 个",
+  },
+  recorder_name: "陈一",
+  can_delete: false,
+  first_captured_at: "2026-03-12T09:14:00Z",
+  draft: null,
+  older_messages_before: null,
+  messages: [],
+  processing: {
+    state: "idle",
+    count: 0,
+    run_id: null,
+    error_code: null,
+    failure_kind: null,
+    has_pending_draft: false,
+  },
+};
+
+async function openLead(page: Page, lead: object) {
+  await stub(page, (route, _method, p) => {
+    if (p === `/leads/${LEAD}`) return json(route, lead);
+    if (p === `/leads/${LEAD}/followup-email`) return json(route, EMAIL);
+    return false;
+  });
+  await page.goto(`/leads/${LEAD}`);
+  await expect(page.getByRole("heading", { name: "交流原文" })).toBeVisible();
+}
+
+const entry = (page: Page) =>
+  page
+    .getByRole("region", { name: "客户操作" })
+    .getByRole("link", { name: "写跟进邮件", exact: true });
+
+test("客户详情：已确认的客户底部固定“写跟进邮件”，不是录入人也能用，点了打开草稿", async ({
+  page,
+}) => {
+  await openLead(page, CONFIRMED);
+  await expect(entry(page)).toBeInViewport({ ratio: 1 });
+  await noHorizontalOverflow(page);
+  await shoot(page, DIR, "18-lead-detail-entry");
+  await entry(page).click();
+  await expect(page.getByText(EMAIL.subject)).toBeVisible();
+  await page.getByRole("link", { name: "返回这位客户" }).click();
+  await expect(entry(page)).toBeVisible();
+});
+
+for (const [state, count] of [
+  ["processing", 1],
+  ["failed", 1],
+] as const)
+  test(`客户详情：补充的记录 ${state} 时按钮照常在`, async ({ page }) => {
+    await openLead(page, {
+      ...CONFIRMED,
+      processing: { ...CONFIRMED.processing, state, count },
+    });
+    await expect(entry(page)).toBeInViewport({ ratio: 1 });
+  });
+
+test("客户详情：还没确认过的客户没有“写跟进邮件”", async ({ page }) => {
+  await openLead(page, { ...CONFIRMED, version: 0, confirmed_data: null });
+  await expect(page.getByRole("heading", { name: "等待整理结果" })).toBeVisible();
+  await expect(page.getByText("写跟进邮件")).toHaveCount(0);
+});
+
+test("核对页（已确认又有新的待确认草稿）没有“写跟进邮件”", async ({ page }) => {
+  await openLead(page, {
+    ...CONFIRMED,
+    draft: {
+      id: "d0000000-0000-4000-8000-000000000010",
+      revision: 1,
+      base_version: 1,
+      status: "pending",
+      candidate_data: CONFIRMED.confirmed_data,
+      ai_candidate_data: CONFIRMED.confirmed_data,
+      included_message_ids: [],
+      can_edit: true,
+      can_confirm: true,
+    },
+  });
+  await expect(page.getByRole("button", { name: "确认客户资料" })).toBeVisible();
+  await expect(page.getByText("写跟进邮件")).toHaveCount(0);
 });

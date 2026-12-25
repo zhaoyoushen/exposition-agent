@@ -121,3 +121,33 @@ def test_names_do_not_back_commercial_claims():
 
 def test_chinese_company_name_may_appear_verbatim():
     assert check("We enjoyed meeting 虚构贸易.", EmailFacts(company="虚构贸易")) == set()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "It was a pleasure to meet you at the Canton Fair.",
+        "We met at the Canton trade fair.",
+        "We met at the Spring Home Exhibition.",
+        "We met at the China Import and Export Fair.",
+    ],
+)
+def test_show_names_missing_from_the_input_are_rejected(text):
+    # 其他字段里的中文展会名称也不能翻译。
+    facts = EmailFacts(product="棉袋", requirements="广交会上看过样品")
+    assert check(text, facts) == {"show_name"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Following Up After Our Recent Trade Show Meeting",
+        "Thank you for visiting us at the recent trade show.",
+        "At Canton Fair we talked about cotton bags. The fair was busy.",
+        "The Canton Fair gave us a good start. Our Exhibition team will write to you.",
+        "We offer a fair comparison. Samples show the fabric.",
+    ],
+)
+def test_the_typed_show_name_and_generic_phrases_pass(text):
+    facts = EmailFacts(requirements="样品", exhibition_name="Canton Fair")
+    assert check(text, facts) == set()

@@ -68,15 +68,23 @@ export function usedFieldsText(names: string[]): string {
     : "只用了已确认的资料，不会写进记录里没有的事实。";
 }
 
-const UNCHANGED = "客户资料没有任何改动。";
+export const UNCHANGED = "客户资料没有任何改动。";
 const AI_FAILURES: Record<string, string> = {
   EMAIL_GENERATION_TIMEOUT: `AI 服务暂时没响应。${UNCHANGED}`,
   EMAIL_GENERATION_FAILED: `AI 服务暂时没响应。${UNCHANGED}`,
   EMAIL_MODEL_NOT_CONFIGURED: `AI 服务暂时用不了，请稍后再试。${UNCHANGED}`,
 };
 
-/** 生成失败的正文：AI 的问题按错误码，其他按全应用统一的原因句。 */
+export const TOO_OFTEN = "写得太频繁了，请过一分钟再试。";
+
+/** 服务器限制了每人每分钟的次数（429）；不是失败，也没有丢东西（PO、Designer 2026-12-25）。 */
+export function writtenTooOften(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 429;
+}
+
+/** 生成失败的正文：太频繁和 AI 的问题用自己的说法，其他按全应用统一的原因句。 */
 export function emailFailureText(error: unknown): string {
+  if (writtenTooOften(error)) return `${TOO_OFTEN}${UNCHANGED}`;
   const known = error instanceof ApiError && error.code ? AI_FAILURES[error.code] : undefined;
   return known ?? readFailureText(error);
 }
