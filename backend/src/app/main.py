@@ -27,6 +27,7 @@ from app.modules.leads.infrastructure.executor import ProcessingExecutor
 from app.modules.leads.infrastructure.model_factory import create_models
 from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 from app.modules.leads.presentation.router import router as leads_router
+from app.presentation.body_limit import BodyLimitMiddleware
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
 from app.presentation.nul_filter import NulFilterMiddleware
@@ -135,7 +136,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request.state.request_id = str(uuid4())
         started = perf_counter()
         try:
-            response = await call_next(request)
+            if getattr(request.state, "body_too_large", False):
+                # BodyLimitMiddleware 的标记。不能用 HTTPException(413)：那是录音专用的说法。
+                # 文案是占位，等 Designer 定稿。
+                response = error_response(
+                    request,
+                    status_code=413,
+                    code="REQUEST_TOO_LARGE",
+                    message="提交的内容太大，无法处理。",
+                )
+            else:
+                response = await call_next(request)
         except Exception as exc:
             # 异常文本及 traceback 可能包含供应商响应、SQL 或客户原文。
             # 默认只记异常类型；通过 request_id 关联请求，不序列化异常对象。
@@ -165,6 +176,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # 请求入口去掉 NUL（U+0000）：查询参数、JSON 请求体、表单（QA EA-QA-23）。
     application.add_middleware(NulFilterMiddleware)
+    # 后加的在外层：请求体上限要在 NUL 过滤器读请求体之前生效。
+    application.add_middleware(BodyLimitMiddleware)
     register_error_handlers(application)
     application.include_router(health_router)
     application.include_router(team_router)
