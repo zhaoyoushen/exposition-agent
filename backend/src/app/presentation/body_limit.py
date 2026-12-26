@@ -27,6 +27,8 @@ MAX_BODY_BYTES = 1_048_576
 RAW_UPLOAD_ROUTES: tuple[tuple[str, str], ...] = (
     # 录音转写：自己限制 10 MB，回答 AUDIO_TOO_LARGE。
     ("POST", "/api/v1/conversations/{conversation_id}/transient-transcription"),
+    # 名片照片识别：自己限制 5 MB，回答 CARD_IMAGE_TOO_LARGE。
+    ("POST", "/api/v1/conversations/{conversation_id}/transient-card-recognition"),
 )
 
 # 用路由器同一个函数编译模板，这里和路由的匹配规则不会不一致。

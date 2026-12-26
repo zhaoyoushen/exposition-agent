@@ -32,7 +32,10 @@ export function AppPage({ header, children, footer, className }: AppPageProps) {
   const ref = useRef<HTMLDivElement>(null);
   useStickyScrollPadding(ref);
   return (
-    <div ref={ref} className="flex min-h-dvh flex-col bg-paper font-sans text-body text-ink">
+    <div
+      ref={ref}
+      className="group/page flex min-h-dvh flex-col bg-paper font-sans text-body text-ink"
+    >
       {header}
       <main className={cx("mx-auto w-full max-w-xl flex-1 px-4 pt-3 pb-6", className)}>
         {children}

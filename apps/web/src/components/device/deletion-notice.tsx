@@ -24,6 +24,25 @@ export function deletedLine(entry: DeletedEntry): string {
   return `未命名客户 · ${time} · ${KIND_LABEL[entry.captureKind]}`;
 }
 
+/** 录音、名片照片读不出时的标题和说明：按丢的是哪一种写（Designer 2026-12-25）。 */
+export function lostText(lost: DeletedEntry[]): { title: string; body: string } {
+  const cards = lost.filter((entry) => entry.captureKind === "card").length;
+  if (cards === 0)
+    return {
+      title: `${lost.length} 条录音读不出来了`,
+      body: "这台手机没能保住这些录音，它们已经从手机上去掉，不能恢复。还记得内容的话，可以重新记一条。",
+    };
+  if (cards === lost.length)
+    return {
+      title: `${cards} 张名片照片读不出来了`,
+      body: "这台手机没能保住这些名片照片，它们已经从手机上去掉，不能恢复。名片还在手边的话，可以重拍一张。",
+    };
+  return {
+    title: `${lost.length} 条内容读不出来了`,
+    body: "这台手机没能保住这些录音和名片照片，它们已经从手机上去掉，不能恢复。还记得内容的话，可以重新记一条。",
+  };
+}
+
 export function DeletionNotice() {
   const queue = useDeviceQueue();
   const [closing, setClosing] = useState(false);
@@ -47,12 +66,12 @@ export function DeletionNotice() {
     }
   }
 
-  const title = lost.length
-    ? `${lost.length} 条录音读不出来了`
-    : `${expired.length} 条内容已到期删除`;
-  const body = lost.length
-    ? "这台手机没能保住这些录音，它们已经从手机上去掉，不能恢复。还记得内容的话，可以重新记一条。"
-    : "它们在这台手机上到期还没上传，已经删除，不能恢复。";
+  const { title, body } = lost.length
+    ? lostText(lost)
+    : {
+        title: `${expired.length} 条内容已到期删除`,
+        body: "它们在这台手机上到期还没上传，已经删除，不能恢复。",
+      };
 
   return (
     <Sheet open={open} onClose={() => void acknowledge()} title={title} description={body}>

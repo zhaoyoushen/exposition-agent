@@ -255,7 +255,7 @@ test("打字记录离线存进手机，联网后带存下时的 epoch 和首次�
   await stub(page, state);
   await page.goto("/record");
   await expect(page.getByRole("button", { name: /说一位客户/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /拍名片/ })).toHaveCount(0); // EA-09 之前不显示
+  await expect(page.getByRole("button", { name: /拍名片/ })).toHaveCount(0); // data_flow 里没有 card：没配置名片识别
   await shoot(page, "01-record-home");
 
   state.online = false;

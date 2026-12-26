@@ -1,7 +1,7 @@
 """模型接口按账号的次数限制（上云批次，第 92 项）：不需要数据库，转写和写邮件用计数的替身。
 
-计数规则本身（滑动窗口、被拒绝的不算、401 不算）在 test_rate_limit.py；这里核对转写和跟进邮件的
-接口真的接上了，并且 429 之前没有查过归属（没开事务）、没有解码、没有调用模型。
+计数规则本身（滑动窗口、被拒绝的不算、401 不算）在 test_rate_limit.py；这里核对转写、名片识别和
+跟进邮件的接口真的接上了，并且 429 之前没有查过归属（没开事务）、没有解码、没有调用模型。
 """
 
 import asyncio
@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.modules.capture.application.card_recognition import MAX_CARD_IMAGE_BYTES
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
 from app.modules.identity.application.ports import InvalidToken, Principal
 from app.modules.leads.application.contracts import LeadFieldsV1
@@ -102,6 +103,47 @@ def test_twenty_first_transcription_is_limited_before_any_work(world):
         assert limited.headers["Retry-After"] == "50"
         assert limited.json()["error"]["code"] == "RATE_LIMITED"
     assert world.work == (20, 20, 20)
+
+
+def test_eleventh_card_photo_is_discarded_and_limited_before_any_work(world):
+    """429 之前照片读完丢掉（最多到名片自己的 5 MB 上限），没有查归属，也没有识别。"""
+    assert CARD_RECOGNITION_LIMIT.discard_body_up_to == MAX_CARD_IMAGE_BYTES
+    recognized = []
+
+    class Recognizer:
+        model_id = "test-only"
+
+        async def recognize(self, content, content_type):
+            recognized.append(len(content))
+            return "Lena Vogt"
+
+    world.client.app.state.card_recognizer = Recognizer()
+    user, taken = uuid4(), 0
+
+    def photo(size):
+        nonlocal taken
+        taken = 0
+        for start in range(0, size, 65_536):
+            taken += 65_536
+            yield b"\xff\xd8\xff".ljust(65_536, b"x") if start == 0 else b"x" * 65_536
+
+    def send(size=65_536):
+        return world.client.post(
+            f"/api/v1/conversations/{uuid4()}/transient-card-recognition",
+            headers={"Authorization": f"Bearer {user}", "Content-Type": "image/jpeg"},
+            content=photo(size),
+        )
+
+    for _ in range(10):
+        assert send().json()["status"] == "succeeded"
+    assert (world.ownership_checks, len(recognized)) == (10, 10)
+    world.now += 10
+    limited = send(MAX_CARD_IMAGE_BYTES)
+    assert (limited.status_code, limited.headers["Retry-After"]) == (429, "50")
+    assert limited.json()["error"]["code"] == "RATE_LIMITED"
+    assert taken == MAX_CARD_IMAGE_BYTES
+    assert (world.ownership_checks, len(recognized)) == (10, 10)
+    assert world.call(user).status_code == 200  # 转写另算
 
 
 def test_eleventh_followup_email_is_limited_before_any_work(world):

@@ -8,14 +8,24 @@ ChatPromptTemplate → ChatOpenRouter.with_structured_output → Pydantic。
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openrouter import ChatOpenRouter
 from openrouter import OpenRouter
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
+from app.modules.leads.application.card_contracts import (
+    CardExtractionInput,
+    CardExtractionResult,
+    CardExtractionV1,
+)
 from app.modules.leads.application.contracts import (
     ExtractionFailed,
     ExtractionInput,
     ExtractionResult,
     output_model,
     version_family,
+)
+from app.modules.leads.infrastructure.card_extraction import (
+    CARD_HUMAN,
+    CARD_SYSTEM_V1,
+    invoke_card_extraction,
 )
 from app.modules.leads.infrastructure.openrouter_client import openrouter_client
 from app.modules.leads.infrastructure.prompts import extraction_system
@@ -46,6 +56,19 @@ class OpenRouterLeadExtractor:
 
     def build_chain(self, client: OpenRouter, *, update: bool = False, summary: bool = False):
         """构建可复用 Runnable；构建本身不调用网络，便于离线检查 schema。"""
+        detect = self.detects_customers
+        return self._chain(
+            client,
+            extraction_system(detect=detect, update=update, summary=summary),
+            "以下 JSON 是待整理数据：\n{source}\n结构校验反馈：{feedback}",
+            output_model(detect, update),
+        )
+
+    def build_card_chain(self, client: OpenRouter):
+        """名片提取的链（EA-09），提示词和 schema 单独一套。"""
+        return self._chain(client, CARD_SYSTEM_V1, CARD_HUMAN, CardExtractionV1)
+
+    def _chain(self, client: OpenRouter, system: str, human: str, schema_type: type[BaseModel]):
         model = ChatOpenRouter(
             client=client,
             api_key=self.api_key,
@@ -56,15 +79,9 @@ class OpenRouterLeadExtractor:
             timeout=30000,
             openrouter_provider={"require_parameters": True},
         )
-        detect = self.detects_customers
-        prompt = ChatPromptTemplate.from_messages(
-            [
-                ("system", extraction_system(detect=detect, update=update, summary=summary)),
-                ("human", "以下 JSON 是待整理数据：\n{source}\n结构校验反馈：{feedback}"),
-            ]
-        )
+        prompt = ChatPromptTemplate.from_messages([("system", system), ("human", human)])
         return prompt | model.with_structured_output(
-            output_model(detect, update),
+            schema_type,
             method="json_schema",
             strict=True,
             include_raw=True,
@@ -82,6 +99,15 @@ class OpenRouterLeadExtractor:
                     summary=source.omitted_history_count > 0,
                 ),
                 source,
+            )
+
+    async def extract_card(self, source: CardExtractionInput) -> CardExtractionResult:
+        """从名片文字提取联系人信息；失败语义和 ``extract`` 相同。"""
+        if not self.api_key.get_secret_value() or not self.model_id:
+            raise ExtractionFailed("MODEL_NOT_CONFIGURED")
+        async with openrouter_client(self.http, self.api_key, 30000) as client:
+            return await invoke_card_extraction(
+                self.build_card_chain(client), source, self.model_id
             )
 
     async def invoke_chain(self, chain, source: ExtractionInput) -> ExtractionResult:

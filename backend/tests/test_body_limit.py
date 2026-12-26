@@ -13,6 +13,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.modules.capture.application.card_recognition import MAX_CARD_IMAGE_BYTES
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
 from app.modules.identity.application.ports import Principal
 from app.presentation.body_limit import MAX_BODY_BYTES, RAW_UPLOAD_ROUTES
@@ -22,6 +23,7 @@ from app.shared.infrastructure.config import Settings
 LIMIT = 1_048_576
 JSON_ROUTE = "/api/v1/invites/preview"
 AUDIO_ROUTE = f"/api/v1/conversations/{uuid4()}/transient-transcription"
+CARD_ROUTE = f"/api/v1/conversations/{uuid4()}/transient-card-recognition"
 
 
 def make_app(**settings):
@@ -214,6 +216,15 @@ def test_audio_route_keeps_its_own_limit(kind, monkeypatch):
 def test_audio_route_reads_nothing_before_sign_in(kind):
     headers = [content_type(kind), length(MAX_AUDIO_BYTES)]
     response = Exchange(AUDIO_ROUTE, chunks=[b"x" * 65_536] * 160, headers=headers)
+    assert response.status == 401 and response.reads == 0
+
+
+@pytest.mark.parametrize("kind", ["image/jpeg", "application/json"])
+@pytest.mark.parametrize("declared", [True, False])
+def test_card_route_reads_nothing_before_sign_in(kind, declared):
+    """写成 JSON 类型也一样：NUL 过滤器不能先把照片读进内存。"""
+    headers = [content_type(kind)] + ([length(MAX_CARD_IMAGE_BYTES)] if declared else [])
+    response = Exchange(CARD_ROUTE, chunks=[b"x" * 65_536] * 80, headers=headers)
     assert response.status == 401 and response.reads == 0
 
 

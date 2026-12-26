@@ -61,10 +61,14 @@ class Destination(BaseModel):
 
 
 class DataFlow(BaseModel):
-    """录音和文字会发给谁（Q21）：前端据此选数据去向说明的写法。"""
+    """录音和文字会发给谁（Q21）：前端据此选数据去向说明的写法。
+
+    ``card`` 为 null 表示没有配置名片识别，前端不显示“拍名片”（EA-09）。
+    """
 
     transcription: Destination
     extraction: Destination
+    card: Destination | None
 
 
 class MeResponse(BaseModel):
@@ -99,7 +103,9 @@ async def get_me(service: MeService, request: Request) -> dict:
     settings = request.app.state.settings
     return {
         **await service.me(),
-        "data_flow": data_flow(settings.stt_provider, settings.ai_provider),
+        "data_flow": data_flow(
+            settings.stt_provider, settings.ai_provider, request.app.state.card_provider
+        ),
     }
 
 

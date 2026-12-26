@@ -25,6 +25,7 @@ from uuid import UUID
 
 from fastapi import Depends, Request
 
+from app.modules.capture.application.card_recognition import MAX_CARD_IMAGE_BYTES
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
 from app.modules.identity.application.ports import Principal
 from app.presentation.dependencies import current_user
@@ -114,8 +115,7 @@ class RateLimit:
 TRANSCRIPTION_LIMIT = RateLimit(
     "transcription", limit=20, window=60, discard_body_up_to=MAX_AUDIO_BYTES
 )
-# 名片的路由还不在 main，由 EA-09 的 PR 接上。5 MB 是名片照片的上限。
 CARD_RECOGNITION_LIMIT = RateLimit(
-    "card_recognition", limit=10, window=60, discard_body_up_to=5 * 1024 * 1024
+    "card_recognition", limit=10, window=60, discard_body_up_to=MAX_CARD_IMAGE_BYTES
 )
 FOLLOWUP_EMAIL_LIMIT = RateLimit("followup_email", limit=10, window=60)

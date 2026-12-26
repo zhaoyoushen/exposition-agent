@@ -6,7 +6,9 @@
  * - 一条横幅（按优先级，同一屏只一条）；
  * - 三个数字：今天已记、等你处理、已确认（`GET /exhibitions/{id}/summary`，本人、当前展会，PO D9）。
  *   “等你处理”加上本机的转写失败（它属于“需要重试”，Designer 界面 6）。回到前台和每 60 秒刷新，不做推送；
- * - “说一位客户”大按钮（全屏录音）、“打字记录”。EA-09 之前不显示“拍名片”，“打字记录”占满一行（PO Q5）；
+ * - “说一位客户”大按钮（全屏录音）、“打字记录”、“拍名片”。服务器没有配置名片识别时不显示“拍名片”，
+ *   “打字记录”占满一行（PO Q5，EA-09）；
+ * - 拍完名片换成 06-02（`CardSavedPage`）：只有从那里的两个按钮说的或打的，才和名片算同一位客户；
  * - “刚刚记的”：这台手机上还没上传的内容（当前展会），每条带状态标签；
  * - 存下后提示“已存到手机”；录音被打断时提示“录音被打断，已存下 42 秒。”（不自动消失，“知道了”）。
  *
@@ -31,6 +33,7 @@ import { Button } from "../ui/button";
 import { FloatingToast } from "../ui/floating-toast";
 import { KeepTogether } from "../ui/keep-together";
 import { StatusChip, type StatusTone } from "../ui/status-chip";
+import { CardCapture, CardSavedPage, type SavedCard } from "./card-capture";
 import { CaptureFlow, type CaptureDone, type CaptureMode } from "./capture-flow";
 import { chooseHomeBanner, HomeBannerView, storageLow } from "./home-banner";
 import type { MicError } from "./use-recorder";
@@ -93,12 +96,39 @@ function NoExhibitionNotice() {
   );
 }
 
+/** “打字记录”“拍名片”：大按钮下面的次要入口，64px 高。 */
+function SecondaryEntry({
+  label,
+  hint,
+  onClick,
+}: {
+  label: string;
+  hint: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cx(
+        "grid min-h-16 w-full cursor-pointer place-items-center rounded-md border-[1.5px] border-booth bg-surface text-booth-deep",
+        focusRing,
+      )}
+    >
+      <span className="text-body font-bold">{label}</span>
+      <span className="text-meta text-muted">{hint}</span>
+    </button>
+  );
+}
+
 function Home({ exhibition }: { exhibition: Exhibition }) {
   const { me, offline } = useShell();
   const queue = useDeviceQueue();
   const now = useMinuteClock();
   const userId = me?.user_id ?? "";
   const [mode, setMode] = useState<CaptureMode | null>(null);
+  const [cardSheet, setCardSheet] = useState(false);
+  const [card, setCard] = useState<SavedCard | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [interrupted, setInterrupted] = useState<string | null>(null);
   const [micError, setMicError] = useState<MicError | null>(null);
@@ -165,6 +195,7 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
       return;
     }
     if (done.kind !== "saved") return;
+    setCard(null);
     setMicError(null);
     if (done.interrupted && done.durationMs !== null) {
       setInterrupted(`录音被打断，已存下 ${durationLabel(done.durationMs)}。`);
@@ -174,20 +205,73 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
   }, []);
 
   const localRetry = mine.filter((item) => item.state === "transcribe_failed").length;
+  const cardFlow = me?.data_flow?.card ?? null;
+  const micBanner = micError ? (
+    <Banner
+      tone="alert"
+      title="麦克风未授权"
+      action={<BannerAction onClick={() => setMode("voice")}>再试一次</BannerAction>}
+    >
+      {/* 刚拍完名片的那一屏（card）没有“拍名片”按钮，不写（states.md §1，08-02）。 */}
+      {micError === "denied" && cardFlow && !card
+        ? MIC_TEXT.denied.replace("可以先打字。", "可以先打字或拍名片。")
+        : MIC_TEXT[micError]}
+    </Banner>
+  ) : null;
+  const capture = (
+    <>
+      <CaptureFlow
+        mode={mode}
+        target={{ kind: "inbox" }}
+        captureGroupId={card?.item.captureGroupId}
+        exhibitionName={exhibition.name}
+        userId={userId}
+        dataFlow={me?.data_flow ?? null}
+        online={queue.online}
+        onDone={onDone}
+      />
+      <CardCapture
+        open={cardSheet}
+        dataFlow={me?.data_flow ?? null}
+        target={{ kind: "inbox" }}
+        replace={card?.item}
+        onClose={() => setCardSheet(false)}
+        onSaved={(saved) => {
+          setCardSheet(false);
+          setMicError(null);
+          setCard(saved);
+        }}
+        onType={() => {
+          setCardSheet(false);
+          setMode("text");
+        }}
+      />
+    </>
+  );
+  if (card)
+    return (
+      <>
+        <CardSavedPage
+          key={card.item.id}
+          card={card}
+          notice={micBanner}
+          onRetake={() => setCardSheet(true)}
+          onVoice={() => setMode("voice")}
+          onType={() => setMode("text")}
+          onLeave={() => {
+            setMicError(null);
+            setCard(null);
+          }}
+        />
+        {capture}
+      </>
+    );
   const hasBanner = Boolean(banner) || Boolean(micError);
 
   // 单列网格用 minmax(0, 1fr)：长客户名、横幅不能把整页撑宽（Designer PR #49 复核第 3 处）。
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      {micError ? (
-        <Banner
-          tone="alert"
-          title="麦克风未授权"
-          action={<BannerAction onClick={() => setMode("voice")}>再试一次</BannerAction>}
-        >
-          {MIC_TEXT[micError]}
-        </Banner>
-      ) : (
+      {micBanner ?? (
         <HomeBannerView banner={banner} now={now} online={queue.online} onSync={sync} />
       )}
 
@@ -238,17 +322,16 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
               : "离线也能录，先存在手机上"}
         </span>
       </button>
-      <button
-        type="button"
-        onClick={() => setMode("text")}
-        className={cx(
-          "grid min-h-16 w-full cursor-pointer place-items-center rounded-md border-[1.5px] border-booth bg-surface text-booth-deep",
-          focusRing,
-        )}
-      >
-        <span className="text-body font-bold">打字记录</span>
-        <span className="text-meta text-muted">不方便说话时</span>
-      </button>
+      <div className={cx("grid gap-2.5", cardFlow && "grid-cols-2")}>
+        <SecondaryEntry label="打字记录" hint="不方便说话时" onClick={() => setMode("text")} />
+        {cardFlow ? (
+          <SecondaryEntry
+            label="拍名片"
+            hint={queue.online && !offline ? "自动填联系方式" : "联网后识别"}
+            onClick={() => setCardSheet(true)}
+          />
+        ) : null}
+      </div>
 
       <section aria-labelledby="recent-title" className="grid grid-cols-[minmax(0,1fr)] gap-2">
         <div className="flex items-center justify-between">
@@ -288,15 +371,7 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
         ) : null}
       </section>
 
-      <CaptureFlow
-        mode={mode}
-        target={{ kind: "inbox" }}
-        exhibitionName={exhibition.name}
-        userId={userId}
-        dataFlow={me?.data_flow ?? null}
-        online={queue.online}
-        onDone={onDone}
-      />
+      {capture}
       {shownInterrupted ? (
         <FloatingToast
           text={shownInterrupted}

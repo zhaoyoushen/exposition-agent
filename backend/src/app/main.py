@@ -15,6 +15,8 @@ from fastapi import FastAPI, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
+from app.modules.capture.application.card_recognition import MAX_CONCURRENT_RECOGNITIONS
+from app.modules.capture.infrastructure.card_recognizer import create_card_recognizer
 from app.modules.capture.infrastructure.inspector import ProcessAudioInspector
 from app.modules.capture.infrastructure.transcriber_factory import create_transcriber
 from app.modules.capture.presentation.router import router as audio_router
@@ -137,6 +139,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 按账号的调用次数，只在本进程内存里（条件见 presentation/rate_limit.py）。
     application.state.rate_limiter = RateLimiter()
     application.state.audio_inspector = ProcessAudioInspector()
+    # 名片识别（EA-09）：默认关闭；测试直接替换 state 里的识别器。
+    application.state.card_provider = settings.card_recognizer
+    application.state.card_recognizer = create_card_recognizer(
+        application.state.card_provider, settings.app_env, settings.card_stub_file
+    )
+    application.state.card_slots = asyncio.Semaphore(MAX_CONCURRENT_RECOGNITIONS)
     application.state.extractor, application.state.summarizer = create_models(settings, outbound)
     # 跟进邮件（EA-10）：单独的写信对象和进程级名额，和后台整理的并发数互不影响。
     application.state.email_writer = create_email_writer(settings, outbound)

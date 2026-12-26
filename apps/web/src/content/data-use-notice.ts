@@ -11,6 +11,10 @@
  * 键变了（例如离线看过兜底写法、联网后读到实际配置；或服务器换了服务商）就在下一次录音前再弹一次。
  * 只改措辞不改键，不会再弹；需要所有人重看时把 `NOTICE_VERSION` 加 1。
  *
+ * 名片（EA-09）：`data_flow.card` 有值时第 2 段后面多一段，并且进说明键（架构师、Designer 2026-12-25），
+ * 所以打开名片识别后，看过旧说明的人在下一次录音或拍名片前再看一次。没有配置名片识别时没有这一段，
+ * 键和原来完全一样。“拍名片”面板里另有一行一直显示的小字（`cardPhotoLine`），取同样两个值。
+ *
  * 改服务器的 STT_PROVIDER 或 AI_PROVIDER 时，核对这里的写法（运行说明见 backend/.env.example）。
  */
 
@@ -22,12 +26,17 @@ export type Destination = {
   outside_mainland_china: boolean;
 };
 
-export type DataFlow = { transcription: Destination; extraction: Destination };
+export type DataFlow = {
+  transcription: Destination;
+  extraction: Destination;
+  /** 名片识别；null 或没有这一项（旧服务器）= 没配置，界面不显示“拍名片”。 */
+  card?: Destination | null;
+};
 
 export type NoticeText = {
   title: string;
   usage: string;
-  paragraphs: [string, string, string, string, string];
+  paragraphs: string[];
   /** 邮件页小字后面接的一句（EA-10）；本应用自己服务器上的模型时为空。 */
   emailNote: string;
   /** 说明键：存在手机上，变了就再弹一次。 */
@@ -90,6 +99,37 @@ function extraction(flow: Destination | null): Variant {
   };
 }
 
+/** 名片识别在境外时多出的一句，说明和面板小字都用。 */
+const PHOTO_ABROAD = "这家服务商在中国大陆以外，照片会传到境外。";
+
+/** 名片照片发给谁；服务器给不出名字时写“识别服务商”。 */
+function cardRecipient(flow: Destination): string {
+  return flow.name ? spaced(flow.name) : "识别服务商";
+}
+
+/** “拍名片”面板里一直显示的一行。 */
+export function cardPhotoLine(flow: Destination): string {
+  if (flow.recipient === "own_server")
+    return "照片上传到本应用的服务器认出上面的文字，服务器不保留照片。";
+  const abroad = flow.outside_mainland_china ? PHOTO_ABROAD : "";
+  return `照片会发给${cardRecipient(flow)}认出上面的文字，服务器不保留照片。${abroad}`;
+}
+
+/** 名片段：本应用自己的服务器、境内第三方、境外第三方三种写法，各自进说明键。 */
+function cardParagraph(flow: Destination): Variant {
+  if (flow.recipient === "own_server")
+    return {
+      id: "own_server",
+      text: "名片照片上传到本应用的服务器，认出上面的文字，认好就删除，不发给别的公司。服务器上不保留照片；文字存到手机后，应用里的这张照片也删除。手机相册里原来的照片不受影响。",
+    };
+  const name = cardRecipient(flow);
+  const abroad = flow.outside_mainland_china ? PHOTO_ABROAD : "";
+  return {
+    id: `${flow.outside_mainland_china ? "outside" : "mainland"}:${flow.name}`,
+    text: `名片照片会发给${name.trimEnd()}，认出上面的文字。${abroad}${name.trimStart()}那边怎么处理，按它自己的条款。服务器不保存照片；文字存到手机后，应用里的这张照片就删除。手机相册里原来的照片不受影响。`,
+  };
+}
+
 /**
  * 写英文跟进邮件时资料发到哪里（EA-10）。发出的字段由后端 followup_email.py 的 EMAIL_FIELDS 决定，
  * 改那里要核对这一段。和文字整理是同一家服务商，所以不进说明键：
@@ -119,12 +159,14 @@ function email(flow: Destination | null): { text: string; note: string } {
 export function dataUseNotice(flow: DataFlow | null): NoticeText {
   const first = transcription(flow?.transcription ?? null);
   const second = extraction(flow?.extraction ?? null);
-  const third = email(flow?.extraction ?? null);
+  const card = flow?.card ? cardParagraph(flow.card) : null;
+  const mail = email(flow?.extraction ?? null);
   return {
     title: TITLE,
     usage: USAGE,
-    paragraphs: [first.text, second.text, third.text, TEAM, LATER],
-    emailNote: third.note,
-    key: `v${NOTICE_VERSION}|1:${first.id}|2:${second.id}`,
+    // 名片段在邮件段前面（docs/ux/states.md §1.2）；说明键只算第 1、2 段和名片段。
+    paragraphs: [first.text, second.text, ...(card ? [card.text] : []), mail.text, TEAM, LATER],
+    emailNote: mail.note,
+    key: `v${NOTICE_VERSION}|1:${first.id}|2:${second.id}${card ? `|3:${card.id}` : ""}`,
   };
 }

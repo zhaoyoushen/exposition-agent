@@ -421,6 +421,36 @@ class SqlLeadRepository:
             resolution=resolution,
         )
 
+    async def suggested_customers(self, exhibition_id: UUID) -> dict[UUID, dict]:
+        """同组的另一半已经分给客户时，后到的这一半默认选谁（ADR 0014 增补 B.3、A.4）。
+
+        键是后到的待处理记录 ID。分组号由手机生成，不是安全边界，所以两边都只在本人持有的
+        随手记里找；客户经另一半的 ``routed_message_id`` 找到，客户或那条副本删了就没有建议。
+        同组有几条已分配时取记录时间最早的一条。
+        """
+        rows = await self.rows(
+            """SELECT DISTINCT ON (late.id) late.id, l.id AS lead_id, l.confirmed_data,
+                      p.candidate_data, early.captured_at, early.capture_kind
+               FROM app.messages late
+               JOIN app.conversations n ON n.team_id=late.team_id AND n.id=late.conversation_id
+               JOIN app.messages early ON early.team_id=late.team_id
+                 AND early.capture_group_id=late.capture_group_id AND early.id<>late.id
+                 AND early.conversation_kind='notes' AND early.notes_holder_id=:me
+                 AND early.resolution='customer'
+               JOIN app.messages copy ON copy.team_id=early.team_id
+                 AND copy.id=early.routed_message_id
+               JOIN app.conversations c ON c.team_id=copy.team_id AND c.id=copy.conversation_id
+               JOIN app.leads l ON l.team_id=c.team_id AND l.id=c.lead_id
+               LEFT JOIN app.lead_drafts p ON p.team_id=l.team_id AND p.lead_id=l.id
+                 AND p.status='pending'
+               WHERE late.team_id=:team AND late.conversation_kind='notes'
+               AND late.notes_holder_id=:me AND late.resolution='needs_selection'
+               AND n.exhibition_id=:exhibition AND l.exhibition_id=:exhibition
+               ORDER BY late.id, early.captured_at, early.id""",
+            exhibition=exhibition_id,
+        )
+        return {row["id"]: row for row in rows}
+
     async def my_pending_drafts(self, exhibition_id: UUID) -> list[dict]:
         """轮到本人确认的待确认草稿（这个展会）。"""
         return await self.rows(
@@ -939,6 +969,9 @@ class SqlLeadRepository:
         trigger: dict | None = None,
         included: list[str] | None = None,
         ai: bool = False,
+        *,
+        card_facts: dict | None = None,
+        source_conflicts: list[dict] | None = None,
     ) -> dict:
         """新建待确认草稿。
 
@@ -955,13 +988,17 @@ class SqlLeadRepository:
             """INSERT INTO app.lead_drafts
                (id,team_id,created_by,lead_id,conversation_id,base_version,candidate_data,
                 changed_fields,trigger_message_id,trigger_message_kind,confirmer_id,
-                included_message_ids,ai_candidate_data)
+                included_message_ids,ai_candidate_data,
+                card_facts,source_conflicts)
                VALUES(:id,:team,:me,:lead,:conversation,:version,CAST(:fields AS jsonb),
                       CAST(:changes AS jsonb),:trigger,:trigger_kind,:confirmer,
-                      CAST(:included AS uuid[]),CAST(:ai AS jsonb))
+                      CAST(:included AS uuid[]),CAST(:ai AS jsonb),
+                      CAST(:card_facts AS jsonb),CAST(:conflicts AS jsonb))
                RETURNING *""",
             included=sorted(set(included or [])),
             ai=json_text(fields) if ai else None,
+            card_facts=json_text(card_facts) if card_facts else None,
+            conflicts=json_text(source_conflicts) if source_conflicts else None,
             id=uuid4(),
             lead=lead["id"],
             # 客户自己的会话：外键要求触发记录也在这个会话里（ADR 0014 第 3 节）。

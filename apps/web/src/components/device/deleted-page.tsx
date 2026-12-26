@@ -26,12 +26,14 @@ export function groupDeleted(entries: DeletedEntry[]): Group[] {
   for (const entry of sorted) {
     const lost = entry.reason === "storage_lost";
     const minute = entry.deletedAt.slice(0, 16);
-    const key = `${minute}:${lost ? "lost" : "deleted"}`;
+    // 录音和名片照片读不出的分成两组（Designer 2026-12-25）。
+    const lostKind = entry.captureKind === "card" ? "名片照片读不出" : "录音读不出";
+    const key = `${minute}:${lost ? lostKind : "deleted"}`;
     const label = deletedAtLabel(Date.parse(entry.deletedAt));
     if (!groups.has(key))
       groups.set(key, {
         key,
-        title: lost ? `${label} · 录音读不出` : `${label} 删除`,
+        title: lost ? `${label} · ${lostKind}` : `${label} 删除`,
         entries: [],
       });
     groups.get(key)!.entries.push(entry);
@@ -54,7 +56,7 @@ export function DeletedPage() {
     <div className="grid gap-3">
       <h1 className="m-0 text-title font-bold">已删除的内容</h1>
       <p className="m-0 text-meta text-muted">
-        这台手机上到期还没上传而自动删除的内容，以及录音读不出的内容。只记名称和时间，内容不能恢复。最多保留
+        这台手机上到期还没上传而自动删除的内容，以及录音、名片照片读不出的内容。只记名称和时间，内容不能恢复。最多保留
         90 天、200 条，退出登录后清空。
       </p>
       {entries && entries.length === 0 ? <EmptyState title="没有被删除的内容" /> : null}
