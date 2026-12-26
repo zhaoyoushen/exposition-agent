@@ -64,9 +64,10 @@ RULE_HINTS = {
 
 #: 输入里只写名称也算提到了认证：“要CE”和“CE认证”一样（架构师 2026-12-26）。
 #: 旁边不能还有拉丁字母，后面可以跟数字（ISO9001）；是哪一种由缩写规则核对。
-_CERTIFICATES = (
-    r"(?<![a-z])(?:ce|iso|fda|fsc|bsci|sgs|rohs|reach|ul|ccc|gs|etl|lfgb|brc|gots|en71|astm|"
-    r"cpsia|cpc)(?![a-z])"
+#: 不分大小写，REACH 除外：reach 是常用动词，“please reach out”不是认证。
+_CERTIFICATES = re.compile(
+    r"(?<![A-Za-z])(?:REACH|(?i:CE|ISO|FDA|FSC|BSCI|SGS|RoHS|UL|CCC|GS|ETL|LFGB|BRC|GOTS|EN71|"
+    r"ASTM|CPSIA|CPC|Oeko-Tex))(?![A-Za-z])"
 )
 
 #: (规则, 邮件里的说法, 输入里的依据)：邮件命中而输入没有依据就算违反。文字已转小写。
@@ -87,18 +88,14 @@ CLAIMS = tuple(
             r"\bcatalog(?:ue)?s?\b|\bbrochures?\b",
             r"目录|画册|图册|资料|catalog|brochure",
         ),
-        (
-            "certification",
-            r"\bcertif|\bcomplian",
-            rf"认证|证书|certif|complian|{_CERTIFICATES}",
-        ),
+        ("certification", r"\bcertif|\bcomplian", r"认证|证书|certif|complian"),
         ("stock", r"\b(?:in|from|ready) stock\b", r"现货|库存|stock"),
         ("exclusivity", r"\bexclusiv", r"独家|exclusiv"),
         ("guarantee", r"\bguarant|\bwarrant", r"保证|质保|保修|guarant|warrant"),
         (
             "payment",
             r"\bdeposits?\b|\bpayments?\b",
-            r"付款|定金|账期|预付|信用证|电汇|汇款|承兑交单|deposit|payment|letter of credit|"
+            r"付款|定金|账期|预付|信用证|电汇|汇款|deposit|payment|letter of credit|"
             r"(?:wire|telegraphic) transfer|(?<![a-z])(?:t/t|tt|l/c|lc|d/p|d/a)(?![a-z])",
         ),
         (
@@ -179,7 +176,8 @@ _RELATIVE = re.compile(
     re.IGNORECASE,
 )
 
-_ACRONYM = re.compile(r"\b[A-Z]{2,}\b")
+#: 大写的缩写，和大小写混写的认证名称：后者不列出来，就没有规则核对是哪一种认证。
+_ACRONYM = re.compile(r"\b(?:(?i:RoHS|Oeko-Tex)|[A-Z]{2,})\b")
 #: 单个字母用点隔开的缩写：U.S.、U.S.A.。
 _DOTTED = re.compile(r"(?<![A-Za-z])[A-Za-z](?:\.[A-Za-z])+(?![A-Za-z])\.?")
 #: 同一个国家的两种缩写，互相算依据。
@@ -187,7 +185,7 @@ _SAME_ACRONYM = {"US": ("US", "USA"), "USA": ("US", "USA")}
 #: 小写时是普通英文词，输入里要全大写才算缩写：“contact us”不能证明 US（架构师 2026-12-26）。
 #: 名单以外的不分大小写，“ce认证”“po号”是常见的记法。
 _ENGLISH_WORDS = frozenset(
-    "US IT IS IN ON AT TO OF OR AN AS BE BY DO GO HE IF ME MY NO SO UP WE AM PM".split()
+    "US IT IS IN ON AT TO OF OR AN AS BE BY DO GO HE IF ME MY NO SO UP WE AM PM REACH".split()
 )
 #: 英文邮件里常见、输入里通常写中文的缩写，和能证明它的中文（架构师 2026-12-26，按真实记录再补）。
 #: 认证和机构（CE、FDA、ISO 等）故意不在表里：“需要认证”没有说是哪一种，输入里要有同样的字母。
@@ -476,7 +474,11 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
     }
     for rule, claim, evidence in CLAIMS:
         found[rule] = bool(claim.search(letter.lower())) and not evidence.search(record.lower())
-    found["payment"] = found["payment"] or any(
+    # 写了名称就是提到了：认证名称能证明 certified，付款方式能证明 payment 和 deposit。
+    # 是不是同一种，由缩写规则和下面这一条核对。
+    found["certification"] &= not _CERTIFICATES.search(record)
+    found["payment"] &= not any(e.search(_undotted(record)) for _, e in _PAYMENT_METHODS)
+    found["payment"] |= any(
         method.search(letter) and not evidence.search(_undotted(record))
         for method, evidence in _PAYMENT_METHODS
     )

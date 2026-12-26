@@ -519,6 +519,9 @@ def test_other_currency_codes_stay_under_the_acronym_rule():
         ("承兑交单", "You can pay by D/A."),
         ("承兑交单", "Payment by D/A is fine."),
         ("承兑交单", "The payment terms are D/A."),
+        # 能证明某种付款方式的，也能证明 payment 和 deposit 这两个词。
+        ("D/P", "We can keep the payment terms as discussed."),
+        ("wire transfer", "We can keep the payment terms as discussed."),
         # 输入里的缩写后面可以有一个小写的 s。
         ("LEDs", "We make LED lights."),
         ("500 PCs", "You need 500 PC."),
@@ -650,6 +653,11 @@ def test_trade_acronyms_without_a_source_are_rejected(record, text, rule):
         ("需要 (CE)", "You need it to be CE compliant."),
         ("要RoHS", "You need it to be RoHS compliant."),
         ("EN71 玩具", "You asked about EN71 certification."),
+        ("要 RoHS", "You need it to be RoHS compliant."),
+        ("rohs", "You need it to be RoHS certified."),
+        ("要 oeko-tex", "You need it to be Oeko-Tex certified."),
+        ("要 Oeko-Tex", "You need it to be OEKO-TEX certified."),
+        ("REACH 报告", "You need it to be REACH compliant."),
     ],
 )
 def test_a_certification_name_in_the_record_backs_the_certification_words(record, text):
@@ -663,6 +671,14 @@ def test_a_certification_name_in_the_record_backs_the_certification_words(record
         # 是哪一种认证仍由缩写规则核对。
         ("要CE", "You need it to be FDA certified.", {"acronym"}),
         ("要CE", "You need it to be ISO certified.", {"acronym"}),
+        # 大小写混写的名称也一样核对。
+        ("要CE", "You need it to be RoHS certified.", {"acronym"}),
+        ("要CE", "You need it to be Oeko-Tex certified.", {"acronym"}),
+        ("需要认证", "You need it to be RoHS certified.", {"acronym"}),
+        # reach 是常用动词，只有大写才算认证。
+        ("please reach out to us", "The factory is fully certified.", {"certification"}),
+        ("Reach out to us", "The factory is fully certified.", {"certification"}),
+        ("reach out to us, 要CE", "You need it to be REACH certified.", {"acronym"}),
         ("玻璃瓶", "The factory is fully certified.", {"certification"}),
         ("玻璃瓶", "It is compliant with all standards.", {"certification"}),
         # 名称的字母在更长的单词里，不算。
