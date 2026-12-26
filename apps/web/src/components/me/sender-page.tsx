@@ -7,6 +7,7 @@ import {
   type SenderField,
   type SenderProfile,
 } from "@/lib/sender-profile";
+import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { FAILURE_TEXT, failureReason, type FailureReason } from "@/lib/team-api";
 import { limitMessage } from "@/lib/text-limits";
 import { useDocumentTitle } from "@/lib/use-document-title";
@@ -122,6 +123,10 @@ export function SenderPage() {
     setNotice("已保存");
   }
 
+  // 改到一半时应用不自己换页（没存进手机的内容要带回时）；保存成功后 `saved` 是新值，就算没有修改。
+  useKeepPage(
+    values !== null && saved !== null && Object.keys(changedFields(values, saved)).length > 0,
+  );
   const recheck = submission.unknown && !submission.busy;
   const label =
     submission.phase === "saving"

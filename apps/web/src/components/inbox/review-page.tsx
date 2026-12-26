@@ -16,6 +16,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { setFlashNotice } from "@/lib/flash-notice";
+import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { formatShortTime } from "@/lib/lead-title";
 import { KIND_LABEL } from "@/lib/local-queue/labels";
 import {
@@ -155,6 +156,7 @@ function ReviewForm({
   const over = !check.ok && check.reason === "too_long" ? check.over : 0;
   const busy = outcome.kind === "submitting" || outcome.kind === "checking";
   const edited = text !== record.content;
+  useKeepPage(edited);
 
   function target(): ReviewTarget | null {
     if (choice === "note") return { target: "note" };
