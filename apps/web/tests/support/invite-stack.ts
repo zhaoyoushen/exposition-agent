@@ -223,52 +223,83 @@ export async function namedTeam(request: APIRequestContext, label: string) {
   return { admin, teamName, token: await newInvite(request, admin) };
 }
 
-/** 本机 Mailpit 里某个收件人的最新邮件：HTML、纯文本、原文和其中的确认链接。 */
-export async function mailFor(request: APIRequestContext, email: string) {
+/**
+ * 某个收件人的验证码邮件（EA-SEC-06），最新的在前；等到至少 `atLeast` 封为止。
+ * 用 Node 的 fetch 读：验证码是登录凭证，不进 Playwright 的 trace。
+ */
+export async function codeMails(email: string, atLeast: number) {
   const mail = stackStatus().MAILPIT_URL ?? stackStatus().INBUCKET_URL;
-  let id = "";
+  const query = encodeURIComponent(`to:"${email}"`);
+  let ids: string[] = [];
   await expect
     .poll(
       async () => {
-        const data = await (await request.get(`${mail}/api/v1/messages`)).json();
-        const found = data.messages.find((m: { ID: string; To: { Address: string }[] }) =>
-          m.To.some((t) => t.Address === email),
-        );
-        id = found?.ID ?? "";
-        return !!id;
+        const found = await (await fetch(`${mail}/api/v1/search?query=${query}`)).json();
+        ids = found.messages.map((m: { ID: string }) => m.ID);
+        return ids.length;
       },
-      { timeout: 30_000 },
+      { timeout: 30_000, intervals: [100, 200, 500] },
     )
-    .toBe(true);
-  const content = await (await request.get(`${mail}/api/v1/message/${id}`)).json();
-  const raw = await (await request.get(`${mail}/api/v1/message/${id}/raw`)).text();
-  const match = (content.HTML as string).match(/href="([^"]*\/auth\/v1\/verify[^"]*)"/);
-  if (!match) throw new Error("verification link not found");
-  return {
-    html: content.HTML as string,
-    text: content.Text as string,
-    raw,
-    link: match[1].replaceAll("&amp;", "&"),
-  };
+    .toBeGreaterThanOrEqual(atLeast);
+  return Promise.all(
+    ids.map(async (id) => {
+      const content = await (await fetch(`${mail}/api/v1/message/${id}`)).json();
+      const raw = await (await fetch(`${mail}/api/v1/message/${id}/raw`)).text();
+      const html = content.HTML as string;
+      const code = html.match(/\b\d{6}\b/)?.[0];
+      if (!code) throw new Error("no six-digit code in the mail");
+      return { html, code, everything: html + content.Text + raw };
+    }),
+  );
 }
 
-/** 从邀请页（15-14）走注册，停在“去邮箱确认，再回到这一页”（15-15）。 */
+export const codeHeading = (page: Page) => page.getByRole("heading", { name: "输入验证码" });
+
+/** 从邀请页（15-14）走注册，停在 /join 上的“输入验证码”（15-15）。 */
 export async function registerFromInvite(page: Page, email: string, password: string) {
   await page.getByRole("link", { name: "还没有账号，先注册" }).click();
   await page.waitForURL(/\/register\?next=(%2F|\/)join/);
   await page.getByLabel("邮箱", { exact: true }).fill(email);
   await page.getByLabel("密码", { exact: true }).fill(password);
   await page.getByRole("button", { name: "注册", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "去邮箱确认，再回到这一页" })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(codeHeading(page)).toBeVisible({ timeout: 30_000 });
 }
 
-/** 在另一个浏览器上下文（相当于另一台设备）打开邮件里的确认链接。 */
-export async function confirmElsewhere(page: Page, link: string) {
-  const other = await page.context().browser()!.newContext();
-  await (await other.newPage()).goto(link);
-  await other.close();
+export async function submitCode(page: Page, code: string) {
+  await page.getByLabel("验证码", { exact: true }).fill(code);
+  await page.getByRole("button", { name: "下一步", exact: true }).click();
+}
+
+/** 把最新一封邮件里的验证码填进页面，点“下一步”。 */
+export async function enterCode(page: Page, email: string, atLeast = 1) {
+  await submitCode(page, (await codeMails(email, atLeast))[0].code);
+}
+
+/** 在登录页填邮箱和密码，点“登录”。 */
+export async function submitLogin(page: Page, email: string, password: string) {
+  await page.getByLabel("邮箱", { exact: true }).fill(email);
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+}
+
+/** 登录页：邮箱还没确认 → “发送验证码” → 输入最新一封里的验证码（26-19、26-23）。 */
+export async function confirmFromLogin(page: Page, email: string, password: string) {
+  await submitLogin(page, email, password);
+  await expect(page.getByText("这个邮箱还没确认")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "发送验证码" }).click();
+  await expect(codeHeading(page)).toBeVisible();
+  await enterCode(page, email);
+}
+
+/** 在另一台设备上确认邮箱：不经过这个浏览器，直接把验证码交给 Auth 服务。 */
+export async function confirmElsewhere(email: string) {
+  const [mail] = await codeMails(email, 1);
+  const answer = await fetch(`${stackStatus().API_URL}/auth/v1/verify`, {
+    method: "POST",
+    headers: { apikey: anonKey(), "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "signup", email, token: mail.code }),
+  });
+  expect(answer.status).toBe(200);
 }
 
 /** 记录页面发出的 /api/v1 请求（“方法 路径”），用来断言“只调了预览”“没有自动接受”等。 */

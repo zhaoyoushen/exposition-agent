@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import {
   anonKey,
-  mailFor,
+  confirmElsewhere,
   requireLocalStack,
   stackStatus,
   testEmail,
@@ -53,8 +53,8 @@ test("注册、确认邮箱、登录、刷新、退出照常", async ({ request 
 
   const signUp = await request.post(`${auth}/signup`, { headers, data: account });
   expect(signUp.status()).toBe(200);
-  const { link } = await mailFor(request, account.email);
-  expect((await request.get(link, { maxRedirects: 0 })).status()).toBe(303);
+  // 邮件里只有验证码（EA-SEC-06）；里面断言 /auth/v1/verify 回 200。
+  await confirmElsewhere(account.email);
 
   const signIn = await request.post(`${auth}/token?grant_type=password`, {
     headers,

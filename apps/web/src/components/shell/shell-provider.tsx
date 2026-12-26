@@ -529,7 +529,13 @@ function ShellStateProvider({
   );
   return (
     <ShellContext.Provider value={value}>
-      <DeviceQueueProvider base={base}>{children}</DeviceQueueProvider>
+      <DeviceQueueProvider
+        base={base}
+        ownerId={userId}
+        reloadAccount={status === "error" ? reload : undefined}
+      >
+        {children}
+      </DeviceQueueProvider>
     </ShellContext.Provider>
   );
 }

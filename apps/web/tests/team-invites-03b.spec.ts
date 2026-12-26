@@ -1,7 +1,12 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import {
   api,
+  codeMails,
   confirmElsewhere,
+  confirmFromLogin,
+  enterCode,
+  submitCode,
+  submitLogin,
   confirmHeading,
   count,
   createUser,
@@ -10,7 +15,6 @@ import {
   focused,
   linkFor,
   lost,
-  mailFor,
   me,
   memberRow,
   namedTeam,
@@ -755,24 +759,17 @@ test("03b-20 真实 Supabase + Mailpit：注册 → 未确认先点 → 确认�
       JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + document.cookie,
   );
   expect(storageAwaiting).not.toContain(password);
-  // 还没确认邮箱就点
-  await page.getByRole("button", { name: "我已确认，登录" }).click();
-  await expect(
-    page.getByText("还没有确认。请先在邮箱里点确认链接，再回来点一次。", { exact: true }),
-  ).toBeVisible();
   // 邮件里没有邀请令牌
-  const mail = await mailFor(request, email);
-  expect(mail.html + mail.text + mail.raw).not.toContain(token);
-  expect(mail.link).not.toContain(token);
-  // 新标签页打开确认链接：那里没有令牌，显示 15-17
-  const tab = await ctx.newPage();
-  watch(tab);
-  await tab.goto(mail.link);
-  await expect(firstHeading(tab)).toHaveText("没有找到邀请链接", { timeout: 30_000 });
-  // 原页面：跨标签页同步后自动进入核对，或点按钮
-  await page.waitForTimeout(3000);
-  if (!(await confirmHeading(page, teamName).isVisible()))
-    await page.getByRole("button", { name: "我已确认，登录" }).click();
+  const [mail] = await codeMails(email, 1);
+  expect(mail.everything).not.toContain(token);
+  // 填错：留在这一页，数字还在
+  const wrong = mail.code === "000000" ? "000001" : "000000";
+  await submitCode(page, wrong);
+  await expect(
+    page.getByText("验证码不对，或者已经过期。请核对最新一封邮件，或重新发送。", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("验证码", { exact: true })).toHaveValue(wrong);
+  await submitCode(page, mail.code);
   await expect(confirmHeading(page, teamName)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(`当前账号：${email}`)).toBeVisible();
   await expect(page.getByText(/个人团队会被删除/)).toHaveCount(0);
@@ -787,30 +784,32 @@ test("03b-20 真实 Supabase + Mailpit：注册 → 未确认先点 → 确认�
   ]);
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(token);
   expect(JSON.stringify(await ctx.cookies())).not.toContain(token);
-  for (const p of [page, tab]) {
-    const history = await navigationHistory(p);
-    if (history) expect(history.filter((u) => u.includes(token))).toEqual([]);
-  }
+  const history = await navigationHistory(page);
+  if (history) expect(history.filter((u) => u.includes(token))).toEqual([]);
   await ctx.close();
 });
 
-test("03b-21 真实 Mailpit：原页面关掉后，同一标签页或新标签页重新打开邀请链接、在 15-17 粘贴链接都能继续；在另一台设备确认后再点能继续", async ({
+test("03b-21 真实 Mailpit：原页面关掉后，同一标签页或新标签页重新打开邀请链接、在 15-17 粘贴链接都能继续；在另一台设备确认后去登录能继续", async ({
   browser,
   request,
   baseURL,
 }) => {
   test.setTimeout(240_000);
-  // A：关掉原页面 → 新页面打开确认链接（15-17）→ 同一标签页、新标签页再打开邀请链接
+  // A：关掉原页面 → 新页面登录并输入验证码，/join 是 15-17 → 同一标签页、新标签页再打开邀请链接
   {
     const { teamName, token } = await namedTeam(request, "c21a");
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     await page.goto(linkFor(baseURL!, token));
     const email = testEmail("close");
-    await registerFromInvite(page, email, testPassword());
+    const password = testPassword();
+    await registerFromInvite(page, email, password);
     await page.close();
     const p2 = await ctx.newPage();
-    await p2.goto((await mailFor(request, email)).link);
+    await p2.goto("/login");
+    await confirmFromLogin(p2, email, password);
+    await p2.waitForURL(/\/record/);
+    await p2.goto("/join");
     await expect(p2.getByRole("heading", { name: "没有找到邀请链接" })).toBeVisible({
       timeout: 30_000,
     });
@@ -832,10 +831,14 @@ test("03b-21 真实 Mailpit：原页面关掉后，同一标签页或新标签�
     const page = await ctx.newPage();
     await page.goto(linkFor(baseURL!, token));
     const email = testEmail("paste");
-    await registerFromInvite(page, email, testPassword());
+    const password = testPassword();
+    await registerFromInvite(page, email, password);
     await page.close();
     const p2 = await ctx.newPage();
-    await p2.goto((await mailFor(request, email)).link);
+    await p2.goto("/login");
+    await confirmFromLogin(p2, email, password);
+    await p2.waitForURL(/\/record/);
+    await p2.goto("/join");
     await expect(p2.getByRole("heading", { name: "没有找到邀请链接" })).toBeVisible({
       timeout: 30_000,
     });
@@ -846,20 +849,21 @@ test("03b-21 真实 Mailpit：原页面关掉后，同一标签页或新标签�
     await expect(p2.getByRole("heading", { name: `已加入“${teamName}”` })).toBeVisible();
     await ctx.close();
   }
-  // C：未确认先点 → 在另一台设备（另一个浏览器上下文）点确认链接 → 原页面再点
+  // C：在另一台设备确认了 → 原页面的验证码已经用过 → 去登录
   {
     const { teamName, token } = await namedTeam(request, "c21c");
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     await page.goto(linkFor(baseURL!, token));
     const email = testEmail("dev2");
-    await registerFromInvite(page, email, testPassword());
-    await page.getByRole("button", { name: "我已确认，登录" }).click();
-    await expect(
-      page.getByText("还没有确认。请先在邮箱里点确认链接，再回来点一次。", { exact: true }),
-    ).toBeVisible();
-    await confirmElsewhere(page, (await mailFor(request, email)).link);
-    await page.getByRole("button", { name: "我已确认，登录" }).click();
+    const password = testPassword();
+    await registerFromInvite(page, email, password);
+    await confirmElsewhere(email);
+    await enterCode(page, email);
+    await expect(page.getByText(/^验证码不对，或者已经过期。/)).toBeVisible();
+    await page.getByRole("button", { name: "去登录" }).click();
+    await page.waitForURL(/\/login\?next=(%2F|\/)join/);
+    await submitLogin(page, email, password);
     await expect(confirmHeading(page, teamName)).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "加入", exact: true }).click();
     await expect(page.getByRole("heading", { name: `已加入“${teamName}”` })).toBeVisible();

@@ -845,6 +845,34 @@ test("EA-03b：“不加入”回到首页并显示提示条", async ({ page }) 
   expect(state.requests.filter((url) => url.includes("/invites/accept"))).toHaveLength(0);
 });
 
+test("核对邀请链接返回 429：15-06 显示“太频繁了”，“再试一次”马上能点，再核对成功到确认页", async ({
+  page,
+}) => {
+  const state = backend();
+  state.previews.push(
+    {
+      status: 429,
+      body: { error: { code: "RATE_LIMITED", message: "服务器的原文", retryable: true } },
+    },
+    canJoin,
+  );
+  await stub(page, state);
+  await page.goto(`/join#t=${INVITE_TOKEN}`);
+  await expect(page.getByRole("heading", { name: "太频繁了，没能核对邀请链接" })).toBeVisible();
+  await expect(
+    page.getByText("请过一会儿再试。邀请链接还保存在这一页。", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("服务器的原文")).toHaveCount(0);
+  const retry = page.getByRole("button", { name: "再试一次", exact: true });
+  await expect(retry).toBeEnabled();
+  await noHorizontalOverflow(page);
+  await shoot(page, "20-join-check-rate-limited");
+  await retry.click();
+  await expect(page.getByRole("heading", { name: "加入“Nordwind 外贸”？" })).toBeVisible();
+  expect(state.requests.filter((url) => url.includes("/invites/preview"))).toHaveLength(2);
+  expect(state.requests.filter((url) => url.includes("/invites/accept"))).toHaveLength(0);
+});
+
 for (const where of ["15-17", "14-04"] as const) {
   test(`EA-03b N1（${where}）：粘贴框出错后改对，真实点击一次“继续”就去核对`, async ({ page }) => {
     const state = backend();
@@ -2460,13 +2488,28 @@ async function shoot20c(page: Page, name: string, prepare?: () => Promise<void>)
   if (original) await page.setViewportSize(original);
 }
 
-for (const path of ["/login", "/register", "/forgot-password", "/reset-password"] as const) {
+// EA-SEC-06：设置新密码只在本标签页刚输对过找回密码的验证码时显示表单；旧链接只显示说明。
+for (const path of [
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+  "/auth/callback",
+] as const) {
   test(`EA-20 F2：${path} 文字 ≥13px、输入框 16px、可点区域 ≥44px`, async ({ page }) => {
-    await stub(page, backend(), false);
+    const resetting = path === "/reset-password";
+    await stub(page, backend(), resetting);
+    if (resetting)
+      await page.addInitScript(
+        ([userId, at]) =>
+          sessionStorage.setItem("recovery-verified", JSON.stringify({ userId, at })),
+        [USER_ID, NOW.getTime()] as const,
+      );
     for (const viewport of VIEWPORTS) {
       await page.setViewportSize(viewport);
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      if (resetting) await expect(page.getByLabel("新密码", { exact: true })).toBeVisible();
       const facts = await page.evaluate(() => {
         const visible = (el: Element) => {
           const r = el.getBoundingClientRect();
@@ -2502,7 +2545,7 @@ for (const path of ["/login", "/register", "/forgot-password", "/reset-password"
       }
       expect(facts.targets).toEqual([]);
     }
-    await shoot20c(page, `01-auth${path.replace("/", "-")}`);
+    await shoot20c(page, `01-auth${path.replaceAll("/", "-")}`);
   });
 }
 
@@ -2637,4 +2680,271 @@ test("EA-20 C17：没有别人的记录时主操作“删除客户”；读取�
   await shoot20c(page, "07-detail-cannot-delete", () =>
     page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)),
   );
+});
+
+/*
+ * EA-SEC-06：找回密码和注册确认改用验证码（样稿 26，15-15、15-16）。
+ * Auth 服务是替身，只看每一屏的文案、布局和可点区域；真实服务在 auth-codes.spec.ts。
+ * SHELL_SCREENSHOTS=1 时截图写到 docs/ux/screenshots/ea-sec-06-review/，编号与样稿相同。
+ */
+const SEC06_DIR = "../../docs/ux/screenshots/ea-sec-06-review";
+type AuthAnswer = "ok" | "hang" | "abort" | { status: number; code: string };
+
+async function stubAuth(page: Page) {
+  const answers: Record<"send" | "verify" | "password" | "login", AuthAnswer> = {
+    send: "ok",
+    verify: "ok",
+    password: "ok",
+    login: "ok",
+  };
+  const user = {
+    id: USER_ID,
+    aud: "authenticated",
+    role: "authenticated",
+    email: "name@example.com",
+    app_metadata: {},
+    user_metadata: {},
+    identities: [],
+  };
+  await page.route("http://127.0.0.1:54399/auth/v1/**", async (route) => {
+    const what = new URL(route.request().url()).pathname.split("/").pop();
+    const kind =
+      what === "verify"
+        ? "verify"
+        : what === "user"
+          ? "password"
+          : what === "token"
+            ? "login"
+            : "send";
+    const next = answers[kind];
+    if (next === "hang") return;
+    if (next === "abort") return route.abort("internetdisconnected");
+    if (next !== "ok")
+      return json(route, { code: next.status, error_code: next.code, msg: "x" }, next.status);
+    if (kind === "verify")
+      return json(route, {
+        access_token: fakeJwt(),
+        refresh_token: "shell-refresh",
+        token_type: "bearer",
+        expires_in: 3600,
+        expires_at: Math.floor(NOW.getTime() / 1000) + 10 * 365 * 86400,
+        user,
+      });
+    return json(route, what === "signup" || kind === "password" ? user : {});
+  });
+  return answers;
+}
+
+/** 每一屏在两个视口里：没有横向滚动，按钮和链接至少 44px；需要时截图。 */
+async function checkAuthScreen(page: Page, name: string) {
+  const original = page.viewportSize();
+  for (const viewport of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await noHorizontalOverflow(page);
+    const small = await page.evaluate(() =>
+      [...document.querySelectorAll("main a, main button")]
+        .map((el) => ({ text: el.textContent, box: el.getBoundingClientRect() }))
+        .filter(({ box }) => box.width > 0 && (box.height < 44 || box.width < 44))
+        .map(({ text }) => text),
+    );
+    // 26-18 是记录首页，可点区域由 EA-16、EA-17 的用例管
+    if (!page.url().endsWith("/record")) expect(small, name).toEqual([]);
+    if (process.env.SHELL_SCREENSHOTS !== "1") continue;
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({
+      path: `${SEC06_DIR}/${name}-${viewport.width}x${viewport.height}.png`,
+    });
+  }
+  if (original) await page.setViewportSize(original);
+}
+
+const authField = (page: Page, name: string) => page.getByLabel(name, { exact: true });
+const pressAuth = (page: Page, name: string | RegExp) =>
+  page.getByRole("button", { name, exact: typeof name === "string" }).click();
+/** 时间固定不走，倒计时停在 60；要等过 60 秒时把时间往后拨。 */
+const skipMinute = async (page: Page, minutes = 1) => {
+  await page.clock.setFixedTime(new Date(NOW.getTime() + minutes * 61_000));
+  await expect(page.getByRole("button", { name: "重新发送", exact: true })).toBeEnabled();
+};
+
+test("EA-SEC-06 找回密码：26-01 至 26-13 各屏", async ({ page }) => {
+  await stub(page, backend(), false);
+  const auth = await stubAuth(page);
+  await page.goto("/forgot-password");
+  await expect(page.getByRole("heading", { name: "找回密码" })).toBeVisible();
+  await checkAuthScreen(page, "26-01-forgot");
+  await authField(page, "邮箱").fill("name@example");
+  await pressAuth(page, "发送验证码");
+  await expect(page.getByText("请填写完整的邮箱地址，例如 name@example.com")).toBeVisible();
+  await checkAuthScreen(page, "26-02-forgot-invalid");
+  await authField(page, "邮箱").fill("name@example.com");
+  auth.send = "abort";
+  await pressAuth(page, "发送验证码");
+  await expect(page.getByText("没能确认邮件有没有发出")).toBeVisible();
+  await checkAuthScreen(page, "26-04-forgot-failed");
+  auth.send = "hang";
+  await pressAuth(page, "发送验证码");
+  await expect(page.getByRole("button", { name: "正在发送" })).toBeVisible();
+  await checkAuthScreen(page, "26-03-forgot-sending");
+
+  await page.reload();
+  auth.send = "ok";
+  await authField(page, "邮箱").fill("name@example.com");
+  await pressAuth(page, "发送验证码");
+  await expect(page.getByRole("heading", { name: "输入验证码" })).toBeVisible();
+  await checkAuthScreen(page, "26-05-code");
+  await pressAuth(page, "邮箱填错了，改一下");
+  await pressAuth(page, "发送验证码");
+  await expect(page.getByText(/^刚发过一封/)).toBeVisible();
+  await checkAuthScreen(page, "26-06-code-recent");
+  // 数到 0：横幅只换字，“重新发送”不从手指下面跳走（Designer 2026-12-25）
+  const resendTops = async () => {
+    const tops: number[] = [];
+    for (const viewport of VIEWPORTS) {
+      await page.setViewportSize(viewport);
+      const box = await page.getByRole("button", { name: /^重新发送/ }).boundingBox();
+      tops.push(Math.round(box!.y));
+    }
+    return tops;
+  };
+  const before = await resendTops();
+  await skipMinute(page);
+  await expect(page.getByText("刚发过一封，请用那封里的验证码。现在可以重新发送。")).toBeVisible();
+  expect(await resendTops()).toEqual(before);
+  await checkAuthScreen(page, "26-06b-code-recent-ready");
+  await authField(page, "验证码").fill("4821");
+  await pressAuth(page, "下一步");
+  await expect(page.getByText("请填写邮件里的 6 位数字")).toBeVisible();
+  await checkAuthScreen(page, "26-07-code-short");
+  await authField(page, "验证码").fill("482160");
+  auth.verify = { status: 403, code: "otp_expired" };
+  await pressAuth(page, "下一步");
+  await expect(page.getByText(/^验证码不对/)).toBeVisible();
+  await checkAuthScreen(page, "26-09-code-wrong");
+  auth.verify = { status: 429, code: "over_request_rate_limit" };
+  await pressAuth(page, "下一步");
+  await expect(page.getByText("试得太频繁了")).toBeVisible();
+  await checkAuthScreen(page, "26-10-code-too-many");
+  auth.verify = "abort";
+  await pressAuth(page, "下一步");
+  await expect(page.getByText("没能确认验证码")).toBeVisible();
+  await checkAuthScreen(page, "26-11-code-failed");
+  auth.send = "abort";
+  await pressAuth(page, "重新发送");
+  await expect(page.getByText("没能确认邮件有没有发出")).toBeVisible();
+  await checkAuthScreen(page, "26-13-resend-failed");
+  auth.verify = "hang";
+  await pressAuth(page, "下一步");
+  await expect(page.getByRole("button", { name: "正在验证" })).toBeVisible();
+  await checkAuthScreen(page, "26-08-code-verifying");
+
+  await page.reload();
+  auth.send = "ok";
+  await authField(page, "邮箱").fill(
+    "wang.xiaoyu.frankfurt-spring-fair@nordwind-haus-garten-export.example.com",
+  );
+  await pressAuth(page, "发送验证码");
+  await expect(page.getByRole("heading", { name: "输入验证码" })).toBeVisible();
+  await skipMinute(page, 2);
+  await pressAuth(page, "重新发送");
+  await expect(page.getByText(/^已重新发送/)).toBeVisible();
+  await checkAuthScreen(page, "26-12-resent-long-email");
+});
+
+test("EA-SEC-06 设置新密码：26-14 至 26-18、旧链接 26-22", async ({ page }) => {
+  await stub(page, backend(), false);
+  const auth = await stubAuth(page);
+  await page.goto("/forgot-password");
+  await authField(page, "邮箱").fill("name@example.com");
+  await pressAuth(page, "发送验证码");
+  await authField(page, "验证码").fill("482160");
+  await pressAuth(page, "下一步");
+  await expect(authField(page, "新密码")).toBeVisible();
+  await checkAuthScreen(page, "26-14-set-password");
+  await authField(page, "新密码").fill("123456");
+  await authField(page, "再输一次新密码").fill("1234567");
+  await pressAuth(page, "保存新密码");
+  await expect(page.getByText("两次输入的密码不一样")).toBeVisible();
+  await checkAuthScreen(page, "26-15-set-password-invalid");
+  await authField(page, "新密码").fill("example-pass");
+  await authField(page, "再输一次新密码").fill("example-pass");
+  auth.password = "abort";
+  await pressAuth(page, "保存新密码");
+  await expect(page.getByText("没能确认密码有没有改成")).toBeVisible();
+  await checkAuthScreen(page, "26-17-set-password-failed");
+  auth.password = "hang";
+  await pressAuth(page, "保存新密码");
+  await expect(page.getByRole("button", { name: "正在保存" })).toBeVisible();
+  await checkAuthScreen(page, "26-16-set-password-saving");
+  await page.reload();
+  auth.password = "ok";
+  await authField(page, "新密码").fill("example-pass");
+  await authField(page, "再输一次新密码").fill("example-pass");
+  await pressAuth(page, "保存新密码");
+  await page.waitForURL(/\/record$/);
+  await expect(page.getByText("密码已经改好")).toBeVisible();
+  await checkAuthScreen(page, "26-18-password-changed");
+
+  await page.goto("/reset-password?token=abc&type=recovery");
+  await expect(page.getByRole("heading", { name: "这个链接不再使用" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "重新获取验证码" })).toBeVisible();
+  await checkAuthScreen(page, "26-22-old-recovery-link");
+});
+
+test("EA-SEC-06 注册确认：26-19 至 26-21、26-23", async ({ page }) => {
+  await stub(page, backend(), false);
+  const auth = await stubAuth(page);
+  await page.goto("/auth/callback");
+  await expect(page.getByRole("heading", { name: "这个链接不再使用" })).toBeVisible();
+  await checkAuthScreen(page, "26-21-old-signup-link");
+
+  await page.goto("/login");
+  await authField(page, "邮箱").fill("name@example.com");
+  await authField(page, "密码").fill("example-pass");
+  auth.login = { status: 400, code: "email_not_confirmed" };
+  await pressAuth(page, "登录");
+  await expect(page.getByText("这个邮箱还没确认")).toBeVisible();
+  await checkAuthScreen(page, "26-19-login-unconfirmed");
+
+  await page.goto("/register");
+  await authField(page, "邮箱").fill("name@example.com");
+  await authField(page, "密码").fill("example-pass");
+  await pressAuth(page, "注册");
+  await expect(page.getByRole("heading", { name: "输入验证码" })).toBeVisible();
+  await checkAuthScreen(page, "26-20-signup-code");
+  await authField(page, "验证码").fill("482160");
+  auth.password = "abort";
+  await pressAuth(page, "下一步");
+  await expect(page.getByText("邮箱已确认，密码还没设好")).toBeVisible();
+  await checkAuthScreen(page, "26-23-password-not-set");
+  auth.password = "hang";
+  await pressAuth(page, "再试一次");
+  await expect(page.getByRole("button", { name: "正在设置…" })).toBeVisible();
+});
+
+test("EA-SEC-06 从邀请来的注册：15-15、15-16", async ({ page }) => {
+  await stub(page, backend(), false);
+  const auth = await stubAuth(page);
+  await page.goto("/join#t=shell-invite-token");
+  await page.getByRole("link", { name: "还没有账号，先注册" }).click();
+  await authField(page, "邮箱").fill("name@example.com");
+  await authField(page, "密码").fill("example-pass");
+  await pressAuth(page, "注册");
+  await page.waitForURL(/\/join$/);
+  await expect(page.getByRole("heading", { name: "输入验证码" })).toBeVisible();
+  await checkAuthScreen(page, "15-15-join-code");
+  await pressAuth(page, "邮箱填错了，改一下");
+  await expect(authField(page, "邮箱")).toHaveValue("name@example.com");
+  await authField(page, "邮箱").fill(
+    "wang.xiaoyu.frankfurt-spring-fair@nordwind-haus-garten-export.example.com",
+  );
+  await authField(page, "密码").fill("example-pass");
+  await pressAuth(page, "注册");
+  await page.waitForURL(/\/join$/);
+  await skipMinute(page);
+  auth.verify = { status: 403, code: "otp_expired" };
+  await authField(page, "验证码").fill("482160");
+  await pressAuth(page, "下一步");
+  await expect(page.getByText(/^验证码不对/)).toBeVisible();
+  await checkAuthScreen(page, "15-16-join-code-wrong");
 });

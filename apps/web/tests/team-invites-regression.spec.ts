@@ -2,14 +2,16 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import {
   addCustomer,
   api,
+  codeHeading,
   confirmElsewhere,
+  confirmFromLogin,
+  enterCode,
   confirmHeading,
   count,
   createUser,
   firstHeading,
   linkFor,
   lost,
-  mailFor,
   me,
   memberRow,
   namedTeam,
@@ -164,30 +166,26 @@ test("S3 第 23、25 条：等待页刷新 → 15-14；令牌还在；密码不�
   await page.getByLabel("邮箱", { exact: true }).fill(email);
   await page.getByLabel("密码", { exact: true }).fill(password);
   await page.getByRole("button", { name: "注册", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "去邮箱确认，再回到这一页" })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(codeHeading(page)).toBeVisible({ timeout: 30_000 });
   expect(new URL(page.url()).pathname).toBe("/join");
   expect(await storage()).not.toContain(password);
-  // “邮箱填错了，重新注册”：预填刚才的邮箱，密码为空
-  await page.getByRole("button", { name: "邮箱填错了，重新注册" }).click();
+  // “邮箱填错了，改一下”：预填刚才的邮箱，密码为空
+  await page.getByRole("button", { name: "邮箱填错了，改一下" }).click();
   await page.waitForURL(/\/register/);
   await expect(page.getByLabel("邮箱", { exact: true })).toHaveValue(email);
   await expect(page.getByLabel("密码", { exact: true })).toHaveValue("");
-  // 改成另一个邮箱再注册（同一邮箱立即重注册会触发认证服务的发信频率限制），回到等待页，然后刷新
+  // 改成另一个邮箱再注册，回到等待页，然后刷新
   const email2 = testEmail("s3b");
   await page.getByLabel("邮箱", { exact: true }).fill(email2);
   await page.getByLabel("密码", { exact: true }).fill(password);
   await page.getByRole("button", { name: "注册", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "去邮箱确认，再回到这一页" })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(codeHeading(page)).toBeVisible({ timeout: 30_000 });
   await page.reload();
   await expect(firstHeading(page)).toHaveText("先登录，再加入团队");
   expect(await pendingToken(page)).toBe(token);
   expect(await storage()).not.toContain(password);
   // 在别处确认邮箱后，从 15-14 手动登录 → 核对 → 确认页
-  await confirmElsewhere(page, (await mailFor(request, email2)).link);
+  await confirmElsewhere(email2);
   await page.getByRole("link", { name: "登录", exact: true }).click();
   await page.waitForURL(/\/login/);
   expect(decodeURIComponent(where())).toBe("/login?next=/join");
@@ -249,7 +247,7 @@ test("S5 第 31 条：15-07 状态下点“‹ 回到首页”：不发邀请请
   expect(await pendingToken(page)).toBeNull();
 });
 
-test("S6 等待页的“登录没成功”红色横幅：用已注册过的邮箱再注册", async ({
+test("S6 用已注册过的邮箱再注册：页面和没注册过的一样，“去登录”带着邀请", async ({
   page,
   request,
   baseURL,
@@ -258,13 +256,12 @@ test("S6 等待页的“登录没成功”红色横幅：用已注册过的邮�
   const existing = await createUser(request, "s6exist"); // 已注册、已确认
   await page.goto(linkFor(baseURL!, token));
   await registerFromInvite(page, existing.email, testPassword("Bb2!")); // 新密码
-  await page.getByRole("button", { name: "我已确认，登录" }).click();
-  const banner = page.getByRole("alert").filter({ hasText: "登录没成功" });
-  await expect(banner).toContainText("登录没成功。这个邮箱可能以前注册过，请用原来的密码登录。");
-  const link = banner.getByRole("link", { name: "去登录" });
-  expect(await link.getAttribute("href")).toBe("/login?next=/join");
-  await link.click();
-  await page.waitForURL(/\/login/);
+  // 这句对谁都一样，不表示这个邮箱注册过
+  await expect(
+    page.getByText("这个邮箱以前注册过的话，不会再收到邮件，请直接登录。"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "去登录" }).click();
+  await page.waitForURL(/\/login\?next=(%2F|\/)join/);
   expect(await pendingToken(page)).toBe(token);
 });
 
@@ -275,7 +272,7 @@ test("S8 第 26 条：内存里的邮箱和密码在登录成功、重新注册�
 }) => {
   test.setTimeout(240_000);
   // 判断方法：“没登录且内存里有刚注册的邮箱和密码”才显示 15-15，所以回到 /join 时看到 15-14 就说明已清空。
-  // (a) 登录成功：确认邮箱 → “我已确认，登录” → 确认页 → 换一个账号退出
+  // (a) 登录成功：输入验证码 → 确认页 → 换一个账号退出
   {
     const { token } = await namedTeam(request, "s8a");
     const ctx = await browser.newContext();
@@ -283,22 +280,21 @@ test("S8 第 26 条：内存里的邮箱和密码在登录成功、重新注册�
     await p.goto(linkFor(baseURL!, token));
     const email = testEmail("s8a");
     await registerFromInvite(p, email, testPassword());
-    await confirmElsewhere(p, (await mailFor(request, email)).link);
-    await p.getByRole("button", { name: "我已确认，登录" }).click();
+    await enterCode(p, email);
     await expect(p.getByRole("heading", { name: /^加入“.*”？$/ })).toBeVisible({ timeout: 30_000 });
     await p.getByRole("button", { name: "换一个账号" }).click();
     await p.getByRole("button", { name: "退出并换账号" }).click();
     await expect(firstHeading(p)).toHaveText("先登录，再加入团队");
     await ctx.close();
   }
-  // (b) 点“重新注册” → 浏览器后退回 /join（同一个文档，没有重新加载）
+  // (b) 点“邮箱填错了，改一下” → 浏览器后退回 /join（同一个文档，没有重新加载）
   {
     const { token } = await namedTeam(request, "s8b");
     const ctx = await browser.newContext();
     const p = await ctx.newPage();
     await p.goto(linkFor(baseURL!, token));
     await registerFromInvite(p, testEmail("s8b"), testPassword());
-    await p.getByRole("button", { name: "邮箱填错了，重新注册" }).click();
+    await p.getByRole("button", { name: "邮箱填错了，改一下" }).click();
     await p.waitForURL(/\/register/);
     await p.goBack();
     await p.waitForURL(/\/join/);
@@ -322,7 +318,7 @@ test("S8 第 26 条：内存里的邮箱和密码在登录成功、重新注册�
     });
     await p.getByRole("link").first().click();
     await p.waitForURL((u) => u.pathname !== "/join");
-    await expect(p.getByRole("heading", { name: "去邮箱确认，再回到这一页" })).toHaveCount(0);
+    await expect(codeHeading(p)).toHaveCount(0);
     await p.goBack();
     await p.waitForURL(/\/join/);
     await expect(firstHeading(p)).toHaveText("先登录，再加入团队");
@@ -392,9 +388,9 @@ test("S8 重复 20 次：离开等待页后立即后退，回到的是普通邀�
     await p.waitForURL(/\/join/);
     const heading = await firstHeading(p).textContent();
     if (heading?.trim() !== "先登录，再加入团队") failures.push(run);
-    if ((await p.getByRole("heading", { name: "去邮箱确认，再回到这一页" }).count()) > 0) {
+    if ((await codeHeading(p).count()) > 0) {
       // 万一回到了等待页：记下这次失败，换个页面清掉再继续，让 20 次都跑完、报告里看到总数。
-      await p.getByRole("button", { name: "邮箱填错了，重新注册" }).click();
+      await p.getByRole("button", { name: "邮箱填错了，改一下" }).click();
       await p.goBack();
     }
   }
@@ -440,7 +436,7 @@ test("H1 D1：停在“没有找到邀请链接”，同一标签页打开邀请
   expect((await me(request, user)).team.name).toBe(teamName);
 });
 
-test("H1b D1：注册确认邮件在新标签页打开后的 15-17，同一标签页再打开邀请链接", async ({
+test("H1b D1：在新标签页完成注册后的 15-17，同一标签页再打开邀请链接", async ({
   browser,
   request,
   baseURL,
@@ -450,11 +446,15 @@ test("H1b D1：注册确认邮件在新标签页打开后的 15-17，同一标�
   const page = await ctx.newPage();
   await page.goto(linkFor(baseURL!, token));
   const email = testEmail("h1b");
-  await registerFromInvite(page, email, testPassword());
+  const password = testPassword();
+  await registerFromInvite(page, email, password);
   await page.close(); // 原页面关掉
   const tab = await ctx.newPage();
   const calls = trackApi(tab);
-  await tab.goto((await mailFor(request, email)).link);
+  await tab.goto("/login");
+  await confirmFromLogin(tab, email, password);
+  await tab.waitForURL(/\/record/);
+  await tab.goto("/join");
   await expect(tab.getByRole("heading", { name: "没有找到邀请链接" })).toBeVisible({
     timeout: 30_000,
   });
@@ -645,10 +645,9 @@ test("H5 未登录页（15-14）和等待页（15-15）上换 hash：令牌更�
     const calls = trackApi(page);
     await sameTabOpen(page, baseURL!, b.token);
     await expect.poll(() => pendingToken(page)).toBe(b.token);
-    await expect(firstHeading(page)).toHaveText("去邮箱确认，再回到这一页");
+    await expect(firstHeading(page)).toHaveText("输入验证码");
     expect(calls.filter((c) => c.includes("/invites/"))).toEqual([]);
-    await confirmElsewhere(page, (await mailFor(request, email)).link);
-    await page.getByRole("button", { name: "我已确认，登录" }).click();
+    await enterCode(page, email);
     await expect(confirmHeading(page, b.teamName)).toBeVisible({ timeout: 30_000 });
     expect(count(calls, "POST /invites/accept")).toBe(0);
     await ctx.close();
