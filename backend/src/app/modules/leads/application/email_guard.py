@@ -65,11 +65,6 @@ RULE_HINTS = {
 CLAIMS = tuple(
     (rule, re.compile(claim), re.compile(evidence))
     for rule, claim, evidence in (
-        (
-            "price",
-            r"[$€£¥]|\b(?:usd|eur|gbp|rmb|cny|dollars?|euros?)\b",
-            r"[$€£¥]|美元|美金|欧元|英镑|人民币|元|usd|eur|gbp|rmb|cny|dollar",
-        ),
         ("discount", r"\bdiscount|\bspecial (?:price|offer)|% off", r"折扣|优惠|打折|discount"),
         # “feel free”是客套话；“BPA-free”“duty-free”不是免费。
         (
@@ -107,23 +102,29 @@ def _word(pattern: str) -> str:
     return rf"(?<![A-Za-z])(?:{pattern})(?![A-Za-z])"
 
 
-# 前面没有字母的 $ 才是美元：HK$ 是港币。
-_USD = rf"(?<![A-Za-z])(?:US)?\$|{_word('USD|dollars?')}"
-_HKD = rf"(?<![A-Za-z])HK\$|{_word('HKD')}"
-#: (邮件里的说法, 输入里的依据)：同一个币种才算依据，“5 美元”不能写成“EUR 5”（架构师 2026-12-26）。
-#: 表里没有的币种代码仍由缩写规则管。
+#: 拿掉时的先后：先港币和写明的美元，再是表以外的“某地的元”（A$、Australian dollars），
+#: 剩下单独的 $ 和 dollars 才是美元（架构师 2026-12-26）。
+#: (币种, 英文写法, 输入里的中文写法)；同一个币种才算依据，“5 美元”不能写成“EUR 5”。
+_OTHER_DOLLARS = "other dollars"
 _CURRENCIES = tuple(
-    (re.compile(claim, re.I), re.compile(evidence, re.I))
-    for claim, evidence in (
-        (rf"{_word(r'US\s+dollars?')}|{_USD}", rf"美元|美金|{_USD}"),
-        (rf"€|{_word('EUR|euros?')}", rf"欧元|€|{_word('EUR|euros?')}"),
-        (rf"£|{_word('GBP')}", rf"英镑|£|{_word('GBP')}"),
+    (currency, re.compile(written), re.compile(chinese) if chinese else None)
+    for currency, written, chinese in (
         (
-            rf"¥|{_word('RMB|CNY|yuan')}",
-            rf"人民币|(?<![美欧日港澳韩加新台])元|¥|{_word('RMB|CNY|yuan')}",
+            "HKD",
+            rf"(?i:(?<![A-Za-z])HK\$|{_word(r'HKD|Hong[ \t]+Kong[ \t]+dollars?')})",
+            r"港币|港元",
         ),
-        (_HKD, rf"港币|港元|{_HKD}"),
-        (_word("JPY|yen"), rf"日元|日币|円|{_word('JPY|yen')}"),
+        (
+            "USD",
+            rf"(?i:(?<![A-Za-z])US\$|{_word(r'USD|(?:US|U\.S\.)[ \t]+dollars?')})",
+            r"美元|美金",
+        ),
+        (_OTHER_DOLLARS, rf"[A-Za-z]+\$|{_word(r'[A-Z][A-Za-z]*[ \t]+(?i:dollars?)')}", None),
+        ("USD", rf"(?i:\$|{_word('dollars?')})", None),
+        ("EUR", rf"(?i:€|{_word('EUR|euros?')})", r"欧元"),
+        ("GBP", rf"(?i:£|{_word('GBP')})", r"英镑"),
+        ("RMB", rf"(?i:¥|{_word('RMB|CNY|yuan')})", r"人民币|(?<![美欧日港澳韩加新台])元"),
+        ("JPY", rf"(?i:{_word('JPY|yen')})", r"日元|日币|円"),
     )
 )
 
@@ -296,13 +297,20 @@ def _token_garbled(text: str, record: str) -> bool:
     return bool(bare or _REMNANT.search(text))
 
 
-def _take_out_currencies(letter: str, record: str) -> tuple[str, bool]:
-    """拿掉所有币种的写法，免得代码被当成缩写；同时返回有没有币种在输入里没有依据。"""
-    ungrounded = False
-    for claim, evidence in _CURRENCIES:
-        letter, count = claim.subn(" ", letter)
-        ungrounded |= bool(count) and not evidence.search(record)
-    return letter, ungrounded
+def _currencies(text: str) -> tuple[str, set[str], list[str]]:
+    """拿掉所有英文的币种写法，免得代码被当成缩写。
+
+    返回剩下的文字、出现的币种（含中文写法），和表以外的写法原文（例如“A$”）。
+    """
+    found, others = set(), []
+    for currency, written, chinese in _CURRENCIES:
+        matches = written.findall(text)
+        if currency == _OTHER_DOLLARS:
+            others += matches
+        elif matches or (chinese and chinese.search(text)):
+            found.add(currency)
+        text = written.sub(" ", text)
+    return text, found, others
 
 
 def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[str]:
@@ -340,7 +348,7 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
     if facts.follow_up_date:
         weekdays.add(facts.follow_up_date.weekday())
 
-    without_currencies, wrong_currency = _take_out_currencies(letter, record)
+    without_currencies, currencies, other_dollars = _currencies(letter)
     found = {
         "number": not _numbers(letter) <= _numbers(everything),
         "month": not _letter_months(letter) <= _record_months(everything),
@@ -357,10 +365,12 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
         or any(_TOKEN_WITH_REMNANT.search(_normalize(text)) for text in (subject, *paragraphs)),
         "language": bool(_NON_LATIN.search(letter)),
         "layout": bool(_LAYOUT.search(letter)),
+        # 只核对币种；金额由 number 核对。表以外的币种要有同样的写法。
+        "price": not currencies <= _currencies(record)[1]
+        or any(money.lower() not in record.lower() for money in other_dollars),
     }
     for rule, claim, evidence in CLAIMS:
         found[rule] = bool(claim.search(letter.lower())) and not evidence.search(record.lower())
-    found["price"] = found["price"] or wrong_currency
     return [rule for rule, hit in found.items() if hit]
 
 
