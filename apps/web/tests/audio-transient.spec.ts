@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { cleanupTestUsers } from "./support/cleanup-users";
 import { createEmptyLead } from "./support/empty-lead";
+import { withApiUrl } from "./support/status-api-url";
 
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase Auth");
 test.use({
@@ -15,11 +16,13 @@ test("补充一条的录音存进手机，转写暂时失败后自动再试，�
   request,
 }) => {
   const root = path.resolve(__dirname, "../../..");
-  const status = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [path.join(root, "node_modules/supabase/dist/supabase.js"), "status", "-o", "json"],
-      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+  const status = withApiUrl(
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [path.join(root, "node_modules/supabase/dist/supabase.js"), "status", "-o", "json"],
+        { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      ),
     ),
   );
   expect(status.API_URL).toBe("http://127.0.0.1:54321");
