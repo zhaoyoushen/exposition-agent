@@ -517,6 +517,8 @@ def test_other_currency_codes_stay_under_the_acronym_rule():
         ("汇款", "You can pay by telegraphic transfer."),
         ("付款交单", "You can pay by D/P."),
         ("承兑交单", "You can pay by D/A."),
+        ("承兑交单", "Payment by D/A is fine."),
+        ("承兑交单", "The payment terms are D/A."),
         # 输入里的缩写后面可以有一个小写的 s。
         ("LEDs", "We make LED lights."),
         ("500 PCs", "You need 500 PC."),
@@ -585,6 +587,8 @@ def test_trade_acronyms_backed_by_chinese_wording_pass(record, text):
         ("信用证", "You can pay by T/T.", "payment"),
         ("付款交单", "You can pay by D/A.", "payment"),
         ("承兑交单", "You can pay by D/P.", "payment"),
+        ("承兑交单", "Payment by D/P is fine.", "payment"),
+        ("玻璃瓶", "Payment by D/A is fine.", "payment"),
         ("付款方式待定", "You can pay by wire transfer.", "payment"),
         ("电汇", "You can pay by LC.", "payment"),
         ("信用证", "You can pay by TT.", "payment"),

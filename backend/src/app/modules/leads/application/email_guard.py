@@ -98,7 +98,7 @@ CLAIMS = tuple(
         (
             "payment",
             r"\bdeposits?\b|\bpayments?\b",
-            r"付款|定金|账期|预付|信用证|电汇|汇款|deposit|payment|letter of credit|"
+            r"付款|定金|账期|预付|信用证|电汇|汇款|承兑交单|deposit|payment|letter of credit|"
             r"(?:wire|telegraphic) transfer|(?<![a-z])(?:t/t|tt|l/c|lc|d/p|d/a)(?![a-z])",
         ),
         (
