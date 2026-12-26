@@ -27,6 +27,7 @@ from app.modules.leads.infrastructure.repository import (
     accepted_client_ids,
 )
 from app.presentation.dependencies import current_user
+from app.presentation.rate_limit import FOLLOWUP_EMAIL_LIMIT
 
 router = APIRouter(prefix="/api/v1", tags=["leads"])
 logger = logging.getLogger("uvicorn.error")
@@ -262,11 +263,16 @@ class FollowupEmailResponse(BaseModel):
     used_fields: list[str]
 
 
-@router.post("/leads/{lead_id}/followup-email", response_model=FollowupEmailResponse)
+@router.post(
+    "/leads/{lead_id}/followup-email",
+    response_model=FollowupEmailResponse,
+    dependencies=[Depends(FOLLOWUP_EMAIL_LIMIT)],
+)
 async def followup_email(lead_id: UUID, service: Service, request: Request) -> FollowupEmail:
     """写一封英文跟进邮件草稿（EA-10）。不写库、不发邮件；每次调用都重新生成。
 
     用 POST 不用 GET：每次都会调用付费模型，不能被预取或缓存。
+    每个账号 60 秒内 10 次，超过是 429，这时没有读客户、没有调用模型。
     """
     state = request.app.state
     return await service.followup_email(lead_id, state.email_writer, state.email_slots)
