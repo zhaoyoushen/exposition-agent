@@ -2755,6 +2755,17 @@
   },
   {
     "file": "26-ea-sec-06-reset-callback.html",
+    "frame": "06b",
+    "viewport": "360x640",
+    "shot": "screenshots/states/26-ea-sec-06-reset-callback-06b-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "26-ea-sec-06-reset-callback.html",
     "frame": 7,
     "viewport": "360x640",
     "shot": "screenshots/states/26-ea-sec-06-reset-callback-07-360x640.png",
@@ -5682,6 +5693,17 @@
     "frame": 6,
     "viewport": "390x844",
     "shot": "screenshots/states/26-ea-sec-06-reset-callback-06-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "26-ea-sec-06-reset-callback.html",
+    "frame": "06b",
+    "viewport": "390x844",
+    "shot": "screenshots/states/26-ea-sec-06-reset-callback-06b-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],

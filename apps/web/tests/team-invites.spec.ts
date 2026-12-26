@@ -13,7 +13,9 @@ import {
   teamWithMember,
   testEmail,
   testPassword,
-  mailFor,
+  codeHeading,
+  confirmFromLogin,
+  enterCode,
 } from "./support/invite-stack";
 
 /*
@@ -90,10 +92,10 @@ test("新用户：未登录看不到团队名 → 注册 → 同一标签页确�
   await page.getByLabel("邮箱", { exact: true }).fill(email);
   await page.getByLabel("密码", { exact: true }).fill(testPassword());
   await page.getByRole("button", { name: "注册", exact: true }).click();
-  // EA-03b 第 21、25 条：从邀请页注册、需要确认邮箱 → 地址是 /join，显示等待页 15-15
-  await expect(page.getByRole("heading", { name: "去邮箱确认，再回到这一页" })).toBeVisible();
+  // EA-03b 第 21、25 条：从邀请页注册、需要确认邮箱 → 地址是 /join，在这一页输入验证码 15-15
+  await expect(codeHeading(page)).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/join");
-  await page.goto((await mailFor(request, email)).link); // 同一标签页打开确认链接
+  await enterCode(page, email);
   // EA-03b：先核对、再到确认页，不自动加入；新同事没有个人团队 → 两句版
   await expect(page.getByRole("heading", { name: `加入“${teamName}”？` })).toBeVisible({
     timeout: 30_000,
@@ -116,7 +118,7 @@ test("新用户：未登录看不到团队名 → 注册 → 同一标签页确�
   }
 });
 
-test("新用户在另一个标签页打开确认邮件：令牌丢失时给出粘贴入口", async ({
+test("新用户在另一个标签页完成注册：那里没有令牌，给出粘贴入口；原页面自动继续", async ({
   browser,
   request,
   baseURL,
@@ -129,27 +131,26 @@ test("新用户在另一个标签页打开确认邮件：令牌丢失时给出�
   await page.goto(linkFor(baseURL!, token));
   await page.getByRole("link", { name: "还没有账号，先注册" }).click();
   const email = testEmail("tab");
+  const password = testPassword();
   await page.getByLabel("邮箱", { exact: true }).fill(email);
-  await page.getByLabel("密码", { exact: true }).fill(testPassword());
+  await page.getByLabel("密码", { exact: true }).fill(password);
   await page.getByRole("button", { name: "注册", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "去邮箱确认，再回到这一页" })).toBeVisible();
+  await expect(codeHeading(page)).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/join");
-  const tab = await context.newPage(); // 邮件客户端在新标签页打开链接
-  await tab.goto((await mailFor(request, email)).link);
-  await tab.waitForLoadState("networkidle");
-  if (new URL(tab.url()).pathname === "/join") {
-    await expect(tab.getByRole("heading", { name: "没有找到邀请链接" })).toBeVisible();
-    // EA-03b 15-17：粘贴框标签“邀请链接”，按钮“继续”，先核对再到确认页
-    await tab.getByLabel("邀请链接", { exact: true }).fill(linkFor(baseURL!, token));
-    await tab.getByRole("button", { name: "继续" }).click();
-    await expect(tab.getByRole("heading", { name: /^加入“.*”？$/ })).toBeVisible();
-  } else {
-    // 落到别的页面时，用户只能重新打开原邀请链接
-    await tab.goto(linkFor(baseURL!, token));
-    await expect(tab.getByRole("heading", { name: /^加入“.*”？$/ })).toBeVisible({
-      timeout: 30_000,
-    });
-  }
+  const tab = await context.newPage();
+  await tab.goto("/login");
+  await confirmFromLogin(tab, email, password);
+  await tab.waitForURL(/\/record/);
+  // 原页面：发现已经登录，不用再输入验证码，直接到确认页
+  await expect(page.getByRole("heading", { name: /^加入“.*”？$/ })).toBeVisible({
+    timeout: 30_000,
+  });
+  await tab.goto("/join");
+  await expect(tab.getByRole("heading", { name: "没有找到邀请链接" })).toBeVisible();
+  // EA-03b 15-17：粘贴框标签“邀请链接”，按钮“继续”，先核对再到确认页
+  await tab.getByLabel("邀请链接", { exact: true }).fill(linkFor(baseURL!, token));
+  await tab.getByRole("button", { name: "继续" }).click();
+  await expect(tab.getByRole("heading", { name: /^加入“.*”？$/ })).toBeVisible();
   await tab.getByRole("button", { name: "加入", exact: true }).click();
   await expect(tab.getByRole("heading", { name: /^已加入/ })).toBeVisible();
   await context.close();

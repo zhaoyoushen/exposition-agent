@@ -36,7 +36,7 @@ import {
   type UnsavedSaved,
   type UnsavedText,
 } from "@/lib/local-queue/unsaved-capture";
-import { setFlashNotice } from "@/lib/flash-notice";
+import { showFlashNotice } from "@/lib/flash-notice";
 import { loginReachable } from "@/lib/sign-out";
 import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
@@ -133,7 +133,7 @@ export function UnsavedCaptureHost({ userId }: { userId: string }) {
 function finishAndTell(capture: UnsavedCapture, done: UnsavedSaved): void {
   if (!finishUnsaved(capture, done)) return;
   const typedForLead = done.item.captureKind === "text" && capture.context.target.kind === "lead";
-  setFlashNotice(typedForLead ? SAVED_FOR_LEAD_TEXT : SAVED_TEXT);
+  showFlashNotice(typedForLead ? SAVED_FOR_LEAD_TEXT : SAVED_TEXT);
 }
 
 /** 打的字没存成：字能接着改、能再存。后退和 ✕ 一样，有字先问，只有“放弃”才离开。 */

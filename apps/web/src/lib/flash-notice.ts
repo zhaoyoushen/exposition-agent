@@ -17,12 +17,18 @@ export type FlashNotice = {
 let pending: FlashNotice | null = null;
 const listeners = new Set<() => void>();
 
+/** 留给下一页：设完就要换页面时用。这一页上正显示着的 `FlashNotice` 不会拿走它。 */
 export function setFlashNotice(notice: string | FlashNotice): void {
   pending = typeof notice === "string" ? { text: notice } : notice;
+}
+
+/** 不换页面时用：这一页有 `FlashNotice` 就马上显示，没有就留到下一个有的页面。 */
+export function showFlashNotice(notice: string | FlashNotice): void {
+  setFlashNotice(notice);
   for (const listener of [...listeners]) listener();
 }
 
-/** 已经在屏幕上的提示条用它接住之后才设的提示（不换页面的情况）。 */
+/** `showFlashNotice` 时通知已经在屏幕上的提示条。 */
 export function onFlashNotice(listener: () => void): () => void {
   listeners.add(listener);
   return () => void listeners.delete(listener);
