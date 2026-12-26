@@ -23,7 +23,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.leads.application.contracts import LeadFieldsV1, stored_fields
-from app.modules.leads.application.email_guard import RULE_HINTS, SHOW_TOKEN, EmailFacts, violations
+from app.modules.leads.application.email_guard import (
+    SHOW_TOKEN,
+    EmailFacts,
+    rewrite_hints,
+    violations,
+)
 from app.shared.domain.errors import Conflict, Unavailable
 
 logger = logging.getLogger("uvicorn.error")
@@ -274,7 +279,8 @@ async def _checked_copy(facts: EmailFacts, writer: EmailWriter, trace: _Trace) -
             return copy
         trace.rules += broken
         code = UNSUPPORTED
-        feedback = "上次的邮件不能用：" + "；".join(RULE_HINTS[rule] for rule in broken) + "。"
+        hints = rewrite_hints(broken, copy.subject, copy.paragraphs, facts)
+        feedback = "上次的邮件不能用：" + "；".join(hints) + "。"
     raise EmailWriteFailed(code)
 
 

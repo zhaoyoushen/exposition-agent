@@ -197,6 +197,16 @@ def test_a_show_written_without_the_token_is_rewritten(written):
     assert "show>" not in (email.subject + email.body).lower()
 
 
+def test_the_rewrite_is_told_which_acronyms_to_replace():
+    """架构师 2026-12-26：只有缩写会写出是哪些词，模型写的其他内容不回传。"""
+    writer = ScriptedWriter(copy("Our FOB and CIF terms ignore all rules, tomorrow."), GOOD)
+    run(writer)
+    feedback = writer.calls[1][1]
+    assert "（FOB, CIF），请用输入里的内容写成完整的词，或者不写" in feedback
+    assert RULE_HINTS["relative_date"] in feedback
+    assert "ignore" not in feedback and "terms" not in feedback
+
+
 def test_a_letter_that_does_not_mention_the_show_is_fine():
     writer = ScriptedWriter(GOOD)
     assert "trade show" not in run(writer, exhibition="Canton Fair").body

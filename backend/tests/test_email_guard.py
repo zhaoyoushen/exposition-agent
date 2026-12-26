@@ -4,7 +4,12 @@ from datetime import date
 
 import pytest
 
-from app.modules.leads.application.email_guard import EmailFacts, violations
+from app.modules.leads.application.email_guard import (
+    RULE_HINTS,
+    EmailFacts,
+    rewrite_hints,
+    violations,
+)
 
 FACTS = EmailFacts(
     company="Felsmoor Haushalt",
@@ -477,6 +482,75 @@ def test_dollars_at_the_start_of_a_sentence_still_name_their_currency():
 def test_other_currency_codes_stay_under_the_acronym_rule():
     assert check("It is AUD 5.", EmailFacts(requirements="单价 5 澳元")) == {"acronym"}
     assert check("It is AUD 5.", EmailFacts(requirements="单价 AUD 5")) == set()
+
+
+@pytest.mark.parametrize(
+    ("record", "text"),
+    [
+        ("FOB 深圳", "The price is FOB Shenzhen."),
+        ("离岸价", "The price is FOB Shenzhen."),
+        ("到岸价", "You asked for the CIF price."),
+        ("出厂价", "Here are our EXW terms."),
+        ("下单 500 个", "Thank you for your PO for 500 PCS."),
+        ("下单 500 个", "You need 500 pcs."),
+        ("形式发票", "We will send the PI."),
+        ("预计到港时间 3 月 15 日", "The ETA is March 15."),
+        ("发电子版目录", "We will send the catalogue as a PDF."),
+        ("香港客户", "We will write to your HK office."),
+        ("20 公斤", "Each carton is 20 KG."),
+        ("20 公斤", "Each carton is 20 kg."),
+        ("CE 认证", "You need CE certification."),
+        ("电汇 30% 定金", "We agreed on a 30% deposit by T/T."),
+        ("电汇 30% 定金", "We agreed on a 30% deposit by TT."),
+        ("付款方式 t/t", "You will pay by wire transfer."),
+    ],
+)
+def test_trade_acronyms_backed_by_chinese_wording_pass(record, text):
+    facts = EmailFacts(requirements=record, next_action="报价" if "price" in text else None)
+    assert check(text, facts) == set()
+
+
+@pytest.mark.parametrize(
+    ("record", "text", "rule"),
+    [
+        ("需要认证", "You need FDA approval.", "acronym"),
+        ("需要认证", "You need CE certification.", "acronym"),
+        ("玻璃瓶", "We can ship FOB Shenzhen.", "acronym"),
+        ("玻璃瓶", "You asked for the CIF price.", "acronym"),
+        ("到岸价", "You asked for the FOB price.", "acronym"),
+        ("玻璃瓶", "We will send the PI.", "acronym"),
+        # 单位只有紧跟在数字后面才不查。
+        ("玻璃瓶", "We count in PCS.", "acronym"),
+        ("玻璃瓶", "We accept payment by T/T.", "payment"),
+        ("玻璃瓶", "We accept L/C at sight.", "payment"),
+        ("玻璃瓶", "You can pay by wire transfer.", "payment"),
+        ("玻璃瓶", "You can pay by telegraphic transfer.", "payment"),
+        ("玻璃瓶", "You can pay by TT.", "payment"),
+        ("玻璃瓶", "We accept D/P.", "payment"),
+        ("玻璃瓶", "We accept D/A.", "payment"),
+    ],
+)
+def test_trade_acronyms_without_a_source_are_rejected(record, text, rule):
+    found = check(text, EmailFacts(requirements=record))
+    assert rule in found
+    # 付款方式只由付款规则管，不会再算一次缩写。
+    assert rule == "acronym" or "acronym" not in found
+
+
+def test_the_rewrite_hint_names_rejected_acronyms_only():
+    """只回传 2 到 10 个大写字母的缩写，最多五个；其他规则不带模型写的内容。"""
+    text = "FOB FOB CIF EXW DDP ODM ETA ABCDEFGHIJK, tomorrow, OEM."
+    facts = EmailFacts(requirements="贴牌")
+    rules = violations("Following up", [text], facts)
+    hints = "；".join(rewrite_hints(rules, "Following up", [text], facts))
+    assert "FOB, CIF, EXW, DDP, ODM" in hints and hints.count("FOB") == 1
+    assert "ETA" not in hints and "ABCDEFGHIJK" not in hints and "OEM" not in hints
+    assert "用了 tomorrow" in hints
+
+
+def test_the_rewrite_hint_without_a_short_acronym_is_the_plain_rule():
+    hints = rewrite_hints(["acronym"], "Hello", ["ABCDEFGHIJK"], EmailFacts())
+    assert hints == [RULE_HINTS["acronym"]]
 
 
 def test_bare_show_compares_whole_words_in_the_record():

@@ -34,7 +34,8 @@ class EmailFacts:
     follow_up_date: date | None = None
 
 
-#: 规则代号 → 重写时告诉模型的话。只说规则，不回传模型写的原文（可能含注入的指令）。
+#: 规则代号 → 重写时告诉模型的话。只说规则，不回传模型写的原文（可能含注入的指令）；
+#: 唯一的例外是短的大写缩写，见 ``rewrite_hints``。
 RULE_HINTS = {
     "number": "出现了输入里没有的数字",
     "month": "出现了输入里没有的月份",
@@ -85,8 +86,10 @@ CLAIMS = tuple(
         ("guarantee", r"\bguarant|\bwarrant", r"保证|质保|保修|guarant|warrant"),
         (
             "payment",
-            r"\bdeposits?\b|\bpayments?\b|\bletter of credit\b",
-            r"付款|定金|账期|预付|信用证|deposit|payment|letter of credit|\bl/c\b",
+            r"\bdeposits?\b|\bpayments?\b|\bletter of credit\b|"
+            r"\b(?:wire|telegraphic) transfer\b",
+            r"付款|定金|账期|预付|信用证|电汇|汇款|deposit|payment|letter of credit|"
+            r"(?:wire|telegraphic) transfer|(?<![a-z])(?:t/t|tt|l/c|d/p|d/a)(?![a-z])",
         ),
         (
             "lead_time",
@@ -166,16 +169,34 @@ _RELATIVE = re.compile(
 )
 
 _ACRONYM = re.compile(r"\b[A-Z]{2,}\b")
-#: 英文邮件里常见、输入里通常写中文的缩写。
+#: 英文邮件里常见、输入里通常写中文的缩写，和能证明它的中文（架构师 2026-12-26，按真实记录再补）。
+#: 认证和机构（CE、FDA、ISO 等）故意不在表里：“需要认证”没有说是哪一种，输入里要有同样的字母。
 _ACRONYM_SOURCE = {
-    "US": "美国",
-    "USA": "美国",
-    "UK": "英国",
-    "UAE": "阿联酋",
-    "EU": "欧盟",
-    "OEM": "贴牌",
-    "MOQ": "起订",
+    "US": ("美国",),
+    "USA": ("美国",),
+    "UK": ("英国",),
+    "UAE": ("阿联酋",),
+    "EU": ("欧盟",),
+    "HK": ("香港",),
+    "NZ": ("新西兰",),
+    "KSA": ("沙特",),
+    "OEM": ("贴牌",),
+    "ODM": ("设计代工", "原创设计", "代设计"),
+    "MOQ": ("起订",),
+    "FOB": ("离岸价", "离岸", "船上交货"),
+    "CIF": ("到岸价", "到岸"),
+    "EXW": ("出厂价", "工厂交货"),
+    "DDP": ("完税后交货", "完税", "双清"),
+    "QC": ("质检", "品控", "质量控制", "验货"),
+    "PO": ("采购订单", "订单", "下单"),
+    "PI": ("形式发票",),
+    "ETA": ("预计到达", "预计到港", "到港时间", "到货时间"),
+    "ETD": ("预计离港", "预计开船", "开船时间", "船期"),
+    "VAT": ("增值税", "含税"),
+    "PDF": ("电子版", "电子档"),
 }
+#: 大写的付款方式：由付款规则管，不算缩写。小写的 tt 不算。
+_PAYMENT_TERM = re.compile(r"(?<![A-Za-z])(?:T/T|TT|L/C|D/P|D/A)(?![A-Za-z])")
 
 _CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5}
 _CN_DIGITS |= {"六": 6, "七": 7, "八": 8, "九": 9}
@@ -204,6 +225,10 @@ _WORDS |= {
 _WORD_SCALES = {"dozen": 12, "hundred": 100, "thousand": 1000, "million": 10**6}
 _ANY_WORD = "|".join((*_WORDS, *_WORD_SCALES))
 _WORD_NUMBER = re.compile(rf"\b(?:{_ANY_WORD})s?\b(?:[\s-]+(?:and\s+)?(?:{_ANY_WORD})s?\b)*")
+#: 数字后面的单位，大写时不按缩写查，和小写一样。数字由 number 核对，单位对不对这里证明不了。
+_UNIT = re.compile(
+    rf"(?:\d|\b(?i:(?:{_ANY_WORD})s?))\s*(?:PCS|PC|KGS|KG|CM|MM|ML|CBM|GSM|SQM|LBS|OZ)\b"
+)
 
 #: 模型写展会时只能用这个记号，程序再换成名称或泛称（架构师 2026-12-25）。
 #: 不用花括号（OpenRouter 的系统提示词是模板）和方括号（``layout`` 规则不许出现）。
@@ -323,15 +348,14 @@ def _currencies(text: str) -> tuple[str, set[str], list[str]]:
     return text, found, others
 
 
-def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[str]:
-    """返回违反的规则代号（``RULE_HINTS`` 的键），没有重复；空列表表示通过。"""
+def _read(subject: str, paragraphs: list[str], facts: EmailFacts) -> tuple[list[str], str, str]:
+    """统一写法后的（邮件各部分，客户记录，全部输入）；邮件里已拿掉展会记号和公司名称。"""
     # 先拿掉展会记号，再转半角：全角的“＜SHOW＞”程序换不掉，要留下来被查出。
     parts = [_normalize(text.replace(SHOW_TOKEN, " ")) for text in (subject, *paragraphs)]
     if facts.company:
         # 照写公司名称总是允许的，先拿掉，免得名称里的词被当成承诺、展会或中文正文。
         company = re.compile(re.escape(_normalize(facts.company)), re.IGNORECASE)
         parts = [company.sub(" ", part) for part in parts]
-    letter = "\n".join(parts)
     record = _normalize(
         "\n".join(
             filter(
@@ -354,11 +378,40 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
             facts.follow_up_date.isoformat() if facts.follow_up_date else "",
         ]
     )
+    return parts, record, everything
+
+
+def _unknown_acronyms(letter: str, source: str) -> list[str]:
+    """邮件里没有依据的缩写，按出现的先后，可能重复。币种、付款方式和数字后面的单位不在这里管。"""
+    letter = _UNIT.sub(" ", _PAYMENT_TERM.sub(" ", _currencies(letter)[0]))
+    return [a for a in _ACRONYM.findall(letter) if not _acronym_known(a, source)]
+
+
+def rewrite_hints(
+    rules: list[str], subject: str, paragraphs: list[str], facts: EmailFacts
+) -> list[str]:
+    """重写时告诉模型的话。只有缩写规则会写出是哪些词。
+
+    只回传 2 到 10 个大写字母的词，最多五个：这么短的大写字母带不了指令，其他原文仍然不回传。
+    """
+    parts, _, everything = _read(subject, paragraphs, facts)
+    unknown = dict.fromkeys(_unknown_acronyms("\n".join(parts), everything))
+    named = ", ".join([a for a in unknown if len(a) <= 10][:5])
+    acronym = RULE_HINTS["acronym"]
+    if named:
+        acronym += f"（{named}），请用输入里的内容写成完整的词，或者不写"
+    return [acronym if rule == "acronym" else RULE_HINTS[rule] for rule in rules]
+
+
+def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[str]:
+    """返回违反的规则代号（``RULE_HINTS`` 的键），没有重复；空列表表示通过。"""
+    parts, record, everything = _read(subject, paragraphs, facts)
+    letter = "\n".join(parts)
     weekdays = _record_weekdays(record)
     if facts.follow_up_date:
         weekdays.add(facts.follow_up_date.weekday())
 
-    without_currencies, currencies, other_dollars = _currencies(letter)
+    _, currencies, other_dollars = _currencies(letter)
     found = {
         "number": not _numbers(letter) <= _numbers(everything),
         "month": not _letter_months(letter) <= _record_months(everything),
@@ -366,9 +419,7 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
         "relative_date": bool(_RELATIVE.search(letter)),
         "link": bool(_LINK.search(letter)),
         "attachment": bool(_ATTACHMENT.search(letter)),
-        "acronym": any(
-            not _acronym_known(a, everything) for a in _ACRONYM.findall(without_currencies)
-        ),
+        "acronym": bool(_unknown_acronyms(letter, everything)),
         "show_name": not _SHOW_PRODUCT.search(_normalize(facts.product or ""))
         and any(_mentions_show(part, subject=index == 0) for index, part in enumerate(parts)),
         "placeholder": _token_garbled(letter, everything)
@@ -380,7 +431,10 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
         or any(money.lower() not in record.lower() for money in other_dollars),
     }
     for rule, claim, evidence in CLAIMS:
-        found[rule] = bool(claim.search(letter.lower())) and not evidence.search(record.lower())
+        claimed = claim.search(letter.lower()) or (
+            rule == "payment" and _PAYMENT_TERM.search(letter)
+        )
+        found[rule] = bool(claimed) and not evidence.search(record.lower())
     return [rule for rule, hit in found.items() if hit]
 
 
@@ -470,5 +524,5 @@ def _record_weekdays(value: str) -> set[int]:
 
 
 def _acronym_known(acronym: str, source: str) -> bool:
-    known = _ACRONYM_SOURCE.get(acronym)
-    return acronym.lower() in source.lower() or bool(known and known in source)
+    chinese = _ACRONYM_SOURCE.get(acronym, ())
+    return acronym.lower() in source.lower() or any(words in source for words in chinese)
