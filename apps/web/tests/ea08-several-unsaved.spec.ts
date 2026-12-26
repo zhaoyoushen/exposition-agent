@@ -1,8 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { NOW } from "./support/shell-stub";
+import { json, NOW } from "./support/shell-stub";
 import {
+  LEAD,
+  leadDetail,
   panel,
   prepare,
+  pushRoute,
   RECORDED_MS,
   setFailWrites,
   startRecording,
@@ -181,4 +184,212 @@ test("正在打字时前一段录音没存成：存下录音，打了一半的�
     "text",
     "voice",
   ]);
+});
+
+/*
+ * 两条不在同一页（Designer）：第一条在客户详情、第二条在记录首页，或反过来。第一条没存成时用户正在记第二条，
+ * 应用不能自己换页去第一条那里，那样第二条就断了或没了。
+ */
+type Place = "lead" | "home";
+const url = (place: Place) => (place === "lead" ? new RegExp(`/leads/${LEAD}`) : /\/record$/);
+const targetOf = (place: Place) => ({ target: { kind: place === "lead" ? "lead" : "inbox" } });
+
+async function open(page: Page, place: Place) {
+  await pushRoute(page, place === "lead" ? `/leads/${LEAD}?from=list` : "/record");
+  await expect(page).toHaveURL(url(place));
+}
+
+const recordButton = (page: Page, place: Place) =>
+  place === "lead" ? button(page, "录音") : page.getByRole("button", { name: /说一位客户/ });
+const typeButton = (page: Page, place: Place) =>
+  place === "lead" ? button(page, "打字") : page.getByRole("button", { name: /打字记录/ });
+
+/** 在 `first` 那一页录第一段，没写完就离开，到 `second` 那一页做 `next`，然后第一段没存成。 */
+async function failsFromElsewhere(
+  page: Page,
+  first: Place,
+  second: Place,
+  next: () => Promise<void>,
+  bodies: Record<string, unknown> = {},
+  staysOn: RegExp = url(second),
+) {
+  const known: Record<string, unknown> = { [`/leads/${LEAD}`]: leadDetail(), ...bodies };
+  await prepare(page, {
+    upload: false,
+    extra: (route, _method, p) => (known[p] ? json(route, known[p]) : false),
+  });
+  await page.goto("/me");
+  // 应用开始工作以后才能在应用内换页面。
+  await expect(page.getByRole("link", { name: "公司背景与术语" })).toBeVisible();
+  await open(page, first);
+  await recordButton(page, first).click();
+  await button(page, "知道了，开始录音").click();
+  await expect(button(page, "说完了")).toBeEnabled();
+  await page.waitForTimeout(1200);
+  await setFailWrites(page, true);
+  await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
+  await page.evaluate(() => ((window as unknown as { slowStop: boolean }).slowStop = true));
+  await button(page, "说完了").click();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/me$/);
+  await page.evaluate(() => ((window as unknown as { slowStop: boolean }).slowStop = false));
+  await open(page, second);
+  await next();
+  await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+  await expect(panel(page)).toBeVisible();
+  // 以前约 1 秒后自己换页。
+  await page.waitForTimeout(3000);
+  await expect(page).toHaveURL(staysOn);
+  await expect(panel(page)).toBeVisible();
+}
+
+for (const [first, second] of [
+  ["lead", "home"],
+  ["home", "lead"],
+] as const) {
+  const way =
+    first === "lead" ? "第一条在客户详情、第二条在首页" : "第一条在首页、第二条在客户详情";
+
+  test(`${way}，正在打第二条：不换页，字还在，两条都存下`, async ({ page }) => {
+    await failsFromElsewhere(page, first, second, async () => {
+      await typeButton(page, second).click();
+      await page.getByLabel("记录内容").fill(TEXT);
+    });
+    await setFailWrites(page, false);
+    await button(page, "再存一次").click();
+    await expect(panel(page)).toHaveCount(0);
+    await expect(page.getByLabel("记录内容")).toHaveValue(TEXT);
+    await button(page, "存下来").click();
+    await expect(page.getByRole("dialog", { name: "打字记录" })).toHaveCount(0);
+    await expect(page).toHaveURL(url(second));
+    const items = await storedItems(page);
+    expect(items).toHaveLength(2);
+    expect(items.find((item) => item.captureKind === "voice")).toMatchObject({
+      ...FIRST,
+      ...targetOf(first),
+    });
+    expect(items.find((item) => item.captureKind === "text")).toMatchObject({
+      text: TEXT,
+      ...targetOf(second),
+    });
+  });
+
+  test(`${way}，正在录第二条：不换页，接着录，两条都存下`, async ({ page }) => {
+    await failsFromElsewhere(page, first, second, async () => {
+      await recordButton(page, second).click();
+      await expect(button(page, "说完了")).toBeEnabled();
+      await page.waitForTimeout(1200);
+    });
+    await setFailWrites(page, false);
+    await button(page, "再存一次").click();
+    await expect(panel(page)).toHaveCount(0);
+    await expect(button(page, "说完了")).toBeEnabled();
+    await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS + SECOND_MS);
+    await button(page, "说完了").click();
+    await expect(button(page, "说完了")).toHaveCount(0);
+    await expect(page).toHaveURL(url(second));
+    const items = await storedItems(page);
+    expect(items).toHaveLength(2);
+    expect(items.find((item) => item.durationMs === RECORDED_MS)).toMatchObject(targetOf(first));
+    expect(items.find((item) => item.durationMs === SECOND_MS)).toMatchObject(targetOf(second));
+  });
+
+  test(`${way}，正在录的第二条结束以后：才带回第一条那一页`, async ({ page }) => {
+    await failsFromElsewhere(page, first, second, async () => {
+      await recordButton(page, second).click();
+      await expect(button(page, "说完了")).toBeEnabled();
+      await page.waitForTimeout(1200);
+    });
+    await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS + SECOND_MS);
+    await setVisibility(page, "hidden");
+    await page.waitForTimeout(300);
+    await setVisibility(page, "visible");
+    // 第二条也没存成，排在后面；没有正在记的了，回到第一条那一页。
+    await expect(page).toHaveURL(url(first), { timeout: 10_000 });
+    await page.waitForTimeout(1300);
+    await expect(shownFor(page, "00:42")).toBeVisible();
+    await setFailWrites(page, false);
+    await button(page, "再存一次").click();
+    await expect(shownFor(page, "00:10")).toBeVisible();
+    await expect(page).toHaveURL(url(second), { timeout: 10_000 });
+    await button(page, "再存一次").click();
+    await expect(panel(page)).toHaveCount(0);
+    const items = byTime(await storedItems(page));
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ ...FIRST, ...targetOf(first) });
+    expect(items[1]).toMatchObject({ ...SECOND, ...targetOf(second) });
+  });
+}
+
+/* 同一条规则也管这两处：改到一半的客户草稿、待处理里改到一半的文字。 */
+test("第一条没存成时正在改客户的草稿：不换页，改动还在，后退照常先问", async ({ page }) => {
+  const FIELDS = { company: "Nordlicht Haushalt GmbH", quantity: "每色 2000 个" };
+  const quantity = page.getByLabel("数量", { exact: true });
+  await failsFromElsewhere(page, "home", "lead", () => quantity.fill("每色 3000 个"), {
+    [`/leads/${LEAD}`]: leadDetail({
+      draft: {
+        id: "d0000000-0000-4000-8000-000000000031",
+        revision: 1,
+        base_version: 0,
+        status: "pending",
+        candidate_data: FIELDS,
+        ai_candidate_data: FIELDS,
+        included_message_ids: [],
+        can_edit: true,
+        can_confirm: true,
+        confirmer_name: "王小雨",
+        split_prompt: null,
+      },
+    }),
+  });
+  await setFailWrites(page, false);
+  await button(page, "再存一次").click();
+  await expect(panel(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(quantity).toHaveValue("每色 3000 个");
+  await page.goBack();
+  await expect(page.getByRole("dialog", { name: "改了 1 处，还没保存" })).toBeVisible();
+  await expect(quantity).toHaveValue("每色 3000 个");
+});
+
+test("第一条没存成时正在核对页改文字：不换页，改动还在", async ({ page }) => {
+  const record = "a0000000-0000-4000-8000-000000000003";
+  const text = page.getByRole("textbox").first();
+  await failsFromElsewhere(
+    page,
+    "home",
+    "home",
+    async () => {
+      await pushRoute(page, `/inbox/review/${record}`);
+      await text.fill(TEXT);
+    },
+    {
+      "/me/pending": {
+        retry: [],
+        review: [
+          {
+            id: record,
+            content: "汉堡的 Nordlicht",
+            original_content: "汉堡的 Nordlicht",
+            capture_kind: "voice",
+            captured_at: "2026-03-12T08:14:00Z",
+            created_by: "7d1c0e4a-1111-4a2b-8c3d-000000000001",
+            is_mine: true,
+            resolution: "needs_selection",
+          },
+        ],
+        confirm: [],
+        processing: [],
+        notes_count: 0,
+        needs_action: 1,
+        exhibition_timezone: "Europe/Berlin",
+      },
+    },
+    new RegExp(`/inbox/review/${record}$`),
+  );
+  await setFailWrites(page, false);
+  await button(page, "再存一次").click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect(text).toHaveValue(TEXT);
 });

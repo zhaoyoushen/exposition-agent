@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { FAIR, json, NOW } from "./support/shell-stub";
+import { json, NOW } from "./support/shell-stub";
 import {
+  LEAD,
+  LEAD_CONVERSATION,
+  leadDetail,
   panel,
   prepare,
   pushRoute,
@@ -383,33 +386,15 @@ for (const [how, notice] of [
   test(`给客户“补充一条”时没存成，${how}：带回这位客户的页面；客户读不出来时面板也在，存下的仍是给这位客户的`, async ({
     page,
   }) => {
-    const lead = "1ead0000-0000-4000-8000-000000000001";
-    const conversation = "c0000000-0000-4000-8000-0000000000bb";
+    const lead = LEAD;
+    const conversation = LEAD_CONVERSATION;
     let readable = true;
     await prepare(page, {
       upload: false,
       extra: (route, _method, p) => {
         if (p !== `/leads/${lead}`) return false;
         if (!readable) return json(route, { error: { code: "DOWN", message: "" } }, 503);
-        return json(route, {
-          id: lead,
-          exhibition_id: FAIR,
-          exhibition_name: "法兰克福春季家居展",
-          conversation_id: conversation,
-          version: 0,
-          confirmed_data: null,
-          draft: null,
-          older_messages_before: null,
-          messages: [],
-          processing: {
-            state: "idle",
-            count: 0,
-            run_id: null,
-            error_code: null,
-            failure_kind: null,
-            has_pending_draft: false,
-          },
-        });
+        return json(route, leadDetail());
       },
     });
     await page.goto("/me");

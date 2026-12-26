@@ -18,7 +18,12 @@ import { dataUseNotice, type DataFlow } from "@/content/data-use-notice";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
 import { noticeSeenKey } from "@/lib/sign-out";
 import type { ItemTarget, LocalItem } from "@/lib/local-queue/types";
-import { getUnsaved, holdUnsaved, onUnsavedSaved } from "@/lib/local-queue/unsaved-capture";
+import {
+  getUnsaved,
+  holdUnsaved,
+  onUnsavedSaved,
+  useKeepPage,
+} from "@/lib/local-queue/unsaved-capture";
 import { checkRecordText, overLimitMessage, textLength } from "@/lib/text-limit";
 import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
@@ -541,6 +546,8 @@ export function CaptureFlow({
       setStage("checking");
     };
   }, [mode, userId]);
+
+  useKeepPage(mode !== null);
 
   // 没存进手机的那段后来存成了（`UnsavedCaptureHost`）：和这一页自己存成时一样告诉调用方。
   const leadId = target.kind === "lead" ? target.leadId : null;

@@ -133,6 +133,31 @@ export async function backgroundAndReturn(page: Page, { offline = false } = {}) 
   await page.waitForTimeout(700);
 }
 
+export const LEAD = "1ead0000-0000-4000-8000-000000000001";
+export const LEAD_CONVERSATION = "c0000000-0000-4000-8000-0000000000bb";
+
+/** 一位客户的详情，没有草稿、没有记录。给 `prepare` 的 `extra` 用。 */
+export const leadDetail = (patch: Record<string, unknown> = {}) => ({
+  id: LEAD,
+  exhibition_id: FAIR,
+  exhibition_name: "法兰克福春季家居展",
+  conversation_id: LEAD_CONVERSATION,
+  version: 0,
+  confirmed_data: null,
+  draft: null,
+  older_messages_before: null,
+  messages: [],
+  processing: {
+    state: "idle",
+    count: 0,
+    run_id: null,
+    error_code: null,
+    failure_kind: null,
+    has_pending_draft: false,
+  },
+  ...patch,
+});
+
 /** 手机上的内容，直接从 IndexedDB 读。 */
 export const storedItems = (page: Page) =>
   page.evaluate(

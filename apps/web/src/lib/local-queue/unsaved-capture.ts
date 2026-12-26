@@ -16,7 +16,7 @@
  * - 登录的账号不再是它的主人（`dropUnsavedOfOthers`），或主动退出登录（`forgetUnsaved`）。
  * 点“改为打字”只是换个界面，不清空。从面板进的打字页也没存成时，录音和文字都留着（`typed`）。
  */
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { deleteItems } from "./store";
 import type { CaptureContext, LocalItem } from "./types";
 
@@ -74,6 +74,7 @@ function warnBeforeUnload(event: BeforeUnloadEvent) {
 }
 
 function set(next: readonly UnsavedCapture[]): void {
+  // 比长度就够：每次变化只会加一份或拿掉几份，不会原地换一份。
   if (held.length === next.length) return;
   held = next;
   if (next.length) window.addEventListener("beforeunload", warnBeforeUnload);
@@ -97,6 +98,31 @@ const NOTHING: readonly UnsavedCapture[] = [];
 
 export function useUnsaved(): readonly UnsavedCapture[] {
   return useSyncExternalStore(subscribeUnsaved, getUnsaved, () => NOTHING);
+}
+
+/** 这一页上正在记（录音、打字）或正在改、离开就会丢的内容有几处。 */
+let inProgress = 0;
+
+const pageInUse = () => inProgress > 0;
+
+/**
+ * `active` 期间应用不能自己换页去带用户回到没存成的那一页：这一页会卸载，正在记的内容就断了或没了。
+ * 面板照样在眼前；结束以后再带回。用户自己离开不受影响。
+ */
+export function useKeepPage(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const change = (by: number) => {
+      inProgress += by;
+      for (const listener of [...listeners]) listener();
+    };
+    change(1);
+    return () => change(-1);
+  }, [active]);
+}
+
+export function usePageInUse(): boolean {
+  return useSyncExternalStore(subscribeUnsaved, pageInUse, () => false);
 }
 
 /** 写入手机失败的那一刻调用：排在最后，前面的都留着。 */

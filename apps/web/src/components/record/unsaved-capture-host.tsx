@@ -13,7 +13,7 @@
  * 用户离开了采集那一页时怎么回来：
  * 1. 后退（包括一次好几步）：`stayOnBack` 一步步前进回原来那条历史记录；
  * 2. 走不回来，或这时那一页早已不在（存的时候已经离开、重新登录后）：连得上服务器时在它后面打开那一页；
- *    连不上就留在这里，照样能存。
+ *    连不上就留在这里，照样能存。用户在这一页上正在记别的内容时也留在这里，等那一条结束再回去。
  *
  * 存成以后由当时在屏幕上的 `CaptureFlow` 出“已存到手机”的提示（`onUnsavedSaved`）；
  * 用户在别的页面上存的，由 `FlashNotice` 出：标签页上马上显示，没有底部导航的页面留到下一个标签页。
@@ -29,6 +29,7 @@ import {
   getUnsaved,
   keepTyped,
   subscribeUnsaved,
+  usePageInUse,
   useUnsaved,
   type UnsavedCapture,
   type UnsavedRecording,
@@ -82,6 +83,7 @@ export function UnsavedCaptureHost({ userId }: { userId: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const { online } = useDeviceQueue();
+  const pageInUse = usePageInUse();
   // 别的账号的内容一次都不显示，随后清掉。
   const mine = held.find((capture) => capture.context.ownerUserId === userId) ?? null;
 
@@ -100,6 +102,8 @@ export function UnsavedCaptureHost({ userId }: { userId: string }) {
         renewStay();
         return;
       }
+      // 这一页上正在录、正在打字或有没保存的修改：不换页，结束以后（`pageInUse` 变了）再来看。
+      if (pageInUse) return;
       // 连不上时绝不换页面：Next 取不到页面数据就改成整页打开（fetch-server-response.js 的 catch），
       // 会丢掉这一份。界面已经在眼前，不回那一页也能存；连上以后再回去。
       if (!(await loginReachable()) || !active) return;
@@ -110,13 +114,18 @@ export function UnsavedCaptureHost({ userId }: { userId: string }) {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [mine, pathname, online, router]);
+  }, [mine, pathname, online, pageInUse, router]);
 
   if (!mine) return null;
-  return mine.kind === "voice" ? (
-    <UnsavedRecordingScreen key={keyOf(mine)} capture={mine} />
-  ) : (
-    <UnsavedTextScreen key={keyOf(mine)} capture={mine} />
+  // 这里在页面骨架（AppPage）外面，字体、行高、文字颜色要自己带上，不然用的是 body 的系统字体。
+  return (
+    <div className="contents font-sans text-body text-ink">
+      {mine.kind === "voice" ? (
+        <UnsavedRecordingScreen key={keyOf(mine)} capture={mine} />
+      ) : (
+        <UnsavedTextScreen key={keyOf(mine)} capture={mine} />
+      )}
+    </div>
   );
 }
 
