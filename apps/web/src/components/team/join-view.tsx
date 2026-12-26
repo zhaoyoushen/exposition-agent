@@ -308,7 +308,7 @@ function SignedInBody(props: Props) {
           icon="alert"
           title={
             state.rateLimited
-              ? "操作太频繁，没能核对邀请链接"
+              ? "太频繁了，没能核对邀请链接"
               : state.reason === "network" || state.reason === "timeout"
                 ? "连接不上，没能核对邀请链接"
                 : "服务器暂时出错，没能核对邀请链接"

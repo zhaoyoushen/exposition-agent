@@ -845,7 +845,7 @@ test("EA-03b：“不加入”回到首页并显示提示条", async ({ page }) 
   expect(state.requests.filter((url) => url.includes("/invites/accept"))).toHaveLength(0);
 });
 
-test("核对邀请链接返回 429：15-06 显示“操作太频繁”，“再试一次”马上能点，再核对成功到确认页", async ({
+test("核对邀请链接返回 429：15-06 显示“太频繁了”，“再试一次”马上能点，再核对成功到确认页", async ({
   page,
 }) => {
   const state = backend();
@@ -858,7 +858,7 @@ test("核对邀请链接返回 429：15-06 显示“操作太频繁”，“再�
   );
   await stub(page, state);
   await page.goto(`/join#t=${INVITE_TOKEN}`);
-  await expect(page.getByRole("heading", { name: "操作太频繁，没能核对邀请链接" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "太频繁了，没能核对邀请链接" })).toBeVisible();
   await expect(
     page.getByText("请过一会儿再试。邀请链接还保存在这一页。", { exact: true }),
   ).toBeVisible();

@@ -196,12 +196,10 @@ describe("打开 /join（第 8、11、13、28、30 条）", () => {
     expect(count("/invites/accept")).toBe(0);
   });
 
-  it("核对返回 429：15-06 换成“操作太频繁”，按钮可以再点，不显示秒数，令牌保留", async () => {
+  it("核对返回 429：15-06 换成“太频繁了”，按钮可以再点，不显示秒数，令牌保留", async () => {
     replies["/invites/preview"] = [rejected("RATE_LIMITED", 429), canJoin()];
     openWithToken();
-    expect(
-      await screen.findByRole("heading", { name: "操作太频繁，没能核对邀请链接" }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "太频繁了，没能核对邀请链接" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toBe("请过一会儿再试。邀请链接还保存在这一页。");
     expect(sessionStorage.getItem(PENDING_INVITE_KEY)).toBe(TOKEN);
     const retry = screen.getByRole("button", { name: "再试一次" }) as HTMLButtonElement;
