@@ -23,6 +23,8 @@ from app.modules.leads.application.contracts import (  # noqa: E402
     ExtractionFailed,
     ExtractionInput,
 )
+from app.modules.leads.application.email_guard import EmailFacts  # noqa: E402
+from app.modules.leads.application.followup_email import EmailWriteFailed  # noqa: E402
 from app.modules.leads.application.summaries import SummaryFailed, SummaryInput  # noqa: E402
 from app.modules.leads.infrastructure import deepseek  # noqa: E402
 
@@ -52,6 +54,14 @@ def main(port: int, provider: str) -> None:
             }
         except SummaryFailed as error:
             return {"error": str(error)}
+
+    @app.post("/probe/email")
+    async def email():
+        try:
+            written = await app.state.email_writer.write(EmailFacts(product="虚构产品"), "")
+            return {"result": written.copy.subject}
+        except EmailWriteFailed as error:
+            return {"error": error.code}
 
     @app.post("/probe/transcribe")
     async def transcribe():

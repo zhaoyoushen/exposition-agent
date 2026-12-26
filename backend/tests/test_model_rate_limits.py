@@ -1,10 +1,11 @@
-"""模型接口按账号的次数限制（上云批次，第 92 项）：不需要数据库，转写用计数的替身。
+"""模型接口按账号的次数限制（上云批次，第 92 项）：不需要数据库，转写和写邮件用计数的替身。
 
-计数规则本身（滑动窗口、被拒绝的不算、401 不算）在 test_rate_limit.py；这里核对转写接口真的接上了，
-并且 429 之前没有查过归属（没开事务）、没有解码、没有调用转写。
+计数规则本身（滑动窗口、被拒绝的不算、401 不算）在 test_rate_limit.py；这里核对转写和跟进邮件的
+接口真的接上了，并且 429 之前没有查过归属（没开事务）、没有解码、没有调用模型。
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 from uuid import UUID, uuid4
 
 import httpx
@@ -14,6 +15,10 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
 from app.modules.identity.application.ports import InvalidToken, Principal
+from app.modules.leads.application.contracts import LeadFieldsV1
+from app.modules.leads.application.followup_email import EmailCopyV1, WrittenCopy
+from app.modules.leads.application.service import LeadService
+from app.modules.leads.presentation.router import lead_service
 from app.presentation.rate_limit import (
     CARD_RECOGNITION_LIMIT,
     FOLLOWUP_EMAIL_LIMIT,
@@ -97,6 +102,51 @@ def test_twenty_first_transcription_is_limited_before_any_work(world):
         assert limited.headers["Retry-After"] == "50"
         assert limited.json()["error"]["code"] == "RATE_LIMITED"
     assert world.work == (20, 20, 20)
+
+
+def test_eleventh_followup_email_is_limited_before_any_work(world):
+    """真实的路由和用例；只有读客户和模型是替身。换一个客户也算同一个次数。"""
+    reads, written = [], []
+
+    class Repo:
+        async def email_source(self, lead_id):
+            reads.append(lead_id)
+            keys = ("exhibition_name", "sender_name", "company_name", "email_signature")
+            data = {**dict.fromkeys(LeadFieldsV1.model_fields), "product": "cotton bags"}
+            return {"confirmed_data": data, **dict.fromkeys(keys, "")}
+
+    class Writer:
+        async def write(self, facts, feedback):
+            written.append(facts)
+            copy = EmailCopyV1(
+                subject="Follow-up on cotton bags",
+                paragraphs=["Thank you for asking about our cotton bags."],
+                used_fields=["product"],
+            )
+            return WrittenCopy(copy, "stand-in", {})
+
+    @asynccontextmanager
+    async def unit():
+        yield Repo()
+
+    app = world.client.app
+    app.state.email_writer = Writer()
+    app.dependency_overrides[lead_service] = lambda: LeadService(unit, None, None, None)
+
+    def write(user):
+        return world.client.post(
+            f"/api/v1/leads/{uuid4()}/followup-email", headers={"Authorization": f"Bearer {user}"}
+        )
+
+    user = uuid4()
+    for _ in range(10):
+        assert write(user).status_code == 200
+    assert (len(reads), len(written)) == (10, 10)
+    world.now += 10
+    limited = write(user)
+    assert (limited.status_code, limited.headers["Retry-After"]) == (429, "50")
+    assert limited.json()["error"]["code"] == "RATE_LIMITED"
+    assert (len(reads), len(written)) == (10, 10)
 
 
 def test_two_users_do_not_share_the_transcription_count(world):
