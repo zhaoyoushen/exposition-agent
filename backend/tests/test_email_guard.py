@@ -632,6 +632,44 @@ def test_trade_acronyms_without_a_source_are_rejected(record, text, rule):
     assert rule == "acronym" or "acronym" not in found
 
 
+@pytest.mark.parametrize(
+    ("record", "text"),
+    [
+        ("ISO9001", "The factory is ISO certified."),
+        ("ISO 14001", "The factory is ISO certified."),
+        ("要CE", "You asked about CE certification."),
+        ("要CE", "You need it to be CE certified."),
+        ("要CE", "You asked about the CE mark."),
+        ("要ce", "You need it to be CE certified."),
+        ("CE, 交期两周", "You need it to be CE certified."),
+        ("CE/ISO", "You need it to be CE and ISO certified."),
+        ("需要 (CE)", "You need it to be CE compliant."),
+        ("要RoHS", "You need it to be RoHS compliant."),
+        ("EN71 玩具", "You asked about EN71 certification."),
+    ],
+)
+def test_a_certification_name_in_the_record_backs_the_certification_words(record, text):
+    """EA-QA-30：“要CE”和“CE认证”说的是同一件事，结果要一样（架构师 2026-12-26）。"""
+    assert check(text, EmailFacts(requirements=record)) == set()
+
+
+@pytest.mark.parametrize(
+    ("record", "text", "rules"),
+    [
+        # 是哪一种认证仍由缩写规则核对。
+        ("要CE", "You need it to be FDA certified.", {"acronym"}),
+        ("要CE", "You need it to be ISO certified.", {"acronym"}),
+        ("玻璃瓶", "The factory is fully certified.", {"certification"}),
+        ("玻璃瓶", "It is compliant with all standards.", {"certification"}),
+        # 名称的字母在更长的单词里，不算。
+        ("price 5 元", "The factory is fully certified.", {"certification"}),
+        ("bags 100 个", "The factory is fully certified.", {"certification"}),
+    ],
+)
+def test_certification_words_need_a_certification_in_the_record(record, text, rules):
+    assert check(text, EmailFacts(requirements=record)) == rules
+
+
 def test_the_rewrite_hint_names_rejected_acronyms_only():
     """只回传 2 到 10 个大写字母的缩写，最多五个；其他规则不带模型写的内容。"""
     text = "FOB FOB CIF EXW DDP ODM ETA ABCDEFGHIJK, tomorrow, OEM."

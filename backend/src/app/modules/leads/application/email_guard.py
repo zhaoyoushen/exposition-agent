@@ -62,6 +62,13 @@ RULE_HINTS = {
     "lead_time": "提到了输入里没有的交货或交期",
 }
 
+#: 输入里只写名称也算提到了认证：“要CE”和“CE认证”一样（架构师 2026-12-26）。
+#: 旁边不能还有拉丁字母，后面可以跟数字（ISO9001）；是哪一种由缩写规则核对。
+_CERTIFICATES = (
+    r"(?<![a-z])(?:ce|iso|fda|fsc|bsci|sgs|rohs|reach|ul|ccc|gs|etl|lfgb|brc|gots|en71|astm|"
+    r"cpsia|cpc)(?![a-z])"
+)
+
 #: (规则, 邮件里的说法, 输入里的依据)：邮件命中而输入没有依据就算违反。文字已转小写。
 CLAIMS = tuple(
     (rule, re.compile(claim), re.compile(evidence))
@@ -80,7 +87,11 @@ CLAIMS = tuple(
             r"\bcatalog(?:ue)?s?\b|\bbrochures?\b",
             r"目录|画册|图册|资料|catalog|brochure",
         ),
-        ("certification", r"\bcertif|\bcomplian", r"认证|证书|certif|complian"),
+        (
+            "certification",
+            r"\bcertif|\bcomplian",
+            rf"认证|证书|certif|complian|{_CERTIFICATES}",
+        ),
         ("stock", r"\b(?:in|from|ready) stock\b", r"现货|库存|stock"),
         ("exclusivity", r"\bexclusiv", r"独家|exclusiv"),
         ("guarantee", r"\bguarant|\bwarrant", r"保证|质保|保修|guarant|warrant"),
