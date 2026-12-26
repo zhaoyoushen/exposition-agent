@@ -39,6 +39,7 @@ const joinStates: Record<string, JoinViewState> = {
   "join-checking": { kind: "checking" }, // 15-01
   "join-check-failed": { kind: "check-failed", reason: "network" }, // 15-06
   "join-check-failed-server": { kind: "check-failed", reason: "server" }, // 15-06
+  "join-check-failed-rate-limited": { kind: "check-failed", reason: "server", rateLimited: true }, // 15-06
   "join-confirm": confirm(), // 15-02
   "join-confirm-two": confirm({ deletesCurrentTeam: false }), // 15-03
   "join-confirm-long": confirm({ teamName: longTeam }), // 15-04

@@ -48,7 +48,7 @@ export type JoinViewState =
   | { kind: "awaiting-email"; email: string; busy?: boolean; banner?: AwaitingBanner }
   | { kind: "no-token" }
   | { kind: "checking" }
-  | { kind: "check-failed"; reason: FailureReason }
+  | { kind: "check-failed"; reason: FailureReason; rateLimited?: boolean }
   | { kind: "invalid" }
   | { kind: "has_customer_data"; teamName: string }
   | { kind: "has_other_members"; teamName: string }
@@ -307,14 +307,16 @@ function SignedInBody(props: Props) {
         <Result
           icon="alert"
           title={
-            state.reason === "network" || state.reason === "timeout"
-              ? "连接不上，没能核对邀请链接"
-              : "服务器暂时出错，没能核对邀请链接"
+            state.rateLimited
+              ? "操作太频繁，没能核对邀请链接"
+              : state.reason === "network" || state.reason === "timeout"
+                ? "连接不上，没能核对邀请链接"
+                : "服务器暂时出错，没能核对邀请链接"
           }
           bare
         >
           <p className="m-0" role="alert">
-            邀请链接还保存在这一页。
+            {state.rateLimited ? "请过一会儿再试。" : null}邀请链接还保存在这一页。
           </p>
           <Button size="lg" block onClick={onRetryCheck}>
             再试一次

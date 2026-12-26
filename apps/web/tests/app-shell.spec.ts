@@ -845,6 +845,34 @@ test("EA-03b：“不加入”回到首页并显示提示条", async ({ page }) 
   expect(state.requests.filter((url) => url.includes("/invites/accept"))).toHaveLength(0);
 });
 
+test("核对邀请链接返回 429：15-06 显示“操作太频繁”，“再试一次”马上能点，再核对成功到确认页", async ({
+  page,
+}) => {
+  const state = backend();
+  state.previews.push(
+    {
+      status: 429,
+      body: { error: { code: "RATE_LIMITED", message: "服务器的原文", retryable: true } },
+    },
+    canJoin,
+  );
+  await stub(page, state);
+  await page.goto(`/join#t=${INVITE_TOKEN}`);
+  await expect(page.getByRole("heading", { name: "操作太频繁，没能核对邀请链接" })).toBeVisible();
+  await expect(
+    page.getByText("请过一会儿再试。邀请链接还保存在这一页。", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("服务器的原文")).toHaveCount(0);
+  const retry = page.getByRole("button", { name: "再试一次", exact: true });
+  await expect(retry).toBeEnabled();
+  await noHorizontalOverflow(page);
+  await shoot(page, "20-join-check-rate-limited");
+  await retry.click();
+  await expect(page.getByRole("heading", { name: "加入“Nordwind 外贸”？" })).toBeVisible();
+  expect(state.requests.filter((url) => url.includes("/invites/preview"))).toHaveLength(2);
+  expect(state.requests.filter((url) => url.includes("/invites/accept"))).toHaveLength(0);
+});
+
 for (const where of ["15-17", "14-04"] as const) {
   test(`EA-03b N1（${where}）：粘贴框出错后改对，真实点击一次“继续”就去核对`, async ({ page }) => {
     const state = backend();

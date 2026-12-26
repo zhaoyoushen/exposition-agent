@@ -183,7 +183,12 @@ function JoinFlow() {
           );
           return;
         case "unclear":
-          if (context === "open") setFlow({ kind: "check-failed", reason: result.reason });
+          if (context === "open")
+            setFlow({
+              kind: "check-failed",
+              reason: result.reason,
+              rateLimited: result.rateLimited,
+            });
           else
             setFlow((current) =>
               current?.kind === "confirm"

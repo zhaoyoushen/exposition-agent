@@ -196,6 +196,31 @@ describe("打开 /join（第 8、11、13、28、30 条）", () => {
     expect(count("/invites/accept")).toBe(0);
   });
 
+  it("核对返回 429：15-06 换成“操作太频繁”，按钮可以再点，不显示秒数，令牌保留", async () => {
+    replies["/invites/preview"] = [rejected("RATE_LIMITED", 429), canJoin()];
+    openWithToken();
+    expect(
+      await screen.findByRole("heading", { name: "操作太频繁，没能核对邀请链接" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("请过一会儿再试。邀请链接还保存在这一页。");
+    expect(sessionStorage.getItem(PENDING_INVITE_KEY)).toBe(TOKEN);
+    const retry = screen.getByRole("button", { name: "再试一次" }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+    await userEvent.click(retry);
+    await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
+    expect(count("/invites/preview")).toBe(2);
+    expect(count("/invites/accept")).toBe(0);
+  });
+
+  it("核对返回 5xx：15-06 仍是“服务器暂时出错”，正文不变", async () => {
+    replies["/invites/preview"] = [{ status: 503, body: null }];
+    openWithToken();
+    expect(
+      await screen.findByRole("heading", { name: "服务器暂时出错，没能核对邀请链接" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("邀请链接还保存在这一页。");
+  });
+
   it("判断登录状态期间只显示“正在打开…”，不闪“正在加入团队…”", () => {
     auth.state = { session: null, loading: true, error: null } as never;
     openWithToken();
