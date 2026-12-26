@@ -36,11 +36,46 @@ NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运�
 
 ## Supabase 准备
 
-使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。上线前（迁移完成、对外开放之前）须核对 Data API 暴露（ADR 0014 第 4 节）：对 public 及其他 Data API 暴露的 schema 中的每个表和函数，分别用 publishable key、登录用户的 JWT、service key 请求 `https://<项目>/rest/v1/<表>`（读、插入、修改、删除）和 `https://<项目>/rest/v1/rpc/<函数>`（调用），必须全部被权限拒绝（42501，不能只是“找不到”）；并对该库运行 `tests/test_team_structure.py` 中的行为元测试、清单断言和授权检查。Supabase 管理角色 `supabase_admin` 在 public 中创建的对象仍会自动授予三个 API 角色，本项目迁移管不到，这些检查会发现它们，必须处理。云端项目的默认权限可能与本地 CLI 栈不同。业务迁移由项目管理员执行，团队基线 tb0001–tb0003（ADR 0014）会建立 app schema、身份表与 SECURITY DEFINER 函数、业务表、逐表逐命令授权、FORCE RLS 和触发器。迁移链已于 EA-02a 重置：曾按旧 0001–0009 迁移的库没有真实数据时新建空库再迁移；不要对有数据的库执行。不要在生产运行 scripts/configure-local.py。
+使用独立的生产 Supabase 项目，保留 Auth 的 auth.users。迁移前通过受控 SQL 管理终端创建 `app_runtime` 登录角色：NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOINHERIT、NOBYPASSRLS，并设置强密码；它不是表 owner。角色存在时先检查属性，不重建或重置已有数据库。上线前（迁移完成、对外开放之前）须核对 Data API 暴露（ADR 0014 第 4 节）：对 public 及其他 Data API 暴露的 schema 中的每个表和函数，分别用 publishable key、登录用户的 JWT、service key 请求 `https://<项目>/rest/v1/<表>`（读、插入、修改、删除）和 `https://<项目>/rest/v1/rpc/<函数>`（调用），必须全部被权限拒绝（42501，不能只是“找不到”）；并对该库运行 `tests/test_team_structure.py` 中的行为元测试、清单断言和授权检查。Supabase 管理角色 `supabase_admin` 在 public 中创建的对象仍会自动授予三个 API 角色，本项目迁移管不到，这些检查会发现它们，必须处理。云端项目的默认权限可能与本地 CLI 栈不同。上面的 42501 核对要在 Data API 还开着时做，做完再按下面的步骤关闭它。业务迁移由项目管理员执行，团队基线 tb0001–tb0003（ADR 0014）会建立 app schema、身份表与 SECURITY DEFINER 函数、业务表、逐表逐命令授权、FORCE RLS 和触发器。迁移链已于 EA-02a 重置：曾按旧 0001–0009 迁移的库没有真实数据时新建空库再迁移；不要对有数据的库执行。不要在生产运行 scripts/configure-local.py。
+
+**关闭 Data API（EA-SEC-03，对外开放前必做）**：应用只经自己的后端读写数据，从不调用 `/rest/v1` 或 `/graphql/v1`。在 Supabase 控制台打开该项目的 Integrations → Data API，关掉 “Enable Data API”，保存后在仓库根目录运行（publishable key 是公开值，不要用 secret key 或旧式 service_role key，命令会拒绝）：
+
+```powershell
+uv run --project backend python scripts/check-data-api-off.py --url https://<项目>.supabase.co --key <publishable key>
+```
+
+退出码 0 才算完成。命令打印每个请求的状态码和回应正文的前 300 个字符（不打印 key），失败时写明是哪一种：
+
+- `still on`：Data API 还开着。有请求返回 2xx，或回应带 PostgREST 的错误码（PGRST 开头，或五位 SQLSTATE，例如 42501）。回控制台关闭后重新运行。
+- `cannot tell`：无法判断，不等于“还开着”，也不等于“已关闭”。只要有一个回应不在脚本的已知“已关闭”回应（`OFF_ANSWERS`）里就是这个结果，例如没有错误码的 401、重定向、HTML 错误页、连不上。先核对地址和 key 再运行一次。
+
+地址或 key 写错时：地址不是能连上的 Supabase 项目，结果是 `cannot tell`。`/auth/v1/settings` 不检查 key，所以命令不会直接指出 key 写错；Data API 开着而 key 写错时，本地网关不检查 key，结果仍是 `still on`；云端网关可能只回没有错误码的 401（未验证），结果是 `cannot tell`。两种都不会当成已关闭。Data API 确实关着时，key 写错也会通过，这个结论仍然是对的。
+
+**第一次在云端运行可能得到 `cannot tell`，这是有意的**：已知的“已关闭”回应目前只有本地栈实测的一种（503，`{"message":"name resolution failed"}`），云端关闭后的回应可能不同，还没有人见过。这时：
+
+1. 看打印出的状态码和正文，并在控制台确认 “Enable Data API” 已经关闭。
+2. 把命令打印的全部状态码和正文发回给开发和架构师评审。不要当成“Data API 还开着”来处理，也不要跳过这项检查，或在得到退出码 0 之前对外开放。
+3. 评审确认后，用一个小的、经过评审的改动把云端的回应加进 `OFF_ANSWERS`，再运行一次，退出码 0 才算完成。
+
+第一次在云端运行时，不论结果如何（包括退出码 0），都要把全部五个探测请求的状态码和正文保存下来，发回评审。
+
+目前还没有云端项目，控制台位置和这条命令都没有在云端验证过；数据库层的权限撤销和它们的测试不因此减少。
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 
 录音只走一次性转写，服务端不保存音频（产品规则 R5），不需要音频 bucket，也没有录音清理定时任务。旧部署如曾创建私有 `exhibition-audio` bucket，应先在 Supabase 管理端确认对象已清空再删除 bucket；旧清理/清除脚本已移除，需要时从 Git 历史（提交 `5d21680` 及更早）取回。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址；生产项目的跳转白名单只含精确 URL（不用 `*`/`**` 通配主机），在控制台单独维护，绝不从仓库的 `supabase/config.toml`（仅本地开发用）推送到云端项目。配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
+
+**认证邮件和验证码（EA-SEC-06，上线前逐项核对）**：注册确认和找回密码只用邮件里的 6 位验证码。`supabase/config.toml` 只管本机栈，云端项目要在 Supabase 控制台设成同样的值：
+
+- [ ] “Confirm signup”和“Reset password”两个邮件模板的主题和正文，换成 `supabase/config.toml` 里的主题和 `supabase/templates/confirmation.html`、`recovery.html` 的内容。正文只能有 `{{ .Token }}`，不能有 `{{ .ConfirmationURL }}`、`{{ .TokenHash }}` 或任何链接：链接和验证码共用一个凭证，邮件应用预先打开链接会让验证码失效，链接还会把登录凭证放进地址栏。
+- [ ] **必须：邮箱确认（“Confirm email”）保持开启。** 核对方法：用一个已经有确认过账号的邮箱再注册一次，应当返回 200，不能是 422。返回 422 说明确认被关掉了：注册不用验证码就能登录，还会直接告诉别人这个邮箱注册过。
+- [ ] 邮件验证码有效期 600 秒，长度 6 位。
+- [ ] 同一用户两次发信的最短间隔 60 秒（页面按 60 秒倒计时；本机是 1 秒，只为测试）。
+- [ ] **必须：在云端项目上实际试到一次 429。** 提交验证码的次数限制（“Token verifications”）保持开启；本机栈上这项限制不生效，仓库里的测试用的是替身回答。做法：用测试账号的邮箱反复提交错误的验证码，直到返回 429，页面应显示“试得太频繁了”。然后把下面三项的实测结果写进[开发记录](../docs/开发记录.md)：
+  - 按客户端地址还是按账号限制：429 之后，在同一网络换一个账号再试，再换一个网络用原来的账号试。同一网络都被拒绝、换网络就可以，是按地址。试点阶段接受按地址限制。
+  - 试了多少次出现 429（同时记下控制台里“Rate Limits”的设置值；Supabase 各页文档写的默认值不一致，以控制台和实测为准）。
+  - 429 持续多久：过多长时间才能再提交。
+- [ ] 用真实邮箱各走一遍注册和找回密码，确认收到的邮件里没有链接。
 
 **删除用户**：曾经加入过团队的用户，在 Supabase 管理后台直接删除会报外键错误（`team_members_user_id_fkey`）。这是预期行为（ADR 0014“删除用户：已定方案，未实现”）：外键有意阻止绕过删除流程。需要删除这类用户时使用删除脚本（脚本还没有实现，见该 ADR 节），**不要**在管理后台删除，也不要改外键。
 
@@ -90,7 +125,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml ps
 docker compose --env-file deploy/.env -f deploy/compose.yaml logs --tail 100 api web gateway
 ```
 
-API 自定义请求日志只记录 request_id、方法、状态和耗时，容器关闭 uvicorn access log，避免默认记录带查询参数的 URL。网关未启用访问日志。未知异常日志仍可能包含技术异常，生产日志访问应受控；本轮未实现按账号调用限额或完整 run_id 关联日志。
+API 自定义请求日志只记录 request_id、方法、状态和耗时，容器关闭 uvicorn access log，避免默认记录带查询参数的 URL。网关未启用访问日志。未知异常日志仍可能包含技术异常，生产日志访问应受控；按账号的次数限制目前有邀请接口和转写，名片识别和跟进邮件随各自的路由接上；完整 run_id 关联日志未实现。
 
 ## 无凭证的本地镜像冒烟
 
@@ -116,6 +151,15 @@ python -m uv export --frozen --no-dev --format requirements-txt --no-emit-projec
 新版本使用不同 IMAGE_TAG，构建/保存好旧镜像再执行迁移和 up。只有数据库结构兼容时才可切回旧镜像；不自动执行 alembic downgrade，已有迁移含防止丢数据的限制。备份需覆盖业务数据库、Auth 及 Storage 对象，证书卷只用于恢复网关；具体生产备份方案与恢复演练仍待托管环境确定。
 
 参考：[Compose 启动依赖](https://docs.docker.com/compose/how-tos/startup-order/)、[Compose 生产部署](https://docs.docker.com/compose/how-tos/production/)。
+
+## 进程和实例数量（上线前和扩容前核对）
+
+- [ ] **API 恰好一个进程、一个实例**：`backend/Dockerfile` 只启动一个 uvicorn（不加 `--workers`），API 容器不加副本，也没有第二台机器同时运行 API。后台整理执行器（ADR 0017）和邀请、转写接口的次数限制都在进程内存里，多一个进程次数就各算各的，限制等于失效。
+- [ ] 要加进程或实例，先把次数移到数据库（需要迁移和架构师审阅），并重新评估执行器。
+- [ ] 登录前按 IP 的限制由云端代理负责，和云端部署方案一起定；目前没有。
+
+次数在 API 重启后清零，这是预期行为。
+
 ## 模型供应商配置补充
 
 API 的 `.env.api` 可设置 `AI_PROVIDER=openrouter|deepseek|ollama`；默认 OpenRouter。DeepSeek 官网使用独立 `DEEPSEEK_API_KEY`，Ollama 的 `OLLAMA_BASE_URL` 必须为容器可达的受信服务地址，生产 Compose 不自动部署 Ollama。修改配置后重新创建 API 容器使配置生效；源码更新需 build。切换时同步修改 `EXTRACTION_MODEL` 并清空或修改 `SUMMARY_MODEL`，不重算已有成功结果。详见[模型配置说明](../docs/学习笔记/09_模型供应商切换与本地Ollama.md)。

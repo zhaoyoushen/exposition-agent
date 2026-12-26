@@ -14,8 +14,15 @@
  * 最后登录的账号 `last_session_user`，以及已删除的内容清单和提醒标记（`clearAccountRecords`）。主动退出就是“这台手机不再给这个人用”，这些不该留给下一个人；
  * 被动的登录过期不删（还是同一个人，重新登录后要接着用）。删不掉（存储坏了）不影响退出。
  */
+import { clearRecoveryMark } from "./email-code";
 import { clearAccountRecords, deleteMeta, getMeta } from "./local-queue/store";
-import { AUTH_STORAGE_KEY, getSupabase, removeLegacyAuthKeys, takeLogoutOutcome } from "./supabase";
+import {
+  AUTH_STORAGE_KEY,
+  getSupabase,
+  removeLegacyAuthKeys,
+  removeStoredVerifiers,
+  takeLogoutOutcome,
+} from "./supabase";
 
 /** 手机上按账号存的小数据的键（外壳、录音前说明、登录页“登录已过期”横幅用）。 */
 export const LAST_SESSION_KEY = "last_session_user";
@@ -77,6 +84,10 @@ export async function signOutWithStatus(): Promise<{ failure: string | null; off
   if (storedSession()) return { failure: "没能退出，请再试一次。", offline };
   // 旧存储键下可能还留着一份会话（带刷新令牌）：退出时一起删。
   removeLegacyAuthKeys();
+  // 不管会话是 auth-js 删的还是上面直接删的，PKCE 的 verifier 都一起清（EA-SEC-06）。
+  removeStoredVerifiers();
+  // 直接删存储时没有 SIGNED_OUT 事件，标记要在这里清。
+  clearRecoveryMark();
   if (userId) await forgetAccount(userId).catch(() => undefined);
   return { failure: null, offline };
 }
@@ -124,11 +135,10 @@ function storedUserId(): string | null {
   }
 }
 
-/** 直接删掉存储里的会话（连同 PKCE 的 code verifier）。删不掉时由调用方按“没能退出”处理。 */
+/** 直接删掉存储里的会话。删不掉时由调用方按“没能退出”处理。 */
 function removeStoredSession(): void {
   try {
     localStorage.removeItem(AUTH_STORAGE_KEY);
-    localStorage.removeItem(`${AUTH_STORAGE_KEY}-code-verifier`);
   } catch {
     // 存储不可写：上面再检查一次，还在就返回失败。
   }

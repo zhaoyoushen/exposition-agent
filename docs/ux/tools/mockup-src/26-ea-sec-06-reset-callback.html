@@ -119,7 +119,23 @@
         <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
       </div></div>
     </div>
-    <p class="frame-caption">只在这个浏览器 60 秒内给这个邮箱发过时显示（例如点了“邮箱填错了，改一下”，又填了同一个邮箱）：照样进入验证码页，秒数按浏览器自己记的时间算。服务器说“太频繁”、而浏览器没有记录时，不显示这条横幅，和第 5 屏一模一样，从 60 开始数，免得让人看出这个邮箱注册过。</p>
+    <p class="frame-caption">只在这个浏览器 60 秒内给这个邮箱发过同一种验证码时显示，例如点了“邮箱填错了，改一下”，又填了同一个邮箱。注册确认和找回密码分开记。照样进入验证码页，秒数按浏览器自己记的时间算，数到 0 见第 6b 屏。服务器说“太频繁”、而浏览器没有记录时，不显示这条横幅，和第 5 屏一模一样，从 60 开始数，免得让人看出这个邮箱注册过。</p>
+  </div>
+
+  <!-- 06b 验证码页 · 刚发过一封，数到 0 -->
+  <div class="frame-wrap" data-shot="06b">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll"><div class="auth">
+        <h1>输入验证码</h1>
+        <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
+        <div class="banner info" role="status"><p>刚发过一封，请用那封里的验证码。现在可以重新发送。</p></div>
+        <div class="fld"><label for="c-6b">验证码</label><input id="c-6b" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="4821" aria-describedby="c-d-6b"><p class="hint" id="c-d-6b">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
+        <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button">重新发送</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
+        <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
+      </div></div>
+    </div>
+    <p class="frame-caption"><b>第 6b 屏（2026-12-25 按 PR #59 的实现加）。</b>第 6 屏数到 0：横幅不去掉，只换后半句，“重新发送”同时可以点。按钮位置和第 6 屏一样；已填的数字和焦点保留。点“重新发送”以后变成第 12 或第 13 屏。</p>
   </div>
 
   <!-- 07 验证码页 · 不足 6 位 -->
@@ -226,12 +242,12 @@
         <h1>输入验证码</h1>
         <p>如果 <span class="addr">name@example.com</span> 注册过，你会收到一封带 6 位验证码的邮件。在别的设备上看邮件也可以。</p>
         <div class="banner alert" role="alert"><p><b>没能确认邮件有没有发出</b>连接不上，请检查网络后再试一次。</p></div>
-        <div class="fld"><label for="c-13">验证码</label><input id="c-13" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="" aria-describedby="c-d-13"><p class="hint" id="c-d-13">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
+        <div class="fld"><label for="c-13">验证码</label><input id="c-13" class="input code" type="text" inputmode="numeric" autocomplete="one-time-code" value="482160" aria-describedby="c-d-13"><p class="hint" id="c-d-13">10 分钟内有效。重新发送后，以最新一封为准。</p></div>
         <div class="acts"><button class="btn primary block" type="submit">下一步</button><button class="btn secondary block" type="button">重新发送</button><button class="btn ghost block" type="button">邮箱填错了，改一下</button></div>
         <div class="help"><b>没收到？</b><span>先看看垃圾邮件箱，再重新发送。</span></div>
       </div></div>
     </div>
-    <p class="frame-caption">点了“重新发送”，没有回应、超时或 5xx：和第 4 屏同一条红色横幅，“重新发送”可以马上再点。原来的“发得太频繁了”去掉（2026-12-25），因为只有注册过的邮箱会被服务器这样拒绝，显示出来就暴露了注册状态。</p>
+    <p class="frame-caption">点了“重新发送”，没有回应、超时或 5xx：和第 4 屏同一条红色横幅，已经填的验证码留着不清空，“重新发送”可以马上再点。原来的“发得太频繁了”去掉（2026-12-25），因为只有注册过的邮箱会被服务器这样拒绝，显示出来就暴露了注册状态。</p>
   </div>
 
   <!-- 14 设置新密码 · 空 -->

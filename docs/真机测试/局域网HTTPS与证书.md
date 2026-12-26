@@ -15,7 +15,7 @@
 ```
 手机/PC 浏览器 ──HTTPS──▶ Caddy 网关 (局域网IP:8443, 本地 CA 证书)
                              ├─ /api/v1/*  → api:8000 (FastAPI)
-                             ├─ /auth/v1/{token,signup,user,logout,recover}（原始路径逐字匹配）
+                             ├─ /auth/v1/{token,signup,user,logout,recover,verify,resend}（原始路径逐字匹配）
                              │             → 宿主机 Supabase (host.docker.internal:54321)；其他 /auth/v1/* 一律 404
                              └─ 其他        → web:3000 (Next.js)
 手机 ──HTTP──▶ 局域网IP:8081/caddy-root.crt   （只提供公开根证书）
@@ -23,7 +23,7 @@
 
 - 独立 Compose 项目 `exhibition-leads-lan`（[deploy/compose.lan.yaml](../../deploy/compose.lan.yaml)、[deploy/Caddyfile.lan](../../deploy/Caddyfile.lan)），不替换 `http://127.0.0.1:3000` 的开发栈，两者共用同一本地 Supabase 和数据库。API 不发布宿主机端口。
 - web 镜像用 `NEXT_PUBLIC_SUPABASE_URL=same-origin` 单独构建（`exhibition-leads-web:lan`）：浏览器把当前页面地址当作 Supabase 地址，认证请求走同域 `/auth/v1`，由网关转发（见 `apps/web/src/lib/supabase.ts` 的 `resolveSupabaseUrl`）。原因：手机访问不到开发机的 `127.0.0.1:54321`，而 `NEXT_PUBLIC_*` 在构建时固定，局域网 IP 和隧道域名却每次可能不同。
-- **认证路径允许清单**：网关只转发前端 supabase-js 实际使用的认证路径（见上图，按 `apps/web` 中的 `signInWithPassword`、`signUp`、`resetPasswordForEmail`、`updateUser`、`signOut`、`getSession` 及 implicit flow 推出），其他 `/auth/v1/*`（包括 `/auth/v1/admin/*`）一律 404。5 个路径及用途：token（密码登录、refresh_token 刷新）、signup（注册）、user（重置密码页 `updateUser`、implicit flow 读取会话用户）、recover（找回密码）、logout（退出）；verify 不需要（邮件确认链接直接指向本机 Supabase，不经网关），resend、settings、health 前端从不调用。原因：本地 Supabase 的 secret/service_role key 是 CLI 公开的默认值，若网关转发全部 `/auth/v1/*`，任何能访问 8443 或隧道的人都能用它列出用户、改密码、生成登录链接。判定依据是**原始请求 URI**（`{http.request.orig_uri}`，未解码、未清理）：问号前的部分必须逐字等于 5 个路径之一，查询串不限制（`redirect_to` 本来就含 `%2F`）；原始 URI 以 `/auth/v1` 开头（不分大小写）的其他请求由网关直接 404。不能用 Caddy 的 `path` 匹配器——它按解码、清理后的路径判断，转发的却是原始路径，QA 实测 `/auth/v1/admin/users/..%2f..%2ftoken` 曾被当作 `/auth/v1/token` 放行，而 GoTrue 把它解析成 admin 路由。回归测试 `python scripts/test-lan-gateway.py`（只需 Docker）用真实 `Caddyfile.lan` 和记录原始路径的上游桩，对 HTTP/1.1、HTTP/2、局域网与隧道入口发送约 1,400 个未规范化请求，断言认证服务只收到这 5 个逐字路径；CI 在 `deploy/**` 变化时运行。前端新增认证功能（OTP、MFA 等）或升级 Caddy 镜像（固定为 `caddy:2.11.9`）时，必须先更新清单并重新运行该测试。**允许清单生效前不得开启隧道。**
+- **认证路径允许清单**：网关只转发前端 supabase-js 实际使用的认证路径（见上图，按 `apps/web` 中的 `signInWithPassword`、`signUp`、`resetPasswordForEmail`、`updateUser`、`signOut`、`getSession`、`verifyOtp`、`resend` 推出），其他 `/auth/v1/*`（包括 `/auth/v1/admin/*`）一律 404。7 个路径及用途：token（密码登录、refresh_token 刷新）、signup（注册）、user（设置新密码 `updateUser`、读取会话用户）、recover（找回密码）、logout（退出）、verify（提交邮件验证码，只放行 POST；GET 是邮件链接的入口，会把登录凭证放进跳转地址，不转发）、resend（重新发送注册验证码，只放行 POST）；settings、health 前端从不调用。原因：本地 Supabase 的 secret/service_role key 是 CLI 公开的默认值，若网关转发全部 `/auth/v1/*`，任何能访问 8443 或隧道的人都能用它列出用户、改密码、生成登录链接。判定依据是**原始请求 URI**（`{http.request.orig_uri}`，未解码、未清理）：问号前的部分必须逐字等于 5 个路径之一，查询串不限制（`redirect_to` 本来就含 `%2F`）；原始 URI 以 `/auth/v1` 开头（不分大小写）的其他请求由网关直接 404。不能用 Caddy 的 `path` 匹配器——它按解码、清理后的路径判断，转发的却是原始路径，QA 实测 `/auth/v1/admin/users/..%2f..%2ftoken` 曾被当作 `/auth/v1/token` 放行，而 GoTrue 把它解析成 admin 路由。回归测试 `python scripts/test-lan-gateway.py`（只需 Docker）用真实 `Caddyfile.lan` 和记录原始路径的上游桩，对 HTTP/1.1、HTTP/2、局域网与隧道入口发送约 1,400 个未规范化请求，断言认证服务只收到这 5 个逐字路径；CI 在 `deploy/**` 变化时运行。前端新增认证功能（OTP、MFA 等）或升级 Caddy 镜像（固定为 `caddy:2.11.9`）时，必须先更新清单并重新运行该测试。**允许清单生效前不得开启隧道。**
 - **CORS**：页面、API、Auth 全部同源，不需要额外 CORS 配置。
 - **Cookie**：当前前端把 Supabase 会话存在 `localStorage`，不使用 Cookie，因此没有 Secure/SameSite 设置需要调整；API 用 `Authorization: Bearer` 头。以后若改用 Cookie 会话，HTTPS 入口已满足 `Secure` 要求。
 - **Auth 跳转白名单不变**：手机上用邮箱+密码登录，密码登录不经过跳转白名单。`supabase/config.toml` 刻意**不**加入通配主机（如 `https://**:8443`、`https://*.trycloudflare.com`）：通配会让攻击者可控的主机进入跳转白名单，若该配置被推到云端项目就是开放跳转/令牌泄露风险。邮件链接流程（注册确认、重置密码）在手机上走不通，做法见第 2 节“注册、确认和找回密码”。
@@ -59,16 +59,16 @@ docker compose --env-file .tools/compose.env -f deploy/compose.lan.yaml logs --t
 - **固定局域网 IP**。浏览器的本地存储（IndexedDB、localStorage 会话）按“协议 + 主机 + 端口”隔离；IP 变了就是另一个网站，未同步内容和登录状态都看不到。测试期间请在路由器上给电脑做 DHCP 保留，或每次用 `-LanIp` 指定同一地址。
 - **防火墙**：Docker Desktop 安装时通常已添加入站允许规则（本机实测“Docker Desktop Backend”对公用网络也是允许），所以**不要指望 Windows 防火墙默认挡住任何东西**。手机打不开 8443 时先在电脑浏览器访问 `https://<IP>:8443`，再检查路由器的“AP 隔离/访客网络”。
 - 端口 8443、8081 写死，只绑定在局域网 IP 上。
-- **注册、确认和找回密码**：本地 Supabase 发出的确认/重置邮件只能在电脑上的 Mailpit（http://127.0.0.1:54324）查看，邮件里的链接指向 `http://127.0.0.1:54321/auth/v1/verify`，验证后跳到电脑本机的首页 `http://127.0.0.1:3000`（局域网地址不在跳转白名单里，按设计回落到 `site_url`）。所以：
-  - 注册：在电脑或手机上提交注册都可以。注册后**不要点确认邮件里的链接**，在电脑上（仓库根目录，本地 Supabase 在运行）用命令确认：
+- **注册、确认和找回密码**：邮件里只有 6 位验证码，没有链接（EA-SEC-06），10 分钟有效。本地 Supabase 发出的邮件只能在电脑上的 Mailpit（http://127.0.0.1:54324）查看，所以由看着电脑的人把验证码告诉拿手机的人：
+  - 注册：在手机上提交注册，页面换成“输入验证码”，填 Mailpit 里最新一封的验证码，手机就登录了。
+  - 不方便看邮件时，也可以在电脑上（仓库根目录，本地 Supabase 在运行）用命令确认：
 
     ```powershell
     uv run --project backend python scripts/confirm-local-user.py --email <注册用的邮箱>
     ```
 
-    输出只有一行：`confirmed: <邮箱>`（已确认）、`already confirmed: <邮箱>`（之前已确认，没有修改）或 `email not found: <邮箱>`（没有这个账号，退出码 1；检查邮箱拼写，大小写不影响）。如果 stderr 输出一行 `error: ...`、退出码 2，说明命令没能完成工作（例如邮箱参数里有空白或控制字符、本地 Supabase 没启动、管理接口返回了看不懂的内容），这时不要对账号是否已确认做任何假设，按提示处理后重新运行。命令通过本地 Auth 服务的管理接口（直接连 `127.0.0.1:54321`，不经过局域网网关）只把邮箱标记为已确认：不登录、不发邮件，不显示密钥；目标不是本机回环地址（127.0.0.1、::1；`localhost` 也拒绝）时拒绝运行。运行命令后，确认邮件里的链接就不再有效了，不需要再点。确认后在手机上用密码登录。为什么不点链接：确认邮件只能在电脑的 Mailpit 里打开，而谁点了链接，谁的浏览器就以这个同事的身份登录了。
-  - 如果确实必须点确认链接：在电脑上用浏览器的**无痕/InPrivate 窗口**打开 Mailpit 和链接，确认完成后**关闭这个无痕窗口**，不要在日常使用的窗口里点。
-  - 忘记密码（手机上点“忘记密码”或在电脑上发起都可以）：需要电脑上的开发栈在运行（`start-compose.ps1`，`http://127.0.0.1:3000`）。在电脑浏览器打开 Mailpit 里的重置邮件链接，它会落在电脑本机的**首页** `http://127.0.0.1:3000`（不是重置页），此时该浏览器已用恢复会话登录；接着在**同一浏览器**打开 `http://127.0.0.1:3000/reset-password`，输入新密码提交，看到“密码已更新”。然后手机用新密码登录。不要把邮件链接转发到手机——手机打不开 127.0.0.1。（2026-12-22 本机实测通过。）
+    输出只有一行：`confirmed: <邮箱>`（已确认）、`already confirmed: <邮箱>`（之前已确认，没有修改）或 `email not found: <邮箱>`（没有这个账号，退出码 1；检查邮箱拼写，大小写不影响）。如果 stderr 输出一行 `error: ...`、退出码 2，说明命令没能完成工作（例如邮箱参数里有空白或控制字符、本地 Supabase 没启动、管理接口返回了看不懂的内容），这时不要对账号是否已确认做任何假设，按提示处理后重新运行。命令通过本地 Auth 服务的管理接口（直接连 `127.0.0.1:54321`，不经过局域网网关）只把邮箱标记为已确认：不登录、不发邮件，不显示密钥；目标不是本机回环地址（127.0.0.1、::1；`localhost` 也拒绝）时拒绝运行。运行命令后，邮件里的验证码就不再有效了。确认后在手机上用密码登录。
+  - 忘记密码：在手机上点“忘记密码”，填邮箱，输入 Mailpit 里最新一封的验证码，然后设置新密码，保存后直接进入应用。验证码在哪台设备上输入，哪台设备就登录，所以不要在电脑上替同事输入。
 
 ### 2.1 Supabase 端口与启动自检
 
