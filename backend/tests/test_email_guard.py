@@ -557,6 +557,7 @@ def test_other_currency_codes_stay_under_the_acronym_rule():
         ("po号 123", "Thank you for your PO."),
         ("qc 报告", "You asked for a QC report."),
         ("IT 设备", "You asked for IT equipment."),
+        ("IT 部门", "You can write to our IT team."),
     ],
 )
 def test_trade_acronyms_backed_by_chinese_wording_pass(record, text):
@@ -608,6 +609,7 @@ def test_trade_acronyms_backed_by_chinese_wording_pass(record, text):
         ("please contact us", "You sell to the USA.", "acronym"),
         ("Contact Us", "You can visit our US office.", "acronym"),
         ("it is good", "You asked for IT equipment.", "acronym"),
+        ("It is urgent", "You can write to our IT team.", "acronym"),
         ("its colour", "You asked for IT equipment.", "acronym"),
         # D/P、D/A 只认带斜线的写法。
         ("付款交单", "You can pay by DP.", "acronym"),
