@@ -18,7 +18,7 @@ import { dataUseNotice, type DataFlow } from "@/content/data-use-notice";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
 import { noticeSeenKey } from "@/lib/sign-out";
 import type { ItemTarget, LocalItem } from "@/lib/local-queue/types";
-import { holdUnsaved, onUnsavedSaved } from "@/lib/local-queue/unsaved-capture";
+import { getUnsaved, holdUnsaved, onUnsavedSaved } from "@/lib/local-queue/unsaved-capture";
 import { checkRecordText, overLimitMessage, textLength } from "@/lib/text-limit";
 import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
@@ -254,6 +254,11 @@ function RecordingScreen({
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    // 还有一段没存进手机：不管这一屏是怎么打开的，都不能再开始新的录音，先处理那一段。
+    if (getUnsaved()) {
+      onDone({ kind: "cancelled" });
+      return;
+    }
     path.current = window.location.pathname + window.location.search;
     void start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -518,17 +523,24 @@ export function CaptureFlow({
 }) {
   const [stage, setStage] = useState<"checking" | "notice" | "capturing">("checking");
 
+  // 要不要弹说明只在打开时看一次。回到前台会重新读 /me，`dataFlow` 每次都是新对象：放进依赖里，
+  // 录音屏就会卸载再挂上，自己又开始一段新录音，正在写的那段没存成时就丢了（M1 item 197，QA）。
+  const latestFlow = useRef(dataFlow);
+  useEffect(() => {
+    latestFlow.current = dataFlow;
+  }, [dataFlow]);
+
   useEffect(() => {
     if (mode !== "voice") return;
     let active = true;
-    void noticeNeeded(userId, dataFlow).then((needed) => {
+    void noticeNeeded(userId, latestFlow.current).then((needed) => {
       if (active) setStage(needed ? "notice" : "capturing");
     });
     return () => {
       active = false;
       setStage("checking");
     };
-  }, [mode, userId, dataFlow]);
+  }, [mode, userId]);
 
   // 没存进手机的那段后来存成了（`UnsavedCaptureHost`）：和这一页自己存成时一样告诉调用方。
   const leadId = target.kind === "lead" ? target.leadId : null;

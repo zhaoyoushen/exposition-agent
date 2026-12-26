@@ -97,7 +97,7 @@ export async function startRecording(page: Page) {
 /** 从“我的”走到记录首页（历史里有上一页），录一段，写手机存储失败，出现面板。 */
 export async function recordUntilWriteFails(
   page: Page,
-  options: { upload?: boolean; via?: string[] } = {},
+  options: { upload?: boolean; via?: string[]; extra?: Handler } = {},
 ): Promise<Uploads> {
   const state = await prepare(page, options);
   await page.goto("/me");
