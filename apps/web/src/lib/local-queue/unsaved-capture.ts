@@ -7,7 +7,10 @@
  * .NET 类比：像注册成 Singleton 的状态服务，加一个 `Changed` 事件；React 组件用 `useUnsaved()` 订阅。
  * 区别是它只活在这个标签页的内存里，刷新或关掉就没有了，所以存着东西时用浏览器自带的离开确认拦一下。
  *
- * 只有这几种情况会清空：
+ * 可以同时有几份：前一段还没写完用户就又记了一段，两段都没存成。按没存成的先后排队，界面显示第一份，
+ * 存成或放弃以后轮到下一份；后来的绝不代替前面的。“还有没存的”一律指这一列不空。
+ *
+ * 只有这几种情况会拿掉一份（后两种整列）：
  * - 存进了手机队列（`finishUnsaved`）：录音再存成功，或打的字存下了；
  * - 用户确认放弃（`discardUnsaved`）；
  * - 登录的账号不再是它的主人（`dropUnsavedOfOthers`），或主动退出登录（`forgetUnsaved`）。
@@ -58,7 +61,7 @@ export type UnsavedSaved = {
   durationMs: number | null;
 };
 
-let held: UnsavedCapture | null = null;
+let held: readonly UnsavedCapture[] = [];
 const listeners = new Set<() => void>();
 /** 返回 true：这是我这一页的内容，提示由我出。 */
 type SavedListener = (capture: UnsavedCapture, done: UnsavedSaved) => boolean;
@@ -70,15 +73,18 @@ function warnBeforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = "";
 }
 
-function set(next: UnsavedCapture | null): void {
-  if (held === next) return;
+function set(next: readonly UnsavedCapture[]): void {
+  if (held.length === next.length) return;
   held = next;
-  if (next) window.addEventListener("beforeunload", warnBeforeUnload);
+  if (next.length) window.addEventListener("beforeunload", warnBeforeUnload);
   else window.removeEventListener("beforeunload", warnBeforeUnload);
   for (const listener of [...listeners]) listener();
 }
 
-export function getUnsaved(): UnsavedCapture | null {
+const without = (capture: UnsavedCapture) => held.filter((item) => item !== capture);
+
+/** 按没存成的先后；每次变化都是新数组。 */
+export function getUnsaved(): readonly UnsavedCapture[] {
   return held;
 }
 
@@ -87,13 +93,15 @@ export function subscribeUnsaved(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
-export function useUnsaved(): UnsavedCapture | null {
-  return useSyncExternalStore(subscribeUnsaved, getUnsaved, () => null);
+const NOTHING: readonly UnsavedCapture[] = [];
+
+export function useUnsaved(): readonly UnsavedCapture[] {
+  return useSyncExternalStore(subscribeUnsaved, getUnsaved, () => NOTHING);
 }
 
-/** 写入手机失败的那一刻调用。 */
+/** 写入手机失败的那一刻调用：排在最后，前面的都留着。 */
 export function holdUnsaved(capture: UnsavedCapture): void {
-  set(capture);
+  set([...held, capture]);
 }
 
 /**
@@ -106,18 +114,18 @@ export function keepTyped(capture: UnsavedCapture, text: string | null): void {
   (capture as { typed: string | null }).typed = text;
 }
 
-/** 半截录音草稿的 ID：外壳转正草稿时要跳过它。 */
-export function unsavedDraftId(): string | null {
-  return held?.kind === "voice" ? held.draftId : null;
+/** 这条半截草稿属于某一段还没存成的录音：外壳转正草稿时要跳过它。 */
+export function isUnsavedDraft(itemId: string): boolean {
+  return held.some((capture) => capture.kind === "voice" && capture.draftId === itemId);
 }
 
 /**
- * 内容已经写进手机队列（事务完成之后才能调用）：清空，再通知页面出“已存到手机”。
+ * 内容已经写进手机队列（事务完成之后才能调用）：拿掉这一份，再通知页面出“已存到手机”。
  * `done` 为 null：不用提示（待处理里的“改为打字”，和直接存成时一样）。
  * 返回还缺不缺提示：true 是没有一页认领（用户在别的页面上存的），由调用方来出。
  */
 export function finishUnsaved(capture: UnsavedCapture, done: UnsavedSaved | null): boolean {
-  if (held === capture) set(null);
+  set(without(capture));
   if (!done) return false;
   return [...savedListeners].filter((listener) => listener(capture, done)).length === 0;
 }
@@ -134,20 +142,19 @@ export async function deleteUnsavedDraft(capture: UnsavedCapture): Promise<void>
   await deleteItems(context.ownerUserId, (item) => item.id === draftId).catch(() => undefined);
 }
 
-/** 用户确认放弃：内存里的和存储里的半截都不要了，不能恢复。 */
-export async function discardUnsaved(): Promise<void> {
-  const capture = held;
-  if (!capture) return;
-  set(null);
+/** 用户确认放弃这一份：内存里的和存储里的半截都不要了，不能恢复。 */
+export async function discardUnsaved(capture: UnsavedCapture): Promise<void> {
+  if (!held.includes(capture)) return;
+  set(without(capture));
   await deleteUnsavedDraft(capture);
 }
 
 /** 换了账号：上一个账号的内容不能留给下一个人。它在存储里的半截草稿属于它自己，不动。 */
 export function dropUnsavedOfOthers(userId: string): void {
-  if (held && held.context.ownerUserId !== userId) set(null);
+  set(held.filter((capture) => capture.context.ownerUserId === userId));
 }
 
-/** 主动退出登录。 */
+/** 主动退出登录：整列清空。 */
 export function forgetUnsaved(): void {
-  set(null);
+  set([]);
 }

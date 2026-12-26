@@ -5,6 +5,8 @@
  * - 录音：“这段录音没存进手机”面板、从面板进的打字页、放弃的确认；
  * - 打的字：打字屏，字还在框里、有失败那一行。没有阻断面板，因为字要能接着改；✕ 就是放弃的出口。
  *
+ * 同时有几份没存成时一份一份来：先没存成的先显示，存成或放弃以后轮到下一份。
+ *
  * 外壳里只有一个，一直挂着。内容在 `lib/local-queue/unsaved-capture.ts` 里，页面怎么换都还在；
  * 这个组件也不随页面卸载，在哪一页都马上显示，所以后退几步时它一直盖在上面，中间落到的页面点不到。
  *
@@ -46,21 +48,31 @@ import { RecordingView, SAVED_FOR_LEAD_TEXT, SAVED_TEXT, TypingScreen } from "./
 const SETTLE_MS = 1000;
 
 /**
- * 已经为哪一份内容留住了后退。放在模块里而不是组件里：后退可能经过外壳之外的页面（例如 /join），
- * 那时这个组件会卸载，仍然要能走回来。内容清空时自己放开。
+ * 已经留住了后退：从有第一份起，到一份都没有为止只留一次。一份接一份时中间不放开，否则刚退掉多放的
+ * 那条历史记录又要再放，两步会撞在一起。放在模块里而不是组件里：后退可能经过外壳之外的页面
+ * （例如 /join），那时这个组件会卸载，仍然要能走回来。
  */
-let guarded: UnsavedCapture | null = null;
+let guarding = false;
 
-function guardBack(capture: UnsavedCapture): void {
-  if (guarded === capture) return;
-  guarded = capture;
+function guardBack(): void {
+  if (guarding || !getUnsaved().length) return;
+  guarding = true;
   const release = stayOnBack();
   const unsubscribe = subscribeUnsaved(() => {
-    if (getUnsaved() === capture) return;
+    if (getUnsaved().length) return;
     unsubscribe();
-    if (guarded === capture) guarded = null;
+    guarding = false;
     release();
   });
+}
+
+/** 每一份一个 React key：轮到下一份时界面从头开始，不带着上一份的字和“正在存”。 */
+const keys = new WeakMap<UnsavedCapture, number>();
+let lastKey = 0;
+function keyOf(capture: UnsavedCapture): number {
+  const key = keys.get(capture) ?? (lastKey += 1);
+  keys.set(capture, key);
+  return key;
 }
 
 const pathnameOf = (path: string) => path.split("?")[0];
@@ -71,12 +83,12 @@ export function UnsavedCaptureHost({ userId }: { userId: string }) {
   const router = useRouter();
   const { online } = useDeviceQueue();
   // 别的账号的内容一次都不显示，随后清掉。
-  const mine = held?.context.ownerUserId === userId ? held : null;
+  const mine = held.find((capture) => capture.context.ownerUserId === userId) ?? null;
 
   useEffect(() => dropUnsavedOfOthers(userId), [userId, held]);
 
   useEffect(() => {
-    if (mine) guardBack(mine);
+    if (mine) guardBack();
   }, [mine]);
 
   // 每次换页面后等一会儿（后退时正在一步步前进回来），再看停在了哪里。
@@ -102,9 +114,9 @@ export function UnsavedCaptureHost({ userId }: { userId: string }) {
 
   if (!mine) return null;
   return mine.kind === "voice" ? (
-    <UnsavedRecordingScreen capture={mine} />
+    <UnsavedRecordingScreen key={keyOf(mine)} capture={mine} />
   ) : (
-    <UnsavedTextScreen capture={mine} />
+    <UnsavedTextScreen key={keyOf(mine)} capture={mine} />
   );
 }
 
@@ -139,7 +151,7 @@ function UnsavedTextScreen({ capture }: { capture: UnsavedText }) {
         hasRecording: false,
         save,
         keep: (text) => keepTyped(capture, text),
-        leave: () => void discardUnsaved(),
+        leave: () => void discardUnsaved(capture),
       }}
     />
   );
@@ -189,7 +201,11 @@ function UnsavedRecordingScreen({ capture }: { capture: UnsavedRecording }) {
       target={context.target}
       elapsed={capture.durationMs}
     >
-      <WriteFailedSheet onSaveAgain={saveAgain} onType={() => setTyping(true)} />
+      <WriteFailedSheet
+        onSaveAgain={saveAgain}
+        onType={() => setTyping(true)}
+        onGiveUp={() => void discardUnsaved(capture)}
+      />
     </RecordingView>
   );
 }
@@ -197,10 +213,12 @@ function UnsavedRecordingScreen({ capture }: { capture: UnsavedRecording }) {
 function WriteFailedSheet({
   onSaveAgain,
   onType,
+  onGiveUp,
 }: {
   /** 存成时这个面板随之卸载；失败时抛出，面板留着。 */
   onSaveAgain: () => Promise<void>;
   onType: () => void;
+  onGiveUp: () => void;
 }) {
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -232,7 +250,7 @@ function WriteFailedSheet({
     >
       {confirming ? (
         <div key="confirm" className="grid gap-2">
-          <Button variant="danger-solid" size="lg" block onClick={() => void discardUnsaved()}>
+          <Button variant="danger-solid" size="lg" block onClick={onGiveUp}>
             放弃这段录音
           </Button>
           <Button ref={keepRef} variant="secondary" block onClick={keep}>

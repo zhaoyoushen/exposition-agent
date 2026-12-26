@@ -255,7 +255,7 @@ function RecordingScreen({
     if (started.current) return;
     started.current = true;
     // 还有一段没存进手机：不管这一屏是怎么打开的，都不能再开始新的录音，先处理那一段。
-    if (getUnsaved()) {
+    if (getUnsaved().length) {
       onDone({ kind: "cancelled" });
       return;
     }
@@ -545,14 +545,15 @@ export function CaptureFlow({
   // 没存进手机的那段后来存成了（`UnsavedCaptureHost`）：和这一页自己存成时一样告诉调用方。
   const leadId = target.kind === "lead" ? target.leadId : null;
   useEffect(() => {
-    if (replaceItemId) return;
+    // 这一页正在录或正在打另一条：不认领，不然 `onDone` 会把这一条关掉；提示由外壳来出。
+    if (replaceItemId || mode) return;
     return onUnsavedSaved(({ context }, done) => {
       const savedFor = context.target.kind === "lead" ? context.target.leadId : null;
       if (savedFor !== leadId) return false;
       onDone(done);
       return true;
     });
-  }, [replaceItemId, leadId, onDone]);
+  }, [mode, replaceItemId, leadId, onDone]);
 
   if (mode === "text")
     return <TypingScreen target={target} replaceItemId={replaceItemId} onDone={onDone} />;
