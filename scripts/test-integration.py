@@ -90,7 +90,7 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 整理、重放、种类冲突）、校验和展会笔记再分配、我的待处理分组和转交项、按客户合成的需要重试、首页数字、
 # 客户搜索、tb0008 回填，共 137 个）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 159
+MIN_DB_TESTS = 182
 
 
 def copy_templates() -> None:
@@ -112,10 +112,13 @@ def copy_templates() -> None:
 
 
 def write_test_config(port_base: int) -> None:
-    """生成独立测试栈配置，与仓库配置的差别只有：
+    """生成独立测试栈配置，与仓库配置的差别只有三处：
 
-    - ``project_id`` 换成本 worktree 的测试项目名；
-    - 543xx 端口换到 port_base 段。
+    - ``project_id``：换成本 worktree 的测试项目名；
+    - 端口：543xx 换到 port_base 段；
+    - ``api.enabled``：仓库配置关闭了 Data API（EA-SEC-03），这里有意打开。PR #9 的探针
+      （tests/test_team_structure.py）必须打到真实的 PostgREST，才能证明数据库层的权限撤销本身有效；
+      Data API 关着时这些请求一律失败，探针什么也证明不了。tests/test_data_api_off.py 固定这个差异。
 
     其余相同；``config.toml`` 引用的邮件模板原样复制（``copy_templates``）。
     """
@@ -132,6 +135,14 @@ def write_test_config(port_base: int) -> None:
         config,
         flags=re.MULTILINE,
     )
+    config, replaced = re.subn(
+        r"^(\[api\]\n(?:#.*\n)*enabled = )false$",
+        r"\g<1>true",
+        config,
+        flags=re.MULTILINE,
+    )
+    if replaced != 1:
+        raise RuntimeError("supabase/config.toml: expected [api] enabled = false")
     target = WORKDIR / "supabase/config.toml"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(config, encoding="utf-8")

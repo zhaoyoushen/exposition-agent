@@ -5,7 +5,10 @@
 project_id = "exhibition-leads"
 
 [api]
-enabled = true
+# EA-SEC-03：Data API（/rest/v1、/graphql/v1）关闭。应用只经自己的后端读写数据，从不调用它。
+# 关闭后网关和 /auth/v1 照常工作；`supabase status` 不再给出 API_URL，由 scripts/local_stack.py 补出。
+# 只有集成测试栈显式打开它（scripts/test-integration.py 的 write_test_config）。
+enabled = false
 # Port to use for the API URL.
 port = 54321
 # Schemas to expose in your API. Tables, views and stored procedures in this schema will get API

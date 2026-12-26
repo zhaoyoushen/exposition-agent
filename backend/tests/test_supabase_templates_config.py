@@ -63,7 +63,9 @@ def test_only_regular_template_files_are_copied(runner, tmp_path, monkeypatch, k
     root = tmp_path / "repo"
     templates = root / "supabase/templates"
     templates.mkdir(parents=True)
-    (root / "supabase/config.toml").write_text('project_id = "x"\n', encoding="utf-8")
+    (root / "supabase/config.toml").write_text(
+        'project_id = "x"\n\n[api]\nenabled = false\n', encoding="utf-8"
+    )
     if kind == "directory":
         (templates / "nested").mkdir()
     else:

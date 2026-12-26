@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { cleanupTestUsers } from "./support/cleanup-users";
 import { codeHeading, enterCode } from "./support/invite-stack";
+import { withApiUrl } from "./support/status-api-url";
 
 // 显式 opt-in：这些测试只面向本机服务，不允许对云端用户执行创建/清理。
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase");
@@ -14,12 +15,14 @@ test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏�
   const newPassword = `${randomUUID()}Bb2!`;
   const root = path.resolve(__dirname, "../../..");
   const cli = path.join(root, "node_modules/supabase/dist/supabase.js");
-  const status = JSON.parse(
-    execFileSync(process.execPath, [cli, "status", "-o", "json"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }),
+  const status = withApiUrl(
+    JSON.parse(
+      execFileSync(process.execPath, [cli, "status", "-o", "json"], {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }),
+    ),
   );
   expect(status.API_URL).toBe("http://127.0.0.1:54321");
   let userId: string | undefined;

@@ -8,6 +8,8 @@ import httpx
 
 from app.modules.capture.application.contracts import TranscriptionFailed
 
+_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions"
+
 
 class GroqSpeechTranscriber:
     def __init__(self, client: httpx.AsyncClient, api_key: str, model_id: str):
@@ -20,7 +22,7 @@ class GroqSpeechTranscriber:
         extension = {"audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg"}[content_type]
         try:
             response = await self.client.post(
-                "https://api.groq.com/openai/v1/audio/transcriptions",
+                _ENDPOINT,
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 files={"file": (f"recording.{extension}", content, content_type)},
                 data={"model": self.model_id, "response_format": "json", "temperature": "0"},

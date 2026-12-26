@@ -52,7 +52,8 @@ export function isUnclear(error: unknown): boolean {
   return error.status === 0 || error.status >= 500;
 }
 
-function failureReason(error: unknown): QueryFailure {
+/** 读取或查询失败的原因（没有回应 / 超时 / 5xx / 读不懂）。 */
+export function failureReason(error: unknown): QueryFailure {
   if (error instanceof ApiError) {
     if (error.status >= 500) return "server_error";
     if (error.status === 0) return error.message.includes("超时") ? "timeout" : "no_response";

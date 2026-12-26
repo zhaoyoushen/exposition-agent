@@ -1103,6 +1103,79 @@ class SqlLeadRepository:
             decision=decision,
         )
 
+    async def delete_open_prompts_on(
+        self, lead_id: UUID, message_ids: list[str], *, keep: UUID | None = None
+    ) -> None:
+        """作废这些记录上没决定的提示（直接删除，QA EA-QA-24、PO 2026-12-24）。
+
+        一条记录同时只能有一条没决定的提示，最后只能有一个决定：重新整理给记录生成新提示时，
+        旧的没决定的作废；回答一条提示后，同一批记录上其余没决定的作废（``keep`` 是刚回答的那条）。
+        没决定的行没有统计价值（误报统计只看有决定的行），删除不丢统计；tb0009 的 DELETE 策略
+        正好只允许删 ``decision IS NULL`` 的行，不需要迁移。
+        """
+        if not message_ids:
+            return
+        await self.rows(
+            """DELETE FROM app.split_prompts WHERE team_id=:team AND lead_id=:lead
+               AND decision IS NULL AND message_ids && CAST(:ids AS uuid[])
+               AND (CAST(:keep AS uuid) IS NULL OR id <> CAST(:keep AS uuid)) RETURNING id""",
+            lead=lead_id,
+            ids=sorted({str(i) for i in message_ids}),
+            keep=str(keep) if keep else None,
+        )
+
+    async def decided_records(self, lead_id: UUID, message_ids: list[str]) -> set[str]:
+        """这些记录里已经有决定（“不是”或拆分）的那几条。"""
+        if not message_ids:
+            return set()
+        wanted = {str(i) for i in message_ids}
+        rows = await self.rows(
+            """SELECT DISTINCT CAST(unnest(message_ids) AS text) AS id FROM app.split_prompts
+               WHERE team_id=:team AND lead_id=:lead
+               AND decision IS NOT NULL AND message_ids && CAST(:ids AS uuid[])""",
+            lead=lead_id,
+            ids=sorted(wanted),
+        )
+        return {row["id"] for row in rows} & wanted
+
+    async def detected_records(self, message_ids: list[str], versions: frozenset[str]) -> set[str]:
+        """这些记录里被多位客户检测“成功检测过”的那几条（QA EA-QA-24，协调者 2026-12-24 方案 (b)）。
+
+        成功检测过 = 有一次 ``status='succeeded'`` 的运行，``prompt_version`` 属于检测版本组
+        （``contracts.DETECTING_PROMPT_VERSIONS``），输入（``context_snapshot.input_message_ids``）
+        里有这条记录。被替代的运行记成 ``failed``（``error_code='SUPERSEDED'``），整理失败也是
+        ``failed``，都不算；正在进行的（``running``，包括正在保存的这一次）也不算。
+        """
+        if not message_ids or not versions:
+            return set()
+        wanted = sorted({str(i) for i in message_ids})
+        rows = await self.rows(
+            """SELECT DISTINCT jsonb_array_elements_text(context_snapshot->'input_message_ids')
+                      AS id
+               FROM app.processing_runs WHERE team_id=:team AND status='succeeded'
+               AND prompt_version = ANY(CAST(:versions AS text[]))
+               AND jsonb_exists_any(context_snapshot->'input_message_ids', CAST(:ids AS text[]))""",
+            versions=sorted(versions),
+            ids=wanted,
+        )
+        return {row["id"] for row in rows} & set(wanted)
+
+    async def delete_orphan_open_prompts(self, lead_id: UUID) -> None:
+        """删掉这位客户上记录已经全部被删除的没决定提示（QA EA-QA-24 补查）。
+
+        提示挂在记录上，没有外键：删除记录后，只挂在被删记录上的没决定提示不会再显示，却一直留在
+        表里成了没人能回答的行。只删记录全部不在了的；还有记录在的保留——剩下的记录仍被问，拆分时
+        只拆还在的记录（``messages_by_ids`` 只读到存在的记录）。在删除记录的同一事务里调用。
+        """
+        await self.rows(
+            """DELETE FROM app.split_prompts p WHERE p.team_id=:team AND p.lead_id=:lead
+               AND p.decision IS NULL
+               AND NOT EXISTS (SELECT 1 FROM app.messages m
+                               WHERE m.team_id = p.team_id AND m.id = ANY(p.message_ids))
+               RETURNING p.id""",
+            lead=lead_id,
+        )
+
     async def delete_open_split_prompts(self, lead_id: UUID) -> None:
         await self.rows(
             """DELETE FROM app.split_prompts WHERE team_id=:team AND lead_id=:lead

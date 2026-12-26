@@ -105,9 +105,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-infra.ps1 -Python python
 ```
 
-脚本启动本地数据库、Auth、网关、邮件、Storage 与 PostgREST，生成被 Git 忽略的环境文件，执行 Alembic 迁移。服务端不保存录音，不再创建音频 bucket。重复运行保留业务数据和已有本地运行密码；不会覆盖云端数据库配置。默认不启动 Studio 等未用服务。启动后再打开两个 PowerShell 终端运行前后端，用 `Ctrl+C` 停止。
+脚本启动本地数据库、Auth、网关、邮件与 Storage，生成被 Git 忽略的环境文件，执行 Alembic 迁移。服务端不保存录音，不再创建音频 bucket。重复运行保留业务数据和已有本地运行密码；不会覆盖云端数据库配置。默认不启动 Studio 等未用服务。启动后再打开两个 PowerShell 终端运行前后端，用 `Ctrl+C` 停止。
 
-需要重启本地服务时，在项目根目录执行 `npm.cmd run infra:stop` 再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。若网关返回 `name resolution failed`，检查旧实例是否停用了 `postgrest` 等启动列表中的服务。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
+需要重启本地服务时，在项目根目录执行 `npm.cmd run infra:stop` 再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。Data API 已关闭（`supabase/config.toml` 的 `[api] enabled = false`，EA-SEC-03）：不启动 PostgREST，`/rest/v1`、`/graphql/v1` 返回 503 `name resolution failed` 是正常的；这项改动之前启动的旧实例要重启一次才会生效。其他路径返回 `name resolution failed` 时，检查旧实例是否停用了启动列表中的服务。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
 
 终端一：
 
@@ -321,6 +321,8 @@ M1 推荐先读[账号、数据库与依赖注入](docs/学习笔记/02_账号�
 ## 常见问题
 
 模型切换：在已有 `backend/.env` 设置 `AI_PROVIDER=openrouter|deepseek|ollama` 和对应 `EXTRACTION_MODEL`。DeepSeek 官网另填 `DEEPSEEK_API_KEY`，Ollama 不需要云端密钥；OpenRouter 原配置保留。提取与摘要同时切换，`SUMMARY_MODEL` 为空时复用提取模型。完整配置块、Compose 重建和单条验证命令见[模型切换与本地 Ollama](docs/学习笔记/09_模型供应商切换与本地Ollama.md)。
+
+访问外部模型或转写供应商需要代理时，在 `backend/.env` 设置 `PROVIDER_HTTP_PROXY=http://主机:端口`。后端不读 `HTTP_PROXY` 等变量，也不读 Windows 系统代理；核对登录令牌和 Ollama 永远直连。各客户端的规则见[部署说明](deploy/README.md#对外-http-请求和代理)。
 
 排查后端请求时，从响应头 `X-Request-ID` 获取编号，在本地 Compose 的 `docker compose --env-file .tools/compose.env logs api` 输出中搜索。HTTP 日志包含路由模板、状态码和总耗时；文字整理的 `processing_result` 同时包含实际 `run_id`、`status` 和 `error_code`。HTTP 200 仍可能对应 `status=failed`，按错误码排查。缓存重放使用已有运行编号，不表示再次调用模型。
 
