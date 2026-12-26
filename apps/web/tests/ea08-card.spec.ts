@@ -365,10 +365,34 @@ test("不是图片：面板里红字提示，不进队列；相机里取消：�
   await expect(page.getByText(/还在手机上/)).toHaveCount(0);
 });
 
-test("手机存储写入失败：照片留在页面上，再存一次后照常进入下一屏", async ({ page }) => {
-  await open(page, backend());
-  await expect(page.getByRole("button", { name: /拍名片/ })).toBeVisible();
-  await page.evaluate(() => {
+/** “补充一条”用的客户：没有草稿，没有记录。 */
+const LEAD = {
+  id: "1ead0000-0000-4000-8000-000000000018",
+  exhibition_id: FAIR,
+  exhibition_name: "法兰克福春季家居展",
+  exhibition_timezone: "Europe/Berlin",
+  conversation_id: "c0000000-0000-4000-8000-0000000000bb",
+  version: 0,
+  confirmed_data: null,
+  recorder_name: "王小雨",
+  first_captured_at: "2026-03-12T09:14:00Z",
+  draft: null,
+  older_messages_before: null,
+  messages: [],
+  processing: {
+    state: "idle",
+    count: 0,
+    run_id: null,
+    error_code: null,
+    failure_kind: null,
+    has_pending_draft: false,
+  },
+};
+const LEAD_URL = new RegExp(`/leads/${LEAD.id}$`);
+
+/** 手机存储写满：照片存不进本机队列。 */
+const failWrites = (page: Page) =>
+  page.evaluate(() => {
     const original = IDBObjectStore.prototype.add;
     (window as unknown as { restoreAdd: () => void }).restoreAdd = () => {
       IDBObjectStore.prototype.add = original;
@@ -377,12 +401,38 @@ test("手机存储写入失败：照片留在页面上，再存一次后照常�
       throw new DOMException("full", "QuotaExceededError");
     };
   });
+
+const restoreWrites = (page: Page) =>
+  page.evaluate(() => (window as unknown as { restoreAdd: () => void }).restoreAdd());
+
+/** 是不是还停在阻断面板多放的那条历史记录上（`use-stay-on-back.ts`）。 */
+const onExtraEntry = (page: Page) =>
+  page.evaluate(() => Boolean((history.state as Record<string, unknown>)?.__eaStayOnBack));
+
+/** 从记录首页到客户页（历史里有上一页），拍名片，存不进手机，出现面板。 */
+async function failOnCustomerPage(page: Page) {
+  await open(page, backend({ lead: LEAD }));
+  await expect(page.getByRole("button", { name: /拍名片/ })).toBeVisible();
+  await page.goto(`/leads/${LEAD.id}`);
+  await expect(page.getByRole("button", { name: "拍名片" })).toBeVisible();
+  await failWrites(page);
+  await openSheet(page);
+  await takePhoto(page);
+  const panel = page.getByRole("alertdialog", { name: "这张名片没存进手机" });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+test("手机存储写入失败：照片留在页面上，再存一次后照常进入下一屏", async ({ page }) => {
+  await open(page, backend());
+  await expect(page.getByRole("button", { name: /拍名片/ })).toBeVisible();
+  await failWrites(page);
   await openSheet(page);
   await takePhoto(page);
   const panel = page.getByRole("alertdialog", { name: "这张名片没存进手机" });
   await expect(panel).toBeVisible();
   await shoot(page, "08-write-failed");
-  await page.evaluate(() => (window as unknown as { restoreAdd: () => void }).restoreAdd());
+  await restoreWrites(page);
   await page.goBack({ timeout: 3000 }).catch(() => undefined);
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "再存一次" }).click();
@@ -393,9 +443,38 @@ test("手机存储写入失败：照片留在页面上，再存一次后照常�
   await page.waitForTimeout(300);
   await expect(saved).toBeVisible();
   await expect(page).toHaveURL(/\/record$/);
-  expect(
-    await page.evaluate(() => Boolean((history.state as Record<string, unknown>)?.__eaStayOnBack)),
-  ).toBe(false);
+  expect(await onExtraEntry(page)).toBe(false);
+});
+
+test("客户页“补充一条”，名片没存进手机：后退面板还在；存下后留在这位客户，再后退一次就离开", async ({
+  page,
+}) => {
+  const panel = await failOnCustomerPage(page);
+  await page.goBack({ timeout: 3000 }).catch(() => undefined);
+  await page.waitForTimeout(300);
+  await expect(panel).toBeVisible();
+  await expect(page).toHaveURL(LEAD_URL);
+  await restoreWrites(page);
+  await panel.getByRole("button", { name: "再存一次" }).click();
+  await expect(page.getByText("名片已存到手机，识别后补充给这位客户。")).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(LEAD_URL);
+  expect(await onExtraEntry(page)).toBe(false);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/record$/);
+});
+
+test("客户页“补充一条”，名片没存进手机，改为打字：打字屏打开后不被后退带走", async ({ page }) => {
+  const panel = await failOnCustomerPage(page);
+  await panel.getByRole("button", { name: "改为打字记下要点" }).click();
+  const box = page.getByRole("textbox");
+  await expect(box).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(box).toBeVisible();
+  await expect(page).toHaveURL(LEAD_URL);
+  expect(await onExtraEntry(page)).toBe(false);
 });
 
 test("核对文字：同组的录音和名片是一项，一起提交", async ({ page }) => {
@@ -500,31 +579,12 @@ for (const [name, card, text] of MIC_DENIED)
 
 for (const [name, card, text] of MIC_DENIED)
   test(`客户页“补充一条”，浏览器不让用麦克风，${name}：写“${text}”`, async ({ page }) => {
-    const id = "1ead0000-0000-4000-8000-000000000018";
-    const lead = {
-      id,
-      exhibition_id: FAIR,
-      exhibition_name: "法兰克福春季家居展",
-      exhibition_timezone: "Europe/Berlin",
-      conversation_id: "c0000000-0000-4000-8000-0000000000bb",
-      version: 0,
-      confirmed_data: null,
-      recorder_name: "王小雨",
-      first_captured_at: "2026-03-12T09:14:00Z",
-      draft: null,
-      older_messages_before: null,
-      messages: [],
-      processing: {
-        state: "idle",
-        count: 0,
-        run_id: null,
-        error_code: null,
-        failure_kind: null,
-        has_pending_draft: false,
-      },
-    };
     await denyMicrophone(page);
-    await open(page, backend(card === null ? { card, lead } : { lead }), `/leads/${id}`);
+    await open(
+      page,
+      backend(card === null ? { card, lead: LEAD } : { lead: LEAD }),
+      `/leads/${LEAD.id}`,
+    );
     await page.getByRole("button", { name: "录音", exact: true }).click();
     await page.getByRole("button", { name: "知道了，开始录音" }).click();
     const line = page.getByRole("alert").filter({ hasText: "浏览器不让用麦克风" });
