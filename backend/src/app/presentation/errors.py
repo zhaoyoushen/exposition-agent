@@ -10,6 +10,7 @@ from starlette.exceptions import HTTPException
 
 from app.modules.capture.application.card_recognition import MAX_CARD_IMAGE_BYTES, CardImageTooLarge
 from app.modules.capture.application.contracts import InspectionUnavailable
+from app.presentation.rate_limit import RateLimited
 from app.shared.domain.errors import Conflict, Forbidden, InvalidInput, InvalidText, NotFound
 from app.shared.infrastructure.db_errors import translate_db_error
 from app.shared.infrastructure.role_check import DatabaseNotServable
@@ -84,6 +85,18 @@ def register_error_handlers(app: FastAPI) -> None:
             message=str(exc),
             retryable=exc.code in ("RETRY", "TEAM_CHANGED"),
             details=exc.details,
+        )
+
+    @app.exception_handler(RateLimited)
+    async def handle_rate_limited(request: Request, exc: RateLimited) -> JSONResponse:
+        # 文案是占位，等 Designer 定稿。
+        return error_response(
+            request,
+            status_code=429,
+            code="RATE_LIMITED",
+            message="操作太频繁，请稍后再试。",
+            retryable=True,
+            headers={"Retry-After": str(exc.retry_after)},
         )
 
     @app.exception_handler(DatabaseNotServable)

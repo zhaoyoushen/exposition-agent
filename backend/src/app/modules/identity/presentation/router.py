@@ -13,6 +13,7 @@ EA-03 接口一览（ADR 0014 第 7、8 节，增补 B.2、B.5）：
 | POST /invites/preview | 任何已登录用户 | invite_accept_service（只核对，不改数据） |
 | POST /invites/accept | 任何已登录用户 | invite_accept_service |
 
+两个 /invites 接口共用按账号的次数限制（每 60 秒 10 次，429 RATE_LIMITED）。
 令牌只走请求体，不进 URL（链接里的令牌在 ``#`` 片段中，前端登录后 POST 过来）。
 """
 
@@ -30,6 +31,7 @@ from app.presentation.dependencies import (
     team_change_service,
     team_service,
 )
+from app.presentation.rate_limit import RateLimit
 from app.shared.infrastructure.data_flow import data_flow
 
 router = APIRouter(prefix="/api/v1", tags=["team"])
@@ -38,6 +40,8 @@ MeService = Annotated[TeamService, Depends(me_service, scope="function")]
 Service = Annotated[TeamService, Depends(team_service, scope="function")]
 ChangeService = Annotated[TeamService, Depends(team_change_service, scope="function")]
 AcceptService = Annotated[TeamService, Depends(invite_accept_service, scope="function")]
+# 核对和接受共用一个次数：每次调用都要锁调用者的团队、目标团队和成员行，不能被一个账号循环调用。
+INVITE_LIMIT = RateLimit("invites", limit=10, window=60)
 
 
 class TeamResponse(BaseModel):
@@ -161,7 +165,7 @@ class AcceptInvite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # 不限制长度（QA EA-QA-09）：长度不对的令牌也只是“无效链接”，和过期、作废一样统一 404
     # INVITE_INVALID，不能用 422 让人区分“格式不对”和“不存在”。服务层只对它做 SHA-256，
-    # 不存原文；请求体大小由 ASGI 服务器和网关限制。
+    # 不存原文；请求体大小由 presentation/body_limit.py 限制。
     token: str
 
 
@@ -208,12 +212,12 @@ class InvitePreview(BaseModel):
     deletes_current_team: bool
 
 
-@router.post("/invites/preview", response_model=InvitePreview)
+@router.post("/invites/preview", response_model=InvitePreview, dependencies=[Depends(INVITE_LIMIT)])
 async def preview_invite(body: AcceptInvite, service: AcceptService) -> dict:
     """/join 打开时只调用这里；用户点“加入”才调用 /invites/accept（前端不自动接受）。"""
     return await service.preview_invite(body.token)
 
 
-@router.post("/invites/accept", response_model=AcceptedInvite)
+@router.post("/invites/accept", response_model=AcceptedInvite, dependencies=[Depends(INVITE_LIMIT)])
 async def accept_invite(body: AcceptInvite, service: AcceptService) -> dict:
     return await service.accept_invite(body.token)
