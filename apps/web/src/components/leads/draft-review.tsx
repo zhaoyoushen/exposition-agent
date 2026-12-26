@@ -10,6 +10,7 @@ import {
   type RefObject,
   type TextareaHTMLAttributes,
 } from "react";
+import { withoutRefresh } from "@/lib/failure-text";
 import { ApiError } from "@/lib/api-client";
 import {
   DATE_CORRECTED_HINT,
@@ -333,7 +334,7 @@ export function DraftReview({
         }
         return;
       case "rejected":
-        setProblem({ kind: "rejected", message: outcome.error.message });
+        setProblem({ kind: "rejected", message: withoutRefresh(outcome.error.message) });
         return;
       case "not_done":
         // 第一步存成功、第二步没成功：停在“已存草稿、未确认”，表单用存好的那一份。
@@ -428,7 +429,7 @@ export function DraftReview({
       }
       setDecideError({
         promptId: prompt.id,
-        text: error instanceof ApiError ? error.message : "没有记下，请再试一次。",
+        text: error instanceof ApiError ? withoutRefresh(error.message) : "没有记下，请再试一次。",
       });
     } finally {
       setDeciding(false);

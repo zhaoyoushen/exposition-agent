@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError } from "@/lib/api-client";
 import {
   FAILURE_TEXT,
   failureReason,
@@ -147,7 +146,8 @@ export function CompanyPage() {
     if (!outcome.done) {
       const error = outcome.problem.kind === "rejected" ? outcome.problem.error : null;
       // 被拒绝是因为权限变了（例如刚被降为成员）：重新读取，按服务器给的 can_edit 显示只读视图。
-      if (error instanceof ApiError && error.status === 403) await load();
+      // 回答读不懂的 403（例如代理给的网页）说明不了权限变了：不重新读取，否则没保存的修改会被盖掉。
+      if (error?.status === 403 && error.message !== FAILURE_TEXT.unreadable) await load();
       // 服务器的长度校验（422）没有说是哪个字段：按同一计法重新检查，超限的字段在字段下面提示。
       else if (values) setErrors((old) => ({ ...old, ...limitErrors(values) }));
       return;

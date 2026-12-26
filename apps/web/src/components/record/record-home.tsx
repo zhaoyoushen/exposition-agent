@@ -280,7 +280,9 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
           </ul>
         ) : (
           <p className="m-0 text-meta text-muted">
-            这台手机上没有没上传的内容。记下的客户转写好后会出现在“待处理”里。
+            {/* 手机存储还没读出来或读不出来时，不知道有没有，就不说（和顶部胶囊同一条规则）。 */}
+            {queue.ready && !queue.unavailable ? "这台手机上没有没上传的内容。" : null}
+            记下的客户转写好后会出现在“待处理”里。
           </p>
         )}
         {mine.length ? (

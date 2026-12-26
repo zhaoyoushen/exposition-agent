@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { withoutRefresh } from "@/lib/failure-text";
 import { apiRequest } from "@/lib/api-client";
 import {
   leadFields,
@@ -274,7 +275,7 @@ function Editor({ leadId }: { leadId: string }) {
     } catch (err) {
       if (isRejection(err)) {
         attemptId.current = null;
-        setRetryReason(err.message);
+        setRetryReason(withoutRefresh(err.message));
       } else {
         // 没有明确结果：先读一次状态，已经在整理中就按整理中显示；原因句按第一次失败的原因选。
         const cause = failureCause(err);
@@ -298,7 +299,7 @@ function Editor({ leadId }: { leadId: string }) {
     } catch (err) {
       if (isRejection(err)) {
         setDeletePhase("idle");
-        setDeleteFailure({ kind: "rejected", message: err.message });
+        setDeleteFailure({ kind: "rejected", message: withoutRefresh(err.message) });
       } else {
         await recheckDelete();
       }
@@ -501,7 +502,8 @@ function Editor({ leadId }: { leadId: string }) {
       <FloatingToast text={toast} />
       {error && (
         <p role="alert" className="error-message">
-          {error}
+          {/* 这时客户已经读出来，下面的草稿可能有没保存的修改。 */}
+          {withoutRefresh(error)}
         </p>
       )}
     </>
