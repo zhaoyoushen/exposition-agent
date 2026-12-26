@@ -128,7 +128,8 @@ _CURRENCIES = tuple(
         ),
         (
             "USD",
-            rf"(?i:(?<![A-Za-z])US\$|{_word(r'USD|(?:US|U\.S\.|American)[ \t]+dollars?')})",
+            rf"(?i:(?<![A-Za-z])(?:US|U\.S\.)\$|"
+            rf"{_word(r'USD|U\.S\.D\.?|(?:US|U\.S\.|American)[ \t]+dollars?')})",
             r"美元|美金",
         ),
         (_OTHER_DOLLARS, rf"(?i:[a-z]+\$|{_word(rf'(?:{_DOLLAR_PLACES})[ \t]+dollars?')})", None),
@@ -171,7 +172,12 @@ _ACRONYM = re.compile(r"\b[A-Z]{2,}\b")
 #: 单个字母用点隔开的缩写：U.S.、U.S.A.。
 _DOTTED = re.compile(r"(?<![A-Za-z])[A-Za-z](?:\.[A-Za-z])+(?![A-Za-z])\.?")
 #: 同一个国家的两种缩写，互相算依据。
-_SAME_ACRONYM = {"US": "USA?", "USA": "USA?"}
+_SAME_ACRONYM = {"US": ("US", "USA"), "USA": ("US", "USA")}
+#: 小写时是普通英文词，输入里要全大写才算缩写：“contact us”不能证明 US（架构师 2026-12-26）。
+#: 名单以外的不分大小写，“ce认证”“po号”是常见的记法。
+_ENGLISH_WORDS = frozenset(
+    "US IT IS IN ON AT TO OF OR AN AS BE BY DO GO HE IF ME MY NO SO UP WE AM PM".split()
+)
 #: 英文邮件里常见、输入里通常写中文的缩写，和能证明它的中文（架构师 2026-12-26，按真实记录再补）。
 #: 认证和机构（CE、FDA、ISO 等）故意不在表里：“需要认证”没有说是哪一种，输入里要有同样的字母。
 _ACRONYM_SOURCE = {
@@ -243,9 +249,10 @@ _WORDS |= {
 _WORD_SCALES = {"dozen": 12, "hundred": 100, "thousand": 1000, "million": 10**6}
 _ANY_WORD = "|".join((*_WORDS, *_WORD_SCALES))
 _WORD_NUMBER = re.compile(rf"\b(?:{_ANY_WORD})s?\b(?:[\s-]+(?:and\s+)?(?:{_ANY_WORD})s?\b)*")
-#: 数字后面的单位，大写时不按缩写查，和小写一样。数字由 number 核对，单位对不对这里证明不了。
+#: 数字后面的单位和 AM、PM，大写时不按缩写查，和小写一样。
+#: 数字由 number 核对，单位对不对这里证明不了。
 _UNIT = re.compile(
-    rf"(?:\d|\b(?i:(?:{_ANY_WORD})s?))\s*(?:PCS|PC|KGS|KG|CM|MM|ML|CBM|GSM|SQM|LBS|OZ)\b"
+    rf"(?:\d|\b(?i:(?:{_ANY_WORD})s?))\s*(?:PCS|PC|KGS|KG|CM|MM|ML|CBM|GSM|SQM|LBS|OZ|AM|PM)\b"
 )
 
 #: 模型写展会时只能用这个记号，程序再换成名称或泛称（架构师 2026-12-25）。
@@ -401,7 +408,12 @@ def _read(subject: str, paragraphs: list[str], facts: EmailFacts) -> tuple[list[
 
 def _unknown_acronyms(letter: str, source: str) -> list[str]:
     """邮件里没有依据的缩写，按出现的先后，可能重复。币种、付款方式和数字后面的单位不在这里管。"""
-    letter, source = _undotted(_currencies(letter)[0]), _undotted(source)
+    # 邮件里带点的写法，去掉点以后在对照表里才算缩写；P.S.、A.M. 和人名的首字母不算。
+    letter = _DOTTED.sub(
+        lambda match: plain if (plain := match[0].replace(".", "")) in _ACRONYM_SOURCE else " ",
+        _currencies(letter)[0],
+    )
+    source = _undotted(source)
     for method, _ in _PAYMENT_METHODS:
         letter = method.sub(" ", letter)
     letter = _UNIT.sub(" ", letter)
@@ -454,7 +466,7 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
     for rule, claim, evidence in CLAIMS:
         found[rule] = bool(claim.search(letter.lower())) and not evidence.search(record.lower())
     found["payment"] = found["payment"] or any(
-        method.search(_undotted(letter)) and not evidence.search(_undotted(record))
+        method.search(letter) and not evidence.search(_undotted(record))
         for method, evidence in _PAYMENT_METHODS
     )
     return [rule for rule, hit in found.items() if hit]
@@ -546,18 +558,25 @@ def _record_weekdays(value: str) -> set[int]:
 
 
 def _undotted(text: str) -> str:
-    """缩写里的点不算：U.S. 就是 US。只给缩写和付款方式用，网址和句子的规则要看原文。"""
-    return _DOTTED.sub(lambda match: match[0].replace(".", ""), text)
+    """输入里缩写的点不算，U.S. 和 u.s. 都是 US。只给缩写和付款方式当依据用。
+
+    改成大写：带点的一定是缩写，不会是 us 这个词。
+    """
+    return _DOTTED.sub(lambda match: match[0].replace(".", "").upper(), text)
 
 
 def _acronym_known(acronym: str, source: str) -> bool:
     """输入里有同样的缩写，旁边不能还有拉丁字母：price 不能证明 CE，“CE认证”“ISO9001”可以。
 
-    后面可以有一个小写的 s（LEDs 能证明 LED）。两边的点已由 ``_undotted`` 去掉。
+    后面可以有一个小写的 s（LEDs 能证明 LED）。不分大小写，``_ENGLISH_WORDS`` 里的除外。
+    调用前两边的点已经去掉。
     不用 ``\\b``：E 和“认”之间没有单词边界。
     """
     chinese = _ACRONYM_SOURCE.get(acronym, ())
-    written = _SAME_ACRONYM.get(acronym, acronym)
-    return bool(re.search(rf"(?<![A-Za-z])(?i:{written})s?(?![A-Za-z])", source)) or any(
+    written = "|".join(
+        form if form in _ENGLISH_WORDS else f"(?i:{form})"
+        for form in _SAME_ACRONYM.get(acronym, (acronym,))
+    )
+    return bool(re.search(rf"(?<![A-Za-z])(?:{written})s?(?![A-Za-z])", source)) or any(
         words in source for words in chinese
     )

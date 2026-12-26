@@ -540,6 +540,23 @@ def test_other_currency_codes_stay_under_the_acronym_rule():
         ("TT", "You can pay by T/T."),
         ("telegraphic transfer", "You can pay by T/T."),
         ("telegraphic transfer", "You can pay by TT."),
+        # 带点的写法只有对照表里有的才算缩写；数字后面的 AM、PM 和单位一样不查。
+        ("样品", "P.S. the samples are ready."),
+        ("玻璃瓶", "You met J.K. Smith at our booth."),
+        ("上午 10 点", "We can call you at 10 A.M."),
+        ("上午 10 点", "We can call you at 10 AM."),
+        ("下午 3 点", "We can call you at 3PM."),
+        ("离岸价", "You asked for the F.O.B. price."),
+        ("单价 5 美元", "The price is U.S.$5."),
+        ("单价 5 美元", "The price is U.S.D. 5."),
+        ("单价 U.S.$5", "The price is USD 5."),
+        # 不是普通英文词的小写缩写照样算依据；是普通词的要大写，或者带点。
+        ("US 客户", "You sell to the US."),
+        ("u.s. 客户", "You sell to the US."),
+        ("usa 客户", "You sell to the US."),
+        ("po号 123", "Thank you for your PO."),
+        ("qc 报告", "You asked for a QC report."),
+        ("IT 设备", "You asked for IT equipment."),
     ],
 )
 def test_trade_acronyms_backed_by_chinese_wording_pass(record, text):
@@ -580,6 +597,18 @@ def test_trade_acronyms_backed_by_chinese_wording_pass(record, text):
         ("玻璃瓶", "You sell to the U.S. market.", "acronym"),
         ("英国", "You sell to the U.S.A.", "acronym"),
         ("U.K.", "You sell to the US.", "acronym"),
+        ("玻璃瓶", "You can visit our U.S. office.", "acronym"),
+        ("到岸价", "You asked for the F.O.B. price.", "acronym"),
+        ("单价 5 欧元", "The price is U.S.$5.", "price"),
+        ("单价 5 欧元", "The price is U.S.D. 5.", "price"),
+        # AM、PM 只有紧跟在数字后面才不查。
+        ("玻璃瓶", "We can call you in the AM.", "acronym"),
+        # 普通英文词不是缩写的依据，句首大写和后面多一个 s 也一样。
+        ("please contact us", "You can visit our US office.", "acronym"),
+        ("please contact us", "You sell to the USA.", "acronym"),
+        ("Contact Us", "You can visit our US office.", "acronym"),
+        ("it is good", "You asked for IT equipment.", "acronym"),
+        ("its colour", "You asked for IT equipment.", "acronym"),
         # D/P、D/A 只认带斜线的写法。
         ("付款交单", "You can pay by DP.", "acronym"),
         ("承兑交单", "You can pay by DA.", "acronym"),
