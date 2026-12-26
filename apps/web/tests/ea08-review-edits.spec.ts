@@ -139,7 +139,7 @@ test("没能确认：改不了但能选中；查到没处理后马上能改，�
   const state = await stubReview(page, [503, 202], ["fail", "fail", "not_done"]);
   await page.getByText(NOTE).click();
   await button(page, "文字没问题，开始整理").click();
-  await expect(page.getByText("没能确认是否提交成功")).toBeVisible();
+  await expect(page.getByRole("alert").getByText("没能确认是否提交成功")).toBeVisible();
   await expectLocked(page, EDITED, NOTE);
   await shoot(page, SHOT_DIR, "02-unknown-locked");
 
@@ -151,7 +151,7 @@ test("没能确认：改不了但能选中；查到没处理后马上能改，�
   // 列表里已经没有它：不抢先切换画面。
   state.read = "gone";
   await foreground(page, state);
-  await expect(page.getByText("没能确认是否提交成功")).toBeVisible();
+  await expect(page.getByRole("alert").getByText("没能确认是否提交成功")).toBeVisible();
   state.read = "ok";
   await foreground(page, state);
 

@@ -17,11 +17,22 @@
  * - 没能确认有没有提交成功时，文字和归属都只读，直到查出结果：不确定的正是刚才那一版，这时再改的
  *   内容可能交不上去。确认没处理后可以再改；改过再提交换新编号，因为服务器把同编号的重发当重放，
  *   旧编号万一后来生效，新文字不会写入却返回成功。
+ * - 读取回答 200 但列表读不懂，按读取失败处理：不能当成“列表里没有这一条”。
+ * - 文字改过、只在这一页上时，离开要先问（`useBackGuard`，用法同 `draft-review.tsx`）：浏览器后退、
+ *   “稍后”和返回条打开同一个面板；刷新、关标签页由浏览器自己提示。
  *
  * 从“展会笔记”打开时，第三项“只是展会笔记，不是客户”已选中；改选别的再开始整理就完成分配。
  */
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type Ref,
+} from "react";
 import { withoutRefresh } from "@/lib/failure-text";
 import { setFlashNotice } from "@/lib/flash-notice";
 import { formatShortTime } from "@/lib/lead-title";
@@ -38,12 +49,16 @@ import { checkReceipt, createSubmission, submitWithReceipt } from "@/lib/submiss
 import { RECHECK_TEXT } from "@/lib/team-api";
 import { checkRecordText, overLimitMessage, textLength } from "@/lib/text-limit";
 import { OriginalText } from "../leads/original-text";
+import { onGuard, useBackGuard } from "../leads/use-back-guard";
+import { AppPage, BackBar } from "../shell/app-page";
+import { ShellGate } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
 import { ActionBar } from "../ui/action-bar";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { EmptyState } from "../ui/empty-state";
+import { Sheet } from "../ui/sheet";
 import { SelectCustomerSheet, type ChosenCustomer } from "./select-customer-sheet";
 
 type Choice = "new" | "existing" | "note";
@@ -56,8 +71,56 @@ type Outcome =
   | { kind: "not_done" }
   | { kind: "unknown"; reason: string };
 
-export function ReviewPage({ messageId, fromNotes }: { messageId: string; fromNotes: boolean }) {
-  const router = useRouter();
+/** 点返回条时先问表单：表单调用 `event.preventDefault()` 就不跳转。 */
+type BackBarHandler = (event: MouseEvent<HTMLAnchorElement>) => void;
+
+/**
+ * 整页：返回条在表单外面（读取中、读取失败时也要显示），所以用一个 ref 把点击交给里面的表单。
+ * .NET 类比：像父窗口持有子控件公开的一个方法；表单没挂上时 ref 是空的，返回条照常跳转。
+ */
+export function ReviewScreen({ messageId, fromNotes }: { messageId: string; fromNotes: boolean }) {
+  const backBar = useRef<BackBarHandler>(null);
+  return (
+    <AppPage
+      header={
+        <BackBar
+          href={fromNotes ? "/inbox/notes" : "/inbox"}
+          label={fromNotes ? "展会笔记" : "待处理"}
+          onNavigate={(event) => backBar.current?.(event)}
+        />
+      }
+    >
+      <ShellGate>
+        <ReviewPage messageId={messageId} fromNotes={fromNotes} backBarRef={backBar} />
+      </ShellGate>
+    </AppPage>
+  );
+}
+
+/**
+ * 列表读得懂才返回，否则抛出，由调用方按读取失败处理（文案是“返回内容读不懂”那一句）。
+ * 在存进状态之前检查：存了读不懂的列表，会被当成“这条已经不在列表里”。
+ */
+function readableRecords(list: unknown): PendingRecord[] {
+  const readable =
+    Array.isArray(list) &&
+    list.every(
+      (item: Partial<PendingRecord> | null) =>
+        typeof item?.id === "string" && typeof item.content === "string",
+    );
+  if (!readable) throw new Error("待处理列表的格式不对");
+  return list as PendingRecord[];
+}
+
+export function ReviewPage({
+  messageId,
+  fromNotes,
+  backBarRef,
+}: {
+  messageId: string;
+  fromNotes: boolean;
+  backBarRef?: Ref<BackBarHandler>;
+}) {
   const { current, me } = useShell();
   const [records, setRecords] = useState<PendingRecord[] | null>(null);
   const [zone, setZone] = useState<string | undefined>(undefined);
@@ -80,8 +143,9 @@ export function ReviewPage({ messageId, fromNotes }: { messageId: string; fromNo
           zone: body.exhibition_timezone,
         }))
     )
-      .then(({ list, zone: tz }) => {
+      .then(({ list: body, zone: tz }) => {
         if (!active) return;
+        const list = readableRecords(body);
         setRecords(list);
         setZone(tz);
         setLoadFailure(null);
@@ -132,11 +196,14 @@ export function ReviewPage({ messageId, fromNotes }: { messageId: string; fromNo
       account={me?.user_id}
       fromNotes={fromNotes}
       gone={index < 0}
-      onDone={() => {
-        setFlashNotice("已开始整理");
-        if (next && next.id !== record.id) router.replace(`/inbox/review/${next.id}`);
-        else router.replace(fromNotes ? "/inbox/notes" : "/inbox");
-      }}
+      backBarRef={backBarRef}
+      doneHref={
+        next && next.id !== record.id
+          ? `/inbox/review/${next.id}`
+          : fromNotes
+            ? "/inbox/notes"
+            : "/inbox"
+      }
     />
   );
 }
@@ -160,7 +227,8 @@ function ReviewForm({
   account,
   fromNotes,
   gone,
-  onDone,
+  backBarRef,
+  doneHref,
 }: {
   record: PendingRecord;
   position: string | null;
@@ -171,7 +239,9 @@ function ReviewForm({
   fromNotes: boolean;
   /** 最近一次读取成功，但这条已经不在列表里。 */
   gone: boolean;
-  onDone: () => void;
+  backBarRef?: Ref<BackBarHandler>;
+  /** 提交成功后去哪里：下一条，没有下一条时回列表。 */
+  doneHref: string;
 }) {
   const router = useRouter();
   const [text, setText] = useState(record.content);
@@ -188,7 +258,61 @@ function ReviewForm({
   const check = checkRecordText(text);
   const over = !check.ok && check.reason === "too_long" ? check.over : 0;
   const busy = outcome.kind === "submitting" || outcome.kind === "checking";
+  const unknown = outcome.kind === "unknown";
+  // 正在提交、正在确认、没能确认时，列表里没有它多半就是这次提交生效了：等提交自己的结果，不抢先说。
+  const processed = gone && !busy && !unknown;
   const edited = text !== record.content;
+  // 改过的文字只在这一页上。提交中、没能确认、确认中都一样：守卫不跟着结果开关，
+  // 不然每次切换都要在历史里放一条、退一条，正好和提交成功后的跳转撞上。
+  const guarded = edited && !processed;
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  // 面板开着时读到这条已经被处理：面板说的已经不对，关掉。
+  if (leaveOpen && !guarded) setLeaveOpen(false);
+  // 已经决定离开（提交成功，或选了“仍然离开”）：之后刷新不再提示。
+  const left = useRef(false);
+
+  function askBeforeLeaving() {
+    // 正在提交或确认：留在这一页，也不开面板——这时按钮都不能用，面板给的选择兑现不了。
+    if (!busy) setLeaveOpen(true);
+  }
+  const { leaveTo } = useBackGuard(guarded, askBeforeLeaving);
+  useImperativeHandle(backBarRef, () => (event) => {
+    if (guarded) {
+      event.preventDefault();
+      askBeforeLeaving();
+    } else if (onGuard()) {
+      // 刚改回原值：照常马上离开，但守卫条目还没退掉，要用 `leaveTo` 盖掉它。
+      event.preventDefault();
+      leaveTo(event.currentTarget.getAttribute("href") ?? "/inbox");
+    }
+  });
+
+  /**
+   * 离开这一页。守卫开着时只能走 `leaveTo`（用新地址盖掉守卫条目），并且之前不能先清掉“改过”的状态：
+   * 清掉会让守卫自己延迟后退一次，和这次跳转抢，用户会被带回来。刚变成“已经处理过了”时守卫条目
+   * 还在（`onGuard`），同样要走 `leaveTo`。
+   */
+  function leave(href: string) {
+    left.current = true;
+    if (guarded || onGuard()) leaveTo(href);
+    else router.replace(href);
+  }
+
+  useEffect(() => {
+    if (!edited) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      if (left.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [edited]);
+
+  function done() {
+    setFlashNotice("已开始整理");
+    leave(doneHref);
+  }
 
   function target(): ReviewTarget | null {
     if (choice === "note") return { target: "note" };
@@ -211,7 +335,7 @@ function ReviewForm({
     const result = await submitWithReceipt(submission, (id) =>
       submitReview(id, { id: record.id, content: text }, chosen, account),
     );
-    if (result.status === "succeeded" || result.status === "confirmed") return onDone();
+    if (result.status === "succeeded" || result.status === "confirmed") return done();
     if (result.status === "rejected")
       return setOutcome({ kind: "rejected", message: withoutRefresh(result.error.message) });
     if (result.status === "not_done") return setOutcome({ kind: "not_done" });
@@ -223,15 +347,12 @@ function ReviewForm({
     const result = await checkReceipt(submission.id());
     if (result.status === "done") {
       submission.finish();
-      return onDone();
+      return done();
     }
     if (result.status === "not_done") return setOutcome({ kind: "not_done" });
     setOutcome({ kind: "unknown", reason: RECHECK_TEXT[failureReasonFromQuery(result.reason)] });
   }
 
-  const unknown = outcome.kind === "unknown";
-  // 正在提交、正在确认、没能确认时，列表里没有它多半就是这次提交生效了：等提交自己的结果，不抢先说。
-  const processed = gone && !busy && !unknown;
   if (processed && !edited) return <AlreadyProcessed />;
   const locked = busy || unknown || processed;
   const primaryLabel =
@@ -365,12 +486,16 @@ function ReviewForm({
       <ActionBar label="核对操作" className="-mx-4 -mb-6">
         {/* 360 宽时主按钮一行放下（“文字没问题，开始整理”不折行）：“稍后”收窄。 */}
         {processed ? (
-          <Button size="lg" onClick={() => router.replace("/inbox")}>
+          <Button size="lg" onClick={() => leave("/inbox")}>
             回到待处理
           </Button>
         ) : (
           <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
-            <Button variant="secondary" disabled={busy} onClick={() => router.push("/inbox")}>
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => (guarded ? askBeforeLeaving() : leaveTo("/inbox"))}
+            >
               稍后
             </Button>
             <Button
@@ -395,7 +520,52 @@ function ReviewForm({
           setPicking(false);
         }}
       />
+      <LeaveSheet
+        open={leaveOpen}
+        unknown={unknown}
+        onStay={() => setLeaveOpen(false)}
+        onLeave={() => leave("/inbox")}
+      />
     </>
+  );
+}
+
+/**
+ * 有改过的文字时离开（画法同核对客户资料页的离开面板，10-07）。
+ * 普通面板，不用 `alert`：阻断型面板自带一套后退处理，不能和这一页的守卫同时用。
+ */
+function LeaveSheet({
+  open,
+  unknown,
+  onStay,
+  onLeave,
+}: {
+  open: boolean;
+  /** 没能确认是否提交成功。 */
+  unknown: boolean;
+  onStay: () => void;
+  onLeave: () => void;
+}) {
+  return (
+    <Sheet
+      open={open}
+      onClose={onStay}
+      title={unknown ? "没能确认是否提交成功" : "改过的文字还没提交"}
+      description={
+        unknown
+          ? "现在离开的话，如果这次没有提交成功，改过的文字不会保存。"
+          : "现在离开，改过的文字不会保存。"
+      }
+    >
+      <div className="grid gap-2">
+        <Button size="lg" block onClick={onStay}>
+          留在这里
+        </Button>
+        <Button variant="danger" block onClick={onLeave}>
+          仍然离开
+        </Button>
+      </div>
+    </Sheet>
   );
 }
 

@@ -28,7 +28,8 @@ const LATER = "Casa Brisa，联系人 Marco，要竹制砧板";
 const offline = () => new ApiError("无法连接", 0, "NETWORK_ERROR");
 const unavailable = () => new ApiError("x", 503);
 
-type Read = "ok" | "gone" | Error;
+/** `{ body }`：200，但内容是这个。 */
+type Read = "ok" | "gone" | Error | { body: unknown };
 type Sent = { request_id: string; target: string; records: { content: string }[] };
 
 /** 按顺序回答读取、提交、查回执；读取用完后一直是最后一种。 */
@@ -54,6 +55,7 @@ function answer(plan: {
     }
     const read = reads.length > 1 ? reads.shift() : reads[0];
     if (read instanceof Error) throw read;
+    if (typeof read === "object") return read.body;
     const record = {
       id: "record-1",
       content: ORIGINAL,
@@ -178,6 +180,74 @@ describe("回到前台重新读取", () => {
     expect(replace).toHaveBeenCalledWith("/inbox");
   });
 
+  // 200 但列表读不懂：和读取失败一样，不能当成“列表里没有这一条”。
+  const MALFORMED: [string, unknown][] = [
+    ["不是 JSON", null],
+    ["没有列表", {}],
+    ["列表是 null", { review: null }],
+    ["列表是对象", { review: {} }],
+    ["列表里有 null", { review: [null] }],
+    ["记录没有编号", { review: [{ content: "x" }] }],
+    ["记录没有文字", { review: [{ id: "record-1" }] }],
+  ];
+  it.each(MALFORMED)("读取成功但%s：文字和归属都留着，不说已经处理过了", async (_name, body) => {
+    const sent = answer({ reads: ["ok", { body }, "ok"], submits: [{ records: [] }] });
+    const { user, foreground } = await openPage();
+    await edit(user, EDITED);
+    await user.click(choice(NOTE));
+    for (const count of [2, 3]) {
+      await foreground(count);
+      expect(screen.queryByText("这条记录已经处理过了")).toBeNull();
+      expectEditable(EDITED);
+      expect(choice(NOTE).checked).toBe(true);
+    }
+    await user.click(button("文字没问题，开始整理"));
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/inbox"));
+    expect(sent.map((item) => [item.target, item.records[0].content])).toEqual([["note", EDITED]]);
+  });
+
+  it.each(MALFORMED)("读取成功但%s、只改了归属：归属也留着", async (_name, body) => {
+    answer({ reads: ["ok", { body }] });
+    const { user, foreground } = await openPage();
+    await user.click(choice(NOTE));
+    await foreground(2);
+    expect(screen.queryByText("这条记录已经处理过了")).toBeNull();
+    expectEditable(ORIGINAL);
+    expect(choice(NOTE).checked).toBe(true);
+  });
+
+  it.each(MALFORMED)("第一次打开，读取成功但%s：整页出错，可以重新读取", async (_name, body) => {
+    answer({ reads: [{ body }, "ok"] });
+    render(<ReviewPage messageId="record-1" fromNotes={false} />);
+    expect(await screen.findByText("读取不到这条记录")).toBeTruthy();
+    expect(screen.queryByText("这条记录已经处理过了")).toBeNull();
+    await userEvent.click(button("重新读取"));
+    expect(await screen.findByLabelText("记录文字")).toBeTruthy();
+  });
+
+  it("从展会笔记打开，读取成功但列表读不懂：同样留着", async () => {
+    const good = {
+      id: "record-1",
+      content: ORIGINAL,
+      original_content: ORIGINAL,
+      capture_kind: "voice",
+      captured_at: "2026-03-12T08:58:00Z",
+    };
+    let items: unknown = [good];
+    api.mockImplementation(async () => ({ items, exhibition_timezone: "Europe/Berlin" }));
+    const user = userEvent.setup();
+    const view = render(<ReviewPage messageId="record-1" fromNotes />);
+    await screen.findByLabelText("记录文字");
+    await edit(user, EDITED);
+    items = undefined;
+    shell = { ...shell, current: { id: "fair-1" } };
+    view.rerender(<ReviewPage messageId="record-1" fromNotes />);
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(screen.queryByText("这条记录已经处理过了")).toBeNull();
+    expectEditable(EDITED);
+  });
+
   it("已经不在列表里、只改了归属：仍是整页“已经处理过了”", async () => {
     answer({ reads: ["ok", "gone"] });
     const { user, foreground } = await openPage();
@@ -206,7 +276,7 @@ describe("没能确认是否提交成功", () => {
     await edit(user, EDITED);
     await user.click(choice(NOTE));
     await user.click(button("文字没问题，开始整理"));
-    await screen.findByText("没能确认是否提交成功");
+    await screen.findByText("没能确认是否提交成功", { selector: ":not(h2)" });
     return { user, foreground };
   }
 
@@ -280,4 +350,38 @@ describe("没能确认是否提交成功", () => {
     expectLocked(EDITED);
     await act(async () => release());
   });
+});
+
+/** 刷新时浏览器会不会提示：发一个可取消的 beforeunload，看有没有被拦下。 */
+const reloadPrompts = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+
+it("提交成功后、下一页还没打开时刷新：不提示；用 replace 盖掉守卫条目，只跳一次", async () => {
+  answer({ submits: [{ records: [] }] });
+  const { user } = await openPage();
+  expect(reloadPrompts()).toBe(false);
+  await edit(user, EDITED);
+  expect(reloadPrompts()).toBe(true);
+  await user.click(button("文字没问题，开始整理"));
+  await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/inbox"));
+  expect(reloadPrompts()).toBe(false);
+  expect(replace).toHaveBeenCalledTimes(1);
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("离开面板开着时读到这条已经被处理：面板关掉，文字只读留着，刷新仍提示", async () => {
+  // jsdom 的 <dialog> 没有 close()。
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open");
+  };
+  answer({ reads: ["ok", "gone"] });
+  const { user, foreground } = await openPage();
+  await edit(user, EDITED);
+  await user.click(button("稍后"));
+  const panel = screen.getByText("改过的文字还没提交").closest("dialog")!;
+  expect(panel.hasAttribute("open")).toBe(true);
+  await foreground(2);
+  expect(panel.hasAttribute("open")).toBe(false);
+  expect(screen.getByText("这条记录已经处理过了")).toBeTruthy();
+  expectLocked(EDITED);
+  expect(reloadPrompts()).toBe(true);
 });
