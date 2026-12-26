@@ -517,6 +517,29 @@ def test_other_currency_codes_stay_under_the_acronym_rule():
         ("汇款", "You can pay by telegraphic transfer."),
         ("付款交单", "You can pay by D/P."),
         ("承兑交单", "You can pay by D/A."),
+        # 输入里的缩写后面可以有一个小写的 s。
+        ("LEDs", "We make LED lights."),
+        ("500 PCs", "You need 500 PC."),
+        ("两个 POs", "Thank you for your PO."),
+        # 缩写里的点不算，两边都一样；US 和 USA 是同一个国家。
+        ("USA", "You sell to the US."),
+        ("US", "You sell to the USA."),
+        ("U.S.", "You sell to the USA."),
+        ("U.S.A.", "You sell to the US."),
+        ("USA", "You sell to the U.S. market."),
+        ("美国", "You sell to the U.S.A."),
+        ("U.K.", "You sell to the UK."),
+        ("英国", "You sell to the U.K."),
+        ("U.A.E.", "You sell to the UAE."),
+        # LC、TT 和带斜线的是同一种付款方式。
+        ("L/C", "You can pay by LC."),
+        ("LC", "You can pay by L/C."),
+        ("LC", "We accept payment by L/C."),
+        ("信用证", "You can pay by LC."),
+        ("T/T", "You can pay by TT."),
+        ("TT", "You can pay by T/T."),
+        ("telegraphic transfer", "You can pay by T/T."),
+        ("telegraphic transfer", "You can pay by TT."),
     ],
 )
 def test_trade_acronyms_backed_by_chinese_wording_pass(record, text):
@@ -545,6 +568,21 @@ def test_trade_acronyms_backed_by_chinese_wording_pass(record, text):
         ("付款交单", "You can pay by D/A.", "payment"),
         ("承兑交单", "You can pay by D/P.", "payment"),
         ("付款方式待定", "You can pay by wire transfer.", "payment"),
+        ("电汇", "You can pay by LC.", "payment"),
+        ("信用证", "You can pay by TT.", "payment"),
+        ("玻璃瓶", "You can pay by LC.", "payment"),
+        # 只放过一个小写的 s，后面不能再有字母。
+        ("prices", "You need CE certification.", "acronym"),
+        ("LEDss", "We make LED lights.", "acronym"),
+        ("LEDsign", "We make LED lights.", "acronym"),
+        ("500 PCS", "We make PC sheets.", "acronym"),
+        # 加了点也要有依据。
+        ("玻璃瓶", "You sell to the U.S. market.", "acronym"),
+        ("英国", "You sell to the U.S.A.", "acronym"),
+        ("U.K.", "You sell to the US.", "acronym"),
+        # D/P、D/A 只认带斜线的写法。
+        ("付款交单", "You can pay by DP.", "acronym"),
+        ("承兑交单", "You can pay by DA.", "acronym"),
         # 单位只有紧跟在数字后面才不查。
         ("玻璃瓶", "We count in PCS.", "acronym"),
         ("玻璃瓶", "We accept payment by T/T.", "payment"),

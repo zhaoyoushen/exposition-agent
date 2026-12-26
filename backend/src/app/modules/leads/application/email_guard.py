@@ -88,7 +88,7 @@ CLAIMS = tuple(
             "payment",
             r"\bdeposits?\b|\bpayments?\b",
             r"付款|定金|账期|预付|信用证|电汇|汇款|deposit|payment|letter of credit|"
-            r"(?:wire|telegraphic) transfer|(?<![a-z])(?:t/t|tt|l/c|d/p|d/a)(?![a-z])",
+            r"(?:wire|telegraphic) transfer|(?<![a-z])(?:t/t|tt|l/c|lc|d/p|d/a)(?![a-z])",
         ),
         (
             "lead_time",
@@ -168,6 +168,10 @@ _RELATIVE = re.compile(
 )
 
 _ACRONYM = re.compile(r"\b[A-Z]{2,}\b")
+#: 单个字母用点隔开的缩写：U.S.、U.S.A.。
+_DOTTED = re.compile(r"(?<![A-Za-z])[A-Za-z](?:\.[A-Za-z])+(?![A-Za-z])\.?")
+#: 同一个国家的两种缩写，互相算依据。
+_SAME_ACRONYM = {"US": "USA?", "USA": "USA?"}
 #: 英文邮件里常见、输入里通常写中文的缩写，和能证明它的中文（架构师 2026-12-26，按真实记录再补）。
 #: 认证和机构（CE、FDA、ISO 等）故意不在表里：“需要认证”没有说是哪一种，输入里要有同样的字母。
 _ACRONYM_SOURCE = {
@@ -198,6 +202,7 @@ _WIRE = r"(?i:(?:wire|telegraphic)[ \t]+transfer)"
 _CREDIT = r"(?i:letter[ \t]+of[ \t]+credit)"
 #: (邮件里的付款方式, 输入里的依据)：各看各的，“电汇”不能写成 L/C（架构师 2026-12-26）。
 #: 由付款规则管，不算缩写。邮件里的缩写只认大写，输入里大小写都认。
+#: D/P、D/A 只认带斜线的写法：单独的 DP、DA 意思太多。
 _PAYMENT_METHODS = tuple(
     (
         re.compile(rf"(?<![A-Za-z])(?:{written})(?![A-Za-z])"),
@@ -205,7 +210,7 @@ _PAYMENT_METHODS = tuple(
     )
     for written, chinese, latin in (
         (rf"T/T|TT|{_WIRE}", "电汇|汇款", rf"T/T|TT|{_WIRE}"),
-        (rf"L/C|{_CREDIT}", "信用证", rf"L/C|LC|{_CREDIT}"),
+        (rf"L/C|LC|{_CREDIT}", "信用证", rf"L/C|LC|{_CREDIT}"),
         ("D/P", "付款交单", "D/P"),
         ("D/A", "承兑交单", "D/A"),
     )
@@ -396,7 +401,7 @@ def _read(subject: str, paragraphs: list[str], facts: EmailFacts) -> tuple[list[
 
 def _unknown_acronyms(letter: str, source: str) -> list[str]:
     """邮件里没有依据的缩写，按出现的先后，可能重复。币种、付款方式和数字后面的单位不在这里管。"""
-    letter = _currencies(letter)[0]
+    letter, source = _undotted(_currencies(letter)[0]), _undotted(source)
     for method, _ in _PAYMENT_METHODS:
         letter = method.sub(" ", letter)
     letter = _UNIT.sub(" ", letter)
@@ -449,7 +454,7 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
     for rule, claim, evidence in CLAIMS:
         found[rule] = bool(claim.search(letter.lower())) and not evidence.search(record.lower())
     found["payment"] = found["payment"] or any(
-        method.search(letter) and not evidence.search(record)
+        method.search(_undotted(letter)) and not evidence.search(_undotted(record))
         for method, evidence in _PAYMENT_METHODS
     )
     return [rule for rule, hit in found.items() if hit]
@@ -540,12 +545,19 @@ def _record_weekdays(value: str) -> set[int]:
     }
 
 
+def _undotted(text: str) -> str:
+    """缩写里的点不算：U.S. 就是 US。只给缩写和付款方式用，网址和句子的规则要看原文。"""
+    return _DOTTED.sub(lambda match: match[0].replace(".", ""), text)
+
+
 def _acronym_known(acronym: str, source: str) -> bool:
     """输入里有同样的缩写，旁边不能还有拉丁字母：price 不能证明 CE，“CE认证”“ISO9001”可以。
 
+    后面可以有一个小写的 s（LEDs 能证明 LED）。两边的点已由 ``_undotted`` 去掉。
     不用 ``\\b``：E 和“认”之间没有单词边界。
     """
     chinese = _ACRONYM_SOURCE.get(acronym, ())
-    return bool(re.search(rf"(?<![A-Za-z]){acronym}(?![A-Za-z])", source, re.I)) or any(
+    written = _SAME_ACRONYM.get(acronym, acronym)
+    return bool(re.search(rf"(?<![A-Za-z])(?i:{written})s?(?![A-Za-z])", source)) or any(
         words in source for words in chinese
     )
