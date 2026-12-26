@@ -86,8 +86,7 @@ CLAIMS = tuple(
         ("guarantee", r"\bguarant|\bwarrant", r"保证|质保|保修|guarant|warrant"),
         (
             "payment",
-            r"\bdeposits?\b|\bpayments?\b|\bletter of credit\b|"
-            r"\b(?:wire|telegraphic) transfer\b",
+            r"\bdeposits?\b|\bpayments?\b",
             r"付款|定金|账期|预付|信用证|电汇|汇款|deposit|payment|letter of credit|"
             r"(?:wire|telegraphic) transfer|(?<![a-z])(?:t/t|tt|l/c|d/p|d/a)(?![a-z])",
         ),
@@ -195,8 +194,22 @@ _ACRONYM_SOURCE = {
     "VAT": ("增值税", "含税"),
     "PDF": ("电子版", "电子档"),
 }
-#: 大写的付款方式：由付款规则管，不算缩写。小写的 tt 不算。
-_PAYMENT_TERM = re.compile(r"(?<![A-Za-z])(?:T/T|TT|L/C|D/P|D/A)(?![A-Za-z])")
+_WIRE = r"(?i:(?:wire|telegraphic)[ \t]+transfer)"
+_CREDIT = r"(?i:letter[ \t]+of[ \t]+credit)"
+#: (邮件里的付款方式, 输入里的依据)：各看各的，“电汇”不能写成 L/C（架构师 2026-12-26）。
+#: 由付款规则管，不算缩写。邮件里的缩写只认大写，输入里大小写都认。
+_PAYMENT_METHODS = tuple(
+    (
+        re.compile(rf"(?<![A-Za-z])(?:{written})(?![A-Za-z])"),
+        re.compile(rf"{chinese}|(?<![A-Za-z])(?:{latin})(?![A-Za-z])", re.I),
+    )
+    for written, chinese, latin in (
+        (rf"T/T|TT|{_WIRE}", "电汇|汇款", rf"T/T|TT|{_WIRE}"),
+        (rf"L/C|{_CREDIT}", "信用证", rf"L/C|LC|{_CREDIT}"),
+        ("D/P", "付款交单", "D/P"),
+        ("D/A", "承兑交单", "D/A"),
+    )
+)
 
 _CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5}
 _CN_DIGITS |= {"六": 6, "七": 7, "八": 8, "九": 9}
@@ -383,7 +396,10 @@ def _read(subject: str, paragraphs: list[str], facts: EmailFacts) -> tuple[list[
 
 def _unknown_acronyms(letter: str, source: str) -> list[str]:
     """邮件里没有依据的缩写，按出现的先后，可能重复。币种、付款方式和数字后面的单位不在这里管。"""
-    letter = _UNIT.sub(" ", _PAYMENT_TERM.sub(" ", _currencies(letter)[0]))
+    letter = _currencies(letter)[0]
+    for method, _ in _PAYMENT_METHODS:
+        letter = method.sub(" ", letter)
+    letter = _UNIT.sub(" ", letter)
     return [a for a in _ACRONYM.findall(letter) if not _acronym_known(a, source)]
 
 
@@ -431,10 +447,11 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
         or any(money.lower() not in record.lower() for money in other_dollars),
     }
     for rule, claim, evidence in CLAIMS:
-        claimed = claim.search(letter.lower()) or (
-            rule == "payment" and _PAYMENT_TERM.search(letter)
-        )
-        found[rule] = bool(claimed) and not evidence.search(record.lower())
+        found[rule] = bool(claim.search(letter.lower())) and not evidence.search(record.lower())
+    found["payment"] = found["payment"] or any(
+        method.search(letter) and not evidence.search(record)
+        for method, evidence in _PAYMENT_METHODS
+    )
     return [rule for rule, hit in found.items() if hit]
 
 
@@ -524,5 +541,11 @@ def _record_weekdays(value: str) -> set[int]:
 
 
 def _acronym_known(acronym: str, source: str) -> bool:
+    """输入里有同样的缩写，旁边不能还有拉丁字母：price 不能证明 CE，“CE认证”“ISO9001”可以。
+
+    不用 ``\\b``：E 和“认”之间没有单词边界。
+    """
     chinese = _ACRONYM_SOURCE.get(acronym, ())
-    return acronym.lower() in source.lower() or any(words in source for words in chinese)
+    return bool(re.search(rf"(?<![A-Za-z]){acronym}(?![A-Za-z])", source, re.I)) or any(
+        words in source for words in chinese
+    )

@@ -503,6 +503,20 @@ def test_other_currency_codes_stay_under_the_acronym_rule():
         ("电汇 30% 定金", "We agreed on a 30% deposit by T/T."),
         ("电汇 30% 定金", "We agreed on a 30% deposit by TT."),
         ("付款方式 t/t", "You will pay by wire transfer."),
+        # 缩写旁边没有拉丁字母就算；挨着中文和数字也算。
+        ("CE认证", "You need CE certification."),
+        ("要ce认证", "You need CE certification."),
+        ("ISO9001 证书", "You need an ISO certificate."),
+        ("PO 号 123", "Thank you for your PO."),
+        ("数量 500 个", "You need five hundred PCS."),
+        ("信用证付款", "We accept payment by L/C at sight."),
+        ("信用证付款", "We accept a letter of credit."),
+        ("T/T 或 L/C 都可以", "You can pay by T/T."),
+        ("T/T 或 L/C 都可以", "You can pay by L/C."),
+        ("付LC", "You can pay by L/C."),
+        ("汇款", "You can pay by telegraphic transfer."),
+        ("付款交单", "You can pay by D/P."),
+        ("承兑交单", "You can pay by D/A."),
     ],
 )
 def test_trade_acronyms_backed_by_chinese_wording_pass(record, text):
@@ -519,6 +533,18 @@ def test_trade_acronyms_backed_by_chinese_wording_pass(record, text):
         ("玻璃瓶", "You asked for the CIF price.", "acronym"),
         ("到岸价", "You asked for the FOB price.", "acronym"),
         ("玻璃瓶", "We will send the PI.", "acronym"),
+        # 缩写的字母在更长的单词里，不算依据。
+        ("price 5 元 per piece", "You need CE certification.", "acronym"),
+        ("shipping 时间", "We will send the PI.", "acronym"),
+        ("port 费用", "Thank you for your PO.", "acronym"),
+        ("customer 要样品", "We ship to the US.", "acronym"),
+        # 付款方式各看各的依据。
+        ("电汇 30% 定金", "You can pay by L/C.", "payment"),
+        ("电汇 30% 定金", "You can pay by letter of credit.", "payment"),
+        ("信用证", "You can pay by T/T.", "payment"),
+        ("付款交单", "You can pay by D/A.", "payment"),
+        ("承兑交单", "You can pay by D/P.", "payment"),
+        ("付款方式待定", "You can pay by wire transfer.", "payment"),
         # 单位只有紧跟在数字后面才不查。
         ("玻璃瓶", "We count in PCS.", "acronym"),
         ("玻璃瓶", "We accept payment by T/T.", "payment"),
