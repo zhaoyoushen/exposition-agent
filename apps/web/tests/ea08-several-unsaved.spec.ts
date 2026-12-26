@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { json, NOW } from "./support/shell-stub";
+import { FAIR, json, NOW, type Handler } from "./support/shell-stub";
 import {
   LEAD,
+  LEAD_CONVERSATION,
   leadDetail,
   panel,
   prepare,
@@ -40,13 +41,15 @@ test.beforeEach(async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     const w = window as unknown as { slowStop: boolean; letGo: () => void };
     w.slowStop = false;
-    const go = new Promise<void>((resolve) => (w.letGo = resolve));
+    // 每段慢的排一个，`letGo` 放行最早的那段。
+    const waiting: (() => void)[] = [];
+    w.letGo = () => waiting.shift()?.();
     const original = Object.getOwnPropertyDescriptor(MediaRecorder.prototype, "onstop")!;
     Object.defineProperty(MediaRecorder.prototype, "onstop", {
       ...original,
       set(this: MediaRecorder, handler: ((event: Event) => void) | null) {
         original.set!.call(this, (event: Event) => {
-          if (w.slowStop) void go.then(() => handler?.call(this, event));
+          if (w.slowStop) waiting.push(() => handler?.call(this, event));
           else handler?.call(this, event);
         });
       },
@@ -187,22 +190,68 @@ test("正在打字时前一段录音没存成：存下录音，打了一半的�
 });
 
 /*
- * 两条不在同一页（Designer）：第一条在客户详情、第二条在记录首页，或反过来。第一条没存成时用户正在记第二条，
+ * 两条不在同一页（Designer）：首页到客户、客户到首页、客户一到客户二（QA 的九格）。第一条没存成时用户正在记第二条，
  * 应用不能自己换页去第一条那里，那样第二条就断了或没了。
  */
-type Place = "lead" | "home";
-const url = (place: Place) => (place === "lead" ? new RegExp(`/leads/${LEAD}`) : /\/record$/);
-const targetOf = (place: Place) => ({ target: { kind: place === "lead" ? "lead" : "inbox" } });
+type Place = "home" | "lead" | "lead2";
+const LEAD2 = "1ead0000-0000-4000-8000-000000000002";
+const CONVERSATIONS: Record<Place, string> = {
+  home: "c0000000-0000-4000-8000-0000000000aa",
+  lead: LEAD_CONVERSATION,
+  lead2: "c0000000-0000-4000-8000-0000000000cc",
+};
+const NAMES: Record<Place, string> = { home: "首页", lead: "客户一", lead2: "客户二" };
+const PATHS: Record<Place, string> = {
+  home: "/record",
+  lead: `/leads/${LEAD}`,
+  lead2: `/leads/${LEAD2}`,
+};
+const url = (place: Place) => new RegExp(`${PATHS[place]}(\\?from=list)?$`);
 
 async function open(page: Page, place: Place) {
-  await pushRoute(page, place === "lead" ? `/leads/${LEAD}?from=list` : "/record");
+  await pushRoute(page, place === "home" ? PATHS.home : `${PATHS[place]}?from=list`);
   await expect(page).toHaveURL(url(place));
 }
 
 const recordButton = (page: Page, place: Place) =>
-  place === "lead" ? button(page, "录音") : page.getByRole("button", { name: /说一位客户/ });
+  place === "home" ? page.getByRole("button", { name: /说一位客户/ }) : button(page, "录音");
 const typeButton = (page: Page, place: Place) =>
-  place === "lead" ? button(page, "打字") : page.getByRole("button", { name: /打字记录/ });
+  place === "home" ? page.getByRole("button", { name: /打字记录/ }) : button(page, "打字");
+
+const setSlow = (page: Page, slow: boolean) =>
+  page.evaluate((value) => {
+    (window as unknown as { slowStop: boolean }).slowStop = value;
+  }, slow);
+const letGo = (page: Page) =>
+  page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+
+/** 服务器收到的记录：送到哪个会话（归给谁）、内容。 */
+type Sent = { conversation: string; body: Record<string, unknown> };
+
+/** 替身服务器：收下每个会话的转写和提交。 */
+function server(bodies: Record<string, unknown> = {}) {
+  const sent: Sent[] = [];
+  const known: Record<string, unknown> = {
+    [`/leads/${LEAD}`]: leadDetail(),
+    [`/leads/${LEAD2}`]: leadDetail({ id: LEAD2, conversation_id: CONVERSATIONS.lead2 }),
+    ...bodies,
+  };
+  const extra: Handler = async (route, method, p) => {
+    const conversation = p.match(/^\/conversations\/([^/]+)\/(.+)$/);
+    if (conversation && method === "POST") {
+      if (conversation[2] === "transient-transcription")
+        return json(route, { status: "succeeded", original_text: "Casa Brisa 的 Marco" });
+      if (conversation[2] === "messages") {
+        sent.push({ conversation: conversation[1], body: route.request().postDataJSON() });
+        return json(route, { id: `m${sent.length}` }, 201);
+      }
+    }
+    const body = known[`${method} ${p}`] ?? known[p];
+    if (!body) return false;
+    return json(route, typeof body === "function" ? await body() : body);
+  };
+  return { sent, extra };
+}
 
 /** 在 `first` 那一页录第一段，没写完就离开，到 `second` 那一页做 `next`，然后第一段没存成。 */
 async function failsFromElsewhere(
@@ -212,12 +261,9 @@ async function failsFromElsewhere(
   next: () => Promise<void>,
   bodies: Record<string, unknown> = {},
   staysOn: RegExp = url(second),
-) {
-  const known: Record<string, unknown> = { [`/leads/${LEAD}`]: leadDetail(), ...bodies };
-  await prepare(page, {
-    upload: false,
-    extra: (route, _method, p) => (known[p] ? json(route, known[p]) : false),
-  });
+): Promise<Sent[]> {
+  const { sent, extra } = server(bodies);
+  await prepare(page, { extra });
   await page.goto("/me");
   // 应用开始工作以后才能在应用内换页面。
   await expect(page.getByRole("link", { name: "公司背景与术语" })).toBeVisible();
@@ -228,30 +274,61 @@ async function failsFromElsewhere(
   await page.waitForTimeout(1200);
   await setFailWrites(page, true);
   await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
-  await page.evaluate(() => ((window as unknown as { slowStop: boolean }).slowStop = true));
+  await setSlow(page, true);
   await button(page, "说完了").click();
   await page.goBack();
   await expect(page).toHaveURL(/\/me$/);
-  await page.evaluate(() => ((window as unknown as { slowStop: boolean }).slowStop = false));
+  await setSlow(page, false);
   await open(page, second);
   await next();
-  await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+  await letGo(page);
   await expect(panel(page)).toBeVisible();
   // 以前约 1 秒后自己换页。
   await page.waitForTimeout(3000);
   await expect(page).toHaveURL(staysOn);
   await expect(panel(page)).toBeVisible();
+  expect(sent).toEqual([]);
+  return sent;
+}
+
+/** 服务器上正好两条，第一条归给第一页、第二条归给第二页，各是各的内容。 */
+async function expectBothSent(
+  sent: Sent[],
+  page: Page,
+  first: Place,
+  second: Place,
+  typed: boolean,
+) {
+  await expect.poll(() => sent.length, { timeout: 10_000 }).toBe(2);
+  await page.waitForTimeout(1000);
+  expect(sent).toHaveLength(2);
+  expect(await storedItems(page)).toHaveLength(0);
+  const [one, two] = [...sent].sort((a, b) =>
+    String(a.body.client_captured_at).localeCompare(String(b.body.client_captured_at)),
+  );
+  expect(one.conversation).toBe(CONVERSATIONS[first]);
+  expect(one.body).toMatchObject({ capture_kind: "voice", client_captured_at: NOW.toISOString() });
+  expect(two.conversation).toBe(CONVERSATIONS[second]);
+  expect(two.body).toMatchObject(
+    typed ? { capture_kind: "text", content: TEXT } : { capture_kind: "voice" },
+  );
+}
+
+async function recordSecond(page: Page, second: Place) {
+  await recordButton(page, second).click();
+  await expect(button(page, "说完了")).toBeEnabled();
+  await page.waitForTimeout(1200);
 }
 
 for (const [first, second] of [
   ["lead", "home"],
   ["home", "lead"],
+  ["lead", "lead2"],
 ] as const) {
-  const way =
-    first === "lead" ? "第一条在客户详情、第二条在首页" : "第一条在首页、第二条在客户详情";
+  const way = `第一条在${NAMES[first]}、第二条在${NAMES[second]}`;
 
-  test(`${way}，正在打第二条：不换页，字还在，两条都存下`, async ({ page }) => {
-    await failsFromElsewhere(page, first, second, async () => {
+  test(`${way}，正在打第二条：不换页，字还在，两条都到服务器`, async ({ page }) => {
+    const sent = await failsFromElsewhere(page, first, second, async () => {
       await typeButton(page, second).click();
       await page.getByLabel("记录内容").fill(TEXT);
     });
@@ -262,24 +339,11 @@ for (const [first, second] of [
     await button(page, "存下来").click();
     await expect(page.getByRole("dialog", { name: "打字记录" })).toHaveCount(0);
     await expect(page).toHaveURL(url(second));
-    const items = await storedItems(page);
-    expect(items).toHaveLength(2);
-    expect(items.find((item) => item.captureKind === "voice")).toMatchObject({
-      ...FIRST,
-      ...targetOf(first),
-    });
-    expect(items.find((item) => item.captureKind === "text")).toMatchObject({
-      text: TEXT,
-      ...targetOf(second),
-    });
+    await expectBothSent(sent, page, first, second, true);
   });
 
-  test(`${way}，正在录第二条：不换页，接着录，两条都存下`, async ({ page }) => {
-    await failsFromElsewhere(page, first, second, async () => {
-      await recordButton(page, second).click();
-      await expect(button(page, "说完了")).toBeEnabled();
-      await page.waitForTimeout(1200);
-    });
+  test(`${way}，正在录第二条：不换页，接着录，两条都到服务器`, async ({ page }) => {
+    const sent = await failsFromElsewhere(page, first, second, () => recordSecond(page, second));
     await setFailWrites(page, false);
     await button(page, "再存一次").click();
     await expect(panel(page)).toHaveCount(0);
@@ -288,23 +352,33 @@ for (const [first, second] of [
     await button(page, "说完了").click();
     await expect(button(page, "说完了")).toHaveCount(0);
     await expect(page).toHaveURL(url(second));
-    const items = await storedItems(page);
-    expect(items).toHaveLength(2);
-    expect(items.find((item) => item.durationMs === RECORDED_MS)).toMatchObject(targetOf(first));
-    expect(items.find((item) => item.durationMs === SECOND_MS)).toMatchObject(targetOf(second));
+    await expectBothSent(sent, page, first, second, false);
   });
 
-  test(`${way}，正在录的第二条结束以后：才带回第一条那一页`, async ({ page }) => {
-    await failsFromElsewhere(page, first, second, async () => {
-      await recordButton(page, second).click();
-      await expect(button(page, "说完了")).toBeEnabled();
-      await page.waitForTimeout(1200);
+  test(`${way}，第二条录完还在写：不换页，写完以后才带回，两条都到服务器`, async ({ page }) => {
+    const sent = await failsFromElsewhere(page, first, second, async () => {
+      await recordSecond(page, second);
+      await setSlow(page, true);
+      await button(page, "说完了").click();
     });
+    await setFailWrites(page, false);
+    await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS + SECOND_MS);
+    await letGo(page);
+    // 第二条存下了；第一条的面板一直在，约 1 秒后在它自己的那一页上。
+    await expect(page).toHaveURL(url(first), { timeout: 10_000 });
+    await expect(panel(page)).toBeVisible();
+    await expect(shownFor(page, "00:42")).toBeVisible();
+    await button(page, "再存一次").click();
+    await expect(panel(page)).toHaveCount(0);
+    await expectBothSent(sent, page, first, second, false);
+  });
+
+  test(`${way}，正在录的第二条也没存成：先带回第一条那一页，再到第二条那一页`, async ({ page }) => {
+    const sent = await failsFromElsewhere(page, first, second, () => recordSecond(page, second));
     await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS + SECOND_MS);
     await setVisibility(page, "hidden");
     await page.waitForTimeout(300);
     await setVisibility(page, "visible");
-    // 第二条也没存成，排在后面；没有正在记的了，回到第一条那一页。
     await expect(page).toHaveURL(url(first), { timeout: 10_000 });
     await page.waitForTimeout(1300);
     await expect(shownFor(page, "00:42")).toBeVisible();
@@ -314,12 +388,87 @@ for (const [first, second] of [
     await expect(page).toHaveURL(url(second), { timeout: 10_000 });
     await button(page, "再存一次").click();
     await expect(panel(page)).toHaveCount(0);
-    const items = byTime(await storedItems(page));
-    expect(items).toHaveLength(2);
-    expect(items[0]).toMatchObject({ ...FIRST, ...targetOf(first) });
-    expect(items[1]).toMatchObject({ ...SECOND, ...targetOf(second) });
+    await expectBothSent(sent, page, first, second, false);
   });
 }
+
+for (const how of ["打", "录"] as const)
+  test(`第一条是待处理的“改为打字”、正在首页${how}第二条：不换页，两条都到服务器`, async ({
+    page,
+  }) => {
+    const { sent, extra } = server();
+    let silent = true;
+    await prepare(page, {
+      extra: (route, method, p) =>
+        silent && p.endsWith("/transient-transcription")
+          ? json(route, { status: "succeeded", original_text: "" })
+          : silent && p.endsWith("/messages")
+            ? json(route, { error: { code: "DOWN", message: "", retryable: true } }, 503)
+            : extra(route, method, p),
+    });
+    await page.goto("/record");
+    await startRecording(page);
+    await button(page, "说完了").click();
+    await expect.poll(async () => (await storedItems(page))[0]?.state).toBe("transcribe_failed");
+    silent = false;
+    const inbox = page.getByRole("navigation").getByRole("link", { name: /^待处理/ });
+    await inbox.click();
+    await button(page, "改为打字").click();
+    await page.getByLabel("记录内容").fill("第一条的字");
+    await setFailWrites(page, true);
+    // 写得慢：先占住手机存储，写入排在后面。
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const w = window as unknown as { letGo: () => void };
+          let held = true;
+          w.letGo = () => (held = false);
+          const open = indexedDB.open("ea-device");
+          open.onsuccess = () => {
+            const tx = open.result.transaction(["items", "chunks"], "readwrite");
+            tx.oncomplete = () => open.result.close();
+            const again = () => {
+              if (held) tx.objectStore("items").count().onsuccess = again;
+            };
+            again();
+            resolve();
+          };
+        }),
+    );
+    await button(page, "存下来").click();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/record$/);
+    const typing = page.getByRole("dialog", { name: "打字记录" });
+    await expect(typing).toHaveCount(0);
+    await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
+    if (how === "打") {
+      await typeButton(page, "home").click();
+      await page.getByLabel("记录内容").fill(TEXT);
+    } else await recordSecond(page, "home");
+    await letGo(page);
+    await expect(page.getByText(/^没存进手机。/)).toBeVisible();
+    await page.waitForTimeout(3000);
+    await expect(page).toHaveURL(/\/record$/);
+    // 外壳的那一屏在最上面。
+    await expect(page.locator("textarea").last()).toHaveValue("第一条的字");
+    await setFailWrites(page, false);
+    await button(page, "存下来").last().click();
+    await expect(page.getByText(/^没存进手机。/)).toHaveCount(0);
+    if (how === "打") {
+      await expect(page.getByLabel("记录内容")).toHaveValue(TEXT);
+      await button(page, "存下来").click();
+      await expect(typing).toHaveCount(0);
+    } else {
+      await button(page, "说完了").click();
+      await expect(button(page, "说完了")).toHaveCount(0);
+    }
+    await expect.poll(() => sent.length, { timeout: 10_000 }).toBe(2);
+    await page.waitForTimeout(1000);
+    expect(sent.map(({ body }) => body.content).sort()).toEqual(
+      ["第一条的字", how === "打" ? TEXT : "Casa Brisa 的 Marco"].sort(),
+    );
+    expect(await storedItems(page)).toHaveLength(0);
+  });
 
 /* 同一条规则也管这两处：改到一半的客户草稿、待处理里改到一半的文字。 */
 test("第一条没存成时正在改客户的草稿：不换页，改动还在，后退照常先问", async ({ page }) => {
@@ -393,3 +542,94 @@ test("第一条没存成时正在核对页改文字：不换页，改动还在",
   await expect(panel(page)).toHaveCount(0);
   await expect(text).toHaveValue(TEXT);
 });
+
+/* 设置表单也一样：改到一半不换页；保存成功以后才带回。 */
+const TEAM = {
+  id: "7ea70000-0000-4000-8000-000000000001",
+  name: "展位团队",
+  company_name: "",
+  company_background: "",
+  product_glossary: "",
+  updated_at: "2026-02-01T08:00:00Z",
+  can_edit: true,
+};
+const EXHIBITION = {
+  id: FAIR,
+  name: "法兰克福春季家居展",
+  timezone: "Europe/Berlin",
+  start_date: "2026-03-11",
+  end_date: "2026-03-14",
+  default_owner_name: null,
+  can_edit: true,
+};
+const FORMS = [
+  {
+    form: "公司背景与术语",
+    path: "/me/company",
+    label: "公司英文名",
+    api: "/team",
+    body: TEAM,
+    saved: { ...TEAM, company_name: "Nordwind" },
+    save: "保存",
+  },
+  {
+    form: "展会设置",
+    path: `/me/exhibitions/${FAIR}`,
+    label: "默认负责人",
+    api: `/exhibitions/${FAIR}`,
+    body: EXHIBITION,
+    saved: { ...EXHIBITION, default_owner_name: "Nordwind" },
+    save: "保存设置",
+  },
+  { form: "新建展会", path: "/me/exhibitions/new", label: "展会名称" },
+];
+
+for (const { form, path, label, api, body, saved, save } of FORMS) {
+  const at = new RegExp(`${path}$`);
+  const known = api ? { [`GET ${api}`]: body } : {};
+
+  test(`第一条没存成时正在改“${form}”：不换页，改动还在`, async ({ page }) => {
+    const field = page.getByLabel(label);
+    await failsFromElsewhere(
+      page,
+      "home",
+      "home",
+      async () => {
+        await pushRoute(page, path);
+        await field.fill("Nordwind");
+      },
+      known,
+      at,
+    );
+    await setFailWrites(page, false);
+    await button(page, "再存一次").click();
+    await expect(panel(page)).toHaveCount(0);
+    await expect(field).toHaveValue("Nordwind");
+    await expect(page).toHaveURL(at);
+  });
+
+  if (!api || !save) continue;
+  test(`“${form}”正在保存时第一条没存成：保存成功以后才带回`, async ({ page }) => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const sent = await failsFromElsewhere(
+      page,
+      "home",
+      "home",
+      async () => {
+        await pushRoute(page, path);
+        await page.getByLabel(label).fill("Nordwind");
+        await button(page, save).click();
+      },
+      { ...known, [`PATCH ${api}`]: () => answered.then(() => saved) },
+      at,
+    );
+    answer();
+    await expect(page).toHaveURL(/\/record$/, { timeout: 10_000 });
+    await expect(panel(page)).toBeVisible();
+    await setFailWrites(page, false);
+    await button(page, "再存一次").click();
+    await expect(panel(page)).toHaveCount(0);
+    await expect.poll(() => sent.length).toBe(1);
+  });
+}
