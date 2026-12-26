@@ -30,6 +30,36 @@ export function takeLogoutOutcome(): LogoutOutcome | null {
   return outcome;
 }
 
+/** 验证码和密码相关请求的时限（EA-SEC-06）。注册、发送时服务器要先把邮件交给邮件服务，所以比业务接口长。 */
+export const AUTH_TIMEOUT_MS = 15_000;
+/** 超时的错误文字：auth-js 会把 fetch 的错误信息原样放进 AuthRetryableFetchError，页面据此区分超时和断网。 */
+export const AUTH_TIMED_OUT = "auth request timed out";
+
+function isCodeRequest(url: string, method = "GET"): boolean {
+  return (
+    /\/auth\/v1\/(verify|resend|recover|signup)(\?|$)/.test(url) ||
+    (method.toUpperCase() === "PUT" && /\/auth\/v1\/user(\?|$)/.test(url))
+  );
+}
+
+/** 到时限就真的中止请求：不能只在页面上放弃等待，否则迟到的回应会在页面说“没能确认”之后让人登录。 */
+async function fetchWithLimit(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, AUTH_TIMEOUT_MS);
+  init?.signal?.addEventListener("abort", () => controller.abort());
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    throw timedOut ? new Error(AUTH_TIMED_OUT) : error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * 给 Supabase 用的 fetch：只对退出请求（`/auth/v1/logout`）加时限、记下原始结果。auth-js 把 5xx
  * 和网络失败都归成“可重试的 fetch 错误”，分不清“服务器回答了 500”和“根本没回应”，所以在这里看原始结果
@@ -41,6 +71,7 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
   // 联网后那一次重试会带着旧账号的刷新令牌发出去。正常的刷新一定有存着的会话，不受影响。
   if (/\/auth\/v1\/token\?(.*&)?grant_type=refresh_token/.test(url) && !hasStoredSession())
     throw new TypeError("signed out: refresh not sent");
+  if (isCodeRequest(url, init?.method)) return fetchWithLimit(input, init);
   if (!/\/auth\/v1\/logout(\?|$)/.test(url)) return fetch(input, init);
   const controller = new AbortController();
   let timedOut = false;
@@ -66,6 +97,27 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
  * （见 `signOutWithStatus`）。改成固定名字之后，测试栈上已登录的人要重新登录一次。
  */
 export const AUTH_STORAGE_KEY = "ea-auth-session";
+
+/**
+ * auth-js 存 PKCE code verifier 的键（EA-SEC-06）。2.116.0 有三种：`<键>-code-verifier`（最近一次）、
+ * `<键>-flow-<编号>-code-verifier`（每次注册、找回密码、重新发送各一个）、`<键>-flows-code-verifier`（编号索引）。
+ */
+function isVerifierKey(key: string): boolean {
+  return key.startsWith(`${AUTH_STORAGE_KEY}-`) && key.endsWith("-code-verifier");
+}
+
+/**
+ * 退出时删掉所有 verifier。按键名删，不看 auth-js 的索引：两个标签页同时发起时索引会漏掉一个
+ * （auth-js 源码 `storePKCEVerifier` 的说明），离线退出时 auth-js 根本没机会清。
+ */
+export function removeStoredVerifiers(storage: Storage | undefined = safeLocalStorage()): void {
+  if (!storage) return;
+  try {
+    for (const key of Object.keys(storage)) if (isVerifierKey(key)) storage.removeItem(key);
+  } catch {
+    // 存储读写不了：verifier 单独不能登录，不影响退出。
+  }
+}
 
 /** supabase-js 默认存储键（改成固定键之前用的）：`sb-<主机名第一段>-auth-token`，PKCE 时还有 `-code-verifier`。 */
 const LEGACY_AUTH_KEY = /^sb-.+-auth-token(-code-verifier)?$/;
@@ -120,7 +172,10 @@ export function getSupabase(): SupabaseClient {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: true,
+      // EA-SEC-06：任何页面都不从地址里读登录凭证（implicit 的 #access_token、PKCE 的 ?code= 都不读）。
+      // 注册确认和找回密码只用邮件里的验证码（verifyOtp）。
+      flowType: "pkce",
+      detectSessionInUrl: false,
       storageKey: AUTH_STORAGE_KEY,
     },
     global: { fetch: authFetch },
@@ -130,7 +185,6 @@ export function getSupabase(): SupabaseClient {
 
 export function authMessage(message: string): string {
   if (message.includes("Invalid login")) return "邮箱或密码不正确。";
-  if (message.includes("Email not confirmed")) return "请先打开验证邮件确认邮箱。";
   if (/rate|security purposes/i.test(message)) return "操作较频繁，请稍后重试。";
   if (/already registered/i.test(message)) return "此邮箱已注册，请直接登录。";
   return "操作未完成，请检查输入和认证服务后重试。";

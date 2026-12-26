@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import html
 import importlib.util
 import io
 import json
@@ -483,8 +482,8 @@ def mailpit_count(status: dict[str, str], email: str) -> int | None:
     return response.json()["messages_count"]
 
 
-def confirmation_link(status: dict[str, str], email: str) -> str | None:
-    """从 Mailpit 取发给该邮箱的确认邮件里的 verify 链接；没有 Mailpit 时返回 None。"""
+def confirmation_code(status: dict[str, str], email: str) -> str | None:
+    """从 Mailpit 取发给该邮箱的 6 位注册验证码（EA-SEC-06）；没有 Mailpit 时返回 None。"""
     url = status.get("MAILPIT_URL") or status.get("INBUCKET_URL")
     if not url:
         return None
@@ -496,9 +495,11 @@ def confirmation_link(status: dict[str, str], email: str) -> str | None:
     message_id = found.json()["messages"][0]["ID"]
     message = httpx.get(f"{base}/api/v1/message/{message_id}", timeout=10, trust_env=False)
     message.raise_for_status()
-    match = re.search(r"https?://\S+/auth/v1/verify\?[^\s\")<>]+", message.json()["Text"])
-    assert match, "confirmation email has no verify link"
-    return html.unescape(match.group(0))
+    text = message.json()["Text"]
+    assert "/auth/v1/verify" not in text, "confirmation email still has a verify link"
+    match = re.search(r"\b\d{6}\b", text)
+    assert match, "confirmation email has no six-digit code"
+    return match.group(0)
 
 
 @pytest.mark.skipif(os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local opt-in")
@@ -543,12 +544,11 @@ def test_confirm_command_against_local_supabase(local_stack):
         after = auth.post("/token?grant_type=password", json={"email": email, "password": password})
         assert after.status_code == 200, after.text
 
-        # 文档说：命令运行后，确认邮件里的链接不再有效（不会再登录任何人）。
-        if link := confirmation_link(status, email):
-            clicked = httpx.get(link, follow_redirects=False, timeout=10, trust_env=False)
-            location = clicked.headers.get("location", "")
-            assert "access_token" not in location
-            assert "error" in location, (clicked.status_code, location.split("#")[0])
+        # 文档说：命令运行后，确认邮件里的验证码不再有效（不会再登录任何人）。
+        if code := confirmation_code(status, email):
+            used = auth.post("/verify", json={"email": email, "token": code, "type": "signup"})
+            assert used.status_code == 403, used.status_code
+            assert "access_token" not in used.text
 
         # 2. 再次运行：已确认，退出码 0。
         again = run_script(email)

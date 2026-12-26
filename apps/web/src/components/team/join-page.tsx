@@ -2,10 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
+import { CodeStep } from "@/components/auth/code-step";
 import { useAuth } from "@/components/auth-provider";
+import { PublicFrame } from "@/components/public-frame";
+import { FlashNotice } from "@/components/shell/flash-notice";
 import { setFlashNotice } from "@/lib/flash-notice";
 import { forgetJoins, pendingJoin, startJoin, type JoinResult } from "@/lib/join-in-flight";
-import { clearSignup, peekSignup, setPrefillEmail, subscribeSignup } from "@/lib/pending-signup";
+import {
+  clearSignup,
+  peekSignup,
+  setPrefillEmail,
+  setSignupFinishing,
+  subscribeSignup,
+} from "@/lib/pending-signup";
 import { signOutThisDevice } from "@/lib/sign-out";
 import { getSupabase } from "@/lib/supabase";
 import {
@@ -17,7 +26,7 @@ import {
   type InviteCheck,
   type InviteRejection,
 } from "@/lib/team-api";
-import { JoinView, type AwaitingBanner, type JoinLocal, type JoinViewState } from "./join-view";
+import { JoinView, type JoinLocal, type JoinViewState } from "./join-view";
 import { DeviceQueueProvider, useOptionalDeviceQueue } from "../device/device-queue";
 import { LogoutSheet } from "../device/logout-flow";
 
@@ -43,7 +52,7 @@ type CheckContext = "open" | "after-unclear" | "decline-after-unclear";
  * /join 的流程控制（EA-03b）：
  *
  * 1. 读取链接 `#t=` 片段里的令牌 → 存进本标签页 sessionStorage 并从地址栏去掉；
- * 2. 未登录：显示 15-14；从邀请页注册、需要确认邮箱时显示 15-15（邮箱和密码只在内存里）；
+ * 2. 未登录：显示 15-14；从邀请页注册、需要确认邮箱时由 JoinPage 显示输入验证码 15-15（邮箱和密码只在内存里）；
  * 3. 已登录：只调用**预览**（/invites/preview），显示确认页；**只有用户点“加入”才调用接受**，
  *    不自动接受、不加“已确认”参数（架构师约束 3）；
  * 4. 接受返回 200、404、两种 409 直接按结果显示；其余（没有回应、超时、任何 5xx）结果不明确，
@@ -61,28 +70,54 @@ type CheckContext = "open" | "after-unclear" | "decline-after-unclear";
  */
 export function JoinPage() {
   const { session } = useAuth();
+  const router = useRouter();
   const userId = session?.user.id ?? null;
+  // 15-15：从邀请页注册后输入验证码。放在按账号重建的 JoinFlow 外面：验证通过的那一刻账号就变了，
+  // 放在里面会被重建，来不及把密码设成用户刚填的那个。
+  const held = useSyncExternalStore(subscribeSignup, peekSignup, () => null);
+  const entering = held !== null && (!session || held.finishing === true);
   return (
-    <DeviceQueueProvider
-      key={userId ?? "signed-out"}
-      base={userId ? { userId, teamId: "", teamName: "", epoch: "", exhibition: null } : null}
-    >
-      <JoinFlow />
-    </DeviceQueueProvider>
+    <>
+      {entering ? (
+        <PublicFrame>
+          <CodeStep
+            key={held.email}
+            kind="signup"
+            email={held.email}
+            password={held.password}
+            recent={held.recent}
+            onFinishing={setSignupFinishing}
+            // 清掉内存里的邮箱和密码；已经登录，JoinFlow 接着核对邀请。
+            onDone={clearSignup}
+            onChangeEmail={() => {
+              setPrefillEmail(held.email);
+              clearSignup();
+              router.push("/register?next=/join");
+            }}
+            onLogin={() => router.push("/login?next=/join")}
+          />
+        </PublicFrame>
+      ) : null}
+      <DeviceQueueProvider
+        key={userId ?? "signed-out"}
+        base={userId ? { userId, teamId: "", teamName: "", epoch: "", exhibition: null } : null}
+      >
+        <JoinFlow paused={entering} />
+      </DeviceQueueProvider>
+      {/* 从邀请页去找回密码，改好以后直接回到这里：“密码已经改好”在这一页显示。 */}
+      <FlashNotice />
+    </>
   );
 }
 
-function JoinFlow() {
+/** `paused`：正在输入验证码。照样听地址栏里的新邀请链接，但不显示、不核对。 */
+function JoinFlow({ paused }: { paused: boolean }) {
   const router = useRouter();
   const { session, loading } = useAuth();
-  const held = useSyncExternalStore(subscribeSignup, peekSignup, () => null);
   // undefined：还没读过地址栏和 sessionStorage；null：没有令牌。
   const [token, setToken] = useState<string | null | undefined>(undefined);
   // 已登录后的流程状态；null 表示还没开始核对。
   const [flow, setFlow] = useState<JoinViewState | null>(null);
-  const [awaiting, setAwaiting] = useState<{ busy: boolean; banner?: AwaitingBanner }>({
-    busy: false,
-  });
   // 这一轮核对针对的是谁、哪个令牌：账号或令牌变了（例如另一个标签页换了账号）就重新核对。
   const checkedFor = useRef<string | null>(null);
   // 防连点：接受请求在路上时，第二次点击不再发请求（第 9 条）。
@@ -335,14 +370,14 @@ function JoinFlow() {
     }
   }, [loading, userId]);
   useEffect(() => {
-    if (loading || !userId) return;
+    if (loading || !userId || paused) return;
     clearSignup();
     if (!token) return;
     const key = `${userId}:${token}`;
     if (checkedFor.current === key) return;
     checkedFor.current = key;
     void check(token, "open");
-  }, [loading, userId, token, check]);
+  }, [loading, userId, paused, token, check]);
 
   // 退出（换一个账号）后重置流程，下次登录重新核对。
   useEffect(() => {
@@ -480,15 +515,14 @@ function JoinFlow() {
     loading || token === undefined
       ? { kind: "opening" }
       : !session
-        ? held
-          ? { kind: "awaiting-email", email: held.email, ...awaiting }
-          : { kind: "signed-out" }
+        ? { kind: "signed-out" }
         : !token
           ? flow && flow.kind !== "checking"
             ? flow
             : { kind: "no-token" }
           : (flow ?? { kind: "checking" });
 
+  if (paused) return null;
   return (
     <>
       <JoinView
@@ -532,31 +566,6 @@ function JoinFlow() {
           setJoinNotice(null);
           await getSupabase().auth.signOut({ scope: "local" });
         }}
-        onConfirmedLogin={async () => {
-          if (!held || awaiting.busy) return;
-          setAwaiting({ busy: true });
-          try {
-            const { error } = await getSupabase().auth.signInWithPassword({
-              email: held.email,
-              password: held.password,
-            });
-            if (error) {
-              setAwaiting({ busy: false, banner: loginBanner(error) });
-              return;
-            }
-            // 登录成功：立即清掉内存里的邮箱和密码；会话由 AuthProvider 收到后进入核对。
-            clearSignup();
-            setAwaiting({ busy: false });
-          } catch {
-            setAwaiting({ busy: false, banner: { kind: "error", reason: "network" } });
-          }
-        }}
-        onReRegister={() => {
-          if (!held) return;
-          setPrefillEmail(held.email);
-          clearSignup();
-          router.push("/register?next=/join");
-        }}
       />
       {switchWithLocal ? (
         <LogoutSheet
@@ -575,21 +584,4 @@ function JoinFlow() {
       ) : null}
     </>
   );
-}
-
-/** 15-15 点“我已确认，登录”被拒绝时的横幅：未确认（黄）、登录被拒绝（红，带“去登录”）、连接出错。 */
-export function loginBanner(error: {
-  code?: string;
-  message?: string;
-  status?: number;
-  name?: string;
-}): AwaitingBanner {
-  const message = error.message ?? "";
-  if (error.code === "email_not_confirmed" || /Email not confirmed/i.test(message))
-    return { kind: "unconfirmed" };
-  if (error.code === "invalid_credentials" || /Invalid login/i.test(message))
-    return { kind: "rejected" };
-  const reason: FailureReason =
-    error.name === "AuthRetryableFetchError" || !error.status ? "network" : "server";
-  return { kind: "error", reason };
 }
