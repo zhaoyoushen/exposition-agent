@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import path from "node:path";
 import { FAIR, json, NOW, stub, type Handler } from "./shell-stub";
 
 /*
@@ -105,3 +106,36 @@ export const storedItems = (page: Page) =>
         };
       }),
   );
+
+const SHOT_DIR = path.resolve(__dirname, "../../../../docs/ux/screenshots/m1-recording-holder");
+
+/** SHELL_SCREENSHOTS=1 时 360×640、390×844 各截一张。 */
+export async function shoot(page: Page, name: string) {
+  if (!process.env.SHELL_SCREENSHOTS) return;
+  const original = page.viewportSize();
+  for (const [width, height] of [
+    [360, 640],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(SHOT_DIR, `${name}-${width}x${height}.png`) });
+  }
+  if (original) await page.setViewportSize(original);
+}
+
+/** 像别的标签页换了登录：auth-js 用 BroadcastChannel 通知这一页。`user` 为 null 是登录过期。 */
+export const signInAs = (page: Page, user: string | null) =>
+  page.evaluate((id) => {
+    const w = window as unknown as { original?: string };
+    w.original ??= localStorage.getItem("ea-auth-session")!;
+    const session = JSON.parse(w.original);
+    if (id && id !== "same") session.user.id = id;
+    if (id) localStorage.setItem("ea-auth-session", JSON.stringify(session));
+    else localStorage.removeItem("ea-auth-session");
+    const channel = new BroadcastChannel("ea-auth-session");
+    channel.postMessage(
+      id ? { event: "SIGNED_IN", session } : { event: "SIGNED_OUT", session: null },
+    );
+    channel.close();
+  }, user);

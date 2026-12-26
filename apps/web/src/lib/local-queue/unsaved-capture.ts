@@ -1,17 +1,17 @@
 /**
- * 没存进手机的那一份采集内容（M1 item 197）：手机存储拒绝写入时，录音只剩内存里这一份。
+ * 没存进手机的那一份采集内容（M1 item 197）：手机存储拒绝写入时，录音或打的字只剩内存里这一份。
  *
- * 它属于整个应用，不属于录音那一页：一次后退好几步会把录音页卸载，放在组件里的录音就跟着没了。
+ * 它属于整个应用，不属于录音那一页：一次后退好几步会把那一页卸载，放在组件里的内容就跟着没了。
  * 所以放在模块变量里，和同步引擎一样每个页面（文档）一份。界面在 `record/unsaved-capture-host.tsx`。
  *
  * .NET 类比：像注册成 Singleton 的状态服务，加一个 `Changed` 事件；React 组件用 `useUnsaved()` 订阅。
  * 区别是它只活在这个标签页的内存里，刷新或关掉就没有了，所以存着东西时用浏览器自带的离开确认拦一下。
  *
  * 只有这几种情况会清空：
- * - 存进了手机队列（`finishUnsaved`）：再存成功，或从面板进的打字页把文字存下了；
+ * - 存进了手机队列（`finishUnsaved`）：录音再存成功，或打的字存下了；
  * - 用户确认放弃（`discardUnsaved`）；
  * - 登录的账号不再是它的主人（`dropUnsavedOfOthers`），或主动退出登录（`forgetUnsaved`）。
- * 点“改为打字”只是换个界面，不清空。
+ * 点“改为打字”只是换个界面，不清空。从面板进的打字页也没存成时，录音和文字都留着（`typed`）。
  */
 import { useSyncExternalStore } from "react";
 import { deleteItems } from "./store";
@@ -23,23 +23,32 @@ type UnsavedBase = {
   context: CaptureContext;
   /** 开始采集时所在的页面（路径加查询参数）：离开了要带回这里。 */
   path: string;
+};
+
+export type UnsavedRecording = UnsavedBase & {
+  kind: "voice";
   exhibitionName: string;
   /** 存储里可能留着的半截草稿；存成或放弃时一起删掉。 */
   draftId: string | null;
   /** 首次保存时间（毫秒）：再存多少次都不变。 */
   firstSavedAt: number;
-};
-
-export type UnsavedRecording = UnsavedBase & {
-  kind: "voice";
   audio: Blob;
   durationMs: number;
   /** 录音是被打断的（切后台、来电），存成后的提示不同。 */
   interrupted: boolean;
+  /** 从面板进的打字页没存成的文字；没有失败过是 null。 */
+  typed: string | null;
+};
+
+export type UnsavedText = UnsavedBase & {
+  kind: "text";
+  typed: string;
+  /** 待处理里的“改为打字”：文字代替这条录音。 */
+  replaceItemId: string | null;
 };
 
 /** 以后加别的种类（名片照片，EA-09）时在这里加一个分支。 */
-export type UnsavedCapture = UnsavedRecording;
+export type UnsavedCapture = UnsavedRecording | UnsavedText;
 
 /** 存成以后告诉页面的结果，形状和录音页自己存成时一样。 */
 export type UnsavedSaved = {
@@ -85,9 +94,28 @@ export function holdUnsaved(capture: UnsavedCapture): void {
   set(capture);
 }
 
-/** 内容已经写进手机队列（事务完成之后才能调用）：清空，再通知页面出“已存到手机”。 */
-export function finishUnsaved(capture: UnsavedCapture, done: UnsavedSaved): void {
+/**
+ * 记住没存成的文字，之后每改一次调用一次。直接改这一份、不通知订阅者：正在打字的界面自己有最新的字，
+ * 这里只给它以后重新挂载时用。`null`：用户放弃了面板后面那一页打的字。
+ */
+export function keepTyped(capture: UnsavedText, text: string): void;
+export function keepTyped(capture: UnsavedRecording, text: string | null): void;
+export function keepTyped(capture: UnsavedCapture, text: string | null): void {
+  (capture as { typed: string | null }).typed = text;
+}
+
+/** 半截录音草稿的 ID：外壳转正草稿时要跳过它。 */
+export function unsavedDraftId(): string | null {
+  return held?.kind === "voice" ? held.draftId : null;
+}
+
+/**
+ * 内容已经写进手机队列（事务完成之后才能调用）：清空，再通知页面出“已存到手机”。
+ * `done` 为 null：不用提示（待处理里的“改为打字”，和直接存成时一样）。
+ */
+export function finishUnsaved(capture: UnsavedCapture, done: UnsavedSaved | null): void {
   if (held === capture) set(null);
+  if (!done) return;
   for (const listener of [...savedListeners]) listener(capture, done);
 }
 
@@ -100,8 +128,8 @@ export function onUnsavedSaved(
 
 /** 删掉半截草稿，免得下次打开当成“被打断的录音”。存储还坏着时删不掉，忽略。 */
 export async function deleteUnsavedDraft(capture: UnsavedCapture): Promise<void> {
+  if (capture.kind !== "voice" || !capture.draftId) return;
   const { draftId, context } = capture;
-  if (!draftId) return;
   await deleteItems(context.ownerUserId, (item) => item.id === draftId).catch(() => undefined);
 }
 
@@ -113,7 +141,7 @@ export async function discardUnsaved(): Promise<void> {
   await deleteUnsavedDraft(capture);
 }
 
-/** 换了账号：上一个账号的录音不能留给下一个人。它在存储里的半截草稿属于它自己，不动。 */
+/** 换了账号：上一个账号的内容不能留给下一个人。它在存储里的半截草稿属于它自己，不动。 */
 export function dropUnsavedOfOthers(userId: string): void {
   if (held && held.context.ownerUserId !== userId) set(null);
 }

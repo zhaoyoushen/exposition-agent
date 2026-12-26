@@ -11,7 +11,7 @@
  *
  * 录音写入手机失败时，这里把它交给 `unsaved-capture.ts` 就结束：面板、再存、改为打字都在外壳里的
  * `UnsavedCaptureHost`，这一页怎么离开录音都不丢。之后存成了，当时在屏幕上的 `CaptureFlow` 再收到
- * 一次 `onDone({ kind: "saved" })`，照常出“已存到手机”。
+ * 一次 `onDone({ kind: "saved" })`，照常出“已存到手机”。打的字没存成也一样交出去。
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { dataUseNotice, type DataFlow } from "@/content/data-use-notice";
@@ -237,6 +237,7 @@ function RecordingScreen({
         interrupted: reason === "interrupted",
         path: path.current,
         exhibitionName,
+        typed: null,
       });
       onDone({ kind: "cancelled" });
     },
@@ -297,26 +298,47 @@ function RecordingScreen({
   );
 }
 
+/** 外壳里的打字屏（`UnsavedCaptureHost`）：内容由应用保管，这个界面不自己决定去哪。 */
+export type HeldTyping = {
+  /** 上次没存成的文字，一打开就在框里，并显示失败那一行；没有失败过是 null。 */
+  failedText: string | null;
+  /** 后面还有一段没存进手机的录音：✕ 的确认里说明录音还在。 */
+  hasRecording: boolean;
+  /** 存下来；失败时抛出。 */
+  save: (text: string) => Promise<void>;
+  /** 存失败时和之后每次修改时调用。 */
+  keep: (text: string) => void;
+  /** 点 ✕（有字时确认放弃之后）。 */
+  leave: () => void;
+};
+
 export function TypingScreen({
   target,
   replaceItemId,
-  behindIt,
+  held,
   onDone = () => undefined,
 }: {
   target: ItemTarget;
   /** “改为打字”：打的字代替这条录音（首次保存时间不变）。 */
   replaceItemId?: string;
-  /**
-   * 从“这段录音没存进手机”面板进来的：后面还有一段录音。存下来由 `save` 负责（失败时抛出），
-   * ✕ 和浏览器后退走同一条路，回到面板（Designer 2026-12-25）。给了它就不会调用 `onDone`。
-   */
-  behindIt?: { save: (text: string) => Promise<void>; onBack: () => void };
+  /** 给了它就不会调用 `onDone`。 */
+  held?: HeldTyping;
   onDone?: (done: CaptureDone) => void;
 }) {
   const queue = useDeviceQueue();
-  const [text, setText] = useState("");
+  // 只在挂载时读一次：之后框里的字才是最新的，`keep` 跟着它走。
+  const [startedFailed] = useState(() => (held?.failedText ?? null) !== null);
+  const [text, setText] = useState(() => held?.failedText ?? "");
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState(startedFailed);
+  // 存的途中还能接着打字、也可能已经离开这一页：失败时要交出去的是最后的字，和打字时所在的页面。
+  const latest = useRef(text);
+  const path = useRef("");
+  useEffect(() => {
+    path.current = window.location.pathname + window.location.search;
+  }, []);
+  // 失败过一次以后，每次修改都要记住。
+  const everFailed = useRef(startedFailed);
   const [confirmClose, setConfirmClose] = useState(false);
   const check = checkRecordText(text);
   const over = !check.ok && check.reason === "too_long" ? check.over : 0;
@@ -326,8 +348,8 @@ export function TypingScreen({
     setSaving(true);
     setFailed(false);
     try {
-      if (behindIt) {
-        await behindIt.save(text);
+      if (held) {
+        await held.save(text);
         return;
       }
       if (replaceItemId) {
@@ -338,20 +360,57 @@ export function TypingScreen({
       const item = await queue.saveTyped(text, target);
       onDone({ kind: "saved", item, interrupted: false, durationMs: null });
     } catch {
+      if (!held && handOver()) return;
+      everFailed.current = true;
+      held?.keep(latest.current);
       setFailed(true);
       setSaving(false);
     }
   }
 
-  const leave = () => (behindIt ? behindIt.onBack() : onDone({ kind: "cancelled" }));
+  /** 没存成的文字交给应用保管，由外壳里同样的打字屏接着显示；没有当前展会时交不出去，留在这里。 */
+  function handOver(): boolean {
+    const context = replaceItemId
+      ? queue.items.find((item) => item.id === replaceItemId)
+      : queue.captureContext(target);
+    if (!context) return false;
+    const { ownerUserId, teamId, teamName, membershipEpoch, exhibitionId, exhibitionTimeZone } =
+      context;
+    holdUnsaved({
+      kind: "text",
+      context: {
+        ownerUserId,
+        teamId,
+        teamName,
+        membershipEpoch,
+        exhibitionId,
+        exhibitionTimeZone,
+        target,
+      },
+      path: path.current,
+      typed: latest.current,
+      replaceItemId: replaceItemId ?? null,
+    });
+    onDone({ kind: "cancelled" });
+    return true;
+  }
+
+  function edit(value: string) {
+    setText(value);
+    latest.current = value;
+    if (everFailed.current) held?.keep(value);
+  }
+
+  const leave = () => (held ? held.leave() : onDone({ kind: "cancelled" }));
   /** 写了字再关会丢掉这段文字，先问一句；没写字直接关（Designer PR #49 复核第 5 处）。 */
   function close() {
-    // 文字正在写进手机：等它有结果，不然会一边回到面板一边把录音清掉。
-    if (behindIt && saving) return;
+    // 文字正在写进手机：等它有结果，不然放弃以后又存下了，或没存成又冒出来。
+    if (saving) return;
     if (text.trim()) setConfirmClose(true);
     else leave();
   }
-  useBackAttempt(behindIt ? close : undefined);
+  // 没存成以后，后退和 ✕ 走同一条路，不能按了没反应（Designer 2026-12-26）。
+  useBackAttempt(held ? close : undefined);
 
   return (
     <div
@@ -367,7 +426,13 @@ export function TypingScreen({
         <h1 id="typing-title" className="m-0 flex-1 text-title font-bold">
           打字记录
         </h1>
-        <Button loading={saving} disabled={!check.ok} onClick={() => void save()}>
+        {/* 没存成时焦点在这里（和没换界面一样），手机上也不会又弹出键盘盖住失败那一行。 */}
+        <Button
+          autoFocus={startedFailed}
+          loading={saving}
+          disabled={!check.ok}
+          onClick={() => void save()}
+        >
           {saving ? "正在存" : "存下来"}
         </Button>
       </div>
@@ -381,9 +446,9 @@ export function TypingScreen({
       </label>
       <textarea
         id="typing-text"
-        autoFocus
+        autoFocus={!startedFailed}
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => edit(event.target.value)}
         aria-describedby="typing-count"
         className="mt-3 min-h-0 w-full flex-1 resize-none rounded-md border border-line-strong bg-surface p-3 text-body text-ink"
       />
@@ -410,7 +475,7 @@ export function TypingScreen({
         open={confirmClose}
         onClose={() => setConfirmClose(false)}
         title="放弃这段文字？"
-        description={behindIt ? "写好的内容不会保存。录音还在。" : "写好的内容不会保存。"}
+        description={held?.hasRecording ? "写好的内容不会保存。录音还在。" : "写好的内容不会保存。"}
       >
         <div className="grid gap-2">
           <Button variant="danger-solid" size="lg" block onClick={leave}>

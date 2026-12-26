@@ -40,7 +40,7 @@ import {
   subscribe,
 } from "@/lib/local-queue/store";
 import { SyncEngine, webLock } from "@/lib/local-queue/sync";
-import { getUnsaved } from "@/lib/local-queue/unsaved-capture";
+import { unsavedDraftId } from "@/lib/local-queue/unsaved-capture";
 import { getSupabase } from "@/lib/supabase";
 import { EXPIRY_CHECK_MS } from "@/lib/local-queue/time";
 import type {
@@ -259,7 +259,7 @@ export function DeviceQueueProvider({
       try {
         // 没存进手机、还在面板上等用户决定的那段除外：它的半截草稿由面板处理，转正就会多出一条。
         const drafts = (await listItems(userId)).filter(
-          (item) => item.state === "recording" && item.id !== getUnsaved()?.draftId,
+          (item) => item.state === "recording" && item.id !== unsavedDraftId(),
         );
         let longest = 0;
         for (const draft of drafts) {

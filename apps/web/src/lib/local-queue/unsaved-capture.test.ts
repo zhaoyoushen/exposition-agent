@@ -34,6 +34,7 @@ const capture = (draftId: string | null = null): UnsavedCapture => ({
   audio: new Blob(["a"]),
   durationMs: 42_000,
   interrupted: false,
+  typed: null,
 });
 const draft = () => startRecording(context, new Blob(["a"]), "audio/webm");
 

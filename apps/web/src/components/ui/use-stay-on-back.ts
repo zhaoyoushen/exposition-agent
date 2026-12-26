@@ -5,7 +5,27 @@ import { useEffect, useRef } from "react";
 /** 多放的那条历史记录在 history.state 里的标记。 */
 const STAY = "__eaStayOnBack";
 
-const onStay = () => Boolean((window.history.state as Record<string, unknown> | null)?.[STAY]);
+/** 现在有效的那一条；以前放的、留在历史里没退掉的不算。 */
+let current: string | null = null;
+
+/** 正停在多放的那条上。 */
+export const onStay = () =>
+  current !== null && (window.history.state as Record<string, unknown> | null)?.[STAY] === current;
+
+function pushStay(): void {
+  current = crypto.randomUUID();
+  // 复制当前的 state：Next.js 的数据在里面，它的 popstate 处理只当作回到同一页面。
+  window.history.pushState(
+    { ...((window.history.state as object | null) ?? {}), [STAY]: current },
+    "",
+    window.location.href,
+  );
+}
+
+/** 用链接或脚本换过页面以后，多放的那条已经不在脚下：还要留住时在这一页补放一条。 */
+export function renewStay(): void {
+  if (holds > 0 && !onStay()) pushStay();
+}
 
 /** 现在有几处要求“留在这一页”：历史里只多放一条，最后一处放开时才退掉。 */
 let holds = 0;
@@ -13,9 +33,11 @@ const backListeners = new Set<() => void>();
 
 function onPop() {
   if (onStay()) return;
+  for (const listener of [...backListeners]) listener();
+  // 听到后退的界面可能就此结束了（例如没有字的打字屏）：不用再留，这次后退就算数。
+  if (holds === 0) return;
   // 一次退了好几步时，每前进一步又来一次 popstate，会一步步走回多放的那条。
   window.history.forward();
-  for (const listener of [...backListeners]) listener();
 }
 
 /**
@@ -29,12 +51,7 @@ function onPop() {
 export function stayOnBack(): () => void {
   holds += 1;
   if (holds === 1) {
-    // 复制当前的 state：Next.js 的数据在里面，它的 popstate 处理只当作回到同一页面。
-    window.history.pushState(
-      { ...((window.history.state as object | null) ?? {}), [STAY]: true },
-      "",
-      window.location.href,
-    );
+    pushStay();
     window.addEventListener("popstate", onPop);
   }
   let released = false;

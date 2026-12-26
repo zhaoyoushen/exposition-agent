@@ -1,39 +1,46 @@
 "use client";
 
 /**
- * “这段录音没存进手机”（样稿 08-05；M1 item 184、197）：面板、从面板进的打字页、放弃的确认。
+ * 没存进手机的内容（样稿 08-05；M1 item 184、197）：
+ * - 录音：“这段录音没存进手机”面板、从面板进的打字页、放弃的确认；
+ * - 打的字：打字屏，字还在框里、有失败那一行。没有阻断面板，因为字要能接着改；✕ 就是放弃的出口。
  *
- * 外壳里只有一个，一直挂着。录音在 `lib/local-queue/unsaved-capture.ts` 里，页面怎么换都还在；
- * 这个组件也不随页面卸载，所以后退几步时面板一直盖在上面，中间落到的页面点不到。
+ * 外壳里只有一个，一直挂着。内容在 `lib/local-queue/unsaved-capture.ts` 里，页面怎么换都还在；
+ * 这个组件也不随页面卸载，在哪一页都马上显示，所以后退几步时它一直盖在上面，中间落到的页面点不到。
  *
- * 用户离开了录音那一页时怎么回来：
+ * 用户离开了采集那一页时怎么回来：
  * 1. 后退（包括一次好几步）：`stayOnBack` 一步步前进回原来那条历史记录；
- * 2. 走不回来，或这时录音页早已不在（存的时候已经离开、重新登录后）：直接打开录音那一页。
+ * 2. 走不回来，或这时那一页早已不在（存的时候已经离开、重新登录后）：连得上服务器时在它后面打开那一页；
+ *    连不上就留在这里，照样能存。
  *
  * 存成以后由当时在屏幕上的 `CaptureFlow` 出“已存到手机”的提示（`onUnsavedSaved`）。
  */
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { replaceRecording, saveText } from "@/lib/local-queue/store";
+import { useEffect, useRef, useState } from "react";
+import { replaceRecording, replaceWithText, saveText } from "@/lib/local-queue/store";
 import {
   deleteUnsavedDraft,
   discardUnsaved,
   dropUnsavedOfOthers,
   finishUnsaved,
   getUnsaved,
+  keepTyped,
   subscribeUnsaved,
   useUnsaved,
   type UnsavedCapture,
+  type UnsavedRecording,
+  type UnsavedText,
 } from "@/lib/local-queue/unsaved-capture";
+import { loginReachable } from "@/lib/sign-out";
 import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
-import { stayOnBack, useBackAttempt } from "../ui/use-stay-on-back";
+import { onStay, renewStay, stayOnBack, useBackAttempt } from "../ui/use-stay-on-back";
 import { RecordingView, TypingScreen } from "./capture-flow";
 
-/** 前进回来最多等这么久；还没回到录音那一页就直接打开它。 */
-const RETURN_FALLBACK_MS = 1000;
+/** 换页面后等这么久再看停在哪一页。 */
+const SETTLE_MS = 1000;
 
 /**
  * 已经为哪一份内容留住了后退。放在模块里而不是组件里：后退可能经过外壳之外的页面（例如 /join），
@@ -53,55 +60,85 @@ function guardBack(capture: UnsavedCapture): void {
   });
 }
 
-const isGuarded = (capture: UnsavedCapture) => guarded === capture;
-
 const pathnameOf = (path: string) => path.split("?")[0];
 
 export function UnsavedCaptureHost({ userId }: { userId: string }) {
   const held = useUnsaved();
   const pathname = usePathname();
   const router = useRouter();
-  // 别的账号的录音一次都不显示，随后清掉。
+  const { online } = useDeviceQueue();
+  // 别的账号的内容一次都不显示，随后清掉。
   const mine = held?.context.ownerUserId === userId ? held : null;
-  const onPage = mine !== null && pathname === pathnameOf(mine.path);
-  // 正在走回来的途中面板也一直显示；还没到过录音页的（见文件头第 2 点）等到了再显示。
-  const visible = mine !== null && (onPage || isGuarded(mine));
 
   useEffect(() => dropUnsavedOfOthers(userId), [userId, held]);
 
   useEffect(() => {
-    if (mine && onPage) guardBack(mine);
-  }, [mine, onPage]);
+    if (mine) guardBack(mine);
+  }, [mine]);
 
+  // 每次换页面后等一会儿（后退时正在一步步前进回来），再看停在了哪里。
   useEffect(() => {
-    if (!mine || onPage) return;
-    const timer = window.setTimeout(
-      () => {
-        // 地址已经回来了、只是页面还没画完：不用再打开一次。
-        if (window.location.pathname !== pathnameOf(mine.path)) router.push(mine.path);
-      },
-      isGuarded(mine) ? RETURN_FALLBACK_MS : 0,
-    );
-    return () => window.clearTimeout(timer);
-  }, [mine, onPage, pathname, router]);
-
-  // 面板还没显示、正要去录音那一页：这一页上的按钮先点不到。
-  const covering = mine !== null && !visible;
-  useLayoutEffect(() => {
-    if (!covering) return;
-    document.body.inert = true;
+    if (!mine) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      if (window.location.pathname === pathnameOf(mine.path)) {
+        renewStay();
+        return;
+      }
+      // 连不上时绝不换页面：Next 取不到页面数据就改成整页打开（fetch-server-response.js 的 catch），
+      // 会丢掉这一份。界面已经在眼前，不回那一页也能存；连上以后再回去。
+      if (!(await loginReachable()) || !active) return;
+      if (onStay()) router.replace(mine.path);
+      else router.push(mine.path);
+    }, SETTLE_MS);
     return () => {
-      document.body.inert = false;
+      active = false;
+      window.clearTimeout(timer);
     };
-  }, [covering]);
+  }, [mine, pathname, online, router]);
 
-  if (!mine || !visible) return null;
-  return <UnsavedRecordingScreen key={`${mine.firstSavedAt}`} capture={mine} />;
+  if (!mine) return null;
+  return mine.kind === "voice" ? (
+    <UnsavedRecordingScreen capture={mine} />
+  ) : (
+    <UnsavedTextScreen capture={mine} />
+  );
 }
 
-function UnsavedRecordingScreen({ capture }: { capture: UnsavedCapture }) {
+/** 打的字没存成：字能接着改、能再存。后退和 ✕ 一样，有字先问，只有“放弃”才离开。 */
+function UnsavedTextScreen({ capture }: { capture: UnsavedText }) {
   const queue = useDeviceQueue();
-  const [typing, setTyping] = useState(false);
+  const { context, replaceItemId } = capture;
+
+  async function save(text: string) {
+    if (replaceItemId) {
+      await replaceWithText(replaceItemId, text);
+      finishUnsaved(capture, null);
+    } else {
+      const item = await saveText(context, text);
+      finishUnsaved(capture, { kind: "saved", item, interrupted: false, durationMs: null });
+    }
+    queue.kick();
+  }
+
+  return (
+    <TypingScreen
+      target={context.target}
+      held={{
+        failedText: capture.typed,
+        hasRecording: false,
+        save,
+        keep: (text) => keepTyped(capture, text),
+        leave: () => void discardUnsaved(),
+      }}
+    />
+  );
+}
+
+function UnsavedRecordingScreen({ capture }: { capture: UnsavedRecording }) {
+  const queue = useDeviceQueue();
+  // 打的字也没存成过：重新挂载时先回到打字页，那是用户离开时所在的界面。
+  const [typing, setTyping] = useState(() => capture.typed !== null);
   const { context } = capture;
 
   /** 文字写进手机队列之后才清空录音；写入失败会抛出，录音原样留着，打字页照常提示。 */
@@ -124,7 +161,16 @@ function UnsavedRecordingScreen({ capture }: { capture: UnsavedCapture }) {
     return (
       <TypingScreen
         target={context.target}
-        behindIt={{ save: saveTyped, onBack: () => setTyping(false) }}
+        held={{
+          failedText: capture.typed,
+          hasRecording: true,
+          save: saveTyped,
+          keep: (text) => keepTyped(capture, text),
+          leave: () => {
+            keepTyped(capture, null);
+            setTyping(false);
+          },
+        }}
       />
     );
   return (

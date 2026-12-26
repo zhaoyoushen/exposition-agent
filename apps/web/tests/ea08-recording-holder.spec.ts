@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import path from "node:path";
 import { FAIR, json, NOW } from "./support/shell-stub";
 import {
   panel,
@@ -7,6 +6,8 @@ import {
   RECORDED_MS,
   recordUntilWriteFails,
   setFailWrites,
+  shoot,
+  signInAs,
   startRecording,
   storedItems,
 } from "./support/write-failed";
@@ -16,22 +17,6 @@ import {
  * 用 playwright.ea08.config.ts 运行；SHELL_SCREENSHOTS=1 时截图写到 docs/ux/screenshots/m1-recording-holder/。
  * 后退用 history.go / history.back，不是真的点浏览器按钮或长按后退。
  */
-const SHOT_DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/m1-recording-holder");
-
-async function shoot(page: Page, name: string) {
-  if (!process.env.SHELL_SCREENSHOTS) return;
-  const original = page.viewportSize();
-  for (const [width, height] of [
-    [360, 640],
-    [390, 844],
-  ]) {
-    await page.setViewportSize({ width, height });
-    await page.waitForTimeout(150);
-    await page.screenshot({ path: path.join(SHOT_DIR, `${name}-${width}x${height}.png`) });
-  }
-  if (original) await page.setViewportSize(original);
-}
-
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const typing = (page: Page) => page.getByRole("dialog", { name: "打字记录" });
 const confirmText = (page: Page) => page.getByRole("dialog", { name: "放弃这段文字？" });
@@ -131,6 +116,83 @@ test("录音途中就后退离开，存的时候失败：带回记录页，录�
   await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
   await page.evaluate(() => history.back());
   await expectBackThenSaved(page);
+});
+
+/** 断网：`offline` 浏览器知道没有网；`unreachable` 连着 Wi-Fi、其实到不了服务器（页面请求都失败）。 */
+const cutNetwork = async (page: Page, how: "offline" | "unreachable") => {
+  if (how === "offline") return page.context().setOffline(true);
+  await page.route(
+    (url) => url.port !== "" && !url.pathname.startsWith("/_next/"),
+    (route) => route.abort("connectionfailed"),
+  );
+};
+
+for (const how of ["offline", "unreachable"] as const)
+  for (const entry of ["存的时候已经离开录音页", "前进回来没走到"] as const)
+    test(`没有网（${how}），${entry}：面板就在眼前，不弹离开确认，能存下`, async ({ page }) => {
+      const asked: string[] = [];
+      page.on("dialog", (dialog) => {
+        asked.push(dialog.type());
+        void dialog.dismiss();
+      });
+      if (entry === "前进回来没走到") {
+        await recordUntilWriteFails(page, { upload: false, via });
+        await cutNetwork(page, how);
+        await page.evaluate(() => {
+          history.forward = () => undefined;
+          history.go(-2);
+        });
+      } else {
+        await prepare(page, { upload: false });
+        await page.goto("/me");
+        await page.getByRole("link", { name: "记录", exact: true }).click();
+        await startRecording(page);
+        await setFailWrites(page, true);
+        await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
+        await cutNetwork(page, how);
+        await page.evaluate(() => history.back());
+      }
+      await expect(panel(page)).toBeVisible();
+      await expect(button(page, "再存一次")).toBeFocused();
+      await page.waitForTimeout(4000);
+      expect(asked).toEqual([]);
+      await expect(page).toHaveURL(entry === "前进回来没走到" ? /\/leads$/ : /\/me$/);
+      await expect(panel(page)).toBeVisible();
+      await button(page, "再存一次").click();
+      await expect(panel(page)).toBeVisible();
+      await setFailWrites(page, false);
+      await button(page, "再存一次").click();
+      await expect(panel(page)).toHaveCount(0);
+      const items = await storedItems(page);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        durationMs: RECORDED_MS,
+        firstSavedAt: NOW.toISOString(),
+      });
+      // 那一页照常能用。
+      expect(await page.evaluate(() => document.body.inert)).toBe(false);
+      expect(asked).toEqual([]);
+    });
+
+test("断网时留在别的页面，联网后自己回到录音那一页", async ({ page }) => {
+  await prepare(page, { upload: false });
+  await page.goto("/me");
+  await page.getByRole("link", { name: "记录", exact: true }).click();
+  await startRecording(page);
+  await setFailWrites(page, true);
+  await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
+  await page.context().setOffline(true);
+  await page.evaluate(() => history.back());
+  await expect(panel(page)).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(page).toHaveURL(/\/me$/);
+  await page.context().setOffline(false);
+  await expect(page).toHaveURL(/\/record$/, { timeout: 15_000 });
+  await expectBackThenSaved(page);
+  // 没有多出来的历史记录：后退一次就是上一页。
+  await page.waitForTimeout(300);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/me$/);
 });
 
 test("面板开着时刷新、后退到应用之外：浏览器先问；存下以后不问", async ({ page }) => {
@@ -352,22 +414,6 @@ test("给客户“补充一条”时没存成：带回这位客户的页面；�
     target: { kind: "lead", leadId: lead, conversationId: conversation },
   });
 });
-
-/** 像别的标签页换了登录：auth-js 用 BroadcastChannel 通知这一页。`user` 为 null 是登录过期。 */
-const signInAs = (page: Page, user: string | null) =>
-  page.evaluate((id) => {
-    const w = window as unknown as { original?: string };
-    w.original ??= localStorage.getItem("ea-auth-session")!;
-    const session = JSON.parse(w.original);
-    if (id && id !== "same") session.user.id = id;
-    if (id) localStorage.setItem("ea-auth-session", JSON.stringify(session));
-    else localStorage.removeItem("ea-auth-session");
-    const channel = new BroadcastChannel("ea-auth-session");
-    channel.postMessage(
-      id ? { event: "SIGNED_IN", session } : { event: "SIGNED_OUT", session: null },
-    );
-    channel.close();
-  }, user);
 
 test("换成别的账号：一次都不显示上一个账号的录音，换回来也没有了", async ({ page }) => {
   await recordUntilWriteFails(page, { upload: false, via });
