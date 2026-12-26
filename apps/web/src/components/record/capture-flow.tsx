@@ -39,6 +39,10 @@ export type CaptureDone =
   | { kind: "cancelled" }
   | { kind: "mic_error"; error: MicError };
 
+/** 存进手机以后的提示：没有客户的，和给这位客户补充的。 */
+export const SAVED_TEXT = "已存到手机，可以接待下一位了。";
+export const SAVED_FOR_LEAD_TEXT = "已存到手机，联网后自动补充给这位客户。";
+
 const noticeKey = noticeSeenKey;
 
 /** 说明还要不要弹：手机上存的说明键和当前的不同就弹（架构师 E2）。 */
@@ -532,7 +536,9 @@ export function CaptureFlow({
     if (replaceItemId) return;
     return onUnsavedSaved(({ context }, done) => {
       const savedFor = context.target.kind === "lead" ? context.target.leadId : null;
-      if (savedFor === leadId) onDone(done);
+      if (savedFor !== leadId) return false;
+      onDone(done);
+      return true;
     });
   }, [replaceItemId, leadId, onDone]);
 

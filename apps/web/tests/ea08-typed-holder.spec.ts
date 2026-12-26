@@ -3,6 +3,7 @@ import { json } from "./support/shell-stub";
 import {
   panel,
   prepare,
+  pushRoute,
   recordUntilWriteFails,
   setFailWrites,
   shoot,
@@ -15,6 +16,7 @@ import {
  * 打的字没存进手机（M1 item 197）：字留在框里、能接着改；后退和 ✕ 走同一条路，只有“放弃”才离开。
  * 用 playwright.ea08.config.ts 运行，说明见 ea08-recording-holder.spec.ts。
  */
+const SAVED = "已存到手机，可以接待下一位了。";
 const TEXT = "Marco，要 200 把椅子";
 const EDITED = "Marco，要 300 把椅子，周五前报价";
 
@@ -283,6 +285,35 @@ test("没有网、前进回来没走到：打字页就在眼前，不弹离开�
   await setFailWrites(page, false);
   await button(page, "存下来").click();
   await expect(typing(page)).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: SAVED })).toHaveCount(1);
   expect((await storedItems(page))[0]).toMatchObject({ captureKind: "text", text: TEXT });
   expect(asked).toBe(0);
+});
+
+test("没有网、在没有底部导航的页面上存下：到下一个标签页才出提示", async ({ page }) => {
+  await prepare(page, { upload: false });
+  await page.goto("/me");
+  await page.getByRole("link", { name: "公司背景与术语" }).click();
+  await expect(page).toHaveURL(/\/me\/company$/);
+  await pushRoute(page, "/record");
+  await page.getByRole("button", { name: /打字记录/ }).click();
+  await box(page).fill(TEXT);
+  await setFailWrites(page, true);
+  await button(page, "存下来").click();
+  await expect(failure(page)).toBeVisible();
+  await page.context().setOffline(true);
+  await page.evaluate(() => {
+    history.forward = () => undefined;
+    history.go(-2);
+  });
+  await button(page, "继续写").click();
+  await expect(page).toHaveURL(/\/me\/company$/);
+  await setFailWrites(page, false);
+  await button(page, "存下来").click();
+  await expect(typing(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(page.getByText(SAVED)).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.getByText(SAVED)).toHaveCount(1);
 });

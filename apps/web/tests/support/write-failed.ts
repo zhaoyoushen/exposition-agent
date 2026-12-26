@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import path from "node:path";
-import { FAIR, json, NOW, stub, type Handler } from "./shell-stub";
+import { FAIR, json, NOW, stub, USER_ID, type Handler } from "./shell-stub";
 
 /*
  * “这段录音没存进手机”面板的共用步骤（ea08-write-failed-panel、ea08-recording-holder）。
@@ -42,6 +42,23 @@ export async function prepare(
   });
   await stub(page, async (route, method, p) => {
     if (extra && (await extra(route, method, p)) !== false) return;
+    // 真实的 /me 带 data_flow：回到前台重新读取后它是一个新对象，页面不能因此重新开始录音。
+    if (p === "/me")
+      return json(route, {
+        user_id: USER_ID,
+        display_name: "王小雨",
+        role: "member",
+        membership_epoch: "5e5e0000-0000-4000-8000-000000000001",
+        team: { id: "7ea70000-0000-4000-8000-000000000001", name: "展位团队", can_edit: false },
+        data_flow: {
+          transcription: { recipient: "own_server", name: "", outside_mainland_china: false },
+          extraction: {
+            recipient: "third_party",
+            name: "OpenRouter",
+            outside_mainland_china: true,
+          },
+        },
+      });
     if (!upload && p.startsWith("/conversations/"))
       return json(route, { error: { code: "UNAVAILABLE", message: "", retryable: true } }, 503);
     if (p === `/exhibitions/${FAIR}/conversation`) return json(route, { id: NOTES, messages: [] });
@@ -58,6 +75,16 @@ export async function prepare(
   });
   return state;
 }
+
+/** 应用内换页面，不经过页面上的链接。 */
+export const pushRoute = (page: Page, href: string) =>
+  page.evaluate(
+    (to) =>
+      (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(
+        to,
+      ),
+    href,
+  );
 
 /** 在记录首页开始录音，录到有声音写进来为止。 */
 export async function startRecording(page: Page) {
@@ -87,6 +114,23 @@ export async function recordUntilWriteFails(
   // 之后做什么都在十分钟以后：存下的时长和时间不能变成“再存”的时候。
   await page.clock.setFixedTime(NOW.getTime() + 600_000);
   return state;
+}
+
+/** 切到别的应用再回来：浏览器自动化没有真的后台，改 `visibilityState` 再发事件，等 /me 重新读完。 */
+export async function backgroundAndReturn(page: Page, { offline = false } = {}) {
+  const visibility = (state: "hidden" | "visible") =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    }, state);
+  await visibility("hidden");
+  await page.waitForTimeout(300);
+  const read = offline
+    ? Promise.resolve()
+    : page.waitForResponse((response) => response.url().endsWith("/api/v1/me"));
+  await visibility("visible");
+  await read;
+  await page.waitForTimeout(700);
 }
 
 /** 手机上的内容，直接从 IndexedDB 读。 */

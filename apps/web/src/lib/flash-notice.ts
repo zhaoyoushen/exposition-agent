@@ -15,9 +15,17 @@ export type FlashNotice = {
 };
 
 let pending: FlashNotice | null = null;
+const listeners = new Set<() => void>();
 
 export function setFlashNotice(notice: string | FlashNotice): void {
   pending = typeof notice === "string" ? { text: notice } : notice;
+  for (const listener of [...listeners]) listener();
+}
+
+/** 已经在屏幕上的提示条用它接住之后才设的提示（不换页面的情况）。 */
+export function onFlashNotice(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
 }
 
 /** 取出并清掉；没有时返回 null。 */

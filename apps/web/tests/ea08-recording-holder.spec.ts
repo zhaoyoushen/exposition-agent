@@ -3,6 +3,7 @@ import { FAIR, json, NOW } from "./support/shell-stub";
 import {
   panel,
   prepare,
+  pushRoute,
   RECORDED_MS,
   recordUntilWriteFails,
   setFailWrites,
@@ -94,6 +95,8 @@ test("带回来的途中面板一直盖着，中间落到的页面点不到", as
       requestAnimationFrame(look);
     };
     look();
+    // 两帧之间就可能走过去又回来：路径在 popstate 里也记一次。
+    addEventListener("popstate", () => w.seen.add(location.pathname));
     history.go(-2);
   });
   await page.waitForTimeout(1500);
@@ -163,6 +166,8 @@ for (const how of ["offline", "unreachable"] as const)
       await setFailWrites(page, false);
       await button(page, "再存一次").click();
       await expect(panel(page)).toHaveCount(0);
+      // 这一页有底部导航：提示就出在这里，只有一条。
+      await expect(page.getByRole("status").filter({ hasText: SAVED })).toHaveCount(1);
       const items = await storedItems(page);
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({
@@ -173,6 +178,31 @@ for (const how of ["offline", "unreachable"] as const)
       expect(await page.evaluate(() => document.body.inert)).toBe(false);
       expect(asked).toEqual([]);
     });
+
+test("断网时在没有底部导航的页面上存下：那里不出提示，到下一个标签页才出，只出一次", async ({
+  page,
+}) => {
+  await prepare(page, { upload: false });
+  await page.goto("/me");
+  await page.getByRole("link", { name: "公司背景与术语" }).click();
+  await expect(page).toHaveURL(/\/me\/company$/);
+  await pushRoute(page, "/record");
+  await startRecording(page);
+  await setFailWrites(page, true);
+  await page.context().setOffline(true);
+  await page.evaluate(() => history.back());
+  await expect(panel(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/me\/company$/);
+  await setFailWrites(page, false);
+  await button(page, "再存一次").click();
+  await expect(panel(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(page.getByText(SAVED)).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.getByText(SAVED)).toHaveCount(1);
+  await expect(page.getByText(SAVED)).toHaveCount(0, { timeout: 8000 });
+});
 
 test("断网时留在别的页面，联网后自己回到录音那一页", async ({ page }) => {
   await prepare(page, { upload: false });
@@ -346,74 +376,85 @@ test("放弃这段录音：先确认；连按 Esc、后退都不算放弃；确�
   await expect(button(page, "说完了")).toBeEnabled();
 });
 
-test("给客户“补充一条”时没存成：带回这位客户的页面；客户读不出来时面板也在，存下的仍是给这位客户的", async ({
-  page,
-}) => {
-  const lead = "1ead0000-0000-4000-8000-000000000001";
-  const conversation = "c0000000-0000-4000-8000-0000000000bb";
-  let readable = true;
-  await prepare(page, {
-    upload: false,
-    extra: (route, _method, p) => {
-      if (p !== `/leads/${lead}`) return false;
-      if (!readable) return json(route, { error: { code: "DOWN", message: "" } }, 503);
-      return json(route, {
-        id: lead,
-        exhibition_id: FAIR,
-        exhibition_name: "法兰克福春季家居展",
-        conversation_id: conversation,
-        version: 0,
-        confirmed_data: null,
-        draft: null,
-        older_messages_before: null,
-        messages: [],
-        processing: {
-          state: "idle",
-          count: 0,
-          run_id: null,
-          error_code: null,
-          failure_kind: null,
-          has_pending_draft: false,
-        },
-      });
-    },
+for (const [how, notice] of [
+  ["再存一次", SAVED],
+  ["改为打字", "已存到手机，联网后自动补充给这位客户。"],
+] as const)
+  test(`给客户“补充一条”时没存成，${how}：带回这位客户的页面；客户读不出来时面板也在，存下的仍是给这位客户的`, async ({
+    page,
+  }) => {
+    const lead = "1ead0000-0000-4000-8000-000000000001";
+    const conversation = "c0000000-0000-4000-8000-0000000000bb";
+    let readable = true;
+    await prepare(page, {
+      upload: false,
+      extra: (route, _method, p) => {
+        if (p !== `/leads/${lead}`) return false;
+        if (!readable) return json(route, { error: { code: "DOWN", message: "" } }, 503);
+        return json(route, {
+          id: lead,
+          exhibition_id: FAIR,
+          exhibition_name: "法兰克福春季家居展",
+          conversation_id: conversation,
+          version: 0,
+          confirmed_data: null,
+          draft: null,
+          older_messages_before: null,
+          messages: [],
+          processing: {
+            state: "idle",
+            count: 0,
+            run_id: null,
+            error_code: null,
+            failure_kind: null,
+            has_pending_draft: false,
+          },
+        });
+      },
+    });
+    await page.goto("/me");
+    for (const tab of ["待处理", "客户"])
+      await page
+        .getByRole("navigation")
+        .getByRole("link", { name: new RegExp(`^${tab}`) })
+        .click();
+    await expect(page).toHaveURL(/\/leads$/);
+    await pushRoute(page, `/leads/${lead}?from=list`);
+    await button(page, "录音").click();
+    await button(page, "知道了，开始录音").click();
+    await expect(button(page, "说完了")).toBeEnabled();
+    await page.waitForTimeout(1200);
+    await setFailWrites(page, true);
+    await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
+    await button(page, "说完了").click();
+    await expect(panel(page)).toBeVisible();
+    readable = false;
+    await page.evaluate(() => history.go(-3));
+    await page.waitForTimeout(1500);
+    await expect(page).toHaveURL(new RegExp(`/leads/${lead}\\?from=list$`));
+    await expect(button(page, "再存一次")).toBeFocused();
+    await setFailWrites(page, false);
+    if (how === "改为打字") {
+      await button(page, "改为打字记下要点").click();
+      await page.getByLabel("记录内容").fill("Marco，要 200 把椅子");
+      await button(page, "存下来").click();
+      await expect(typing(page)).toHaveCount(0);
+    } else await button(page, "再存一次").click();
+    await expect(panel(page)).toHaveCount(0);
+    const items = await storedItems(page);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      ...(how === "再存一次"
+        ? { durationMs: RECORDED_MS, firstSavedAt: NOW.toISOString() }
+        : { captureKind: "text" }),
+      target: { kind: "lead", leadId: lead, conversationId: conversation },
+    });
+    // 采集那一页读不出来，没有人出提示：到下一个标签页出。
+    await expect(page.getByText(notice)).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/leads$/);
+    await expect(page.getByText(notice)).toHaveCount(1);
   });
-  await page.goto("/me");
-  for (const tab of ["待处理", "客户"])
-    await page
-      .getByRole("navigation")
-      .getByRole("link", { name: new RegExp(`^${tab}`) })
-      .click();
-  await expect(page).toHaveURL(/\/leads$/);
-  await page.evaluate((href) => {
-    (window as unknown as { next: { router: { push: (to: string) => void } } }).next.router.push(
-      href,
-    );
-  }, `/leads/${lead}?from=list`);
-  await button(page, "录音").click();
-  await button(page, "知道了，开始录音").click();
-  await expect(button(page, "说完了")).toBeEnabled();
-  await page.waitForTimeout(1200);
-  await setFailWrites(page, true);
-  await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
-  await button(page, "说完了").click();
-  await expect(panel(page)).toBeVisible();
-  readable = false;
-  await page.evaluate(() => history.go(-3));
-  await page.waitForTimeout(1500);
-  await expect(page).toHaveURL(new RegExp(`/leads/${lead}\\?from=list$`));
-  await expect(button(page, "再存一次")).toBeFocused();
-  await setFailWrites(page, false);
-  await button(page, "再存一次").click();
-  await expect(panel(page)).toHaveCount(0);
-  const items = await storedItems(page);
-  expect(items).toHaveLength(1);
-  expect(items[0]).toMatchObject({
-    durationMs: RECORDED_MS,
-    firstSavedAt: NOW.toISOString(),
-    target: { kind: "lead", leadId: lead, conversationId: conversation },
-  });
-});
 
 test("换成别的账号：一次都不显示上一个账号的录音，换回来也没有了", async ({ page }) => {
   await recordUntilWriteFails(page, { upload: false, via });

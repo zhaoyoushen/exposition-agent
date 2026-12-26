@@ -56,18 +56,26 @@ describe("没存进手机的录音", () => {
     holdUnsaved(one);
     expect(asksBeforeLeaving()).toBe(true);
     const heldWhenTold: unknown[] = [];
-    const stopSaved = onUnsavedSaved(() => heldWhenTold.push(getUnsaved()));
-    finishUnsaved(one, {
+    const stopSaved = onUnsavedSaved((saved) => {
+      heldWhenTold.push(getUnsaved());
+      return saved === one;
+    });
+    const done = {
       kind: "saved",
       item: {} as LocalItem,
       interrupted: false,
       durationMs: 42_000,
-    });
+    } as const;
+    expect(finishUnsaved(one, done)).toBe(false);
     expect(heldWhenTold).toEqual([null]);
     expect(asksBeforeLeaving()).toBe(false);
     expect(changed).toHaveBeenCalledTimes(2);
-    stop();
+    // 没有一页认领、或采集那一页已经不在：告诉调用方还缺提示；`done` 为 null 时本来就不用提示。
+    expect(finishUnsaved(capture(), done)).toBe(true);
     stopSaved();
+    expect(finishUnsaved(one, done)).toBe(true);
+    expect(finishUnsaved(one, null)).toBe(false);
+    stop();
   });
 
   it("放弃：清空，存储里的半截草稿也删掉，别的内容不动", async () => {

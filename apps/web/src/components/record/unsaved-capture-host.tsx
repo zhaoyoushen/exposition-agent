@@ -13,7 +13,8 @@
  * 2. 走不回来，或这时那一页早已不在（存的时候已经离开、重新登录后）：连得上服务器时在它后面打开那一页；
  *    连不上就留在这里，照样能存。
  *
- * 存成以后由当时在屏幕上的 `CaptureFlow` 出“已存到手机”的提示（`onUnsavedSaved`）。
+ * 存成以后由当时在屏幕上的 `CaptureFlow` 出“已存到手机”的提示（`onUnsavedSaved`）；
+ * 用户在别的页面上存的，由 `FlashNotice` 出：标签页上马上显示，没有底部导航的页面留到下一个标签页。
  */
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -29,15 +30,17 @@ import {
   useUnsaved,
   type UnsavedCapture,
   type UnsavedRecording,
+  type UnsavedSaved,
   type UnsavedText,
 } from "@/lib/local-queue/unsaved-capture";
+import { setFlashNotice } from "@/lib/flash-notice";
 import { loginReachable } from "@/lib/sign-out";
 import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
 import { onStay, renewStay, stayOnBack, useBackAttempt } from "../ui/use-stay-on-back";
-import { RecordingView, TypingScreen } from "./capture-flow";
+import { RecordingView, SAVED_FOR_LEAD_TEXT, SAVED_TEXT, TypingScreen } from "./capture-flow";
 
 /** 换页面后等这么久再看停在哪一页。 */
 const SETTLE_MS = 1000;
@@ -105,6 +108,13 @@ export function UnsavedCaptureHost({ userId }: { userId: string }) {
   );
 }
 
+/** 存成了。采集那一页不在屏幕上时没有人出提示，在这里补上；录音只有一句，文字按打字页原来的那句。 */
+function finishAndTell(capture: UnsavedCapture, done: UnsavedSaved): void {
+  if (!finishUnsaved(capture, done)) return;
+  const typedForLead = done.item.captureKind === "text" && capture.context.target.kind === "lead";
+  setFlashNotice(typedForLead ? SAVED_FOR_LEAD_TEXT : SAVED_TEXT);
+}
+
 /** 打的字没存成：字能接着改、能再存。后退和 ✕ 一样，有字先问，只有“放弃”才离开。 */
 function UnsavedTextScreen({ capture }: { capture: UnsavedText }) {
   const queue = useDeviceQueue();
@@ -116,7 +126,7 @@ function UnsavedTextScreen({ capture }: { capture: UnsavedText }) {
       finishUnsaved(capture, null);
     } else {
       const item = await saveText(context, text);
-      finishUnsaved(capture, { kind: "saved", item, interrupted: false, durationMs: null });
+      finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
     }
     queue.kick();
   }
@@ -144,7 +154,7 @@ function UnsavedRecordingScreen({ capture }: { capture: UnsavedRecording }) {
   /** 文字写进手机队列之后才清空录音；写入失败会抛出，录音原样留着，打字页照常提示。 */
   async function saveTyped(text: string) {
     const item = await saveText(context, text);
-    finishUnsaved(capture, { kind: "saved", item, interrupted: false, durationMs: null });
+    finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
     await deleteUnsavedDraft(capture);
     queue.kick();
   }
@@ -153,7 +163,7 @@ function UnsavedRecordingScreen({ capture }: { capture: UnsavedRecording }) {
   async function saveAgain() {
     const { draftId, audio, durationMs, firstSavedAt, interrupted } = capture;
     const item = await replaceRecording(context, draftId, audio, durationMs, firstSavedAt);
-    finishUnsaved(capture, { kind: "saved", item, interrupted, durationMs });
+    finishAndTell(capture, { kind: "saved", item, interrupted, durationMs });
     queue.kick();
   }
 

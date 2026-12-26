@@ -60,7 +60,9 @@ export type UnsavedSaved = {
 
 let held: UnsavedCapture | null = null;
 const listeners = new Set<() => void>();
-const savedListeners = new Set<(capture: UnsavedCapture, done: UnsavedSaved) => void>();
+/** 返回 true：这是我这一页的内容，提示由我出。 */
+type SavedListener = (capture: UnsavedCapture, done: UnsavedSaved) => boolean;
+const savedListeners = new Set<SavedListener>();
 
 /** 刷新、关标签页、后退到别的网站：浏览器自带的确认（文字由浏览器决定）。 */
 function warnBeforeUnload(event: BeforeUnloadEvent) {
@@ -112,16 +114,15 @@ export function unsavedDraftId(): string | null {
 /**
  * 内容已经写进手机队列（事务完成之后才能调用）：清空，再通知页面出“已存到手机”。
  * `done` 为 null：不用提示（待处理里的“改为打字”，和直接存成时一样）。
+ * 返回还缺不缺提示：true 是没有一页认领（用户在别的页面上存的），由调用方来出。
  */
-export function finishUnsaved(capture: UnsavedCapture, done: UnsavedSaved | null): void {
+export function finishUnsaved(capture: UnsavedCapture, done: UnsavedSaved | null): boolean {
   if (held === capture) set(null);
-  if (!done) return;
-  for (const listener of [...savedListeners]) listener(capture, done);
+  if (!done) return false;
+  return [...savedListeners].filter((listener) => listener(capture, done)).length === 0;
 }
 
-export function onUnsavedSaved(
-  listener: (capture: UnsavedCapture, done: UnsavedSaved) => void,
-): () => void {
+export function onUnsavedSaved(listener: SavedListener): () => void {
   savedListeners.add(listener);
   return () => void savedListeners.delete(listener);
 }
