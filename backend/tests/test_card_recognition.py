@@ -29,6 +29,7 @@ from app.modules.capture.infrastructure.card_recognizer import (
     load_stub_texts,
 )
 from app.modules.capture.presentation import router as capture_router
+from app.modules.identity.application.ports import Principal
 from app.presentation.dependencies import current_user
 from app.shared.domain.errors import InvalidInput, NotFound
 from app.shared.infrastructure.config import Settings
@@ -198,7 +199,7 @@ def api(monkeypatch):
             raise NotFound("会话")
 
     monkeypatch.setattr(capture_router, "authorize_conversation", authorize)
-    app.dependency_overrides[current_user] = lambda: object()
+    app.dependency_overrides[current_user] = lambda: Principal(uuid4())
     app.state.card_recognizer = StubCardRecognizer()
     client = TestClient(app)
     client.path = f"/api/v1/conversations/{mine}/transient-card-recognition"

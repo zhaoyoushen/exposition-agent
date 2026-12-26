@@ -25,7 +25,7 @@ from app.modules.capture.application.transient_transcription import (
 from app.modules.identity.application.ports import Principal
 from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 from app.presentation.dependencies import current_user
-from app.presentation.rate_limit import TRANSCRIPTION_LIMIT
+from app.presentation.rate_limit import CARD_RECOGNITION_LIMIT, TRANSCRIPTION_LIMIT
 
 router = APIRouter(prefix="/api/v1", tags=["audio"])
 
@@ -104,6 +104,7 @@ def declared_card_length(header: str) -> int | None:
 
 @router.post(
     "/conversations/{conversation_id}/transient-card-recognition",
+    dependencies=[Depends(CARD_RECOGNITION_LIMIT)],
     openapi_extra={
         "requestBody": {
             "required": True,
