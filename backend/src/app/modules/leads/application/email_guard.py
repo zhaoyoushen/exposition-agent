@@ -102,6 +102,16 @@ def _word(pattern: str) -> str:
     return rf"(?<![A-Za-z])(?:{pattern})(?![A-Za-z])"
 
 
+#: 后面跟着 dollars 时不是美元的词，不分大小写；名单以外的都按美元算（“Five dollars”）。
+_DOLLAR_PLACES = "|".join(
+    place.replace(" ", r"[ \t]+")
+    for place in (
+        *("Australian", "Canadian", "Singapore", "Singaporean", "New Zealand", "Taiwan"),
+        *("Taiwanese", "New Taiwan", "Brunei", "Fijian", "Jamaican", "Namibian", "Bahamian"),
+        *("Barbadian", "Belize", "Bermudian", "Cayman", "Guyanese", "Liberian", "Trinidad"),
+        *("East Caribbean", "Zimbabwean"),
+    )
+)
 #: 拿掉时的先后：先港币和写明的美元，再是表以外的“某地的元”（A$、Australian dollars），
 #: 剩下单独的 $ 和 dollars 才是美元（架构师 2026-12-26）。
 #: (币种, 英文写法, 输入里的中文写法)；同一个币种才算依据，“5 美元”不能写成“EUR 5”。
@@ -116,10 +126,10 @@ _CURRENCIES = tuple(
         ),
         (
             "USD",
-            rf"(?i:(?<![A-Za-z])US\$|{_word(r'USD|(?:US|U\.S\.)[ \t]+dollars?')})",
+            rf"(?i:(?<![A-Za-z])US\$|{_word(r'USD|(?:US|U\.S\.|American)[ \t]+dollars?')})",
             r"美元|美金",
         ),
-        (_OTHER_DOLLARS, rf"[A-Za-z]+\$|{_word(r'[A-Z][A-Za-z]*[ \t]+(?i:dollars?)')}", None),
+        (_OTHER_DOLLARS, rf"(?i:[a-z]+\$|{_word(rf'(?:{_DOLLAR_PLACES})[ \t]+dollars?')})", None),
         ("USD", rf"(?i:\$|{_word('dollars?')})", None),
         ("EUR", rf"(?i:€|{_word('EUR|euros?')})", r"欧元"),
         ("GBP", rf"(?i:£|{_word('GBP')})", r"英镑"),

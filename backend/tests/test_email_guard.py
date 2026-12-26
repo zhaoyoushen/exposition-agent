@@ -404,6 +404,12 @@ USD_RECORD, CNY_RECORD, EUR_RECORD = "单价低于 5 美元", "单价 5 元", "�
         ("单价 5 港币", "It is 5 Hong Kong dollars."),
         ("单价 5 yuan", "It is RMB 5, or 5 yuan."),
         ("单价 5 美元", "It is 5 U.S. dollars."),
+        # 名单以外的词后面的 dollars 都是美元。
+        (USD_RECORD, "Several dollars more per unit."),
+        (USD_RECORD, "It is 5 American dollars."),
+        ("单价 5 Canadian dollars", "It is 5 Canadian dollars."),
+        (USD_RECORD, "Five dollars per piece is acceptable."),
+        ("单价 50 美元", "Fifty dollars per piece is acceptable."),
         # 表以外的“某地的元”：输入里有同样的写法才行，不分大小写。
         ("单价 A$5", "It is A$5."),
         ("单价 a$5", "It is A$5."),
@@ -425,6 +431,8 @@ def test_a_currency_in_the_record_can_be_written_in_english(record, text):
             (USD_RECORD, x)
             for x in ("A$5", "C$5", "S$5", "NT$5", "5 Australian dollars", "5 Canadian dollars")
         ),
+        (USD_RECORD, "5 canadian dollars"),
+        (USD_RECORD, "5 New Zealand dollars"),
         (USD_RECORD, "5 Hong Kong dollars"),
         ("单价 5 港币", "5 US dollars"),
         ("单价 5 港币", "$5"),
@@ -454,6 +462,16 @@ def test_another_currency_than_the_record_is_a_price_violation(record, money):
 def test_the_right_currency_does_not_excuse_a_wrong_amount(money):
     """金额由数字规则核对，和币种的表分开。"""
     assert check(f"It is {money}.", EmailFacts(requirements=USD_RECORD)) == {"number"}
+
+
+def test_number_words_before_dollars_in_a_title_case_subject():
+    facts = EmailFacts(requirements="单价约 500 美元")
+    assert check("Thank you.", facts, "Around Five Hundred dollars") == set()
+
+
+def test_dollars_at_the_start_of_a_sentence_still_name_their_currency():
+    assert check("Canadian dollars are fine.", EmailFacts(requirements=USD_RECORD)) == {"price"}
+    assert check("Five dollars is fine.", EmailFacts(requirements="单价 5 港币")) == {"price"}
 
 
 def test_other_currency_codes_stay_under_the_acronym_rule():
