@@ -129,6 +129,9 @@ def supabase_status(workdir: Path | str | None = None) -> dict[str, str]:
 
     ``DB_URL`` 必须是单个字面回环地址并写明端口（``require_local_dsn``），否则抛 CleanupRefused。
     CLI 失败时抛 RuntimeError，只带 stderr（stdout 可能含密钥）。
+
+    Data API 关闭时（EA-SEC-03）CLI 2.117.0 连 ``API_URL`` 也不输出，但网关仍在同一地址提供
+    ``/auth/v1``；这里从同一网关的 ``STORAGE_S3_URL`` 取出地址补上，调用方不用区分两种情况。
     """
     command = [supabase_cli(), "status", "-o", "json"]
     if workdir is not None:
@@ -141,6 +144,11 @@ def supabase_status(workdir: Path | str | None = None) -> dict[str, str]:
     # 新版 CLI 可能在 JSON 前输出提示行，因此从第一个 "{" 开始解析。
     status = json.loads(result.stdout[result.stdout.index("{") :])
     require_local_dsn(status["DB_URL"])
+    if "API_URL" not in status:
+        gateway = urlparse(status.get("STORAGE_S3_URL", ""))
+        if not gateway.netloc:
+            raise RuntimeError("supabase status has neither API_URL nor STORAGE_S3_URL")
+        status["API_URL"] = f"{gateway.scheme}://{gateway.netloc}"
     return status
 
 

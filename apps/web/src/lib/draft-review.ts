@@ -225,6 +225,80 @@ export function confirmedPanelBody(conflict: DraftConflict, timeZone: string, no
   return `${who}${when} 确认了这位客户。你的修改已经不能存进这份草稿。要改已确认的资料，回到客户详情点“修改”。`;
 }
 
+// ---- 别人已经处理过这条提示（EA-12 v2 打开前必须修好的第 5 条，Designer 2026-12-24） ----
+
+/** 服务器 409 `SPLIT_PROMPT_DECIDED` 的 details：别人先拆分了，或先选了“只有 1 位客户”。 */
+export type PromptDecided = {
+  decision: "split" | "not_multiple";
+  byName: string | null;
+  at: string | null;
+  byMe: boolean;
+};
+
+/** 用户按的是哪个按钮：决定正文的最后一句（“确认客户资料”到不了这里，见开发记录）。 */
+export type DecidedEntry = "split" | "not_multiple";
+
+/** 从拆分或选择的错误里认出“别人已经处理过”；不是这种错误时返回 null。 */
+export function promptDecided(error: unknown): PromptDecided | null {
+  if (!(error instanceof ApiError) || error.code !== "SPLIT_PROMPT_DECIDED") return null;
+  const details = error.details ?? {};
+  return {
+    decision: details.decision === "not_multiple" ? "not_multiple" : "split",
+    byName: typeof details.by_name === "string" ? details.by_name : null,
+    at: typeof details.at === "string" ? details.at : null,
+    byMe: details.by_me === true,
+  };
+}
+
+/**
+ * 面板的标题和正文（Designer 2026-12-24 的文字和修正）。
+ *
+ * 已经拆分：第一句按知道什么来选——谁、何时都知道；不知道谁、何时（条数总是知道）。
+ * 接着按用户按的按钮：拆成 N 条 → “你不用再拆。”；“不是，只有 1 位客户” → 没有。
+ * 已经选了“只有 1 位客户”：另一种标题。两种标题最后都按 `unsaved` 加
+ * “这一页上没保存的修改不会保留。”（面板打开时表单有没保存的修改）。
+ * 条数用面板打开时页面上提示的 `copy_count`（服务器写入选择时清空了客户人数，给不出）。
+ * 时间按展会时区，规则和冲突面板一样。内容在面板打开时定下，之后的后台读取不改它。
+ */
+export function decidedPanelText(
+  decided: PromptDecided,
+  entry: DecidedEntry,
+  copyCount: number,
+  unsaved: boolean,
+  timeZone: string,
+  now?: Date,
+): { title: string; body: string } {
+  const known = decided.byName && decided.at;
+  const by = known ? `${decided.byName} 在 ${conflictTime(decided.at!, timeZone, now)}` : null;
+  const tail = unsaved ? "这一页上没保存的修改不会保留。" : "";
+  if (decided.decision === "not_multiple")
+    return {
+      title: "这条提示已经处理过了",
+      body:
+        (by
+          ? `${by} 选了“只有 1 位客户”，这条记录没有拆分。`
+          : "别人已经选了“只有 1 位客户”，这条记录没有拆分。") + tail,
+    };
+  const first = by
+    ? `${by} 把它拆成了 ${copyCount} 条，放进了自己的待处理。`
+    : `别人已经把它拆成了 ${copyCount} 条，放进了自己的待处理。`;
+  return {
+    title: "这条记录已经被拆分了",
+    body: first + (entry === "split" ? "你不用再拆。" : "") + tail,
+  };
+}
+
+/** “看最新的资料”读取失败时按钮上方红条的原因（读取类通用文案）。 */
+export const READ_FAILURE: Record<QueryFailure, string> = {
+  no_response: "连接不上，请检查网络后再试一次。",
+  timeout: "连接超时，请再试一次。",
+  server_error: "服务暂时不可用，请稍后再试。",
+  unreadable: "服务暂时不可用，请稍后再试。",
+};
+
+/** 客户随拆分删除后离开页面的提示（4 秒提示条）。 */
+export const DELETED_WITH_SPLIT = "这位客户没有别的记录，已经随拆分一起删除。";
+
 // ---- 两步确认（EA-18 第 5、7 条） ----
 
 export type ReviewApi = {
@@ -254,19 +328,24 @@ export type ReviewOutcome =
   /** 存成功。`draft` 是存好的那一份；查询确认“已处理”后重新读取失败时没有它（`readFailed`）。 */
   | { kind: "saved"; draft?: Draft; readFailed?: boolean }
   | { kind: "confirmed" }
-  | { kind: "conflict"; conflict: DraftConflict }
-  | { kind: "split_undecided" }
-  | { kind: "rejected"; error: ApiError }
+  /**
+   * 下面三种“被拒绝”在两步确认里可能发生在第一步存成功之后：`saved` 是刚存好的那一份。
+   * 页面必须先用上它（新的 revision、表单算干净），再处理拒绝本身——否则之后的重新读取会被当成
+   * “有新的整理结果”，下一次存草稿或确认拿着旧 revision 被当成“被别人改过”（打开 v2 前必须修好的第 1 条）。
+   */
+  | { kind: "conflict"; conflict: DraftConflict; saved?: Draft }
+  | { kind: "split_undecided"; saved?: Draft }
+  | { kind: "rejected"; error: ApiError; saved?: Draft }
   /** 确认没有处理：横幅“没 X 成功，请再试一次”；第一步已经存成功时带上存好的草稿。 */
   | { kind: "not_done"; step: ReviewStep; saved?: Draft; readFailed?: boolean }
   /** 查询也失败：主按钮换成“重新核对/重新确认”，只查询、不重新提交（`recheckReview`）。 */
   | { kind: "unknown"; step: ReviewStep; reason: QueryFailure; saved?: Draft };
 
-function rejected(error: ApiError): ReviewOutcome {
+function rejected(error: ApiError, saved?: Draft): ReviewOutcome {
   const conflict = draftConflict(error);
-  if (conflict) return { kind: "conflict", conflict };
-  if (error.code === "SPLIT_UNDECIDED") return { kind: "split_undecided" };
-  return { kind: "rejected", error };
+  if (conflict) return { kind: "conflict", conflict, saved };
+  if (error.code === "SPLIT_UNDECIDED") return { kind: "split_undecided", saved };
+  return { kind: "rejected", error, saved };
 }
 
 /** 确认没处理、但客户已经是已确认：别人这段时间确认了，走版本冲突面板（EA-18 第 5 条）。 */
@@ -314,7 +393,7 @@ async function afterConfirm(
       // 已经确认：回到待处理，不需要再读取（读取失败也不影响结果）。
       return { kind: "confirmed" };
     case "rejected":
-      return rejected(outcome.error);
+      return rejected(outcome.error, saved);
     case "not_done": {
       // 读一次看是不是别人这段时间确认了；读不到时按“没确认成功”处理，另外说明读取失败。
       let lead: Lead;
@@ -325,7 +404,7 @@ async function afterConfirm(
       }
       const other = confirmedByOther(lead, draft);
       return other
-        ? { kind: "conflict", conflict: other }
+        ? { kind: "conflict", conflict: other, saved }
         : { kind: "not_done", step: "confirm", saved };
     }
     case "unknown":
@@ -473,9 +552,17 @@ export type SplitResult = {
 };
 
 /** 拆分（EA-12 第 4 条）：发一次请求，带提交编号（结果不明确时由调用方按编号查询，submission.ts）。 */
-export function sendSplit(promptId: string, requestId: string): Promise<SplitResult> {
+/**
+ * 拆分。带上页面显示的那份草稿（QA EA-QA-24，ADR 0014 增补 C.9）：服务器在客户锁下用和编辑、
+ * 确认同一个规则核对，别人这段时间改过草稿或有了新结果时 409 `DRAFT_STATE_CHANGED`。
+ */
+export function sendSplit(
+  promptId: string,
+  requestId: string,
+  shown: { id: string; revision: number },
+): Promise<SplitResult> {
   return apiRequest(`/split-prompts/${promptId}/split`, {
     method: "POST",
-    body: JSON.stringify({ request_id: requestId }),
+    body: JSON.stringify({ request_id: requestId, draft_id: shown.id, revision: shown.revision }),
   }) as Promise<SplitResult>;
 }

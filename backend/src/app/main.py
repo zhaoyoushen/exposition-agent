@@ -10,7 +10,6 @@ from contextlib import asynccontextmanager
 from time import perf_counter
 from uuid import UUID, uuid4
 
-import httpx
 from fastapi import FastAPI, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
@@ -27,10 +26,13 @@ from app.modules.leads.infrastructure.executor import ProcessingExecutor
 from app.modules.leads.infrastructure.model_factory import create_models
 from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 from app.modules.leads.presentation.router import router as leads_router
+from app.presentation.body_limit import BodyLimitMiddleware
 from app.presentation.errors import error_response, register_error_handlers
 from app.presentation.health import router as health_router
 from app.presentation.nul_filter import NulFilterMiddleware
+from app.presentation.rate_limit import RateLimiter
 from app.shared.infrastructure.config import Settings, enforce_startup_policies
+from app.shared.infrastructure.outbound import OutboundHttp, Purpose
 from app.shared.infrastructure.role_check import assert_runtime_role, install_role_guard
 from app.shared.infrastructure.text_guard import install_text_guard
 from app.shared.infrastructure.tracing_guard import enforce_tracing_policy
@@ -64,8 +66,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings.capture_max_future_days,
         )
 
+    outbound = OutboundHttp(settings.provider_http_proxy)
+
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        outbound.log_policy()
         # 每个进程共享连接池；每个请求独立 session。关闭时释放连接和 HTTP 客户端。
         engine = (
             create_async_engine(
@@ -100,10 +105,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.processing = ProcessingExecutor(
             run_processing, concurrency=settings.processing_concurrency
         )
-        async with httpx.AsyncClient(timeout=10) as client:
-            application.state.transcriber = create_transcriber(settings, client)
+        # 核对用户令牌和转写必须是两个客户端：前者永远不走代理，后者可以按设置走（EA-SEC-07）。
+        async with (
+            outbound.async_client(Purpose.AUTH, timeout=10) as auth_client,
+            outbound.async_client(Purpose.PROVIDER, timeout=10) as transcription_client,
+        ):
+            application.state.transcriber = create_transcriber(settings, transcription_client)
             application.state.verifier = SupabaseTokenVerifier(
-                client, settings.supabase_url, settings.supabase_publishable_key.get_secret_value()
+                auth_client,
+                settings.supabase_url,
+                settings.supabase_publishable_key.get_secret_value(),
             )
             try:
                 yield
@@ -121,8 +132,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if settings.app_env != "production" else None,
     )
     application.state.settings = settings
+    # 按账号的调用次数，只在本进程内存里（条件见 presentation/rate_limit.py）。
+    application.state.rate_limiter = RateLimiter()
     application.state.audio_inspector = ProcessAudioInspector()
-    application.state.extractor, application.state.summarizer = create_models(settings)
+    application.state.extractor, application.state.summarizer = create_models(settings, outbound)
 
     @application.middleware("http")
     async def trace_request(
@@ -132,7 +145,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request.state.request_id = str(uuid4())
         started = perf_counter()
         try:
-            response = await call_next(request)
+            if getattr(request.state, "body_too_large", False):
+                # BodyLimitMiddleware 的标记。不能用 HTTPException(413)：那是录音专用的说法。
+                # 文案是占位，等 Designer 定稿。
+                response = error_response(
+                    request,
+                    status_code=413,
+                    code="REQUEST_TOO_LARGE",
+                    message="提交的内容太大，无法处理。",
+                )
+            else:
+                response = await call_next(request)
         except Exception as exc:
             # 异常文本及 traceback 可能包含供应商响应、SQL 或客户原文。
             # 默认只记异常类型；通过 request_id 关联请求，不序列化异常对象。
@@ -162,6 +185,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # 请求入口去掉 NUL（U+0000）：查询参数、JSON 请求体、表单（QA EA-QA-23）。
     application.add_middleware(NulFilterMiddleware)
+    # 后加的在外层：请求体上限要在 NUL 过滤器读请求体之前生效。
+    application.add_middleware(BodyLimitMiddleware)
     register_error_handlers(application)
     application.include_router(health_router)
     application.include_router(team_router)

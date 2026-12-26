@@ -7,12 +7,14 @@ import {
   changedFieldsText,
   charCount,
   conflictTime,
+  decidedPanelText,
   draftConflict,
   editedByMe,
   editedPanelBody,
   overLimitFields,
   overLimitMessage,
   partitionFields,
+  promptDecided,
   recheckReview,
   showDateCorrectedHint,
   submitReview,
@@ -453,5 +455,115 @@ describe("两步确认", () => {
       ).kind,
     ).toBe("conflict");
     expect((await run(reject(new ApiError("x", 422)))).kind).toBe("rejected");
+  });
+
+  it("改过再确认、存成功后确认被拒绝：结果带上存好的那一份（打开 v2 前必须修好的第 1 条）", async () => {
+    const edited = blank({ company: "Hemma AB", city: "Malmö" });
+    const run = (error: ApiError) =>
+      submitReview({
+        mode: "confirm",
+        draft,
+        fields: edited,
+        dirty: true,
+        api: api({
+          confirm: vi.fn(async () => {
+            throw error;
+          }),
+        }),
+        submissions: submissions(),
+      });
+    for (const [error, kind] of [
+      [new ApiError("x", 409, undefined, "SPLIT_UNDECIDED"), "split_undecided"],
+      [new ApiError("x", 422, undefined, "VALIDATION_ERROR"), "rejected"],
+      [
+        new ApiError("x", 409, undefined, "DRAFT_STATE_CHANGED", { reason: "LEAD_CONFIRMED" }),
+        "conflict",
+      ],
+    ] as const) {
+      const outcome = await run(error);
+      expect(outcome.kind).toBe(kind);
+      expect("saved" in outcome && outcome.saved?.revision).toBe(2);
+    }
+    // 没改过（只发确认）：没有存好的那一份。
+    const clean = await submitReview({
+      mode: "confirm",
+      draft,
+      fields: draft.candidate_data,
+      dirty: false,
+      api: api({
+        confirm: vi.fn(async () => {
+          throw new ApiError("x", 409, undefined, "SPLIT_UNDECIDED");
+        }),
+      }),
+      submissions: submissions(),
+    });
+    expect(clean).toEqual({ kind: "split_undecided", saved: undefined });
+  });
+});
+
+describe("别人已经处理过这条提示（EA-12 v2 第 5 条）", () => {
+  const now = new Date("2026-03-12T12:00:00Z");
+  const tz = "Europe/Berlin";
+  const split = {
+    decision: "split" as const,
+    byName: "陈一",
+    at: "2026-03-12T09:32:00Z",
+    byMe: false,
+  };
+
+  it("第一句按知道什么来选，接着按按了哪个按钮，最后按有没有没保存的修改", () => {
+    expect(decidedPanelText(split, "split", 2, false, tz, now)).toEqual({
+      title: "这条记录已经被拆分了",
+      body: "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。",
+    });
+    expect(decidedPanelText(split, "split", 2, true, tz, now).body).toBe(
+      "陈一 在 10:32 把它拆成了 2 条，放进了自己的待处理。你不用再拆。这一页上没保存的修改不会保留。",
+    );
+    expect(decidedPanelText(split, "not_multiple", 3, false, tz, now).body).toBe(
+      "陈一 在 10:32 把它拆成了 3 条，放进了自己的待处理。",
+    );
+    expect(decidedPanelText(split, "not_multiple", 3, true, tz, now).body).toBe(
+      "陈一 在 10:32 把它拆成了 3 条，放进了自己的待处理。这一页上没保存的修改不会保留。",
+    );
+    const unknown = { ...split, byName: null, at: null };
+    expect(decidedPanelText(unknown, "split", 2, false, tz, now).body).toBe(
+      "别人已经把它拆成了 2 条，放进了自己的待处理。你不用再拆。",
+    );
+    // 不是当天：写“03-11 10:32”。
+    const yesterday = { ...split, at: "2026-03-11T09:32:00Z" };
+    expect(decidedPanelText(yesterday, "split", 2, false, tz, now).body).toMatch(
+      /^陈一 在 03-11 10:32 /,
+    );
+  });
+
+  it("别人选了“只有 1 位客户”：另一种标题；有没保存的修改时同样加最后一句", () => {
+    const other = { ...split, decision: "not_multiple" as const };
+    expect(decidedPanelText(other, "split", 2, false, tz, now)).toEqual({
+      title: "这条提示已经处理过了",
+      body: "陈一 在 10:32 选了“只有 1 位客户”，这条记录没有拆分。",
+    });
+    expect(decidedPanelText(other, "not_multiple", 2, true, tz, now).body).toBe(
+      "陈一 在 10:32 选了“只有 1 位客户”，这条记录没有拆分。这一页上没保存的修改不会保留。",
+    );
+    expect(decidedPanelText({ ...other, byName: null }, "split", 2, false, tz, now).body).toBe(
+      "别人已经选了“只有 1 位客户”，这条记录没有拆分。",
+    );
+  });
+
+  it("只认 SPLIT_PROMPT_DECIDED", () => {
+    const error = new ApiError("x", 409, undefined, "SPLIT_PROMPT_DECIDED", {
+      decision: "not_multiple",
+      by_name: "陈一",
+      at: "2026-03-12T09:32:00Z",
+      by_me: true,
+    });
+    expect(promptDecided(error)).toEqual({
+      decision: "not_multiple",
+      byName: "陈一",
+      at: "2026-03-12T09:32:00Z",
+      byMe: true,
+    });
+    expect(promptDecided(new ApiError("x", 404, undefined, "NOT_FOUND"))).toBeNull();
+    expect(promptDecided(new Error("x"))).toBeNull();
   });
 });

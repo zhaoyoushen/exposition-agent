@@ -8,7 +8,9 @@
 只在确实含有 NUL 时才改写（JSON 里 NUL 只能以 ``\\u0000`` 转义出现，
 未转义的控制字符不是合法 JSON），其他请求原样放行，不重新编码。
 JSON 解析失败时原样放行，由 FastAPI 照常返回 422。
-不是 JSON 或表单的请求体（例如录音的二进制上传）不读入内存、不改动。
+不是 JSON 或表单的请求体不改动。原始上传的路由（``body_limit.RAW_UPLOAD_ROUTES``，例如录音）
+不管 Content-Type 写什么都不读请求体，只清洗查询参数：
+那里的请求体可以很大，要等路由检查登录之后再读。
 
 为什么放在 ASGI 层而不是 Pydantic 校验器：校验器要每个请求模型、每个查询参数各加一次，新接口容易漏；
 这里在路由之前一次处理完。数据库写入前还有第二道（``shared/infrastructure/text_guard.py``）。
@@ -20,8 +22,9 @@ import json
 import re
 from urllib.parse import parse_qsl, urlencode
 
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.presentation.body_limit import is_raw_upload, replay
 from app.shared.domain.text import NUL, strip_nul
 
 # JSON 里 NUL 的转义（\u0000，十六进制大小写都合法）。
@@ -76,6 +79,9 @@ class NulFilterMiddleware:
             return
         scope = dict(scope)
         scope["query_string"] = _clean_query(scope.get("query_string", b""))
+        if is_raw_upload(scope):
+            await self.app(scope, receive, send)
+            return
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
         content_type = headers.get(b"content-type", b"").decode("latin-1").lower()
         if "json" not in content_type and "x-www-form-urlencoded" not in content_type:
@@ -87,7 +93,7 @@ class NulFilterMiddleware:
             message = await receive()
             if message["type"] != "http.request":
                 # 客户端断开：照常把这条消息交给应用。
-                await self.app(scope, _replay([message], receive), send)
+                await self.app(scope, replay(message, receive), send)
                 return
             chunks.append(message.get("body", b""))
             more = message.get("more_body", False)
@@ -96,19 +102,7 @@ class NulFilterMiddleware:
             (k, str(len(body)).encode("ascii") if k.lower() == b"content-length" else v)
             for k, v in scope.get("headers", [])
         ]
-        await self.app(scope, _replay([{"type": "http.request", "body": body}], receive), send)
-
-
-def _replay(messages: list[Message], receive: Receive) -> Receive:
-    """先把已经读出的消息按原样交回，之后再转给原来的 receive（等待断开等）。"""
-    pending = list(messages)
-
-    async def next_message() -> Message:
-        if pending:
-            return pending.pop(0)
-        return await receive()
-
-    return next_message
+        await self.app(scope, replay({"type": "http.request", "body": body}, receive), send)
 
 
 __all__ = ["NUL", "NulFilterMiddleware"]

@@ -37,6 +37,12 @@ export type SheetProps = {
   hideClose?: boolean;
   /** 阻断型面板（`alertdialog`，例如 08-05 写入失败）：读屏立即朗读。 */
   alert?: boolean;
+  /**
+   * 打开时（以及值从 false 变成 true 时）把焦点放在标题上，而不是“关闭”或第一个按钮
+   * （“这条记录已经被拆分了”，Designer 2026-12-24）。拆分面板换成这段内容时面板一直开着，
+   * 所以也要在值变化时移焦点。标题带 tabIndex=-1，只能用代码聚焦，不进 Tab 顺序。
+   */
+  focusTitle?: boolean;
   className?: string;
 };
 
@@ -62,10 +68,12 @@ export function Sheet({
   busy = false,
   hideClose = false,
   alert = false,
+  focusTitle = false,
   className,
 }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const descriptionId = useId();
 
@@ -80,12 +88,20 @@ export function Sheet({
       // 内容超出时（横屏矮视口）可滚动的内容区本身也算“可聚焦”，Chromium 会把焦点给它，
       // 显示一个黑色的默认焦点框（EA-20 视觉验收，640×360、740×360）。
       // 没有“关闭”（hideClose）时放在面板里的第一个按钮上。
-      if (closeRef.current) closeRef.current.focus();
+      if (focusTitle) titleRef.current?.focus();
+      else if (closeRef.current) closeRef.current.focus();
       else bodyRef.current?.querySelector<HTMLElement>("button")?.focus();
     } else if (!open && dialog.open) {
       dialog.close();
     }
+    // focusTitle 的变化由下面的 effect 处理；这里只在打开、关闭时运行。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // 面板开着、内容换成要聚焦标题的那一种（focusTitle 从 false 变成 true）。
+  useEffect(() => {
+    if (open && focusTitle) titleRef.current?.focus();
+  }, [open, focusTitle]);
 
   // busy 时给面板里其他按钮加 aria-disabled（读屏读“不可用”，外观见 Button 的 in-data-sheet-busy），
   // 结束后只去掉这里加上的那些，不碰页面自己设置的 aria-disabled。
@@ -163,8 +179,10 @@ export function Sheet({
         <div className="mb-2 flex items-start justify-between gap-2">
           {/* 长且不断行的名字或邮箱也要折行，保证“关闭”始终在屏幕内。 */}
           <h2
+            ref={titleRef}
             id={titleId}
-            className="m-0 min-w-0 flex-1 pt-2.5 text-title font-bold [overflow-wrap:anywhere]"
+            tabIndex={focusTitle ? -1 : undefined}
+            className="m-0 min-w-0 flex-1 pt-2.5 text-title font-bold [overflow-wrap:anywhere] focus:outline-none"
           >
             {title}
           </h2>

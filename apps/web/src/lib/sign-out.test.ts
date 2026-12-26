@@ -157,6 +157,48 @@ describe("signOutWithStatus：离线且访问令牌已过期（架构师 2026-12
   });
 });
 
+describe("PKCE code verifier（EA-SEC-06）", () => {
+  const verifierKeys = [
+    `${AUTH_STORAGE_KEY}-code-verifier`,
+    `${AUTH_STORAGE_KEY}-flows-code-verifier`,
+    // 不在索引里的（两个标签页同时发起时会出现），auth-js 自己清不到。
+    `${AUTH_STORAGE_KEY}-flow-${"a".repeat(32)}-code-verifier`,
+  ];
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it.each([
+    ["在线，会话由 auth-js 删", true],
+    ["离线且令牌已过期，直接删存储", false],
+  ])("退出时三种键都删，别的键留下：%s", async (_name, online) => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+    localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({ expires_at: 1, user: { id: "u-verifier" } }),
+    );
+    for (const key of verifierKeys) localStorage.setItem(key, "v");
+    localStorage.setItem("other-code-verifier", "keep");
+    vi.mocked(getSupabase).mockReturnValue({
+      auth: {
+        getSession: vi.fn(async () => ({ data: { session: null } })),
+        signOut: vi.fn(async () => localStorage.removeItem(AUTH_STORAGE_KEY)),
+      },
+    } as unknown as ReturnType<typeof getSupabase>);
+    expect((await signOutWithStatus()).failure).toBeNull();
+    expect(Object.keys(localStorage)).toEqual(["other-code-verifier"]);
+  });
+
+  it("清旧存储键不碰正在用的 verifier", async () => {
+    const { removeLegacyAuthKeys: remove } =
+      await vi.importActual<typeof import("./supabase")>("./supabase");
+    for (const key of verifierKeys) localStorage.setItem(key, "v");
+    expect(remove()).toEqual([]);
+    expect(Object.keys(localStorage).sort()).toEqual([...verifierKeys].sort());
+  });
+});
+
 describe("removeLegacyAuthKeys（旧存储键里的会话）", () => {
   afterEach(() => {
     localStorage.clear();

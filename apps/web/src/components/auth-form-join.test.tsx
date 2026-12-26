@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const signUp = vi.fn();
 vi.mock("@/lib/supabase", () => ({
   getSupabase: () => ({ auth: { signUp } }),
+  AUTH_TIMED_OUT: "auth request timed out",
   authMessage: (text: string) => text,
 }));
 vi.mock("./auth-provider", () => ({
@@ -45,7 +46,6 @@ describe("从邀请页注册", () => {
     await register("lena@example.com", "S3cret-pass-word");
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/join"));
     expect(peekSignup()).toEqual({ email: "lena@example.com", password: "S3cret-pass-word" });
-    expect(screen.queryByText(/验证邮件已发送/)).toBeNull();
     for (const store of [
       JSON.stringify({ ...sessionStorage }),
       JSON.stringify({ ...localStorage }),
@@ -55,11 +55,13 @@ describe("从邀请页注册", () => {
       expect(store).not.toContain("S3cret-pass-word");
   });
 
-  it("普通注册（没有 next=/join）行为不变：留在注册页显示提示，不进持有处", async () => {
+  it("普通注册（没有 next=/join）：同一页换成输入验证码，不进持有处", async () => {
     window.history.replaceState(null, "", "/register");
     render(<AuthForm mode="register" />);
     await register("a@example.com", "S3cret-pass-word");
-    expect(await screen.findByText(/验证邮件已发送/)).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "输入验证码" })).toBeTruthy();
+    // 确认邮件里没有链接，也不再告诉服务器跳转地址。
+    expect(signUp).toHaveBeenCalledWith({ email: "a@example.com", password: "S3cret-pass-word" });
     expect(peekSignup()).toBeNull();
     expect(router.push).not.toHaveBeenCalled();
   });

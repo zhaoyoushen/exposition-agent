@@ -14,6 +14,7 @@
    正在使用的 exhibition-leads 本地栈，也不会与其他 git worktree 同时运行的测试栈互相干扰
    （名称固定时，另一个 worktree 收尾的 stop 会删掉正在使用的栈）。端口段冲突时
    ``supabase start`` 会报端口占用，可用 ``--port-base`` 指定。
+   同时把 ``supabase/templates``（邮件模板）整个换成仓库里的内容，见 ``copy_templates``。
 2. ``supabase start`` 启动测试栈（与 ``npm run infra:start`` 排除同一批非必要服务）。
 3. 创建无特权 ``app_runtime`` 角色、执行 Alembic 迁移（不再创建音频 bucket）。
 4. 以环境变量（覆盖 backend/.env）设置 ``TEST_LOCAL_SUPABASE=1`` 并运行 pytest。
@@ -37,6 +38,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -88,11 +90,38 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 整理、重放、种类冲突）、校验和展会笔记再分配、我的待处理分组和转交项、按客户合成的需要重试、首页数字、
 # 客户搜索、tb0008 回填，共 137 个）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 159
+MIN_DB_TESTS = 182
+
+
+def copy_templates() -> None:
+    """把仓库的 ``supabase/templates`` 复制到生成目录，先删旧目录再复制。
+
+    config.toml 用 ``content_path`` 引用这些文件，缺文件时 CLI 拒绝加载配置（EA-SEC-06）。
+    生成目录会重复使用，合并复制会留下仓库里已经删掉的模板，所以是替换。只接受普通文件：
+    有子目录或符号链接就抛 RuntimeError，此时还没有删除或复制任何东西。
+    """
+    source = ROOT / "supabase/templates"
+    target = WORKDIR / "supabase/templates"
+    for entry in source.iterdir() if source.is_dir() else ():
+        if entry.is_symlink() or not entry.is_file():
+            raise RuntimeError(f"supabase/templates/{entry.name} is not a regular file")
+    if target.exists():
+        shutil.rmtree(target)
+    if source.is_dir():
+        shutil.copytree(source, target)
 
 
 def write_test_config(port_base: int) -> None:
-    """生成独立测试栈配置：只改 project_id 和 543xx 端口（换到 port_base 段），其余相同。"""
+    """生成独立测试栈配置，与仓库配置的差别只有三处：
+
+    - ``project_id``：换成本 worktree 的测试项目名；
+    - 端口：543xx 换到 port_base 段；
+    - ``api.enabled``：仓库配置关闭了 Data API（EA-SEC-03），这里有意打开。PR #9 的探针
+      （tests/test_team_structure.py）必须打到真实的 PostgREST，才能证明数据库层的权限撤销本身有效；
+      Data API 关着时这些请求一律失败，探针什么也证明不了。tests/test_data_api_off.py 固定这个差异。
+
+    其余相同；``config.toml`` 引用的邮件模板原样复制（``copy_templates``）。
+    """
     source = (ROOT / "supabase/config.toml").read_text(encoding="utf-8")
     config = re.sub(
         r'^project_id = ".*"$',
@@ -106,9 +135,18 @@ def write_test_config(port_base: int) -> None:
         config,
         flags=re.MULTILINE,
     )
+    config, replaced = re.subn(
+        r"^(\[api\]\n(?:#.*\n)*enabled = )false$",
+        r"\g<1>true",
+        config,
+        flags=re.MULTILINE,
+    )
+    if replaced != 1:
+        raise RuntimeError("supabase/config.toml: expected [api] enabled = false")
     target = WORKDIR / "supabase/config.toml"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(config, encoding="utf-8")
+    copy_templates()
 
 
 def run_cli(*args: str, log_name: str) -> None:
