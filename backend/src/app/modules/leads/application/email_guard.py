@@ -70,6 +70,16 @@ _CERTIFICATES = re.compile(
     r"ASTM|CPSIA|CPC|Oeko-Tex))(?![A-Za-z])"
 )
 
+#: 输入里有其中一个就是在说付款，能证明 payment 和 deposit（架构师的表，PO 2026-12-26 同意）。
+#: 只管“有没有说到付款”：天数和比例由 number 核对，是哪一种方式由 ``_PAYMENT_METHODS`` 核对。
+_PAYMENT_TERMS = (
+    r"月结|季结|账期|帐期|赊销|放账|挂账|记账|结算|款到发货|先款后货|先货后款|见票即付|即期|远期|分期|托收|"
+    r"预付|定金|订金|首付|首款|尾款|余款|全款|货款|付款|支付|转账|现金|信用证|电汇|汇款|"
+    r"deposit|payment|letter of credit|(?:wire|telegraphic) transfer|"
+    r"(?<![a-z])(?:t/t|tt|l/c|lc|d/p|d/a|oa|o/a|open account|cod|cad|cia|credit terms|"
+    r"net[ \t]*\d+)(?![a-z])"
+)
+
 #: (规则, 邮件里的说法, 输入里的依据)：邮件命中而输入没有依据就算违反。文字已转小写。
 CLAIMS = tuple(
     (rule, re.compile(claim), re.compile(evidence))
@@ -95,8 +105,7 @@ CLAIMS = tuple(
         (
             "payment",
             r"\bdeposits?\b|\bpayments?\b",
-            r"付款|定金|账期|预付|信用证|电汇|汇款|deposit|payment|letter of credit|"
-            r"(?:wire|telegraphic) transfer|(?<![a-z])(?:t/t|tt|l/c|lc|d/p|d/a)(?![a-z])",
+            _PAYMENT_TERMS,
         ),
         (
             "lead_time",
@@ -212,6 +221,8 @@ _ACRONYM_SOURCE = {
     "ETD": ("预计离港", "预计开船", "开船时间", "船期"),
     "VAT": ("增值税", "含税"),
     "PDF": ("电子版", "电子档"),
+    "OA": ("赊销", "放账", "记账", "open account"),
+    "COD": ("货到付款",),
 }
 _WIRE = r"(?i:(?:wire|telegraphic)[ \t]+transfer)"
 _CREDIT = r"(?i:letter[ \t]+of[ \t]+credit)"
@@ -591,5 +602,5 @@ def _acronym_known(acronym: str, source: str) -> bool:
         for form in _SAME_ACRONYM.get(acronym, (acronym,))
     )
     return bool(re.search(rf"(?<![A-Za-z])(?:{written})s?(?![A-Za-z])", source)) or any(
-        words in source for words in chinese
+        words in source.lower() for words in chinese
     )

@@ -690,6 +690,61 @@ def test_certification_words_need_a_certification_in_the_record(record, text, ru
     assert check(text, EmailFacts(requirements=record)) == rules
 
 
+_PAYMENT_TERMS = (
+    "月结 季结 账期 帐期 赊销 放账 挂账 记账 结算 货到付款 款到发货 先款后货 先货后款 见票即付 "
+    "即期 远期 分期 托收 预付 预付款 定金 订金 首付 首款 尾款 余款 全款 货款 付款 支付 转账 现金 "
+    "OA O/A oa COD CAD CIA net60"
+).split()
+
+
+@pytest.mark.parametrize(
+    "record",
+    [*_PAYMENT_TERMS, "Open Account", "net 30", "credit terms", "prepayment", "balance payment"],
+)
+def test_payment_terms_in_the_record_back_the_payment_words(record):
+    """架构师的付款用语表（PO 2026-12-26 同意，只限付款）：每一个词都算依据。"""
+    facts = EmailFacts(requirements=record)
+    assert check("The payment terms and the deposit are fine.", facts) == set()
+
+
+@pytest.mark.parametrize(
+    ("record", "text"),
+    [
+        ("月结", "The payment terms are fine."),
+        ("OA 60天", "Payment is due in 60 days."),
+        ("OA 60天", "We noted OA 60 days."),
+        ("尾款发货前付", "We noted the balance payment before shipment."),
+        ("net 30", "We noted payment within 30 days."),
+        ("货到付款", "We noted payment on delivery."),
+        ("货到付款", "We noted COD."),
+        ("赊销", "We noted OA."),
+        ("放账", "We noted OA."),
+        ("记账", "We noted OA."),
+        ("Open Account", "We noted OA."),
+    ],
+)
+def test_emails_may_repeat_the_payment_terms_of_the_record(record, text):
+    assert check(text, EmailFacts(requirements=record)) == set()
+
+
+@pytest.mark.parametrize(
+    ("record", "text", "rules"),
+    [
+        ("玻璃瓶", "We noted payment within 30 days.", {"number", "payment"}),
+        ("玻璃瓶", "We noted a 30% deposit.", {"number", "payment"}),
+        ("玻璃瓶 30 个", "We noted payment within 30 days.", {"payment"}),
+        ("OA 60天", "Payment is due in 90 days.", {"number"}),
+        ("月结", "We noted OA.", {"acronym"}),
+        ("赊销", "We noted COD.", {"acronym"}),
+        # net 后面要有数字，拉丁写法要是整个词。
+        ("net weight", "The payment terms are fine.", {"payment"}),
+        ("load the boat", "The payment terms are fine.", {"payment"}),
+    ],
+)
+def test_payment_words_without_payment_terms_are_rejected(record, text, rules):
+    assert check(text, EmailFacts(requirements=record)) == rules
+
+
 def test_the_rewrite_hint_names_rejected_acronyms_only():
     """只回传 2 到 10 个大写字母的缩写，最多五个；其他规则不带模型写的内容。"""
     text = "FOB FOB CIF EXW DDP ODM ETA ABCDEFGHIJK, tomorrow, OEM."
