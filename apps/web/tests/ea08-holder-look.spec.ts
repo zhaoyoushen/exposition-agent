@@ -31,6 +31,7 @@ test.beforeEach(({}, testInfo) => {
 test("打字屏和放弃的确认：没存成以后和没存成之前一样", async ({ page }) => {
   await prepare(page, { upload: false });
   await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeEnabled();
   const app = await look(page.locator("main"));
   expect(app).toMatchObject({ lineHeight: "24.8px", color: "rgb(21, 40, 42)" });
   expect(app.fontFamily).toContain("Noto Sans SC");
@@ -61,6 +62,7 @@ test("打字屏和放弃的确认：没存成以后和没存成之前一样", as
 test("面板、后面的画面、从面板进的打字页：用页面的字体和行高", async ({ page }) => {
   await prepare(page, { upload: false });
   await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeEnabled();
   const app = await look(page.locator("main"));
   await recordUntilWriteFails(page, { upload: false });
   const { fontFamily, lineHeight } = app;
