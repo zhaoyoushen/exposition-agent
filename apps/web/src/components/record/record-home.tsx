@@ -31,7 +31,7 @@ import { Button } from "../ui/button";
 import { FloatingToast } from "../ui/floating-toast";
 import { KeepTogether } from "../ui/keep-together";
 import { StatusChip, type StatusTone } from "../ui/status-chip";
-import { CaptureFlow, type CaptureDone, type CaptureMode } from "./capture-flow";
+import { CaptureFlow, SAVED_TEXT, type CaptureDone, type CaptureMode } from "./capture-flow";
 import { chooseHomeBanner, HomeBannerView, storageLow } from "./home-banner";
 import type { MicError } from "./use-recorder";
 
@@ -169,7 +169,7 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
     if (done.interrupted && done.durationMs !== null) {
       setInterrupted(`录音被打断，已存下 ${durationLabel(done.durationMs)}。`);
     } else {
-      setToast("已存到手机，可以接待下一位了。");
+      setToast(SAVED_TEXT);
     }
   }, []);
 

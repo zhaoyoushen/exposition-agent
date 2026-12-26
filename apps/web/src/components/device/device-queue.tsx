@@ -40,6 +40,7 @@ import {
   subscribe,
 } from "@/lib/local-queue/store";
 import { SyncEngine, webLock } from "@/lib/local-queue/sync";
+import { isUnsavedDraft } from "@/lib/local-queue/unsaved-capture";
 import { getSupabase } from "@/lib/supabase";
 import { EXPIRY_CHECK_MS } from "@/lib/local-queue/time";
 import type {
@@ -256,7 +257,10 @@ export function DeviceQueueProvider({
     void setMeta(LAST_SESSION_KEY, userId).catch(() => undefined);
     void (async () => {
       try {
-        const drafts = (await listItems(userId)).filter((item) => item.state === "recording");
+        // 没存进手机、还在面板上等用户决定的那几段除外：它们的半截草稿由面板处理，转正就会多出一条。
+        const drafts = (await listItems(userId)).filter(
+          (item) => item.state === "recording" && !isUnsavedDraft(item.id),
+        );
         let longest = 0;
         for (const draft of drafts) {
           await finishRecording(draft.id);

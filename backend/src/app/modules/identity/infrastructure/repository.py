@@ -125,19 +125,28 @@ class SqlIdentityRepository:
         rows = (
             (
                 await self.session.execute(
-                    text("SELECT name, email_signature FROM app.profiles WHERE user_id = :id"),
+                    text(
+                        "SELECT name, sender_name, email_signature FROM app.profiles "
+                        "WHERE user_id = :id"
+                    ),
                     {"id": user_id},
                 )
             )
             .mappings()
             .all()
         )
-        return dict(rows[0]) if rows else {"name": "", "email_signature": ""}
+        return dict(rows[0]) if rows else {"name": "", "sender_name": "", "email_signature": ""}
 
     async def upsert_profile(self, name: str | None, email_signature: str | None) -> None:
         await self.session.execute(
             text("SELECT app.upsert_my_profile(:name, :signature)"),
             {"name": name, "signature": email_signature},
+        )
+
+    async def set_sender_name(self, sender_name: str) -> None:
+        """本人的邮件落款英文名（EA-10，tb0011）；空字符串表示清空。"""
+        await self.session.execute(
+            text("SELECT app.set_my_sender_name(:sender_name)"), {"sender_name": sender_name}
         )
 
     async def member_names(self) -> list[TeamMemberName]:

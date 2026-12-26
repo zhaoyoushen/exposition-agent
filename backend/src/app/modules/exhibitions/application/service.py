@@ -43,6 +43,7 @@ class ProfileRepository(Protocol):
 
     async def profile(self, user_id: UUID) -> dict: ...
     async def upsert_profile(self, name: str | None, email_signature: str | None) -> None: ...
+    async def set_sender_name(self, sender_name: str) -> None: ...
     async def team(self, team_id: UUID) -> dict: ...
     async def update_team_settings(self, values: dict) -> None: ...
 
@@ -128,6 +129,8 @@ class WorkspaceService:
             await self.repository.save_last_exhibition(values["last_exhibition_id"])
         if "name" in values or "email_signature" in values:
             await self.profiles.upsert_profile(values.get("name"), values.get("email_signature"))
+        if "sender_name" in values:
+            await self.profiles.set_sender_name(values["sender_name"])
         team_values = {key: values[key] for key in TEAM_COMPAT_FIELDS if key in values}
         if team_values:
             require_admin(self.actor)

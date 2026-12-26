@@ -35,6 +35,7 @@ import {
 } from "react";
 import { withoutRefresh } from "@/lib/failure-text";
 import { setFlashNotice } from "@/lib/flash-notice";
+import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { formatShortTime } from "@/lib/lead-title";
 import { KIND_LABEL } from "@/lib/local-queue/labels";
 import {
@@ -262,6 +263,8 @@ function ReviewForm({
   // 正在提交、正在确认、没能确认时，列表里没有它多半就是这次提交生效了：等提交自己的结果，不抢先说。
   const processed = gone && !busy && !unknown;
   const edited = text !== record.content;
+  // 有改过的文字就不让应用自己换页去带用户回没存成的录音。用 `edited`：已经处理过了的只读文字也只剩这一份。
+  useKeepPage(edited);
   // 改过的文字只在这一页上。提交中、没能确认、确认中都一样：守卫不跟着结果开关，
   // 不然每次切换都要在历史里放一条、退一条，正好和提交成功后的跳转撞上。
   const guarded = edited && !processed;

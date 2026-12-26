@@ -15,12 +15,14 @@ import type { DataFlow } from "@/content/data-use-notice";
 import { ApiError, apiRequest, resetMembership } from "@/lib/api-client";
 import { forgetJoins } from "@/lib/join-in-flight";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
+import { forgetUnsaved } from "@/lib/local-queue/unsaved-capture";
 import { readFailureText } from "@/lib/request-failure";
 import { DeviceQueueProvider, forgetDeviceSession, type CaptureBase } from "../device/device-queue";
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
 import { takeFlashNotice } from "@/lib/flash-notice";
 import { clearSignup } from "@/lib/pending-signup";
 import { loginReachable, shellSnapshotKey, signOutWithStatus } from "@/lib/sign-out";
+import { UnsavedCaptureHost } from "../record/unsaved-capture-host";
 import { Button } from "../ui/button";
 import { useOnForeground } from "@/lib/use-on-foreground";
 import { useAuth } from "../auth-provider";
@@ -113,7 +115,7 @@ export function resetSignedOutForTests(): void {
 
 /**
  * 退出成功后，把内存里还记着的上一个账号都清掉（离线时页面不整页跳转，这些不会自己消失）：
- * 成员身份缓存、正在路上的加入团队结果、跨页提示、注册中的邮箱、同步引擎。外壳的展会、本人和
+ * 成员身份缓存、正在路上的加入团队结果、跨页提示、注册中的邮箱、同步引擎、没存进手机的录音。外壳的展会、本人和
  * 团队数据在 `ShellStateProvider` 里，会话一没有它就整个卸载。手机上的副本 `signOutThisDevice` 已删。
  */
 function forgetAccountInMemory(): void {
@@ -123,6 +125,7 @@ function forgetAccountInMemory(): void {
   takeFlashNotice();
   clearSignup();
   forgetDeviceSession();
+  forgetUnsaved();
 }
 
 export function AppShellRoot({ children }: { children: ReactNode }) {
@@ -535,6 +538,7 @@ function ShellStateProvider({
         reloadAccount={status === "error" ? reload : undefined}
       >
         {children}
+        <UnsavedCaptureHost userId={userId} />
       </DeviceQueueProvider>
     </ShellContext.Provider>
   );

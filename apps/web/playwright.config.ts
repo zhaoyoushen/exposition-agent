@@ -22,6 +22,7 @@ export default defineConfig({
     "app-shell.spec.ts",
     "processing-states.spec.ts",
     "draft-review.spec.ts",
+    "followup-email.spec.ts",
     "queue-nul.spec.ts",
     "leave-back.spec.ts",
     // 邀请流程的端到端测试由 playwright.invites.config.ts 单独运行（多浏览器项目、测试账号清理）。

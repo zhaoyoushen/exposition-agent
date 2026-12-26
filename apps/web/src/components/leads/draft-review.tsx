@@ -37,6 +37,7 @@ import {
   supersededBracket,
 } from "@/lib/draft-review";
 import { setFlashNotice } from "@/lib/flash-notice";
+import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import type { Draft, Lead, LeadFields } from "@/lib/lead-fields";
 import { createSubmission, type QueryFailure } from "@/lib/submission";
 import { AppPage, BackBar } from "../shell/app-page";
@@ -219,6 +220,7 @@ export function DraftReview({
     leaveVia.current = "back";
     setLeaveOpen(true);
   });
+  useKeepPage(dirty && editable);
   function leavePage() {
     onDirtyChange(false);
     if (leaveVia.current === "back") leaveBack(backHref);

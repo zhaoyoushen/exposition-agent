@@ -44,6 +44,17 @@ class Conflict(Exception):
         self.details = details
 
 
+class Unavailable(Exception):
+    """依赖的外部服务这次没有给出结果（503），没有改动任何数据。
+
+    ``retryable`` 为 False 表示再试也没用（例如服务器没配置模型）。
+    """
+
+    def __init__(self, code: str, message: str, *, retryable: bool = True):
+        super().__init__(message)
+        self.code, self.retryable = code, retryable
+
+
 class Forbidden(Exception):
     """资源可见但当前成员无权执行该操作（403）。
 

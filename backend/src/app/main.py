@@ -4,6 +4,7 @@
 健康接口没有业务规则，M0 不为它创建空的领域层和仓储接口。
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -20,10 +21,11 @@ from app.modules.capture.presentation.router import router as audio_router
 from app.modules.exhibitions.presentation.router import router as workspace_router
 from app.modules.identity.infrastructure.auth import SupabaseTokenVerifier
 from app.modules.identity.presentation.router import router as team_router
+from app.modules.leads.application.followup_email import MAX_CONCURRENT
 from app.modules.leads.application.service import LeadService
 from app.modules.leads.domain.capture_time import capture_max_future
 from app.modules.leads.infrastructure.executor import ProcessingExecutor
-from app.modules.leads.infrastructure.model_factory import create_models
+from app.modules.leads.infrastructure.model_factory import create_email_writer, create_models
 from app.modules.leads.infrastructure.repository import SqlLeadUnitOfWork
 from app.modules.leads.presentation.router import router as leads_router
 from app.presentation.body_limit import BodyLimitMiddleware
@@ -136,6 +138,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.rate_limiter = RateLimiter()
     application.state.audio_inspector = ProcessAudioInspector()
     application.state.extractor, application.state.summarizer = create_models(settings, outbound)
+    # 跟进邮件（EA-10）：单独的写信对象和进程级名额，和后台整理的并发数互不影响。
+    application.state.email_writer = create_email_writer(settings, outbound)
+    application.state.email_slots = asyncio.Semaphore(MAX_CONCURRENT)
 
     @application.middleware("http")
     async def trace_request(

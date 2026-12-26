@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
-import { FAIR, json, stub } from "./support/shell-stub";
+import { stub } from "./support/shell-stub";
+import { panel, recordUntilWriteFails, setFailWrites } from "./support/write-failed";
 
 /*
  * “这段录音没存进手机”面板（样稿 08-05）：按多少次 Esc 或返回，录音都不丢（M1 item 184）。
@@ -10,8 +11,6 @@ import { FAIR, json, stub } from "./support/shell-stub";
  * SHELL_SCREENSHOTS=1 时截图写到 docs/ux/screenshots/m1-retry-pill/。
  */
 const SHOT_DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/m1-retry-pill");
-const NOTES = "c0000000-0000-4000-8000-0000000000aa";
-
 async function shoot(page: Page, name: string) {
   if (!process.env.SHELL_SCREENSHOTS) return;
   for (const [width, height] of [
@@ -28,53 +27,6 @@ async function shoot(page: Page, name: string) {
     });
   }
 }
-
-const panel = (page: Page) => page.getByRole("alertdialog", { name: "这段录音没存进手机" });
-
-/** 从“我的”走到记录首页（历史里有上一页），录一段，写手机存储失败，出现面板。 */
-async function recordUntilWriteFails(page: Page) {
-  const state = { audio: [] as number[], submits: [] as Record<string, unknown>[] };
-  await page.addInitScript(() => {
-    const w = window as unknown as { failWrites: boolean };
-    w.failWrites = false;
-    for (const name of ["add", "put"] as const) {
-      const original = IDBObjectStore.prototype[name];
-      IDBObjectStore.prototype[name] = function (this: IDBObjectStore, ...args: unknown[]) {
-        if (w.failWrites && (this.name === "items" || this.name === "chunks"))
-          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
-        return (original as (...a: unknown[]) => IDBRequest).apply(this, args);
-      } as typeof original;
-    }
-  });
-  await stub(page, (route, method, p) => {
-    if (p === `/exhibitions/${FAIR}/conversation`) return json(route, { id: NOTES, messages: [] });
-    if (p === `/conversations/${NOTES}/transient-transcription`) {
-      state.audio.push(route.request().postDataBuffer()?.length ?? 0);
-      return json(route, { status: "succeeded", original_text: "Casa Brisa 的 Marco" });
-    }
-    if (p === `/conversations/${NOTES}/messages` && method === "POST") {
-      state.submits.push(route.request().postDataJSON());
-      return json(route, { id: "m1" }, 201);
-    }
-    if (p === "/sync/receipts") return json(route, { accepted: [] });
-    return false;
-  });
-  await page.goto("/me");
-  await page.getByRole("link", { name: "记录", exact: true }).click();
-  await page.getByRole("button", { name: /说一位客户/ }).click();
-  await page.getByRole("button", { name: "知道了，开始录音" }).click();
-  await expect(page.getByRole("button", { name: "说完了" })).toBeEnabled();
-  await page.waitForTimeout(1200);
-  await setFailWrites(page, true);
-  await page.getByRole("button", { name: "说完了" }).click();
-  await expect(panel(page)).toBeVisible();
-  return state;
-}
-
-const setFailWrites = (page: Page, fail: boolean) =>
-  page.evaluate((value) => {
-    (window as unknown as { failWrites: boolean }).failWrites = value;
-  }, fail);
 
 /** 面板还在、焦点在“再存一次”；存下后照常上传，“说一位客户”还能用。 */
 async function expectKeptThenSaved(

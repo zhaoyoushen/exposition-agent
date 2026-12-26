@@ -27,15 +27,18 @@ export type DataFlow = { transcription: Destination; extraction: Destination };
 export type NoticeText = {
   title: string;
   usage: string;
-  paragraphs: [string, string, string, string];
+  paragraphs: [string, string, string, string, string];
+  /** 邮件页小字后面接的一句（EA-10）；本应用自己服务器上的模型时为空。 */
+  emailNote: string;
   /** 说明键：存在手机上，变了就再弹一次。 */
   key: string;
 };
 
-const TITLE = "录音和文字会去哪里";
+const TITLE = "记下的内容会去哪里";
 const USAGE = "请只录你自己总结的客户要点，不要录下和客户的对话。";
 const SENT =
   "发过去的内容包括客户的姓名和联系方式、你们公司的背景和产品术语，以及这位客户已经保存的资料。";
+const ABROAD = "这家服务商在中国大陆以外，内容会传到境外。";
 const TEAM = "整理出的客户资料保存在你的团队里，同一个团队的成员都能看到。";
 const LATER = "这段说明以后可以在“我的 › 数据去向说明”里再看。";
 
@@ -79,7 +82,7 @@ function extraction(flow: Destination | null): Variant {
   if (flow.outside_mainland_china)
     return {
       id: `outside:${flow.name}`,
-      text: `文字会发给${spaced(flow.name)}的 AI 模型，整理成客户资料。这家服务商在中国大陆以外，内容会传到境外。${SENT}`,
+      text: `文字会发给${spaced(flow.name)}的 AI 模型，整理成客户资料。${ABROAD}${SENT}`,
     };
   return {
     id: `mainland:${flow.name}`,
@@ -87,14 +90,41 @@ function extraction(flow: Destination | null): Variant {
   };
 }
 
+/**
+ * 写英文跟进邮件时资料发到哪里（EA-10）。发出的字段由后端 followup_email.py 的 EMAIL_FIELDS 决定，
+ * 改那里要核对这一段。和文字整理是同一家服务商，所以不进说明键：
+ * 看过面板的人不会因为加了这一段再看一次。告知靠邮件页上一直显示的 `note`：服务商名字和是否在境外
+ * 都从 `data_flow.extraction` 来，服务商一换，下次打开就是新的（架构师 2026-12-25）。
+ */
+function email(flow: Destination | null): { text: string; note: string } {
+  const own = flow?.recipient === "own_server";
+  const vendor = flow?.name ? spaced(flow.name) : "";
+  const where = own
+    ? "由本应用服务器上的 AI 模型处理，不发给别的公司"
+    : vendor
+      ? `会发给${vendor}的 AI 模型`
+      : "会发给文字整理的服务商";
+  const kept = own ? "不交给模型" : "不发";
+  const abroad = flow?.outside_mainland_china ? ABROAD : "";
+  return {
+    text:
+      `写邮件草稿时，这位客户已确认资料里用来写邮件的几项${where}；` +
+      `客户的联系方式和备注${kept}。你的姓名、签名和公司英文名也${kept}，由本应用填进落款。` +
+      "邮件由你自己发出，系统不代发。",
+    note: own ? "" : `这些资料会发给${vendor || "文字整理的服务商"}来写草稿。${abroad}`,
+  };
+}
+
 /** 按服务器的数据去向拼出说明；`flow` 为 null 表示登录后从没读到过配置（兜底写法）。 */
 export function dataUseNotice(flow: DataFlow | null): NoticeText {
   const first = transcription(flow?.transcription ?? null);
   const second = extraction(flow?.extraction ?? null);
+  const third = email(flow?.extraction ?? null);
   return {
     title: TITLE,
     usage: USAGE,
-    paragraphs: [first.text, second.text, TEAM, LATER],
+    paragraphs: [first.text, second.text, third.text, TEAM, LATER],
+    emailNote: third.note,
     key: `v${NOTICE_VERSION}|1:${first.id}|2:${second.id}`,
   };
 }

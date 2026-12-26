@@ -431,7 +431,7 @@ test("第一次录音前：数据去向说明（按配置选写法），“先�
   await stub(page, backend());
   await page.goto("/record");
   await page.getByRole("button", { name: /说一位客户/ }).click();
-  const notice = page.getByRole("dialog", { name: "录音和文字会去哪里" });
+  const notice = page.getByRole("dialog", { name: "记下的内容会去哪里" });
   await expect(notice).toBeVisible();
   await expect(notice.getByText(/文字会发给 OpenRouter 的 AI 模型/)).toBeVisible();
   await expect(

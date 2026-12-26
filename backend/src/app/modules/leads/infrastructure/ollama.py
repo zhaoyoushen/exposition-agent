@@ -24,7 +24,13 @@ class OllamaAdapter(JsonModelAdapter):
         self.base_url, self.num_ctx = base_url.rstrip("/"), num_ctx
 
     async def complete(
-        self, client: httpx.AsyncClient, messages: list[dict], schema: dict, max_tokens: int
+        self,
+        client: httpx.AsyncClient,
+        messages: list[dict],
+        schema: dict,
+        max_tokens: int,
+        *,
+        temperature: float = 0,
     ) -> tuple[str, str, dict, bool]:
         """schema 约束生成格式，但不能保证事实；关闭流式/思考，统一返回 token 计数。"""
         data = await post_json(
@@ -36,7 +42,11 @@ class OllamaAdapter(JsonModelAdapter):
                 "format": generation_schema(schema),
                 "stream": False,
                 "think": False,
-                "options": {"temperature": 0, "num_predict": max_tokens, "num_ctx": self.num_ctx},
+                "options": {
+                    "temperature": temperature,
+                    "num_predict": max_tokens,
+                    "num_ctx": self.num_ctx,
+                },
             },
             {},
         )

@@ -485,6 +485,7 @@ test("已登录打开首页直接到记录页；展期内自动选中当天的�
     /^当前展会设置/,
     /^团队成员/,
     /^公司背景与术语/,
+    /^发件人资料还差 2 项/,
   ]);
   await expect(page.getByLabel("公司介绍")).toHaveCount(0);
   const meAxe = await new AxeBuilder({ page }).include("main").include("header").analyze();

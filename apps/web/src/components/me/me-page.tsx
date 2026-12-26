@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { getSenderProfile, missingSenderItems, type SenderProfile } from "@/lib/sender-profile";
 import { LogoutSheet, useLogoutFlow } from "../device/logout-flow";
 import { ShellGate } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
@@ -12,7 +13,8 @@ import { cx, focusRing } from "../ui/cx";
 /**
  * “我的”首页（states.md §0“‘我的’页面的入口”，样稿 07-02）：账号信息，然后一组入口——
  * 我的展会、当前展会设置（有当前展会时）、团队成员、公司背景与术语——最后是单独的“退出登录”。
- * 公司背景与术语是入口，点进去是单独的编辑页（EA-20，/me/company）。发件人资料（EA-10）由对应故事加入。
+ * 公司背景与术语是入口，点进去是单独的编辑页（EA-20，/me/company）。
+ * 发件人资料（EA-10，/me/sender）右边写还差几项，填齐了写英文姓名；读不到时只有入口，不显示出错。
  *
  * “这台手机”（EA-08、EA-17）在“公司背景与术语”之后：已删除的内容（17-08）、数据去向说明（§1.2）。
  * 退出登录时本机有没上传的内容先提示（§8.2，样稿 16），见 `logout-flow.tsx`。
@@ -20,6 +22,17 @@ import { cx, focusRing } from "../ui/cx";
 export function MePage() {
   const { me, email, current, signOut } = useShell();
   const logout = useLogoutFlow(signOut);
+  const [sender, setSender] = useState<SenderProfile | null>(null);
+  useEffect(() => {
+    let active = true;
+    getSenderProfile()
+      .then((row) => active && setSender(row))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  const missing = sender ? missingSenderItems(sender) : 0;
 
   return (
     <ShellGate>
@@ -50,6 +63,18 @@ export function MePage() {
           {/* EA-03 团队成员与邀请链接：所有角色都能看到；普通成员进去只看列表。 */}
           <MenuLink href="/team">团队成员</MenuLink>
           <MenuLink href="/me/company">公司背景与术语</MenuLink>
+          <MenuLink
+            href="/me/sender"
+            value={
+              missing ? (
+                <span className="font-semibold text-signal-ink">还差 {missing} 项</span>
+              ) : (
+                sender?.sender_name
+              )
+            }
+          >
+            发件人资料
+          </MenuLink>
         </ul>
       </nav>
 
@@ -82,7 +107,18 @@ export function MePage() {
   );
 }
 
-function MenuLink({ href, hint, children }: { href: string; hint?: string; children: ReactNode }) {
+function MenuLink({
+  href,
+  hint,
+  value,
+  children,
+}: {
+  href: string;
+  hint?: string;
+  /** 右端“›”前面的当前值（样稿 07-02）。 */
+  value?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <li className="border-b border-line last:border-b-0">
       <Link
@@ -97,6 +133,7 @@ function MenuLink({ href, hint, children }: { href: string; hint?: string; child
           <span className="block text-body font-semibold">{children}</span>
           {hint ? <span className="block truncate text-meta text-muted">{hint}</span> : null}
         </span>
+        {value ? <span className="max-w-1/2 truncate text-meta text-muted">{value}</span> : null}
         <span aria-hidden="true" className="text-title text-muted">
           ›
         </span>

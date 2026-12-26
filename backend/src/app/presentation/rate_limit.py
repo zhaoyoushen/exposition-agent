@@ -114,7 +114,7 @@ class RateLimit:
 TRANSCRIPTION_LIMIT = RateLimit(
     "transcription", limit=20, window=60, discard_body_up_to=MAX_AUDIO_BYTES
 )
-# 名片和邮件的路由还不在 main（EA-09、EA-10），由它们的 PR 接上。5 MB 是名片照片的上限。
+# 名片的路由还不在 main，由 EA-09 的 PR 接上。5 MB 是名片照片的上限。
 CARD_RECOGNITION_LIMIT = RateLimit(
     "card_recognition", limit=10, window=60, discard_body_up_to=5 * 1024 * 1024
 )

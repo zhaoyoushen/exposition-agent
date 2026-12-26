@@ -62,6 +62,8 @@ RLS = load_migration("tb0003_rls_grants_triggers")
 EA07 = load_migration("tb0008_messages_original_capture")
 LATER = (load_migration("tb0009_draft_editor_split_prompts"),)
 EMPTY_DELETE = load_migration("tb0010_split_deletes_empty_customer")
+# tb0011（EA-10）只加 profiles.sender_name 和一个 definer 函数，策略和授权矩阵不变。
+SENDER_NAME = load_migration("tb0011_sender_name")
 FORCED_TABLES = {*RLS.BUSINESS_TABLES, *(t for mod in LATER for t in mod.POLICY_MATRIX)}
 
 
@@ -188,7 +190,8 @@ def test_security_definer_whitelist(local_users):  # noqa: F811
                FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                WHERE n.nspname = 'app' AND p.prosecdef"""
         ).fetchall()
-    expected = {"app." + sig.replace(" ", "") for sig in IDENTITY.DEFINER_FUNCTIONS}
+    signatures = (*IDENTITY.DEFINER_FUNCTIONS, SENDER_NAME.SENDER_NAME_FUNCTION)
+    expected = {"app." + sig.replace(" ", "") for sig in signatures}
     assert {row["signature"] for row in functions} == expected
     for row in functions:
         assert row["proconfig"] == ["search_path=app, pg_temp"], row["signature"]
