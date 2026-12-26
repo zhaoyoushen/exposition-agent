@@ -113,7 +113,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml ps
 docker compose --env-file deploy/.env -f deploy/compose.yaml logs --tail 100 api web gateway
 ```
 
-API 自定义请求日志只记录 request_id、方法、状态和耗时，容器关闭 uvicorn access log，避免默认记录带查询参数的 URL。网关未启用访问日志。未知异常日志仍可能包含技术异常，生产日志访问应受控；按账号的次数限制目前只有邀请接口有，模型接口还没有；完整 run_id 关联日志未实现。
+API 自定义请求日志只记录 request_id、方法、状态和耗时，容器关闭 uvicorn access log，避免默认记录带查询参数的 URL。网关未启用访问日志。未知异常日志仍可能包含技术异常，生产日志访问应受控；按账号的次数限制目前有邀请接口和转写，名片识别和跟进邮件随各自的路由接上；完整 run_id 关联日志未实现。
 
 ## 无凭证的本地镜像冒烟
 
@@ -142,7 +142,7 @@ python -m uv export --frozen --no-dev --format requirements-txt --no-emit-projec
 
 ## 进程和实例数量（上线前和扩容前核对）
 
-- [ ] **API 恰好一个进程、一个实例**：`backend/Dockerfile` 只启动一个 uvicorn（不加 `--workers`），API 容器不加副本，也没有第二台机器同时运行 API。后台整理执行器（ADR 0017）和邀请接口的次数限制都在进程内存里，多一个进程次数就各算各的，限制等于失效。
+- [ ] **API 恰好一个进程、一个实例**：`backend/Dockerfile` 只启动一个 uvicorn（不加 `--workers`），API 容器不加副本，也没有第二台机器同时运行 API。后台整理执行器（ADR 0017）和邀请、转写接口的次数限制都在进程内存里，多一个进程次数就各算各的，限制等于失效。
 - [ ] 要加进程或实例，先把次数移到数据库（需要迁移和架构师审阅），并重新评估执行器。
 - [ ] 登录前按 IP 的限制由云端代理负责，和云端部署方案一起定；目前没有。
 
