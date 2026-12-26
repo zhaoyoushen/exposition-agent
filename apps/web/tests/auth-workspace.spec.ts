@@ -1,36 +1,13 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { cleanupTestUsers } from "./support/cleanup-users";
+import { codeHeading, enterCode } from "./support/invite-stack";
 import { withApiUrl } from "./support/status-api-url";
 
 // 显式 opt-in：这些测试只面向本机服务，不允许对云端用户执行创建/清理。
 test.skip(process.env.TEST_LOCAL_SUPABASE !== "1", "Requires local Supabase");
-
-async function mailLink(request: APIRequestContext, email: string, subject: string) {
-  let id = "";
-  await expect
-    .poll(
-      async () => {
-        const result = await request.get("http://127.0.0.1:54324/api/v1/messages");
-        const data = await result.json();
-        const mail = data.messages.find(
-          (item: { ID: string; To: { Address: string }[]; Subject: string }) =>
-            item.To.some((to) => to.Address === email) &&
-            item.Subject.toLowerCase().includes(subject),
-        );
-        id = mail?.ID || "";
-        return !!id;
-      },
-      { timeout: 20_000 },
-    )
-    .toBe(true);
-  const content = await (await request.get(`http://127.0.0.1:54324/api/v1/message/${id}`)).json();
-  const match = content.HTML.match(/href="([^"]*\/auth\/v1\/verify[^\"]*)"/);
-  if (!match) throw new Error("Verification link not found in local test mail");
-  return match[1].replaceAll("&amp;", "&");
-}
 
 test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏工作区", async ({ page, request }) => {
   const email = `browser-${randomUUID()}@example.test`;
@@ -54,8 +31,8 @@ test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏�
     await page.getByLabel("邮箱", { exact: true }).fill(email);
     await page.getByLabel("密码", { exact: true }).fill(password);
     await page.getByRole("button", { name: "注册", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("验证邮件已发送");
-    await page.goto(await mailLink(request, email, "confirm"));
+    await expect(codeHeading(page)).toBeVisible();
+    await enterCode(page, email);
     await expect(page).toHaveURL(/\/record$/, { timeout: 20_000 });
     const token = await (
       await request.post(`${status.API_URL}/auth/v1/token?grant_type=password`, {
@@ -111,17 +88,15 @@ test("真实注册邮件、展会保存、重新登录、密码恢复和窄屏�
     await page.getByRole("button", { name: "退出登录" }).click();
     await page.goto("/forgot-password");
     await page.getByLabel("邮箱", { exact: true }).fill(email);
-    await page.getByRole("button", { name: "发送重置邮件" }).click();
-    await expect(page.getByRole("status")).toContainText("重置邮件");
-    await page.goto(await mailLink(request, email, "reset"));
-    await page.getByLabel("新密码").fill(newPassword);
-    await page.getByRole("button", { name: "更新密码" }).click();
-    await expect(page.getByRole("status")).toContainText("密码已更新");
-    await page.goto("/login");
-    await page.getByLabel("邮箱", { exact: true }).fill(email);
-    await page.getByLabel("密码", { exact: true }).fill(newPassword);
-    await page.getByRole("button", { name: "登录", exact: true }).click();
+    await page.getByRole("button", { name: "发送验证码" }).click();
+    await expect(codeHeading(page)).toBeVisible();
+    await enterCode(page, email, 2);
+    await page.getByLabel("新密码", { exact: true }).fill(newPassword);
+    await page.getByLabel("再输一次新密码").fill(newPassword);
+    await page.getByRole("button", { name: "保存新密码" }).click();
+    // 改好就直接进应用，不用再登录一次
     await expect(page).toHaveURL(/\/record$/);
+    await expect(page.getByText("密码已经改好")).toBeVisible();
   } finally {
     // 先删团队再删账号（见 support/cleanup-users.ts）；失败会让测试失败。
     if (userId) cleanupTestUsers([userId]);

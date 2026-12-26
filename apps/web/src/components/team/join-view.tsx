@@ -6,14 +6,14 @@ import { useRouter } from "next/navigation";
 import { PublicFrame } from "@/components/public-frame";
 import { AppPage } from "@/components/shell/app-page";
 import { ActionBar } from "@/components/ui/action-bar";
-import { Banner, bannerActionClassName } from "@/components/ui/banner";
+import { Banner } from "@/components/ui/banner";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { cx, focusRing } from "@/components/ui/cx";
 import { FieldError } from "@/components/ui/field";
 import { FloatingToast } from "@/components/ui/floating-toast";
 import { Sheet } from "@/components/ui/sheet";
 import type { JoinResult } from "@/lib/join-in-flight";
-import { FAILURE_TEXT, RECHECK_TEXT, tokenFromText, type FailureReason } from "@/lib/team-api";
+import { RECHECK_TEXT, tokenFromText, type FailureReason } from "@/lib/team-api";
 import { useDocumentTitle } from "@/lib/use-document-title";
 
 /**
@@ -22,7 +22,7 @@ import { useDocumentTitle } from "@/lib/use-document-title";
  * 纯展示组件：状态由 JoinPage 决定，/dev/join 预览页用同一组件渲染每个状态给 Designer 验收。
  * 页面框按状态分三种（§8.1“/join 的页面结构和加载态”）：
  * - 判断登录和链接期间：只有底色和“正在打开…”（通用规则“打开应用时的等待”）；
- * - 未登录（15-14、15-15、15-16）：公开页的页眉页脚；
+ * - 未登录（15-14）：公开页的页眉页脚。注册后输入验证码（15-15、15-16）由 JoinPage 直接渲染 CodeStep；
  * - 已登录：和 /team 一样的返回条页面框，返回条“‹ 回到首页”，不显示公开页页眉。
  * 团队名只出现在登录之后（接口只对已登录、持有有效链接的人返回团队名）。
  */
@@ -39,16 +39,12 @@ export type ConfirmPhase =
   /** 结果不明确后正在重新核对（主按钮“正在确认…”）。 */
   | "rechecking";
 
-export type AwaitingBanner =
-  { kind: "unconfirmed" } | { kind: "rejected" } | { kind: "error"; reason: FailureReason };
-
 export type JoinViewState =
   | { kind: "opening" }
   | { kind: "signed-out" }
-  | { kind: "awaiting-email"; email: string; busy?: boolean; banner?: AwaitingBanner }
   | { kind: "no-token" }
   | { kind: "checking" }
-  | { kind: "check-failed"; reason: FailureReason }
+  | { kind: "check-failed"; reason: FailureReason; rateLimited?: boolean }
   | { kind: "invalid" }
   | { kind: "has_customer_data"; teamName: string }
   | { kind: "has_other_members"; teamName: string }
@@ -75,10 +71,6 @@ export type JoinHandlers = {
   onBack?: () => void;
   /** 15-18“退出并换账号”。 */
   onSwitchAccount?: () => Promise<void>;
-  /** 15-15“我已确认，登录”。 */
-  onConfirmedLogin?: () => void;
-  /** 15-15“邮箱填错了，重新注册”。 */
-  onReRegister?: () => void;
 };
 
 /**
@@ -150,57 +142,9 @@ export function JoinView(props: Props) {
           </Result>
         </PublicFrame>
       );
-    case "awaiting-email":
-      return (
-        <PublicFrame>
-          <AwaitingEmail {...props} state={state} />
-        </PublicFrame>
-      );
     default:
       return <SignedIn {...props} />;
   }
-}
-
-/** 15-15、15-16 和“登录被拒绝”：注册后等待确认邮箱。 */
-function AwaitingEmail({
-  state,
-  onConfirmedLogin,
-  onReRegister,
-}: Props & { state: Extract<JoinViewState, { kind: "awaiting-email" }> }) {
-  const banner = state.banner;
-  return (
-    <Result icon="info" title="去邮箱确认，再回到这一页">
-      <p className="m-0">
-        确认邮件已经发到{" "}
-        <strong className="text-ink [overflow-wrap:anywhere]">{state.email}</strong>
-        。在邮箱里点确认链接，然后回到这个页面，点下面的按钮继续加入。请不要关掉这一页。
-      </p>
-      {/* 同一屏只一条横幅：未确认是黄色，登录被拒绝和连接出错是红色。 */}
-      {banner?.kind === "unconfirmed" ? (
-        <Banner tone="warn" title="还没有确认。请先在邮箱里点确认链接，再回来点一次。" />
-      ) : banner?.kind === "rejected" ? (
-        <Banner
-          tone="alert"
-          title="登录没成功。这个邮箱可能以前注册过，请用原来的密码登录。"
-          action={
-            <Link href="/login?next=/join" className={bannerActionClassName}>
-              去登录
-            </Link>
-          }
-        />
-      ) : banner?.kind === "error" ? (
-        <Banner tone="alert" title={FAILURE_TEXT[banner.reason]} />
-      ) : null}
-      <div className="grid gap-2">
-        <Button size="lg" block loading={state.busy} onClick={onConfirmedLogin}>
-          {state.busy ? "正在登录" : "我已确认，登录"}
-        </Button>
-        <Button variant="ghost" block disabled={state.busy} onClick={onReRegister}>
-          邮箱填错了，重新注册
-        </Button>
-      </div>
-    </Result>
-  );
 }
 
 /** 已登录后的状态：返回条页面框；确认页带底部操作栏。 */
@@ -307,14 +251,16 @@ function SignedInBody(props: Props) {
         <Result
           icon="alert"
           title={
-            state.reason === "network" || state.reason === "timeout"
-              ? "连接不上，没能核对邀请链接"
-              : "服务器暂时出错，没能核对邀请链接"
+            state.rateLimited
+              ? "太频繁了，没能核对邀请链接"
+              : state.reason === "network" || state.reason === "timeout"
+                ? "连接不上，没能核对邀请链接"
+                : "服务器暂时出错，没能核对邀请链接"
           }
           bare
         >
           <p className="m-0" role="alert">
-            邀请链接还保存在这一页。
+            {state.rateLimited ? "请过一会儿再试。" : null}邀请链接还保存在这一页。
           </p>
           <Button size="lg" block onClick={onRetryCheck}>
             再试一次
@@ -326,7 +272,7 @@ function SignedInBody(props: Props) {
         <Result icon="info" title="没有找到邀请链接" bare>
           <p className="m-0">邀请链接只保留在原来的标签页里。</p>
           <ol className="m-0 grid list-decimal gap-1.5 pl-5">
-            <li>刚在邮箱里确认了注册：回到你注册时的那个页面，点“我已确认，登录”。</li>
+            <li>原来的标签页还开着：回到那一页继续。</li>
             <li>找不到那个页面了：重新点一次邀请链接。</li>
             <li>手边有链接：粘贴到下面。</li>
           </ol>

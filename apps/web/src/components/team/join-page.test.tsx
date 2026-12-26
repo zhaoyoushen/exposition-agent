@@ -34,6 +34,8 @@ vi.mock("@/components/auth-provider", () => ({
 const supabaseAuth = {
   getSession: vi.fn(async () => ({ data: { session: auth.state.session }, error: null })),
   signInWithPassword: vi.fn(),
+  verifyOtp: vi.fn(),
+  updateUser: vi.fn(),
   signOut: vi.fn(async () => {
     auth.set(null);
     return { error: null };
@@ -41,6 +43,7 @@ const supabaseAuth = {
 };
 vi.mock("@/lib/supabase", () => ({
   getSupabase: () => ({ auth: supabaseAuth }),
+  AUTH_TIMED_OUT: "auth request timed out",
   authMessage: (text: string) => text,
 }));
 
@@ -103,6 +106,8 @@ beforeEach(() => {
   router.push.mockClear();
   router.replace.mockClear();
   supabaseAuth.signInWithPassword.mockReset();
+  supabaseAuth.verifyOtp.mockReset();
+  supabaseAuth.updateUser.mockReset().mockResolvedValue({ error: null });
   supabaseAuth.signOut.mockClear();
   takeFlashNotice();
   window.history.replaceState(null, "", "/join");
@@ -194,6 +199,29 @@ describe("打开 /join（第 8、11、13、28、30 条）", () => {
     await userEvent.click(screen.getByRole("button", { name: "再试一次" }));
     await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
     expect(count("/invites/accept")).toBe(0);
+  });
+
+  it("核对返回 429：15-06 换成“太频繁了”，按钮可以再点，不显示秒数，令牌保留", async () => {
+    replies["/invites/preview"] = [rejected("RATE_LIMITED", 429), canJoin()];
+    openWithToken();
+    expect(await screen.findByRole("heading", { name: "太频繁了，没能核对邀请链接" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("请过一会儿再试。邀请链接还保存在这一页。");
+    expect(sessionStorage.getItem(PENDING_INVITE_KEY)).toBe(TOKEN);
+    const retry = screen.getByRole("button", { name: "再试一次" }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+    await userEvent.click(retry);
+    await screen.findByRole("heading", { name: `加入“${TEAM}”？` });
+    expect(count("/invites/preview")).toBe(2);
+    expect(count("/invites/accept")).toBe(0);
+  });
+
+  it("核对返回 5xx：15-06 仍是“服务器暂时出错”，正文不变", async () => {
+    replies["/invites/preview"] = [{ status: 503, body: null }];
+    openWithToken();
+    expect(
+      await screen.findByRole("heading", { name: "服务器暂时出错，没能核对邀请链接" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("邀请链接还保存在这一页。");
   });
 
   it("判断登录状态期间只显示“正在打开…”，不闪“正在加入团队…”", () => {
@@ -400,35 +428,45 @@ describe("注册后等待确认邮箱（第 21–27 条）", () => {
     holdSignup({ email: "lena@example.com", password });
   });
 
+  const enterCode = async (code = "482160") => {
+    await userEvent.type(screen.getByLabelText("验证码"), code);
+    await userEvent.click(screen.getByRole("button", { name: "下一步" }));
+  };
+  /** 验证通过：和真的 auth-js 一样，会话在 verifyOtp 返回之前就变了。 */
+  const accepts = () =>
+    supabaseAuth.verifyOtp.mockImplementation(async () => {
+      auth.set(ME);
+      return { data: { user: ME.user, session: ME }, error: null };
+    });
+
   it("未登录且内存里有刚注册的邮箱和密码：显示 15-15，不显示团队名，不请求接口", () => {
     render(<JoinPage />);
-    expect(screen.getByRole("heading", { name: "去邮箱确认，再回到这一页" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "输入验证码" })).toBeTruthy();
     expect(screen.getAllByText("lena@example.com").length).toBeGreaterThan(0);
     expect(screen.queryByText(new RegExp(TEAM))).toBeNull();
     expect(calls).toHaveLength(0);
     noSecretsStored();
   });
 
-  it("邮箱还没确认：黄色横幅，按钮可再点；确认后登录 → 清掉持有处 → 只预览、到确认页", async () => {
-    supabaseAuth.signInWithPassword
-      .mockResolvedValueOnce({
-        error: { code: "email_not_confirmed", message: "Email not confirmed", status: 400 },
-      })
-      .mockImplementationOnce(async () => {
-        auth.set(ME);
-        return { error: null };
-      });
+  it("验证通过：先把密码设成刚填的，再清掉持有处、只预览、到确认页", async () => {
+    accepts();
+    let release!: () => void;
+    supabaseAuth.updateUser.mockImplementation(
+      () => new Promise((resolve) => (release = () => resolve({ error: null }))),
+    );
     reply("/invites/preview", canJoin(false));
     render(<JoinPage />);
-    await userEvent.click(screen.getByRole("button", { name: "我已确认，登录" }));
-    expect(
-      await screen.findByText("还没有确认。请先在邮箱里点确认链接，再回来点一次。"),
-    ).toBeTruthy();
-    expect(supabaseAuth.signInWithPassword).toHaveBeenCalledWith({
+    await enterCode();
+    expect(supabaseAuth.verifyOtp).toHaveBeenCalledWith({
       email: "lena@example.com",
-      password,
+      token: "482160",
+      type: "signup",
     });
-    await userEvent.click(screen.getByRole("button", { name: "我已确认，登录" }));
+    await waitFor(() => expect(supabaseAuth.updateUser).toHaveBeenCalledWith({ password }));
+    // 已经登录，但密码还没设完：验证码页留着，不核对邀请。
+    expect(screen.getByRole("heading", { name: "输入验证码" })).toBeTruthy();
+    expect(calls).toHaveLength(0);
+    await act(async () => release());
     expect(await screen.findByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
     expect(peekSignup()).toBeNull();
     expect(count("/invites/accept")).toBe(0);
@@ -436,23 +474,39 @@ describe("注册后等待确认邮箱（第 21–27 条）", () => {
     noSecretsStored();
   });
 
-  it("登录被拒绝（邮箱以前注册过）：红色横幅带“去登录”", async () => {
-    supabaseAuth.signInWithPassword.mockResolvedValueOnce({
-      error: { code: "invalid_credentials", message: "Invalid login credentials", status: 400 },
-    });
+  it("设密码失败（26-23）：不核对邀请；“先进入应用”接着核对", async () => {
+    accepts();
+    supabaseAuth.updateUser.mockResolvedValue({ error: { message: "x", status: 503 } });
+    reply("/invites/preview", canJoin(false));
     render(<JoinPage />);
-    await userEvent.click(screen.getByRole("button", { name: "我已确认，登录" }));
-    expect(
-      await screen.findByText("登录没成功。这个邮箱可能以前注册过，请用原来的密码登录。"),
-    ).toBeTruthy();
-    expect(screen.getByRole("link", { name: "去登录" }).getAttribute("href")).toBe(
-      "/login?next=/join",
-    );
+    await enterCode();
+    expect(await screen.findByRole("heading", { name: "完成注册" })).toBeTruthy();
+    expect(calls).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "先进入应用" }));
+    expect(await screen.findByRole("heading", { name: `加入“${TEAM}”？` })).toBeTruthy();
+    expect(peekSignup()).toBeNull();
   });
 
-  it("“邮箱填错了，重新注册”：清掉持有处，回注册页并只预填邮箱", async () => {
+  it("验证码不对（15-16）：留在这一页，持有处还在", async () => {
+    supabaseAuth.verifyOtp.mockResolvedValue({
+      data: { user: null, session: null },
+      error: { code: "otp_expired", status: 403, message: "Token has expired or is invalid" },
+    });
     render(<JoinPage />);
-    await userEvent.click(screen.getByRole("button", { name: "邮箱填错了，重新注册" }));
+    await enterCode();
+    expect(await screen.findByText(/^验证码不对，或者已经过期。/)).toBeTruthy();
+    expect(peekSignup()).toMatchObject({ email: "lena@example.com", password });
+  });
+
+  it("“去登录”带 next=/join", async () => {
+    render(<JoinPage />);
+    await userEvent.click(screen.getByRole("button", { name: "去登录" }));
+    expect(router.push).toHaveBeenCalledWith("/login?next=/join");
+  });
+
+  it("“邮箱填错了，改一下”：清掉持有处，回注册页并只预填邮箱", async () => {
+    render(<JoinPage />);
+    await userEvent.click(screen.getByRole("button", { name: "邮箱填错了，改一下" }));
     expect(peekSignup()).toBeNull();
     expect(router.push).toHaveBeenCalledWith("/register?next=/join");
     expect(takePrefillEmail()).toBe("lena@example.com");
