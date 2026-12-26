@@ -562,6 +562,7 @@ const EXHIBITION = {
   default_owner_name: null,
   can_edit: true,
 };
+const SENDER = { sender_name: "", email_signature: "" };
 const FORMS = [
   {
     form: "公司背景与术语",
@@ -580,6 +581,15 @@ const FORMS = [
     body: EXHIBITION,
     saved: { ...EXHIBITION, default_owner_name: "Nordwind" },
     save: "保存设置",
+  },
+  {
+    form: "发件人资料",
+    path: "/me/sender",
+    label: "英文姓名",
+    api: "/profile",
+    body: SENDER,
+    saved: { ...SENDER, sender_name: "Nordwind" },
+    save: "保存",
   },
   { form: "新建展会", path: "/me/exhibitions/new", label: "展会名称" },
 ];
@@ -633,3 +643,24 @@ for (const { form, path, label, api, body, saved, save } of FORMS) {
     await expect.poll(() => sent.length).toBe(1);
   });
 }
+
+test("“发件人资料”改过又改回原值：没有修改了，照常带回", async ({ page }) => {
+  const field = page.getByLabel("英文姓名");
+  const sent = await failsFromElsewhere(
+    page,
+    "home",
+    "home",
+    async () => {
+      await pushRoute(page, "/me/sender");
+      await field.fill("Nordwind");
+      await field.fill("");
+      await expect(field).toHaveValue("");
+    },
+    { "GET /profile": SENDER },
+    /\/record$/,
+  );
+  await setFailWrites(page, false);
+  await button(page, "再存一次").click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect.poll(() => sent.length).toBe(1);
+});
