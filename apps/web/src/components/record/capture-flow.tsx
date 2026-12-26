@@ -47,6 +47,7 @@ export type CaptureDone =
 /** 存进手机以后的提示：没有客户的，和给这位客户补充的。 */
 export const SAVED_TEXT = "已存到手机，可以接待下一位了。";
 export const SAVED_FOR_LEAD_TEXT = "已存到手机，联网后自动补充给这位客户。";
+export const CARD_SAVED_FOR_LEAD_TEXT = "名片已存到手机，识别后补充给这位客户。";
 
 const noticeKey = noticeSeenKey;
 
@@ -331,8 +332,8 @@ function RecordingScreen({
 export type HeldTyping = {
   /** 上次没存成的文字，一打开就在框里，并显示失败那一行；没有失败过是 null。 */
   failedText: string | null;
-  /** 后面还有一段没存进手机的录音：✕ 的确认里说明录音还在。 */
-  hasRecording: boolean;
+  /** 后面还有没存进手机的录音或名片照片时写“录音还在。”“照片还在。”，接在 ✕ 的确认后面；没有是空串。 */
+  stillKept: string;
   /** 存下来；失败时抛出。 */
   save: (text: string) => Promise<void>;
   /** 存失败时和之后每次修改时调用。 */
@@ -507,7 +508,7 @@ export function TypingScreen({
         open={confirmClose}
         onClose={() => setConfirmClose(false)}
         title="放弃这段文字？"
-        description={held?.hasRecording ? "写好的内容不会保存。录音还在。" : "写好的内容不会保存。"}
+        description={`写好的内容不会保存。${held?.stillKept ?? ""}`}
       >
         <div className="grid gap-2">
           <Button variant="danger-solid" size="lg" block onClick={leave}>
@@ -576,7 +577,7 @@ export function CaptureFlow({
     // 这一页正在录或正在打另一条：不认领，不然 `onDone` 会把这一条关掉；提示由外壳来出。
     if (replaceItemId || mode) return;
     return onUnsavedSaved(({ context }, done) => {
-      if (done.item.captureKind === "card") return false;
+      if (done.item.captureKind === "card") return false; // 名片由 `CardCapture` 认领
       const savedFor = context.target.kind === "lead" ? context.target.leadId : null;
       if (savedFor !== leadId) return false;
       onDone(done);

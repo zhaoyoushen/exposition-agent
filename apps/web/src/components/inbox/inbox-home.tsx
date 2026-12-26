@@ -361,12 +361,9 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
         dataFlow={me?.data_flow ?? null}
         target={retaking?.target ?? { kind: "inbox" }}
         replace={retaking}
+        typingReplaces
         onClose={() => setRetaking(null)}
         onSaved={() => setRetaking(null)}
-        onType={() => {
-          setTypingFor(retaking);
-          setRetaking(null);
-        }}
       />
       {typingFor ? (
         <ReplaceWithText

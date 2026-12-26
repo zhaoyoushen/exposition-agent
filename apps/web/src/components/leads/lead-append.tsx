@@ -14,6 +14,7 @@ import { useMinuteClock } from "../device/sync-panel";
 import { CardCapture } from "../record/card-capture";
 import {
   CaptureFlow,
+  CARD_SAVED_FOR_LEAD_TEXT,
   SAVED_FOR_LEAD_TEXT,
   type CaptureDone,
   type CaptureMode,
@@ -143,11 +144,7 @@ export function LeadAppend({
           onClose={() => setCardOpen(false)}
           onSaved={() => {
             setCardOpen(false);
-            setToast("名片已存到手机，识别后补充给这位客户。");
-          }}
-          onType={() => {
-            setCardOpen(false);
-            setMode("text");
+            setToast(CARD_SAVED_FOR_LEAD_TEXT);
           }}
         />
       ) : null}

@@ -241,10 +241,6 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
           setMicError(null);
           setCard(saved);
         }}
-        onType={() => {
-          setCardSheet(false);
-          setMode("text");
-        }}
       />
     </>
   );

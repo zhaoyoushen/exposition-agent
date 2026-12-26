@@ -1,5 +1,6 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import path from "node:path";
+import { pushRoute, storedItems } from "./support/write-failed";
 
 /*
  * EA-09 拍名片的浏览器测试和截图；和 ea08-device.spec.ts 同一个配置（两个手机项目）：
@@ -465,16 +466,160 @@ test("客户页“补充一条”，名片没存进手机：后退面板还在�
   await expect(page).toHaveURL(/\/record$/);
 });
 
-test("客户页“补充一条”，名片没存进手机，改为打字：打字屏打开后不被后退带走", async ({ page }) => {
+test("客户页“补充一条”，名片没存进手机，改为打字：✕ 和后退回到面板；存下文字后留在这位客户", async ({
+  page,
+}) => {
   const panel = await failOnCustomerPage(page);
   await panel.getByRole("button", { name: "改为打字记下要点" }).click();
-  const box = page.getByRole("textbox");
+  const box = page.getByRole("textbox", { name: "记录内容" });
   await expect(box).toBeVisible();
   await expect(panel).toHaveCount(0);
+  // 没写字：✕ 和后退都直接回到面板，照片还在。
+  await page.getByRole("button", { name: "关闭" }).click();
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "改为打字记下要点" }).click();
+  await page.goBack({ timeout: 3000 }).catch(() => undefined);
+  await expect(panel).toBeVisible();
+  // 写了字：先问，说明照片还在。
+  await panel.getByRole("button", { name: "改为打字记下要点" }).click();
+  await box.fill("要 500 个保温杯");
+  await page.getByRole("button", { name: "关闭" }).click();
+  const ask = page.getByRole("dialog", { name: "放弃这段文字？" });
+  await expect(ask).toContainText("写好的内容不会保存。照片还在。");
+  await shoot(page, "22-typing-close-confirm");
+  await ask.getByRole("button", { name: "放弃", exact: true }).click();
+  await expect(panel).toBeVisible();
+  // 文字也存不进去时两样都留着；存进去以后面板和照片都没有了。
+  await panel.getByRole("button", { name: "改为打字记下要点" }).click();
+  await expect(box).toHaveValue("");
+  await box.fill("要 500 个保温杯");
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "没存进手机。" })).toBeVisible();
+  await restoreWrites(page);
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect(page.getByText("已存到手机，联网后自动补充给这位客户。")).toBeVisible();
+  await expect(box).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
   await page.waitForTimeout(300);
-  await expect(box).toBeVisible();
   await expect(page).toHaveURL(LEAD_URL);
   expect(await onExtraEntry(page)).toBe(false);
+});
+
+test("放弃这张名片：先确认；Esc、后退、“先不放弃”都不算；确认后照片没有了，能马上再拍", async ({
+  page,
+}) => {
+  const panel = await failOnCustomerPage(page);
+  const again = panel.getByRole("button", { name: "再存一次" });
+  await expect(again).toBeFocused();
+  await page.setViewportSize(VIEWPORTS[0]);
+  /** 标题、正文和按钮都在一屏里，面板里不用滚动。 */
+  const fits = (dialog: Locator) =>
+    dialog.evaluate((el) => {
+      const body = el.querySelector("[data-sheet-body]")!;
+      return body.scrollHeight <= body.clientHeight && el.getBoundingClientRect().top >= 0;
+    });
+  expect(await fits(panel)).toBe(true);
+  const giveUp = panel.getByRole("button", { name: "放弃这张名片" });
+  expect((await giveUp.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await shoot(page, "20-panel-give-up");
+  await giveUp.click();
+  const confirm = page.getByRole("alertdialog", { name: "放弃这张名片？" });
+  await expect(confirm).toContainText("这张照片会被删除，不能恢复。");
+  const keep = confirm.getByRole("button", { name: "先不放弃" });
+  await expect(keep).toBeFocused();
+  expect(await fits(confirm)).toBe(true);
+  await shoot(page, "21-give-up-confirm");
+  await keep.click();
+  await expect(again).toBeFocused();
+  // 连按 Esc（其中有被浏览器强行关掉的）和后退：回到面板，照片还在。
+  for (let i = 0; i < 6; i += 1) {
+    await giveUp.evaluate((el: HTMLElement) => el.click()); // 不产生点按
+    await expect(confirm).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(50);
+    await expect(again).toBeFocused();
+  }
+  await giveUp.click();
+  await page.evaluate(() => history.back());
+  await expect(again).toBeFocused();
+  await page.waitForTimeout(300);
+  await giveUp.click();
+  await confirm.getByRole("button", { name: "放弃这张名片" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page).toHaveURL(LEAD_URL);
+  await expect(page.getByText(/已存到手机/)).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(await onExtraEntry(page)).toBe(false);
+  expect(await storedItems(page)).toHaveLength(0);
+  await restoreWrites(page);
+  await openSheet(page);
+  await takePhoto(page);
+  await expect(page.getByText("名片已存到手机，识别后补充给这位客户。")).toBeVisible();
+});
+
+test("名片没存进手机时用别的办法到了另一页：带回记录页，照片还在，存下后进入下一屏", async ({
+  page,
+}) => {
+  await open(page, backend());
+  await expect(page.getByRole("button", { name: /拍名片/ })).toBeVisible();
+  await failWrites(page);
+  await openSheet(page);
+  await takePhoto(page);
+  const panel = page.getByRole("alertdialog", { name: "这张名片没存进手机" });
+  await expect(panel).toBeVisible();
+  await pushRoute(page, "/me");
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(panel).toBeVisible();
+  await expect(page).toHaveURL(/\/record$/);
+  await expect(panel).toBeVisible();
+  await restoreWrites(page);
+  await panel.getByRole("button", { name: "再存一次" }).click();
+  await expect(page.getByRole("heading", { name: "名片已存到手机" })).toBeVisible();
+  await expect(page).toHaveURL(/\/record$/);
+});
+
+test("待处理里“重拍”没存成、改为打字：文字代替那张名片，不多出一条", async ({ page }) => {
+  const state = backend({ recognition: { code: "CARD_NO_TEXT" } });
+  await open(page, state);
+  await openSheet(page);
+  await takePhoto(page);
+  await expect(status(page).filter({ hasText: "没认出文字" })).toBeVisible();
+  await page.getByRole("link", { name: /待处理/ }).click();
+  // 记录页那一屏也有“重拍”：等换到待处理再点。
+  await expect(page.getByRole("main").getByText("未命名客户 · 名片")).toBeVisible();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await failWrites(page);
+  await page.getByRole("button", { name: "重拍" }).click();
+  await takePhoto(page);
+  const panel = page.getByRole("alertdialog", { name: "这张名片没存进手机" });
+  await panel.getByRole("button", { name: "改为打字记下要点" }).click();
+  await page.getByLabel("记录内容").fill("Lena Vogt，要 500 个保温杯");
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect.poll(() => state.submits.length).toBe(1);
+  expect(state.submits[0]).toMatchObject({
+    capture_kind: "text",
+    content: "Lena Vogt，要 500 个保温杯",
+  });
+  await expect(panel).toHaveCount(0);
+  await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+});
+
+test("拍完名片再打字，文字没存成：再存以后仍和名片同一组", async ({ page }) => {
+  const state = backend();
+  await open(page, state);
+  await openSheet(page);
+  await takePhoto(page);
+  await expect.poll(() => state.submits.length).toBe(1);
+  await page.getByRole("button", { name: /打字补充/ }).click();
+  await page.getByLabel("记录内容").fill("要 500 个保温杯");
+  await failWrites(page);
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "没存进手机。" })).toBeVisible();
+  await restoreWrites(page);
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect.poll(() => state.submits.length).toBe(2);
+  expect(state.submits[0].capture_group_id).toBeTruthy();
+  expect(state.submits[1].capture_group_id).toBe(state.submits[0].capture_group_id);
 });
 
 test("核对文字：同组的录音和名片是一项，一起提交", async ({ page }) => {

@@ -1,5 +1,5 @@
 /**
- * 没存进手机的那一份采集内容（M1 item 197）：手机存储拒绝写入时，录音或打的字只剩内存里这一份。
+ * 没存进手机的那一份采集内容（M1 item 197）：手机存储拒绝写入时，录音、名片照片或打的字只剩内存里这一份。
  *
  * 它属于整个应用，不属于录音那一页：一次后退好几步会把那一页卸载，放在组件里的内容就跟着没了。
  * 所以放在模块变量里，和同步引擎一样每个页面（文档）一份。界面在 `record/unsaved-capture-host.tsx`。
@@ -11,10 +11,10 @@
  * 存成或放弃以后轮到下一份；后来的绝不代替前面的。“还有没存的”一律指这一列不空。
  *
  * 只有这几种情况会拿掉一份（后两种整列）：
- * - 存进了手机队列（`finishUnsaved`）：录音再存成功，或打的字存下了；
+ * - 存进了手机队列（`finishUnsaved`）：录音或名片照片再存成功，或打的字存下了；
  * - 用户确认放弃（`discardUnsaved`）；
  * - 登录的账号不再是它的主人（`dropUnsavedOfOthers`），或主动退出登录（`forgetUnsaved`）。
- * 点“改为打字”只是换个界面，不清空。从面板进的打字页也没存成时，录音和文字都留着（`typed`）。
+ * 点“改为打字”只是换个界面，不清空。从面板进的打字页也没存成时，录音（或照片）和文字都留着（`typed`）。
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { deleteItems } from "./store";
@@ -50,8 +50,21 @@ export type UnsavedText = UnsavedBase & {
   replaceItemId: string | null;
 };
 
-/** 以后加别的种类（名片照片，EA-09）时在这里加一个分支。 */
-export type UnsavedCapture = UnsavedRecording | UnsavedText;
+/** 名片照片（EA-09）：手机上处理好的 JPEG，还没有写进队列。 */
+export type UnsavedCard = UnsavedBase & {
+  kind: "card";
+  photo: Blob;
+  /** 首次保存时间（毫秒）：第一次没存成的时刻，再存多少次都不变。 */
+  firstSavedAt: number;
+  /** “重拍”：存成后代替这一条。 */
+  replace: LocalItem | null;
+  /** 从面板打的字代替这一条（待处理里的“重拍”）；null 时文字是新的一条。 */
+  textReplacesId: string | null;
+  /** 从面板进的打字页没存成的文字；没有失败过是 null。 */
+  typed: string | null;
+};
+
+export type UnsavedCapture = UnsavedRecording | UnsavedCard | UnsavedText;
 
 /** 存成以后告诉页面的结果，形状和录音页自己存成时一样。 */
 export type UnsavedSaved = {
@@ -103,7 +116,7 @@ export function useUnsaved(): readonly UnsavedCapture[] {
 /** 这一页上正在记（录音、打字）或正在改、离开就会丢的内容有几处。 */
 let inProgress = 0;
 
-const pageInUse = () => inProgress > 0;
+export const pageInUse = () => inProgress > 0;
 
 /**
  * `active` 期间应用不能自己换页去带用户回到没存成的那一页：这一页会卸载，正在记的内容就断了或没了。
@@ -135,7 +148,7 @@ export function holdUnsaved(capture: UnsavedCapture): void {
  * 这里只给它以后重新挂载时用。`null`：用户放弃了面板后面那一页打的字。
  */
 export function keepTyped(capture: UnsavedText, text: string): void;
-export function keepTyped(capture: UnsavedRecording, text: string | null): void;
+export function keepTyped(capture: UnsavedRecording | UnsavedCard, text: string | null): void;
 export function keepTyped(capture: UnsavedCapture, text: string | null): void {
   (capture as { typed: string | null }).typed = text;
 }

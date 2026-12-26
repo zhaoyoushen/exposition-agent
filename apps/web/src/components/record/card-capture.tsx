@@ -9,13 +9,27 @@
  * - `CardSavedPage`：从首页拍完之后的一屏（06-02）。从这里的两个按钮说的或打的，和名片算同一位客户；
  *   离开这一屏就结束，首页上不留状态。
  *
- * 照片只在本机队列（IndexedDB）和这一屏的内存里；识别出文字后队列里的照片在同一事务里删掉。
+ * 照片没存进手机时交给 `unsaved-capture.ts`，这里就结束：面板（25-22）、再存、改为打字、放弃都在外壳里的
+ * `UnsavedCaptureHost`，这一页怎么离开照片都不丢（和录音同一套）。之后存成了，再从这里调用 `onSaved`。
+ *
+ * 照片只在本机队列（IndexedDB）和这个标签页的内存里；识别出文字后队列里的照片在同一事务里删掉。
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cardPhotoLine, type DataFlow } from "@/content/data-use-notice";
 import { CardPhotoError, prepareCardPhoto, type CardPhotoProblem } from "@/lib/card-photo";
 import { getItem, replaceCard, saveCard, subscribe } from "@/lib/local-queue/store";
-import type { ItemTarget, LocalItem, TranscribeFailure } from "@/lib/local-queue/types";
+import type {
+  CaptureContext,
+  ItemTarget,
+  LocalItem,
+  TranscribeFailure,
+} from "@/lib/local-queue/types";
+import {
+  holdUnsaved,
+  onUnsavedSaved,
+  pageInUse,
+  useKeepPage,
+} from "@/lib/local-queue/unsaved-capture";
 import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
@@ -32,24 +46,43 @@ const PROBLEM: Record<CardPhotoProblem, string> = {
   too_large: "这张照片太大，处理不了。请重拍，或换一张。",
 };
 
+const currentPath = () => window.location.pathname + window.location.search;
+
+/** “重拍”沿用原来那一条的账号、展会、目标和组。 */
+function contextOf(item: LocalItem): CaptureContext {
+  const { ownerUserId, teamId, teamName, membershipEpoch, exhibitionId, exhibitionTimeZone } = item;
+  const { target, captureGroupId } = item;
+  return {
+    ownerUserId,
+    teamId,
+    teamName,
+    membershipEpoch,
+    exhibitionId,
+    exhibitionTimeZone,
+    target,
+    captureGroupId,
+  };
+}
+
 export function CardCapture({
   open,
   dataFlow,
   target,
   replace,
+  typingReplaces = false,
   onClose,
   onSaved,
-  onType,
 }: {
   open: boolean;
   dataFlow: DataFlow | null;
   target: ItemTarget;
   /** “重拍”：新照片代替这一条。 */
   replace?: LocalItem | null;
+  /** “重拍”没存进手机、改为打字时：文字代替 `replace` 那一条（待处理）；默认是同一组里新的一条。 */
+  typingReplaces?: boolean;
   onClose: () => void;
+  /** 存进手机了；没存成过、后来在面板里再存成的也调用。 */
   onSaved: (saved: SavedCard) => void;
-  /** 存不进手机时点了“改为打字记下要点”。 */
-  onType: () => void;
 }) {
   const queue = useDeviceQueue();
   const camera = useRef<HTMLInputElement>(null);
@@ -61,9 +94,25 @@ export function CardCapture({
   const userId = queue.userId ?? "";
   const flow = dataFlow?.card ?? null;
   const [problem, setProblem] = useState<CardPhotoProblem | null>(null);
-  /** 没存进手机的照片：留在这一页上，等“再存一次”。 */
-  const [unsaved, setUnsaved] = useState<Blob | null>(null);
-  const [retrying, setRetrying] = useState(false);
+
+  useKeepPage(open);
+
+  // 没存进手机的照片后来存成了：和这里自己存成时一样告诉调用方。
+  const savedRef = useRef(onSaved);
+  useEffect(() => {
+    savedRef.current = onSaved;
+  });
+  useEffect(
+    () =>
+      onUnsavedSaved((capture, { item }) => {
+        if (capture.kind !== "card" || item.captureKind !== "card") return false;
+        // 在别的页面上存的，或这一页正在记另一条：不认领，免得把那一条关掉；提示由外壳来出。
+        if (capture.path !== currentPath() || pageInUse()) return false;
+        savedRef.current({ item, photo: capture.photo });
+        return true;
+      }),
+    [],
+  );
 
   // 面板打开时就查好要不要先出说明：点按钮时必须立刻打开相机，中间隔着异步读取，浏览器会当成不是用户点的。
   useEffect(() => {
@@ -103,28 +152,38 @@ export function CardCapture({
     };
   }, []);
 
-  async function store(photo: Blob) {
-    try {
-      const context = queue.captureContext(target);
-      if (!replace && !context) throw new Error("没有当前展会");
-      const item = replace ? await replaceCard(replace, photo) : await saveCard(context!, photo);
-      queue.kick();
-      setUnsaved(null);
-      setProblem(null);
-      onSaved({ item, photo });
-    } catch {
-      setUnsaved(photo);
-    }
-  }
-
   async function chosen(input: HTMLInputElement, source: Source) {
     const file = input.files?.[0];
     input.value = ""; // 同一张照片可以再选一次
     if (!file) return;
+    // 处理和写入期间用户可能已经离开：记住选照片时所在的页面、账号和展会。
+    const path = currentPath();
+    const context = replace ? contextOf(replace) : queue.captureContext(target);
     setWorking(source);
     setProblem(null);
     try {
-      await store(await prepareCardPhoto(file));
+      if (!context) throw new Error("没有当前展会");
+      const photo = await prepareCardPhoto(file);
+      const firstSavedAt = Date.now();
+      let item: LocalItem;
+      try {
+        item = replace ? await replaceCard(replace, photo) : await saveCard(context, photo);
+      } catch {
+        close();
+        holdUnsaved({
+          kind: "card",
+          context,
+          path,
+          photo,
+          firstSavedAt,
+          replace: replace ?? null,
+          textReplacesId: typingReplaces && replace ? replace.id : null,
+          typed: null,
+        });
+        return;
+      }
+      queue.kick();
+      onSaved({ item, photo });
     } catch (error) {
       setProblem(error instanceof CardPhotoError ? error.problem : "unusable");
     } finally {
@@ -134,12 +193,7 @@ export function CardCapture({
 
   return (
     <>
-      <Sheet
-        open={open && unsaved === null && asking === null}
-        onClose={close}
-        title="拍名片"
-        busy={working !== null}
-      >
+      <Sheet open={open && asking === null} onClose={close} title="拍名片" busy={working !== null}>
         <div className="grid gap-2">
           {problem ? (
             <p role="alert" className="m-0 text-meta text-alert-ink">
@@ -194,40 +248,6 @@ export function CardCapture({
         }}
         onDecline={close}
       />
-      <Sheet
-        open={open && unsaved !== null}
-        onClose={() => undefined}
-        title="这张名片没存进手机"
-        description="手机存储写入失败，照片还在这一页上。请先别关掉页面。"
-        alert
-        hideClose
-      >
-        <div className="grid gap-2">
-          <Button
-            size="lg"
-            block
-            loading={retrying}
-            onClick={async () => {
-              if (!unsaved) return;
-              setRetrying(true);
-              await store(unsaved);
-              setRetrying(false);
-            }}
-          >
-            再存一次
-          </Button>
-          <Button
-            variant="secondary"
-            block
-            onClick={() => {
-              setUnsaved(null);
-              onType();
-            }}
-          >
-            改为打字记下要点
-          </Button>
-        </div>
-      </Sheet>
     </>
   );
 }
