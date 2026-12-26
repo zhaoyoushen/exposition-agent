@@ -101,6 +101,32 @@ CLAIMS = tuple(
     )
 )
 
+
+def _word(pattern: str) -> str:
+    """不在更长的单词里；不用 \\b，因为“USD5”里的 USD 也要算。"""
+    return rf"(?<![A-Za-z])(?:{pattern})(?![A-Za-z])"
+
+
+# 前面没有字母的 $ 才是美元：HK$ 是港币。
+_USD = rf"(?<![A-Za-z])(?:US)?\$|{_word('USD|dollars?')}"
+_HKD = rf"(?<![A-Za-z])HK\$|{_word('HKD')}"
+#: (邮件里的说法, 输入里的依据)：同一个币种才算依据，“5 美元”不能写成“EUR 5”（架构师 2026-12-26）。
+#: 表里没有的币种代码仍由缩写规则管。
+_CURRENCIES = tuple(
+    (re.compile(claim, re.I), re.compile(evidence, re.I))
+    for claim, evidence in (
+        (rf"{_word(r'US\s+dollars?')}|{_USD}", rf"美元|美金|{_USD}"),
+        (rf"€|{_word('EUR|euros?')}", rf"欧元|€|{_word('EUR|euros?')}"),
+        (rf"£|{_word('GBP')}", rf"英镑|£|{_word('GBP')}"),
+        (
+            rf"¥|{_word('RMB|CNY|yuan')}",
+            rf"人民币|(?<![美欧日港澳韩加新台])元|¥|{_word('RMB|CNY|yuan')}",
+        ),
+        (_HKD, rf"港币|港元|{_HKD}"),
+        (_word("JPY|yen"), rf"日元|日币|円|{_word('JPY|yen')}"),
+    )
+)
+
 _LAYOUT = re.compile(
     r"^\s*(?:dear|hi|hello)\b|[\[\]]|"
     r"^\s*(?:(?:best|kind|warm)\s+)?(?:regards|wishes)\b|^\s*(?:yours\s+)?sincerely\b",
@@ -270,6 +296,15 @@ def _token_garbled(text: str, record: str) -> bool:
     return bool(bare or _REMNANT.search(text))
 
 
+def _take_out_currencies(letter: str, record: str) -> tuple[str, bool]:
+    """拿掉所有币种的写法，免得代码被当成缩写；同时返回有没有币种在输入里没有依据。"""
+    ungrounded = False
+    for claim, evidence in _CURRENCIES:
+        letter, count = claim.subn(" ", letter)
+        ungrounded |= bool(count) and not evidence.search(record)
+    return letter, ungrounded
+
+
 def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[str]:
     """返回违反的规则代号（``RULE_HINTS`` 的键），没有重复；空列表表示通过。"""
     # 先拿掉展会记号，再转半角：全角的“＜SHOW＞”程序换不掉，要留下来被查出。
@@ -305,6 +340,7 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
     if facts.follow_up_date:
         weekdays.add(facts.follow_up_date.weekday())
 
+    without_currencies, wrong_currency = _take_out_currencies(letter, record)
     found = {
         "number": not _numbers(letter) <= _numbers(everything),
         "month": not _letter_months(letter) <= _record_months(everything),
@@ -312,7 +348,9 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
         "relative_date": bool(_RELATIVE.search(letter)),
         "link": bool(_LINK.search(letter)),
         "attachment": bool(_ATTACHMENT.search(letter)),
-        "acronym": any(not _acronym_known(a, everything) for a in _ACRONYM.findall(letter)),
+        "acronym": any(
+            not _acronym_known(a, everything) for a in _ACRONYM.findall(without_currencies)
+        ),
         "show_name": not _SHOW_PRODUCT.search(_normalize(facts.product or ""))
         and any(_mentions_show(part, subject=index == 0) for index, part in enumerate(parts)),
         "placeholder": _token_garbled(letter, everything)
@@ -322,6 +360,7 @@ def violations(subject: str, paragraphs: list[str], facts: EmailFacts) -> list[s
     }
     for rule, claim, evidence in CLAIMS:
         found[rule] = bool(claim.search(letter.lower())) and not evidence.search(record.lower())
+    found["price"] = found["price"] or wrong_currency
     return [rule for rule, hit in found.items() if hit]
 
 

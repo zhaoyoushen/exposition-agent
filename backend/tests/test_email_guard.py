@@ -384,6 +384,59 @@ def test_a_comparison_with_a_word_is_not_a_garbled_token(text):
     assert check(text, facts) == set()
 
 
+USD_RECORD, CNY_RECORD, EUR_RECORD = "单价低于 5 美元", "单价 5 元", "单价 5 欧元"
+
+
+@pytest.mark.parametrize(
+    ("record", "text"),
+    [
+        (USD_RECORD, "The price < USD 5 as you requested."),
+        (USD_RECORD, "The price <USD 5 as you requested."),
+        *((USD_RECORD, f"It is {x}.") for x in ("under US$5", "below $5", "5 US dollars", "USD5")),
+        *((CNY_RECORD, f"It is {x}.") for x in ("RMB 5", "CNY 5", "5 yuan", "¥5", "￥5")),
+        *((EUR_RECORD, f"It is {x}.") for x in ("EUR 5", "€5", "5 euros")),
+        ("单价 5 英镑", "It is £5, or GBP 5."),
+        ("单价 5 港元", "It is HK$5, or HKD 5."),
+        ("单价 5 日元", "It is JPY 5, or 5 yen."),
+        ("单价 usd 5", "It is 5 dollars."),
+        ("单价 US$5", "It is USD 5."),
+    ],
+)
+def test_a_currency_in_the_record_can_be_written_in_english(record, text):
+    assert check(text, EmailFacts(requirements=record)) == set()
+
+
+@pytest.mark.parametrize(
+    ("record", "money"),
+    [
+        *((USD_RECORD, x) for x in ("EUR 5", "€5", "RMB 5", "HK$5", "EUR5")),
+        *((CNY_RECORD, x) for x in ("USD 5", "$5", "JPY 5")),
+        (EUR_RECORD, "USD 5"),
+        ("单价 HK$5", "USD 5"),
+        # “欧元”“日元”里的元不是人民币；European 里的 euro 不是欧元。
+        (EUR_RECORD, "RMB 5"),
+        ("单价 5 日元", "¥5"),
+        ("European 尺寸，单价 5 元", "EUR 5"),
+        *(
+            ("壁厚 5 mm", x)
+            for x in ("USD 5", "US$5", "$5", "5 dollars", "EUR 5", "€5", "5 euros", "GBP 5", "£5")
+        ),
+        *(
+            ("壁厚 5 mm", x)
+            for x in ("RMB 5", "CNY 5", "5 yuan", "¥5", "HKD 5", "HK$5", "JPY 5", "5 yen")
+        ),
+    ],
+)
+def test_another_currency_than_the_record_is_a_price_violation(record, money):
+    """架构师 2026-12-26：按币种核对，不同币种不能互相证明；代号是 price，不是 acronym。"""
+    assert check(f"It is {money}.", EmailFacts(requirements=record)) == {"price"}
+
+
+def test_other_currency_codes_stay_under_the_acronym_rule():
+    assert check("It is AUD 5.", EmailFacts(requirements="单价 5 澳元")) == {"acronym"}
+    assert check("It is AUD 5.", EmailFacts(requirements="单价 AUD 5")) == set()
+
+
 def test_bare_show_compares_whole_words_in_the_record():
     assert "placeholder" in check("We met at SHOW.", EmailFacts(product="SHOWER curtain"))
 
