@@ -65,7 +65,8 @@ export function TopBar() {
             </span>
           </div>
         )}
-        <SyncPill status={queue.sync} onOpen={() => queue.openPanel()} />
+        {/* 还没数出手机上有几条时（null）不画胶囊：不能先说“已全部上传”。 */}
+        {queue.sync ? <SyncPill status={queue.sync} onOpen={() => queue.openPanel()} /> : null}
       </div>
       <ExhibitionSwitcher />
     </header>

@@ -1,5 +1,6 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ActionBar } from "./action-bar";
 import { Banner, BannerAction } from "./banner";
@@ -274,6 +275,64 @@ describe("Sheet", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     // 结束后去掉面板加上的 aria-disabled，焦点仍在原来的按钮上。
     expect(screen.getByRole("button", { name: "关闭" }).hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  /** Chromium 连按几次 Esc 或安卓返回键后不再问页面，直接关掉对话框：只有 close 事件，没有可拦的 cancel。 */
+  const forceClose = (dialog: HTMLElement) =>
+    act(() => {
+      dialog.removeAttribute("open");
+      dialog.dispatchEvent(new Event("close"));
+    });
+
+  it("页面还要它开着时被浏览器强行关掉：马上重新打开，焦点在主按钮；多少次都一样", () => {
+    render(
+      <Sheet open alert hideClose onClose={() => undefined} title="没存进手机">
+        <Button>再存一次</Button>
+      </Sheet>,
+    );
+    const dialog = screen.getByRole("alertdialog");
+    for (let i = 0; i < 10; i += 1) {
+      forceClose(dialog);
+      expect(dialog.hasAttribute("open")).toBe(true);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "再存一次" }));
+    }
+  });
+
+  it("busy 时被强行关掉：重新打开，不当成用户要求关闭", () => {
+    const onClose = vi.fn();
+    render(
+      <Sheet open busy onClose={onClose} title="移除 李强？">
+        <Button loading>正在移除</Button>
+      </Sheet>,
+    );
+    const dialog = screen.getByRole("dialog");
+    forceClose(dialog);
+    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("普通面板被强行关掉：通知调用方，照常关闭，不会再打开", () => {
+    const onClose = vi.fn();
+    function Ordinary() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Sheet
+          open={open}
+          onClose={() => {
+            onClose();
+            setOpen(false);
+          }}
+          title="同步详情"
+        >
+          正文
+        </Sheet>
+      );
+    }
+    render(<Ordinary />);
+    const dialog = screen.getByRole("dialog");
+    forceClose(dialog);
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("标题可以在任意位置折行，长名字不会把“关闭”挤出屏幕", () => {
