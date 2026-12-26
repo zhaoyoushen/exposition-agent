@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api-client";
 import {
@@ -29,7 +30,8 @@ import { LeadMoreActions } from "./leads/lead-more-actions";
 import { ProcessingBanner } from "./leads/processing-banner";
 import { AppPage, BackBar } from "./shell/app-page";
 import { DraftReview } from "./leads/draft-review";
-import { Button } from "./ui/button";
+import { ActionBar } from "./ui/action-bar";
+import { Button, buttonClassName } from "./ui/button";
 import { FloatingToast } from "./ui/floating-toast";
 import { StatusChip } from "./ui/status-chip";
 
@@ -531,7 +533,23 @@ function Editor({ leadId }: { leadId: string }) {
     );
 
   return (
-    <AppPage header={<BackBar href="/leads" label="客户列表" />}>
+    <AppPage
+      header={<BackBar href="/leads" label="客户列表" />}
+      footer={
+        // EA-10（states.md §6.1，24-01）：只在“已确认资料”视图；团队里每个人都能用，整理中、失败时照常在。
+        lead?.confirmed_data ? (
+          <ActionBar label="客户操作">
+            <Link
+              href={`/leads/${lead.id}/email`}
+              prefetch={false}
+              className={buttonClassName({ size: "lg", block: true })}
+            >
+              写跟进邮件
+            </Link>
+          </ActionBar>
+        ) : undefined
+      }
+    >
       {lead && <p className="eyebrow">{lead.exhibition_name} · 当前客户</p>}
       <h1 className="m-0 mt-1 mb-3 text-name font-bold [overflow-wrap:anywhere]">
         <TitleText text={title} />
