@@ -542,7 +542,7 @@ test("识别收到 429：照片留着，写“稍后会自动再试”，标签�
   await expect(page.getByRole("main").getByText(/未命名客户 · 名片|识别失败|需要重试/)).toHaveCount(
     0,
   );
-  await page.getByRole("link", { name: "记录" }).click();
+  await page.getByRole("link", { name: "记录", exact: true }).click();
   await page.getByRole("button", { name: /1 条未上传/ }).click();
   const panel = page.getByRole("dialog", { name: "还有 1 条在这台手机上" });
   await expect(panel.getByText("在手机上", { exact: true })).toBeVisible();
