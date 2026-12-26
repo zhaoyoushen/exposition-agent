@@ -6,6 +6,7 @@
 //   （EA-UX-02 用的是仓库外的临时目录，没有把依赖提交进仓库）。
 // 输出：
 //   screenshots/states/<样稿>-<序号>-<宽>x<高>.png  每部手机一张
+//     <序号> 是手机在样稿里的次序；写了 data-shot="06b" 的（后来插进来的一屏）用它自己的编号，不占次序，后面的编号不变
 //   tools/audit-report.json                          自动检查结果（对比度、触控尺寸、溢出）
 // 检查口径：
 //   - 对比度：文字颜色对“最近的不透明背景色”，按 WCAG 2.x 相对亮度公式计算；
@@ -60,14 +61,17 @@ for (const vp of viewports) {
   for (const f of files) {
     await page.goto(pathToFileURL(path.join(dir, f)).href, { waitUntil: "load" });
     const count = await page.locator(".frame-wrap").count();
+    let ordinal = 0;
     for (let i = 1; i <= count; i++) {
       await page.goto(pathToFileURL(path.join(dir, f)).href, { waitUntil: "load" });
+      const own = await page.locator(".frame-wrap").nth(i - 1).getAttribute("data-shot");
+      const shot = own ?? String(++ordinal).padStart(2, "0");
       await page.addStyleTag({ content: soloCss(i) });
       await page.evaluate(() => document.fonts.ready);
-      const name = `${f.replace(".html", "")}-${String(i).padStart(2, "0")}-${vp.width}x${vp.height}.png`;
+      const name = `${f.replace(".html", "")}-${shot}-${vp.width}x${vp.height}.png`;
       await page.screenshot({ path: path.join(outDir, name) });
       const issues = await page.evaluate(auditInPage, i);
-      report.push({ file: f, frame: i, viewport: `${vp.width}x${vp.height}`, shot: `screenshots/states/${name}`, ...issues });
+      report.push({ file: f, frame: own ?? ordinal, viewport: `${vp.width}x${vp.height}`, shot: `screenshots/states/${name}`, ...issues });
       const n = issues.contrast.length + issues.touch.length + issues.overflow.length;
       console.log(`${name}  对比度不足 ${issues.contrast.length} · 触控偏小 ${issues.touch.length} · 溢出 ${issues.overflow.length}${n ? "" : "  ✓"}`);
     }

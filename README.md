@@ -105,9 +105,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-infra.ps1 -Python python
 ```
 
-脚本启动本地数据库、Auth、网关、邮件、Storage 与 PostgREST，生成被 Git 忽略的环境文件，执行 Alembic 迁移。服务端不保存录音，不再创建音频 bucket。重复运行保留业务数据和已有本地运行密码；不会覆盖云端数据库配置。默认不启动 Studio 等未用服务。启动后再打开两个 PowerShell 终端运行前后端，用 `Ctrl+C` 停止。
+脚本启动本地数据库、Auth、网关、邮件与 Storage，生成被 Git 忽略的环境文件，执行 Alembic 迁移。服务端不保存录音，不再创建音频 bucket。重复运行保留业务数据和已有本地运行密码；不会覆盖云端数据库配置。默认不启动 Studio 等未用服务。启动后再打开两个 PowerShell 终端运行前后端，用 `Ctrl+C` 停止。
 
-需要重启本地服务时，在项目根目录执行 `npm.cmd run infra:stop` 再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。若网关返回 `name resolution failed`，检查旧实例是否停用了 `postgrest` 等启动列表中的服务。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
+需要重启本地服务时，在项目根目录执行 `npm.cmd run infra:stop` 再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。Data API 已关闭（`supabase/config.toml` 的 `[api] enabled = false`，EA-SEC-03）：不启动 PostgREST，`/rest/v1`、`/graphql/v1` 返回 503 `name resolution failed` 是正常的；这项改动之前启动的旧实例要重启一次才会生效。其他路径返回 `name resolution failed` 时，检查旧实例是否停用了启动列表中的服务。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
 
 终端一：
 
@@ -127,7 +127,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-frontend.ps1
 
 - 首页：http://127.0.0.1:3000（本机当前为 3200）
 - 注册：http://127.0.0.1:3000/register（本机当前为 3200）
-- 本地邮件收件箱：http://127.0.0.1:54324 （打开确认邮件/找回密码邮件中的链接）
+- 本地邮件收件箱：http://127.0.0.1:54324 （注册确认和找回密码的邮件里是 6 位验证码，10 分钟有效，回到原来的页面输入；邮件里没有链接，EA-SEC-06）
 - 开发联调：http://127.0.0.1:3000/dev/health（本机当前为 3200）
 - 后端 Swagger：http://127.0.0.1:8000/docs
 - 后端健康接口：http://127.0.0.1:8000/api/v1/health
@@ -299,8 +299,9 @@ npx.cmd playwright test -c playwright.invites.config.ts --project=webkit-iphone 
 npx.cmd playwright test -c playwright.invites.config.ts --project=android-pixel   # Chromium + Pixel 7 参数
 ```
 
+- 同一个配置也跑 `apps/web/tests/auth-codes.spec.ts`（EA-SEC-06：注册确认和找回密码的验证码、地址里没有凭证、设置新密码页的打开条件）。其中“过期”的用例经 `backend/tests/age_auth_code.py` 改本机测试栈里一个 `@example.test` 账号的发信时间，需要 `python` 指向后端依赖环境。
 - 不加 `--project` 时三个项目都跑（Edge 单个项目本机约 8 分钟）。移动项目是引擎加设备参数的模拟，不等于真机。
-- 非默认的 Supabase 栈用 `TEST_SUPABASE_WORKDIR` 指定 `--workdir`（测试和账号清理都读它），`SUPABASE_CLI` 可指定 CLI 可执行文件；后端和前端仍读 `backend/.env`、`apps/web/.env.local`。换了 `E2E_WEB_PORT` 时，这个栈 `supabase/config.toml` 的 `additional_redirect_urls` 也要允许新端口的 `/auth/callback`，否则邮件确认用例会跳到 3000。
+- 非默认的 Supabase 栈用 `TEST_SUPABASE_WORKDIR` 指定 `--workdir`（测试和账号清理都读它），`SUPABASE_CLI` 可指定 CLI 可执行文件；后端和前端仍读 `backend/.env`、`apps/web/.env.local`。换 `E2E_WEB_PORT` 不需要改这个栈的配置：邮件里只有验证码，不再跳转。
 - 测试账号的邮箱是 `e2e-<本次运行编号>-…@example.test`；跑完由 `tests/support/invites-teardown.ts` 按运行编号删除（先删团队再删账号，与其他 e2e 共用 `backend/tests/cleanup_test_users.py`）。
 - 账号清理、后端集成测试和本机脚本（`configure-local.py`、`reset-app-schema.py`、`test-integration.py`）的数据库连接、Auth/REST 请求和迁移，经 `scripts/local_stack.py` 只连本机栈（EA-SEC-05）：数据库和 Auth 地址必须是字面的 `127.0.0.1` 或 `[::1]`，并与 `supabase status` 的 `DB_URL`、`API_URL` 一致（`localhost`、Unix 套接字、多个 host 都会被拒绝）。`PGHOST`、`PGHOSTADDR`、`PGPORT` 不起作用（stderr 提示一行已忽略）；设置了 `PGSERVICE` 或 `PGSERVICEFILE` 时拒绝运行，先在当前终端清掉它们。迁移的 alembic 子进程去掉所有以 `PG` 开头的环境变量，迁移连接串显式传入，也必须是字面回环地址。HTTP 不使用代理环境变量和系统代理，Auth 返回重定向视为失败；Supabase CLI 运行时去掉代理变量并关闭遥测（`SUPABASE_TELEMETRY_DISABLED=1`、`DO_NOT_TRACK=1`）。被测应用自己的连接和 HTTP 不经这个模块（其 httpx 客户端读代理变量，见 backlog EA-SEC-07）。
 - CI 的 `e2e-invites` 任务在 `apps/web/**`、`backend/**`、`supabase/**`、`scripts/configure-local.py`、`scripts/local_supabase.py` 或工作流变化时，用一次性的本地 Supabase 并行跑 `webkit-iphone`、`android-pixel` 两个项目；它不是必需检查。

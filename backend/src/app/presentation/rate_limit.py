@@ -25,6 +25,7 @@ from uuid import UUID
 
 from fastapi import Depends, Request
 
+from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
 from app.modules.identity.application.ports import Principal
 from app.presentation.dependencies import current_user
 
@@ -81,10 +82,15 @@ class RateLimit:
     """依赖本身：可调用对象，FastAPI 按 ``__call__`` 的参数解析它自己的依赖。
 
     ``current_user`` 在同一请求里只执行一次（FastAPI 缓存依赖结果），不会多一次认证请求。
+
+    ``discard_body_up_to`` 只给原始上传的路由用，填这条路由自己的大小上限：拒绝之前先把请求体读完
+    丢掉（不缓存），超过上限就停。不读就回答的话，网关会在上传中途断开 HTTP/1.1 连接，
+    上行慢的浏览器只看到网络错误，看不到 429 和 ``Retry-After``。
     """
 
-    def __init__(self, bucket: str, *, limit: int, window: float):
+    def __init__(self, bucket: str, *, limit: int, window: float, discard_body_up_to: int = 0):
         self.bucket, self.limit, self.window = bucket, limit, window
+        self.discard_body_up_to = discard_body_up_to
 
     async def __call__(
         self, request: Request, principal: Annotated[Principal, Depends(current_user)]
@@ -92,5 +98,24 @@ class RateLimit:
         retry_after = request.app.state.rate_limiter.hit(
             self.bucket, principal.user_id, self.limit, self.window
         )
-        if retry_after is not None:
-            raise RateLimited(retry_after)
+        if retry_after is None:
+            return
+        if self.discard_body_up_to:
+            received = 0
+            async for chunk in request.stream():
+                received += len(chunk)
+                if received > self.discard_body_up_to:
+                    break
+        raise RateLimited(retry_after)
+
+
+# 会调用模型的接口（架构师和 PO 2026-12-26）。每个接口一个次数，只有 60 秒这一个窗口，
+# 所以 Retry-After 不会超过 60。手机的本机队列一条一条上传，正常补传碰不到 20 次。
+TRANSCRIPTION_LIMIT = RateLimit(
+    "transcription", limit=20, window=60, discard_body_up_to=MAX_AUDIO_BYTES
+)
+# 名片的路由还不在 main，由 EA-09 的 PR 接上。5 MB 是名片照片的上限。
+CARD_RECOGNITION_LIMIT = RateLimit(
+    "card_recognition", limit=10, window=60, discard_body_up_to=5 * 1024 * 1024
+)
+FOLLOWUP_EMAIL_LIMIT = RateLimit("followup_email", limit=10, window=60)

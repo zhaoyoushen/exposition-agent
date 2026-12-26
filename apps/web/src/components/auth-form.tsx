@@ -3,20 +3,19 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { holdSignup, takePrefillEmail } from "@/lib/pending-signup";
+import { classifyAuthError, recordSent, secondsUntilResend, sendCode } from "@/lib/email-code";
+import type { FailureReason } from "@/lib/failure-text";
+import { holdSignup, setPrefillEmail, takePrefillEmail } from "@/lib/pending-signup";
 import { getSupabase, authMessage } from "@/lib/supabase";
 import { excessChars } from "@/lib/text-limits";
+import { CodeStep, SendFailedBanner } from "./auth/code-step";
 import { useAuth } from "./auth-provider";
+import { Banner, BannerAction } from "./ui/banner";
 import { FieldError } from "./ui/field";
 
-type Mode = "login" | "register" | "forgot" | "reset" | "callback";
-const titles = {
-  login: "欢迎回来",
-  register: "创建你的账号",
-  forgot: "找回密码",
-  reset: "设置新密码",
-  callback: "确认你的邮箱",
-};
+type Mode = "login" | "register";
+const submitLabels = { login: "登录", register: "注册" };
+const titles = { login: "欢迎回来", register: "创建你的账号" };
 
 /**
  * 登录后回到哪里：只接受已知的站内已登录路径（白名单正则），避免登录链接形成开放跳转；
@@ -38,11 +37,14 @@ const PASSWORD_MAX = 128;
 const PASSWORD_MIN = 8;
 
 /**
- * 登录、注册、找回密码、设置新密码的前端校验（EA-20 第 8 条，tokens.md §6“表单校验”）：
+ * 登录、注册、找回密码、设置新密码共用的前端校验（EA-20 第 8 条，tokens.md §6“表单校验”）：
  * 不用浏览器原生的英文气泡，说清要填什么。登录不检查密码最短长度（旧账号可能更短，由服务器判断）；
  * 注册和设置新密码要求至少 8 个字符。邮箱先去首尾空白；密码不去（空格也是密码的一部分）。
  */
-export function validateAuth(mode: Mode, values: Record<AuthField, string>): AuthErrors {
+export function validateAuth(
+  mode: Mode | "forgot" | "reset",
+  values: Record<AuthField, string>,
+): AuthErrors {
   const errors: AuthErrors = {};
   if (mode !== "reset") {
     const email = values.email.trim();
@@ -63,10 +65,25 @@ export function validateAuth(mode: Mode, values: Record<AuthField, string>): Aut
   return errors;
 }
 
+/**
+ * 登录和注册表单。邮箱需要确认时（EA-SEC-06），同一个地址上换成输入验证码那一步：
+ * 刷新就回到表单，邮箱和密码只在内存里。从邀请页来的注册例外，回到 /join 显示验证码（见 submit）。
+ * 找回密码、设置新密码、旧链接的说明页在 components/auth/。
+ */
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
   const { session, loading, error: configError } = useAuth();
-  const [message, setMessage] = useState("");
+  const [codeStep, setCodeStep] = useState<{
+    email: string;
+    password?: string;
+    recent: boolean;
+  } | null>(null);
+  // 登录被拒绝、原因是邮箱还没确认（26-19）：记下当时提交的邮箱，“发送验证码”发给它。
+  const [unconfirmed, setUnconfirmed] = useState<{ email: string; failed?: FailureReason } | null>(
+    null,
+  );
+  // 从验证码那一步回来时保留的邮箱。
+  const [keptEmail, setKeptEmail] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   // 登录和注册互相切换时保留 next（第 23 条）：从邀请页来的，切换后登录仍回 /join。
@@ -90,7 +107,8 @@ export function AuthForm({ mode }: { mode: Mode }) {
   }, [mode]);
 
   useEffect(() => {
-    if (session && (mode === "login" || mode === "callback")) {
+    if (session && mode === "login") {
+      sessionStorage.removeItem("auth_expired");
       const next = new URLSearchParams(window.location.search).get("next");
       router.replace(safeNext(next));
     }
@@ -99,8 +117,8 @@ export function AuthForm({ mode }: { mode: Mode }) {
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setMessage("");
     setError("");
+    setUnconfirmed(null);
     // 第一次提交时校验全部字段，焦点落到第一个出错的字段，不发请求（tokens.md §6）。
     const found = validateAuth(mode, readValues(event.currentTarget));
     setFieldErrors(found);
@@ -117,43 +135,71 @@ export function AuthForm({ mode }: { mode: Mode }) {
       const auth = getSupabase().auth;
       if (mode === "login") {
         const result = await auth.signInWithPassword({ email, password });
+        if (result.error?.code === "email_not_confirmed") {
+          setUnconfirmed({ email });
+          return;
+        }
         if (result.error) throw result.error;
-        sessionStorage.removeItem("auth_expired");
-      } else if (mode === "register") {
-        // 从邀请页来注册时，确认邮件回到 /join 继续加入（令牌在本标签页的 sessionStorage 里）。
+      } else {
         const next = safeNext(new URLSearchParams(window.location.search).get("next"));
-        const callback = next === "/record" ? "" : `?next=${encodeURIComponent(next)}`;
-        const result = await auth.signUp({
-          email,
-          password,
-          options: { emailRedirectTo: `${window.location.origin}/auth/callback${callback}` },
-        });
-        if (result.error) throw result.error;
-        if (result.data.session) router.replace(next);
-        else if (next === "/join") {
-          // 从邀请页来注册、需要确认邮箱（EA-03b 第 21、25 条）：不在注册页显示提示，
-          // 用应用内导航（不重载）回到 /join 显示等待页 15-15。刚填的邮箱和密码只放进
-          // 内存里的持有处，之后“我已确认，登录”用它们登录；不写任何浏览器存储和地址。
-          holdSignup({ email, password });
+        // 60 秒内给这个邮箱发过：不再请求，用刚才那封。密码以这次填的为准（验证通过后设，见 CodeStep）。
+        const recent = secondsUntilResend("signup", email) > 0;
+        if (!recent) {
+          const result = await auth.signUp({ email, password });
+          if (result.data.session) {
+            router.replace(next);
+            return;
+          }
+          // “两次发信隔得太近”说明邮箱注册过、还没确认：和发送成功一样，不显示出来。
+          if (result.error && classifyAuthError(result.error).kind !== "too-soon")
+            throw result.error;
+          recordSent("signup", email);
+        }
+        if (next === "/join") {
+          // 从邀请页来注册（EA-03b 第 21、25 条）：用应用内导航（不重载）回到 /join 输入验证码（15-15），
+          // 邀请令牌还在这个标签页里。邮箱和密码只放进内存里的持有处，不写任何浏览器存储和地址。
+          holdSignup({ email, password, ...(recent ? { recent } : {}) });
           router.push("/join");
-        } else setMessage("验证邮件已发送，请打开邮件中的链接完成注册。");
-      } else if (mode === "forgot") {
-        const result = await auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/reset-password`,
-        });
-        if (result.error) throw result.error;
-        setMessage("如果该邮箱已注册，你将收到密码重置邮件。");
-      } else if (mode === "reset") {
-        const result = await auth.updateUser({ password });
-        if (result.error) throw result.error;
-        await auth.signOut({ scope: "local" });
-        setMessage("密码已更新，请使用新密码登录。");
+        } else setCodeStep({ email, password, recent });
       }
     } catch (err) {
       setError(authMessage(err instanceof Error ? err.message : ""));
     } finally {
       setBusy(false);
     }
+  }
+
+  /** 26-19“发送验证码”：重新发一封并进入验证码那一步。 */
+  async function sendToUnconfirmed(email: string) {
+    if (busy) return;
+    setBusy(true);
+    const result = await sendCode("signup", email);
+    setBusy(false);
+    if (result.kind === "failed") setUnconfirmed({ email, failed: result.reason });
+    else {
+      setUnconfirmed(null);
+      setCodeStep({ email, recent: result.kind === "recent" });
+    }
+  }
+
+  if (codeStep) {
+    const backToForm = () => {
+      setKeptEmail(codeStep.email);
+      setCodeStep(null);
+    };
+    return (
+      <CodeStep
+        kind="signup"
+        email={codeStep.email}
+        password={codeStep.password}
+        recent={codeStep.recent}
+        onDone={() =>
+          router.replace(safeNext(new URLSearchParams(window.location.search).get("next")))
+        }
+        onChangeEmail={backToForm}
+        onLogin={mode === "login" ? backToForm : () => router.push(`/login${nextQuery}`)}
+      />
+    );
   }
 
   return (
@@ -167,93 +213,96 @@ export function AuthForm({ mode }: { mode: Mode }) {
             {configError || error}
           </p>
         )}
-        {message && (
-          <p role="status" className="notice">
-            {message}
-          </p>
-        )}
-        {mode === "callback" ? (
-          // 出错时只显示错误，不同时显示“正在确认…”（EA-20 第 9 条）。
-          configError || error ? null : (
-            <p>
-              {loading || session
-                ? "正在确认并进入工作区…"
-                : "链接无效或已过期，请重新注册或登录。"}
-            </p>
-          )
-        ) : mode === "reset" && !loading && !session ? (
-          <p>
-            请从有效的密码重置邮件进入此页面。<Link href="/forgot-password">重新发送邮件</Link>
-          </p>
-        ) : (
-          <form
-            onSubmit={submit}
-            noValidate
-            className="form-stack"
-            // 出错说明出现之后，输入时按当前内容重新校验这个字段（改对了马上去掉）；
-            // 失去焦点时不动它，免得说明在点按钮的那一下消失、按钮跟着移动（tokens.md §6“时机”）。
-            onInput={(event) => {
-              const name = (event.target as HTMLInputElement).name as AuthField;
-              if (!fieldErrors[name]) return;
-              const next = validateAuth(mode, readValues(event.currentTarget))[name];
-              setFieldErrors((old) => ({ ...old, [name]: next }));
-            }}
-          >
-            {mode !== "reset" && (
-              <div className="grid gap-1.5">
-                <label>
-                  邮箱
-                  <input
-                    ref={emailRef}
-                    name="email"
-                    type="email"
-                    autoComplete="email"
-                    aria-invalid={fieldErrors.email ? true : undefined}
-                    aria-describedby={fieldErrors.email ? "auth-email-error" : undefined}
-                    className="aria-invalid:border-2 aria-invalid:border-alert"
-                  />
-                </label>
-                {fieldErrors.email ? (
-                  <FieldError id="auth-email-error">{fieldErrors.email}</FieldError>
-                ) : null}
-              </div>
+        {unconfirmed ? (
+          <div className="mt-4">
+            {unconfirmed.failed ? (
+              <SendFailedBanner
+                reason={unconfirmed.failed}
+                action={
+                  <BannerAction onClick={() => void sendToUnconfirmed(unconfirmed.email)}>
+                    发送验证码
+                  </BannerAction>
+                }
+              />
+            ) : (
+              <Banner
+                tone="warn"
+                title="这个邮箱还没确认"
+                action={
+                  <BannerAction
+                    aria-disabled={busy || undefined}
+                    onClick={() => void sendToUnconfirmed(unconfirmed.email)}
+                  >
+                    发送验证码
+                  </BannerAction>
+                }
+              >
+                输入邮件里的验证码，就能完成注册。
+              </Banner>
             )}
-            {mode !== "forgot" && (
-              <div className="grid gap-1.5">
-                <label>
-                  {mode === "reset" ? "新密码" : "密码"}
-                  <input
-                    name="password"
-                    type="password"
-                    autoComplete={mode === "login" ? "current-password" : "new-password"}
-                    aria-invalid={fieldErrors.password ? true : undefined}
-                    aria-describedby={fieldErrors.password ? "auth-password-error" : undefined}
-                    className="aria-invalid:border-2 aria-invalid:border-alert"
-                  />
-                </label>
-                {fieldErrors.password ? (
-                  <FieldError id="auth-password-error">{fieldErrors.password}</FieldError>
-                ) : null}
-              </div>
-            )}
-            <button className="button primary" disabled={busy || loading || !!configError}>
-              {busy
-                ? "处理中…"
-                : mode === "login"
-                  ? "登录"
-                  : mode === "register"
-                    ? "注册"
-                    : mode === "forgot"
-                      ? "发送重置邮件"
-                      : "更新密码"}
-            </button>
-          </form>
-        )}
+          </div>
+        ) : null}
+        <form
+          onSubmit={submit}
+          noValidate
+          className="form-stack"
+          // 出错说明出现之后，输入时按当前内容重新校验这个字段（改对了马上去掉）；
+          // 失去焦点时不动它，免得说明在点按钮的那一下消失、按钮跟着移动（tokens.md §6“时机”）。
+          onInput={(event) => {
+            const name = (event.target as HTMLInputElement).name as AuthField;
+            if (!fieldErrors[name]) return;
+            const next = validateAuth(mode, readValues(event.currentTarget))[name];
+            setFieldErrors((old) => ({ ...old, [name]: next }));
+          }}
+        >
+          <div className="grid gap-1.5">
+            <label>
+              邮箱
+              <input
+                ref={emailRef}
+                name="email"
+                type="email"
+                autoComplete="email"
+                defaultValue={keptEmail}
+                aria-invalid={fieldErrors.email ? true : undefined}
+                aria-describedby={fieldErrors.email ? "auth-email-error" : undefined}
+                className="aria-invalid:border-2 aria-invalid:border-alert"
+              />
+            </label>
+            {fieldErrors.email ? (
+              <FieldError id="auth-email-error">{fieldErrors.email}</FieldError>
+            ) : null}
+          </div>
+          <div className="grid gap-1.5">
+            <label>
+              密码
+              <input
+                name="password"
+                type="password"
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                aria-invalid={fieldErrors.password ? true : undefined}
+                aria-describedby={fieldErrors.password ? "auth-password-error" : undefined}
+                className="aria-invalid:border-2 aria-invalid:border-alert"
+              />
+            </label>
+            {fieldErrors.password ? (
+              <FieldError id="auth-password-error">{fieldErrors.password}</FieldError>
+            ) : null}
+          </div>
+          <button className="button primary" disabled={busy || loading || !!configError}>
+            {busy ? "处理中…" : submitLabels[mode]}
+          </button>
+        </form>
         {/* 不链接到自己所在的页面：登录页不再出现“登录”，注册页不再出现“注册账号”（EA-20 第 10 条）。 */}
         <nav className="auth-links">
           {mode !== "login" ? <Link href={`/login${nextQuery}`}>登录</Link> : null}
           {mode !== "register" ? <Link href={`/register${nextQuery}`}>注册账号</Link> : null}
-          <Link href="/forgot-password">忘记密码</Link>
+          <Link
+            href={`/forgot-password${nextQuery}`}
+            onClick={() => setPrefillEmail(emailRef.current?.value.trim() ?? "")}
+          >
+            忘记密码
+          </Link>
         </nav>
       </section>
     </main>

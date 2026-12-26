@@ -33,6 +33,12 @@ from app.modules.leads.application.contracts import (
     LeadExtractor,
     LeadFieldsV1,
 )
+from app.modules.leads.application.followup_email import (
+    EmailWriter,
+    FollowupEmail,
+    Sender,
+    generate_followup_email,
+)
 from app.modules.leads.application.ports import LeadUnitOfWork, RunScheduler
 from app.modules.leads.application.processing import (
     LEASE_SECONDS,
@@ -181,6 +187,21 @@ class LeadService:
                 "processing": state.summary(),
             }
         return view
+
+    async def followup_email(
+        self, lead_id: UUID, writer: EmailWriter, slots: asyncio.Semaphore
+    ) -> FollowupEmail:
+        """英文跟进邮件草稿（EA-10）：本团队任何成员都能写。只读，草稿不保存。
+
+        短事务读完就结束，再调用模型（最多 45 秒），期间不占数据库连接。失败语义见
+        ``generate_followup_email``；客户不存在或不属于本团队时 404。
+        """
+        async with self.unit() as repo:
+            row = await repo.email_source(lead_id)
+        sender = Sender(row["sender_name"], row["company_name"], row["email_signature"])
+        return await generate_followup_email(
+            lead_id, row["confirmed_data"], row["exhibition_name"], sender, writer, slots
+        )
 
     async def messages(self, conversation_id: UUID, before: int | None = None) -> list[dict]:
         await self._resume_stale()

@@ -51,6 +51,7 @@ export function AppPage({ header, children, footer, className }: AppPageProps) {
  * 不然只读出“我的”，听不出这是返回。
  * 返回用链接而不是 history.back()：从书签或分享链接直接打开时没有上一页，链接总能回到固定位置。
  *
+ * - ``title``：邮件页的页头写页面标题而不是返回目标（EA-10）；这时返回链接只有“‹”，读屏仍读“返回某某”；
  * - ``trailing``：放在右端的内容（核对页的“待确认”标签，states.md §3.1）；
  * - ``onNavigate``：点返回时先交给页面（核对页有没保存的修改时拦下来，打开“未保存离开”面板，D-01）；
  *   调用 ``event.preventDefault()`` 就不跳转。
@@ -58,11 +59,13 @@ export function AppPage({ header, children, footer, className }: AppPageProps) {
 export function BackBar({
   href,
   label,
+  title,
   trailing,
   onNavigate,
 }: {
   href: string;
   label: string;
+  title?: string;
   trailing?: ReactNode;
   onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
@@ -74,13 +77,14 @@ export function BackBar({
           onClick={onNavigate}
           aria-label={`返回${label}`}
           className={cx(
-            "inline-flex min-h-11 min-w-11 items-center gap-1 rounded-md px-2 text-body font-semibold text-booth-deep",
+            "inline-flex min-h-11 min-w-11 shrink-0 items-center gap-1 rounded-md px-2 text-body font-semibold text-booth-deep",
             focusRing,
           )}
         >
           <span aria-hidden="true">‹</span>
-          {label}
+          {title ? null : label}
         </Link>
+        {title ? <h1 className="m-0 min-w-0 truncate text-title font-bold">{title}</h1> : null}
         {trailing ? (
           <div className="ml-auto flex shrink-0 items-center pr-2">{trailing}</div>
         ) : null}

@@ -44,6 +44,8 @@ ALLOWED_METHODS = {
     "/auth/v1/user": {"GET", "PUT"},
     "/auth/v1/logout": {"POST"},
     "/auth/v1/recover": {"POST"},
+    "/auth/v1/verify": {"POST"},
+    "/auth/v1/resend": {"POST"},
 }
 ALLOWED = set(ALLOWED_METHODS)
 
@@ -158,6 +160,17 @@ def bypass_paths() -> list[str]:
         "/auth/v1/user/../token",
         "/auth/v1/admin/../token",
     ]
+    # EA-SEC-06 新放行的两个路径：同样只认逐字相等，不能当跳板。
+    for name in ("verify", "resend"):
+        paths += [
+            f"/auth/v1/{name}/", f"/auth/v1/{name}/.", f"/auth/v1/{name}/x", f"/auth/v1/{name};x=1",
+            f"/auth/v1/{name}%00", f"/auth/v1/{name}%2f", f"/auth/v1/{name}%3ftype=signup", f"/auth/v1/{name}x",
+            f"/auth/v1/{name.upper()}", f"/auth/v1//{name}", f"/auth/v1/./{name}", f"/auth/v1%2f{name}",
+            f"/auth/v1/%{ord(name[0]):02x}{name[1:]}", f"/verify/../auth/v1/{name}",
+            f"/auth/v1/admin/../{name}", f"/auth/v1/admin/users/..%2f..%2f{name}",
+            f"/auth/v1/{name}/../admin/users", f"/auth/v1/{name}/..%2fadmin%2fusers",
+            f"/auth/v1/{name}%2f..%2fadmin%2fgenerate_link", f"/auth/v1/{name}\\..\\admin\\users",
+        ]
     return paths
 
 
@@ -169,6 +182,8 @@ ALLOWED_REQUESTS = [(m, p) for p, ms in sorted(ALLOWED_METHODS.items()) for m in
     ("POST", "/auth/v1/signup?redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2Fauth%2Fcallback"),
     ("POST", "/auth/v1/recover?redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2Freset-password"),
     ("GET", "/auth/v1/user?x=%2F%252f"),
+    ("POST", "/auth/v1/verify?redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2F"),
+    ("POST", "/auth/v1/resend?redirect_to=https%3A%2F%2F192.168.1.20%3A8443%2F"),
 ]
 
 # 允许路径上前端不用的方法必须被拒绝（网关 404）。
@@ -176,6 +191,11 @@ METHOD_REJECTS = [
     ("GET", "/auth/v1/token"), ("PUT", "/auth/v1/token"), ("DELETE", "/auth/v1/token"), ("OPTIONS", "/auth/v1/token"),
     ("GET", "/auth/v1/signup"), ("GET", "/auth/v1/recover"), ("GET", "/auth/v1/logout"),
     ("POST", "/auth/v1/user"), ("DELETE", "/auth/v1/user"), ("PATCH", "/auth/v1/user"),
+    # GET /verify 是邮件链接的入口（会把登录凭证放进跳转地址），经网关一律不可用（EA-SEC-06）。
+    ("GET", "/auth/v1/verify"), ("HEAD", "/auth/v1/verify"), ("PUT", "/auth/v1/verify"), ("post", "/auth/v1/verify"),
+    ("GET", "/auth/v1/verify?token=abc&type=signup&redirect_to=https%3A%2F%2Fx"),
+    ("GET", "/auth/v1/verify?token=pkce_abc&type=recovery"),
+    ("GET", "/auth/v1/resend"), ("PUT", "/auth/v1/resend"), ("DELETE", "/auth/v1/resend"),
     ("post", "/auth/v1/token"), ("Post", "/auth/v1/token"), ("get", "/auth/v1/user"),
 ]
 
@@ -188,8 +208,7 @@ EXTRA_PATHS = [
 
 # 从清单中移除的路径（前端不经网关调用）必须被拒绝。
 REMOVED = [
-    "/auth/v1/verify", "/auth/v1/verify?token=abc&type=signup&redirect_to=https%3A%2F%2Fx",
-    "/auth/v1/resend", "/auth/v1/settings", "/auth/v1/health",
+    "/auth/v1/settings", "/auth/v1/health",
 ]
 
 

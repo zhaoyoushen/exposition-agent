@@ -64,12 +64,14 @@ export { FAILURE_TEXT, type FailureReason } from "./failure-text";
 /**
  * 主按钮是“重新确认”时的原因句（Designer 2026-12-22，PR #31 验收）：没有回应、超时时
  * 让用户“重新确认”而不是“再试一次”，和按钮一致；5xx 照通用文案。
+ * 查询结果读不懂时也用 5xx 那一句，不用“请刷新页面”（Designer 2026-12-25）：这些页面上有还没存下的
+ * 修改，刷新就丢了。读取失败（按钮是“重新读取”“再试一次”）仍用 `FAILURE_TEXT.unreadable`。
  */
 export const RECHECK_TEXT: Record<FailureReason, string> = {
   network: "连接不上，请检查网络后重新确认。",
   timeout: "连接超时，请重新确认。",
   server: FAILURE_TEXT.server,
-  unreadable: FAILURE_TEXT.unreadable,
+  unreadable: FAILURE_TEXT.server,
 };
 
 export function failureReason(error: unknown): FailureReason {
@@ -90,7 +92,8 @@ export type InviteCheck =
   | { kind: "can_join"; teamName: string; deletesCurrentTeam: boolean }
   | { kind: "already_member"; teamName: string }
   | InviteRejection
-  | { kind: "unclear"; reason: FailureReason };
+  /** rateLimited：服务器回了 429。只有 15-06 用它换标题和正文；`reason` 不变，接受后的核对照旧。 */
+  | { kind: "unclear"; reason: FailureReason; rateLimited?: boolean };
 
 /** POST /invites/accept 的结果。unclear：没有回应、超时或任何 5xx，可能已经加入，要先重新核对。 */
 export type AcceptOutcome =
@@ -133,7 +136,12 @@ export async function previewInvite(token: string): Promise<InviteCheck> {
       return { kind: "can_join", teamName, deletesCurrentTeam: body.deletes_current_team };
     return { kind: "unclear", reason: "unreadable" };
   } catch (error) {
-    return rejection(error) ?? { kind: "unclear", reason: failureReason(error) };
+    const rejected = rejection(error);
+    if (rejected) return rejected;
+    const reason = failureReason(error);
+    return error instanceof ApiError && error.status === 429
+      ? { kind: "unclear", reason, rateLimited: true }
+      : { kind: "unclear", reason };
   }
 }
 

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/supabase", () => ({ getSupabase: vi.fn(), authMessage: (text: string) => text }));
+vi.mock("@/lib/supabase", () => ({
+  getSupabase: vi.fn(),
+  AUTH_TIMED_OUT: "t",
+  authMessage: (text: string) => text,
+}));
 const { safeNext } = await import("./auth-form");
 
 describe("safeNext：登录后跳转只接受站内已登录路径", () => {

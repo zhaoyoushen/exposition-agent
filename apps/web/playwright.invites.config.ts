@@ -3,9 +3,12 @@ import { randomUUID } from "node:crypto";
 import base from "./playwright.config";
 
 /**
- * 邀请流程（EA-03、EA-03b）的端到端测试：tests/team-invites*.spec.ts，真实后端 + 本机 Supabase + Mailpit。
+ * 邀请流程（EA-03、EA-03b）和邮件验证码（EA-SEC-06，tests/auth-codes.spec.ts）的端到端测试：
+ * tests/team-invites*.spec.ts，真实后端 + 本机 Supabase + Mailpit。
  *
  *   TEST_LOCAL_SUPABASE=1 npx playwright test -c playwright.invites.config.ts --project=edge
+ *
+ * 另外运行 tests/data-api-off.spec.ts（EA-SEC-03）：同一个栈上 Data API 关闭、登录不受影响，不打开页面。
  *
  * 三个浏览器项目（不加 --project 时三个都跑）：
  * - edge：桌面 Microsoft Edge（与 playwright.config.ts 相同，本机开发用）；
@@ -21,7 +24,7 @@ process.env.E2E_RUN_ID ||= randomUUID().slice(0, 6);
 
 export default defineConfig({
   ...base,
-  testMatch: ["team-invites*.spec.ts"],
+  testMatch: ["team-invites*.spec.ts", "auth-codes.spec.ts", "data-api-off.spec.ts"],
   testIgnore: [],
   forbidOnly: !!process.env.CI,
   globalTeardown: "./tests/support/invites-teardown.ts",
