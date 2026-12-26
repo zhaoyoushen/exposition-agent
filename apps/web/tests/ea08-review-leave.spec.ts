@@ -90,6 +90,8 @@ async function openRecord(page: Page, id: string) {
 const text = (page: Page) => page.getByLabel("记录文字");
 const button = (page: Page, name: string) => page.getByRole("button", { name });
 const panel = (page: Page, title: string) => page.getByRole("dialog", { name: title });
+/** 面板刚出现的 500 毫秒里“留在这里”“仍然离开”不响应（防连点）；测试里等过去再点。 */
+const settle = (page: Page) => page.waitForTimeout(600);
 const onFirst = new RegExp(`/inbox/review/${FIRST}$`);
 const onSecond = new RegExp(`/inbox/review/${SECOND}$`);
 
@@ -146,6 +148,8 @@ for (const [state, words] of [
         await expect(sheet.getByText(words.body, { exact: true })).toBeVisible();
         await expect(sheet.getByRole("button", { name: "关闭" })).toBeFocused();
         await expect(sheet.getByRole("button")).toHaveText(["关闭", "留在这里", "仍然离开"]);
+        // “关闭”、Esc、遮罩马上就能用。
+        if (how === "留在这里") await settle(page);
         await stay();
         await expect(sheet, how).toBeHidden();
         await expect(page).toHaveURL(onFirst);
@@ -156,6 +160,7 @@ for (const [state, words] of [
       await leave(page);
       if (name === "稍后")
         await shoot(page, SHOT_DIR, state === "没能确认" ? "09-leave-unclear" : "08-leave-edited");
+      await settle(page);
       await sheet.getByRole("button", { name: "仍然离开" }).click();
       await expect(page).toHaveURL(/\/inbox$/);
       await page.waitForTimeout(1000);
@@ -164,6 +169,57 @@ for (const [state, words] of [
     });
   }
 }
+
+/*
+ * “仍然离开”正好在“稍后”原来的位置上：连点“稍后”，第二下不能落成“仍然离开”（Designer 必须改）。
+ * 每一下都点同一个坐标上最前面的那个元素，和手指一样不管它是什么。间隔在页面里计时：从测试这边一下一下发，
+ * WebKit 上“300 毫秒”实际会变成 500 多毫秒。
+ */
+const tapInPlace = (page: Page, x: number, y: number, taps: number, gap: number) =>
+  page.evaluate(
+    async ([px, py, count, wait]) => {
+      for (let i = 0; i < count; i += 1) {
+        if (i) await new Promise((resolve) => setTimeout(resolve, wait));
+        (document.elementFromPoint(px, py) as HTMLElement).click();
+      }
+    },
+    [x, y, taps, gap] as const,
+  );
+
+for (const viewport of [
+  { width: 360, height: 640 },
+  { width: 390, height: 844 },
+])
+  for (const [state, words] of [
+    ["还没提交", NORMAL],
+    ["没能确认", UNCLEAR],
+  ] as const)
+    test(`${state}，${viewport.width}×${viewport.height}：连点两下、三下“稍后”，面板开着、文字还在；过后仍然离开照常`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await openFromInbox(page, { submits: [503] });
+      if (state === "没能确认") await reachUnclear(page);
+      else await edit(page);
+      const sheet = panel(page, words.title);
+      const box = (await button(page, "稍后").boundingBox())!;
+      const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+      for (const taps of [2, 3])
+        for (const gap of [60, 150, 300]) {
+          await tapInPlace(page, ...at, taps, gap);
+          await page.waitForTimeout(700);
+          await expect(page, `${taps} 下，间隔 ${gap}`).toHaveURL(onFirst);
+          await expect(sheet, `${taps} 下，间隔 ${gap}`).toBeVisible();
+          await expect(text(page)).toHaveValue(EDITED);
+          await sheet.getByRole("button", { name: "关闭" }).click();
+          await expect(sheet).toBeHidden();
+        }
+      await page.touchscreen.tap(...at);
+      await expect(sheet).toBeVisible();
+      await settle(page);
+      await sheet.getByRole("button", { name: "仍然离开" }).tap();
+      await expect(page).toHaveURL(/\/inbox$/);
+    });
 
 for (const [name, leave] of TRIGGERS)
   test(`没有改文字（只改了归属），${name}：马上离开，没有面板也没有提示`, async ({ page }) => {

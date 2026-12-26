@@ -530,9 +530,15 @@ function ReviewForm({
   );
 }
 
+/** 离开面板出现后，两个按钮先不响应这么久（毫秒）。 */
+const DOUBLE_TAP_MS = 500;
+
 /**
  * 有改过的文字时离开（画法同核对客户资料页的离开面板，10-07）。
  * 普通面板，不用 `alert`：阻断型面板自带一套后退处理，不能和这一页的守卫同时用。
+ *
+ * 防连点（Designer 2026-12-26）：“仍然离开”正好在“稍后”原来的位置上，连点“稍后”时第二下会落在它上面，
+ * 文字就丢了。面板刚出现时两个按钮不响应，样子不变；“关闭”、Esc、点遮罩照常。
  */
 function LeaveSheet({
   open,
@@ -546,6 +552,18 @@ function LeaveSheet({
   onStay: () => void;
   onLeave: () => void;
 }) {
+  // 从这一刻起算，和点击事件的 timeStamp 是同一个时钟；用点下去的时间，页面卡住时也不会算错。
+  const quietSince = useRef(0);
+  useEffect(() => {
+    if (open) quietSince.current = performance.now();
+  }, [open]);
+
+  /** 连点里的一下不算数，并且重新计时：慢慢点三下时，第三下可能已经过了 500 毫秒。 */
+  function unlessDoubleTap(event: MouseEvent, action: () => void) {
+    if (event.timeStamp - quietSince.current < DOUBLE_TAP_MS) quietSince.current = event.timeStamp;
+    else action();
+  }
+
   return (
     <Sheet
       open={open}
@@ -558,10 +576,10 @@ function LeaveSheet({
       }
     >
       <div className="grid gap-2">
-        <Button size="lg" block onClick={onStay}>
+        <Button size="lg" block onClick={(event) => unlessDoubleTap(event, onStay)}>
           留在这里
         </Button>
-        <Button variant="danger" block onClick={onLeave}>
+        <Button variant="danger" block onClick={(event) => unlessDoubleTap(event, onLeave)}>
           仍然离开
         </Button>
       </div>
