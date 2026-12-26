@@ -383,8 +383,19 @@ test("手机存储写入失败：照片留在页面上，再存一次后照常�
   await expect(panel).toBeVisible();
   await shoot(page, "08-write-failed");
   await page.evaluate(() => (window as unknown as { restoreAdd: () => void }).restoreAdd());
+  await page.goBack({ timeout: 3000 }).catch(() => undefined);
+  await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "再存一次" }).click();
-  await expect(page.getByRole("heading", { name: "名片已存到手机" })).toBeVisible();
+  const saved = page.getByRole("heading", { name: "名片已存到手机" });
+  await expect(saved).toBeVisible();
+  // 面板关闭时会退掉它多放的那条历史记录，稍后才完成：这一屏不能被它带走。
+  await expect(panel).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(saved).toBeVisible();
+  await expect(page).toHaveURL(/\/record$/);
+  expect(
+    await page.evaluate(() => Boolean((history.state as Record<string, unknown>)?.__eaStayOnBack)),
+  ).toBe(false);
 });
 
 test("核对文字：同组的录音和名片是一项，一起提交", async ({ page }) => {

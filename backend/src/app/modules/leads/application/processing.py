@@ -188,7 +188,7 @@ async def prepare_input(
     不调用口述提取，``source`` 只用来留下运行的快照，版本号就是名片提取自己的。
     """
     pending = baseline.pending
-    card = plan_card(inputs, baseline.draft, pending) if repo.stores_card_facts else CardPlan()
+    card = plan_card(inputs, baseline.draft, pending)
     spoken = [item for item in inputs if not (card.card_text and is_card(item))]
     conversation_id = lead["conversation_id"]
     first = inputs[0]["sequence"]

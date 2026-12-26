@@ -180,9 +180,6 @@ def test_without_any_card_the_result_is_the_plain_extraction():
 
 
 class Repo:
-    def __init__(self, stores: bool):
-        self.stores_card_facts = stores
-
     async def exhibition(self, _):
         return {"timezone": "Europe/Berlin", "name": "虚构展会"}
 
@@ -202,10 +199,10 @@ class Repo:
         return []
 
 
-def prepare(inputs, stores=True, draft=None):
+def prepare(inputs, draft=None):
     lead = {"conversation_id": uuid4(), "exhibition_id": uuid4(), "confirmed_data": None}
     baseline = Baseline(None, frozenset(), frozenset(), draft)
-    return asyncio.run(prepare_input(Repo(stores), lead, inputs, baseline, Models()))
+    return asyncio.run(prepare_input(Repo(), lead, inputs, baseline, Models()))
 
 
 def test_card_text_is_kept_out_of_the_spoken_content_and_versions_are_recorded():
@@ -225,12 +222,6 @@ def test_a_card_only_run_is_recorded_with_the_card_prompt():
         CARD_PROMPT_VERSION,
         CARD_SCHEMA_VERSION,
     )
-
-
-def test_without_the_two_columns_a_card_is_an_ordinary_record():
-    """tb0012 之前：不能存冲突项，就不产生冲突项，名片文字照旧一起整理。"""
-    prepared = prepare([VOICE, PHOTO], stores=False)
-    assert PHOTO["content"] in prepared.source.content and not prepared.card.card_text
 
 
 def test_invalid_stored_card_data_fails_before_any_model_call():

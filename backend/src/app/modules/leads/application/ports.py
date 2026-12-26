@@ -13,9 +13,6 @@ from app.shared.domain.receipts import ReceiptKind
 
 class LeadRepository(Protocol):
     actor: Actor
-    #: 草稿能不能存名片的值和冲突项（两列由 tb0012 增加）。为 False 时名片文字照旧当普通记录整理，
-    #: 不产生冲突项，也就不会有没存下来的冲突。
-    stores_card_facts: bool
 
     async def claim(self, client_id: UUID, kind: ReceiptKind) -> bool: ...
     async def require_unused_by_other_kind(self, client_id: UUID, kind: ReceiptKind) -> None: ...

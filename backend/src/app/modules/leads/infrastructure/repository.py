@@ -159,9 +159,6 @@ def normalized(fields: dict) -> dict:
 
 
 class SqlLeadRepository:
-    #: tb0012 之前没有 ``card_facts``、``source_conflicts`` 两列（见 ports.LeadRepository）。
-    stores_card_facts = False
-
     def __init__(self, session: AsyncSession, actor: Actor, max_future: timedelta = MAX_FUTURE):
         self.session, self.actor = session, actor
         self.max_future = max_future
@@ -986,20 +983,22 @@ class SqlLeadRepository:
         ``included``：草稿包含了哪些记录（EA-06b）。AI 草稿 = 基线的集合 + 本次输入；
         手工草稿 = 已确认草稿的集合。只随 INSERT 写入，不在 UPDATE 授权里。
         """
-        if (card_facts or source_conflicts) and not self.stores_card_facts:
-            raise RuntimeError("This schema cannot store card facts")
         fields = normalized(fields)
         return await self.one(
             """INSERT INTO app.lead_drafts
                (id,team_id,created_by,lead_id,conversation_id,base_version,candidate_data,
                 changed_fields,trigger_message_id,trigger_message_kind,confirmer_id,
-                included_message_ids,ai_candidate_data)
+                included_message_ids,ai_candidate_data,
+                card_facts,source_conflicts)
                VALUES(:id,:team,:me,:lead,:conversation,:version,CAST(:fields AS jsonb),
                       CAST(:changes AS jsonb),:trigger,:trigger_kind,:confirmer,
-                      CAST(:included AS uuid[]),CAST(:ai AS jsonb))
+                      CAST(:included AS uuid[]),CAST(:ai AS jsonb),
+                      CAST(:card_facts AS jsonb),CAST(:conflicts AS jsonb))
                RETURNING *""",
             included=sorted(set(included or [])),
             ai=json_text(fields) if ai else None,
+            card_facts=json_text(card_facts) if card_facts else None,
+            conflicts=json_text(source_conflicts) if source_conflicts else None,
             id=uuid4(),
             lead=lead["id"],
             # 客户自己的会话：外键要求触发记录也在这个会话里（ADR 0014 第 3 节）。
