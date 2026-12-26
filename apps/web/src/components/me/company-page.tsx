@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { ApiError } from "@/lib/api-client";
 import {
   FAILURE_TEXT,
@@ -159,6 +160,10 @@ export function CompanyPage() {
   }
 
   const editable = team?.can_edit === true;
+  // 改到一半时应用不自己换页（没存进手机的内容要带回时）；保存成功后 `team` 是新值，就算没有修改。
+  useKeepPage(
+    editable && values !== null && Object.keys(changedFields(values, valuesOf(team))).length > 0,
+  );
   const label =
     receipt.phase === "saving"
       ? "正在保存"
