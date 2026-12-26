@@ -12,7 +12,12 @@ import type { ItemTarget } from "@/lib/local-queue/types";
 import { useDeviceQueue } from "../device/device-queue";
 import { useMinuteClock } from "../device/sync-panel";
 import { CardCapture } from "../record/card-capture";
-import { CaptureFlow, type CaptureDone, type CaptureMode } from "../record/capture-flow";
+import {
+  CaptureFlow,
+  SAVED_FOR_LEAD_TEXT,
+  type CaptureDone,
+  type CaptureMode,
+} from "../record/capture-flow";
 import { useShell } from "../shell/shell-provider";
 import { Button } from "../ui/button";
 import { FloatingToast } from "../ui/floating-toast";
@@ -73,7 +78,7 @@ export function LeadAppend({
     setToast(
       result.interrupted && result.durationMs !== null
         ? `录音被打断，已存下 ${durationLabel(result.durationMs)}。`
-        : "已存到手机，联网后自动补充给这位客户。",
+        : SAVED_FOR_LEAD_TEXT,
     );
   }
 

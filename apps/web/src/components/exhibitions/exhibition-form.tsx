@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { apiRequest } from "@/lib/api-client";
 import type { Exhibition } from "@/lib/exhibition-context";
+import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { limitMessage } from "@/lib/text-limits";
 import { Field, FieldError, inputClassName } from "../ui/field";
 
@@ -28,6 +29,17 @@ function read(form: HTMLFormElement): Record<FieldName, string> {
     end_date: value("end_date"),
     timezone: value("timezone"),
     default_owner_name: value("default_owner_name"),
+  };
+}
+
+/** 表单打开时显示的值；修改成功后 `exhibition` 换成服务器存下的，就和框里的一样了。 */
+function initialValues(exhibition?: Exhibition | null): Record<FieldName, string> {
+  return {
+    name: exhibition?.name ?? "",
+    start_date: exhibition?.start_date || "",
+    end_date: exhibition?.end_date || "",
+    timezone: exhibition?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    default_owner_name: exhibition?.default_owner_name || "",
   };
 }
 
@@ -86,6 +98,11 @@ export function ExhibitionForm({
   onSubmit: (values: ExhibitionValues) => void;
 }) {
   const [errors, setErrors] = useState<Errors>({});
+  const initial = initialValues(exhibition);
+  // 框里现在的值（输入框自己管内容，这里只用来看有没有没保存的修改）；还没改过是 null。
+  const [entered, setEntered] = useState<Record<FieldName, string> | null>(null);
+  // 改到一半时应用不自己换页（没存进手机的内容要带回时）。首尾空白不算修改，和提交时一样。
+  useKeepPage(entered !== null && ORDER.some((key) => entered[key].trim() !== initial[key].trim()));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -114,6 +131,7 @@ export function ExhibitionForm({
     const name = target.name as FieldName;
     if (!ORDER.includes(name)) return;
     const values = read(event.currentTarget);
+    setEntered(values);
     const all = validateExhibition(values);
     const limits = limitErrors(values);
     setErrors((old) => {
@@ -141,7 +159,7 @@ export function ExhibitionForm({
           {(control) => (
             <input
               name="name"
-              defaultValue={exhibition?.name}
+              defaultValue={initial.name}
               placeholder="例如：巴黎秋季采购展"
               className={inputClassName}
               {...control}
@@ -156,7 +174,7 @@ export function ExhibitionForm({
               <input
                 name="start_date"
                 type="date"
-                defaultValue={exhibition?.start_date || ""}
+                defaultValue={initial.start_date}
                 className={inputClassName}
               />
             </Field>
@@ -164,7 +182,7 @@ export function ExhibitionForm({
               <input
                 name="end_date"
                 type="date"
-                defaultValue={exhibition?.end_date || ""}
+                defaultValue={initial.end_date}
                 className={inputClassName}
                 aria-invalid={errors.end_date ? true : undefined}
                 aria-describedby={errors.end_date ? `${formId}-end-date-error` : undefined}
@@ -181,9 +199,7 @@ export function ExhibitionForm({
               <input
                 name="timezone"
                 list="exhibition-timezones"
-                defaultValue={
-                  exhibition?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone
-                }
+                defaultValue={initial.timezone}
                 className={inputClassName}
                 {...control}
               />
@@ -199,7 +215,7 @@ export function ExhibitionForm({
           {(control) => (
             <input
               name="default_owner_name"
-              defaultValue={exhibition?.default_owner_name || ""}
+              defaultValue={initial.default_owner_name}
               className={inputClassName}
               {...control}
             />

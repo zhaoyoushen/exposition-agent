@@ -19,6 +19,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { setFlashNotice } from "@/lib/flash-notice";
+import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { formatShortTime } from "@/lib/lead-title";
 import { kindsLabel } from "@/lib/local-queue/labels";
 import {
@@ -172,6 +173,8 @@ function ReviewForm({
   // 只有一条录音或打字时照旧，不加小标题。
   const titled = hasCard || records.length > 1;
   const busy = outcome.kind === "submitting" || outcome.kind === "checking";
+  const edited = texts.some((text, i) => text !== records[i].content);
+  useKeepPage(edited);
 
   function target(): ReviewTarget | null {
     if (choice === "note") return { target: "note" };
