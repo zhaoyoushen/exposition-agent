@@ -8,18 +8,29 @@
  *
  * 录音之前先过一道数据去向说明（第一次录音、或说明键变了时，§1.2）：点“知道了，开始录音”才开始；
  * “先不录”、Esc、点遮罩都不录。离线时说明不挡住录音（离线又没看过时弹兜底写法）。
+ *
+ * 录音写入手机失败时，这里把它交给 `unsaved-capture.ts` 就结束：面板、再存、改为打字都在外壳里的
+ * `UnsavedCaptureHost`，这一页怎么离开录音都不丢。之后存成了，当时在屏幕上的 `CaptureFlow` 再收到
+ * 一次 `onDone({ kind: "saved" })`，照常出“已存到手机”。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { dataUseNotice, type DataFlow } from "@/content/data-use-notice";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
 import { noticeSeenKey } from "@/lib/sign-out";
 import type { ItemTarget, LocalItem } from "@/lib/local-queue/types";
+import { holdUnsaved, onUnsavedSaved } from "@/lib/local-queue/unsaved-capture";
 import { checkRecordText, overLimitMessage, textLength } from "@/lib/text-limit";
 import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
-import { useRecorder, type MicError, type RecorderResult } from "./use-recorder";
+import { useBackAttempt } from "../ui/use-stay-on-back";
+import {
+  useRecorder,
+  type MicError,
+  type RecorderPhase,
+  type RecorderResult,
+} from "./use-recorder";
 
 export type CaptureMode = "voice" | "text";
 
@@ -27,9 +38,6 @@ export type CaptureDone =
   | { kind: "saved"; item: LocalItem; interrupted: boolean; durationMs: number | null }
   | { kind: "cancelled" }
   | { kind: "mic_error"; error: MicError };
-
-/** 录音屏内部的结果：写入失败面板上点了“改为打字记下要点”，由 CaptureFlow 换成打字屏，不交给调用方。 */
-type RecordingDone = CaptureDone | { kind: "switch_to_text" };
 
 const noticeKey = noticeSeenKey;
 
@@ -93,48 +101,32 @@ function targetLabel(target: ItemTarget): string {
 
 const GUIDE_TAGS = ["公司和人", "国家城市", "要什么产品", "数量价格", "交期", "下一步"];
 
-function RecordingScreen({
+/**
+ * 录音界面的样子（样稿 02、08），不管录音本身。正在录音时由 `RecordingScreen` 用；录音没存进手机时
+ * `UnsavedCaptureHost` 用它当面板的背景，只给时长，按钮都点不动。
+ */
+export function RecordingView({
   exhibitionName,
   target,
-  onDone,
+  elapsed,
+  level = 0,
+  silentFor = 0,
+  phase = "idle",
+  onStop,
+  onDiscard,
+  children,
 }: {
   exhibitionName: string;
   target: ItemTarget;
-  onDone: (done: RecordingDone) => void;
+  elapsed: number;
+  level?: number;
+  silentFor?: number;
+  phase?: RecorderPhase;
+  onStop?: () => void;
+  onDiscard?: () => void;
+  children?: ReactNode;
 }) {
-  const queue = useDeviceQueue();
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
-  // 写入失败面板上点了哪个按钮、还没有结果：这期间面板不消失（Designer 2026-12-25）。
-  const [resolving, setResolving] = useState<"retry" | "text" | null>(null);
-  const recorder = useRecorder({
-    getContext: () => queue.captureContext(target),
-    onSaved: (result: RecorderResult) => {
-      queue.kick();
-      onDone({
-        kind: "saved",
-        item: result.item,
-        interrupted: result.reason === "interrupted",
-        durationMs: result.durationMs,
-      });
-    },
-  });
-  const { start, phase, error } = recorder;
-
-  // 只在打开时开始一次。开发模式（React StrictMode）会把挂载的 effect 跑两遍，
-  // 不拦住会开两个 MediaRecorder、写出两份草稿；ref 在这两遍之间保留。
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    void start();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (error) onDone({ kind: "mic_error", error });
-  }, [error, onDone]);
-
-  const remaining = 180_000 - recorder.elapsed;
+  const remaining = 180_000 - elapsed;
   const saving = phase === "saving";
   return (
     <div
@@ -148,16 +140,16 @@ function RecordingScreen({
       </p>
       <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
         <p aria-live="off" className="m-0 font-num text-timer font-bold tabular-nums">
-          {clock(recorder.elapsed)}
+          {clock(elapsed)}
         </p>
         <p className="m-0 text-meta text-white/80">最长 3 分钟，到时自动停止并保存</p>
         <div aria-hidden="true" className="h-2 w-48 overflow-hidden rounded-full bg-white/20">
           <div
             className="h-full rounded-full bg-booth-tint transition-[width]"
-            style={{ width: `${Math.round(recorder.level * 100)}%` }}
+            style={{ width: `${Math.round(level * 100)}%` }}
           />
         </div>
-        {recorder.silentFor >= 5000 ? (
+        {silentFor >= 5000 ? (
           <p role="status" className="m-0 max-w-xs rounded-md bg-white/10 px-3 py-2 text-meta">
             没听到声音。请靠近手机说话，或检查是否连着耳机。还在录。
           </p>
@@ -182,7 +174,7 @@ function RecordingScreen({
         </p>
         <button
           type="button"
-          onClick={() => recorder.stop("done")}
+          onClick={onStop}
           disabled={phase !== "recording"}
           aria-busy={saving || undefined}
           className={cx(
@@ -194,7 +186,7 @@ function RecordingScreen({
         </button>
         <button
           type="button"
-          onClick={() => setConfirmDiscard(true)}
+          onClick={onDiscard}
           disabled={saving}
           className={cx(
             "min-h-11 cursor-pointer bg-transparent px-3 text-meta text-white/80 underline",
@@ -209,6 +201,74 @@ function RecordingScreen({
           </p>
         ) : null}
       </div>
+      {children}
+    </div>
+  );
+}
+
+function RecordingScreen({
+  exhibitionName,
+  target,
+  onDone,
+}: {
+  exhibitionName: string;
+  target: ItemTarget;
+  onDone: (done: CaptureDone) => void;
+}) {
+  const queue = useDeviceQueue();
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // 开始录音时所在的页面：没存成时要带回这里，那时用户可能已经离开。
+  const path = useRef("");
+  const recorder = useRecorder({
+    getContext: () => queue.captureContext(target),
+    onSaved: (result: RecorderResult) => {
+      queue.kick();
+      onDone({
+        kind: "saved",
+        item: result.item,
+        interrupted: result.reason === "interrupted",
+        durationMs: result.durationMs,
+      });
+    },
+    onWriteFailed: ({ reason, ...failed }) => {
+      holdUnsaved({
+        kind: "voice",
+        ...failed,
+        interrupted: reason === "interrupted",
+        path: path.current,
+        exhibitionName,
+      });
+      onDone({ kind: "cancelled" });
+    },
+  });
+  const { start, phase, error } = recorder;
+
+  // 只在打开时开始一次。开发模式（React StrictMode）会把挂载的 effect 跑两遍，
+  // 不拦住会开两个 MediaRecorder、写出两份草稿；ref 在这两遍之间保留。
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    path.current = window.location.pathname + window.location.search;
+    void start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (error) onDone({ kind: "mic_error", error });
+  }, [error, onDone]);
+
+  return (
+    <RecordingView
+      exhibitionName={exhibitionName}
+      target={target}
+      elapsed={recorder.elapsed}
+      level={recorder.level}
+      silentFor={recorder.silentFor}
+      phase={phase}
+      onStop={() => recorder.stop("done")}
+      onDiscard={() => setConfirmDiscard(true)}
+    >
       <Sheet
         open={confirmDiscard}
         onClose={() => setConfirmDiscard(false)}
@@ -233,60 +293,25 @@ function RecordingScreen({
           </Button>
         </div>
       </Sheet>
-      <Sheet
-        open={phase === "write_failed" || resolving !== null}
-        busy={resolving !== null}
-        onClose={() => undefined}
-        title="这段录音没存进手机"
-        description="手机存储写入失败，录音还在这一页上。请先别关掉页面。"
-        alert
-        hideClose
-      >
-        <div className="grid gap-2">
-          <Button
-            size="lg"
-            block
-            loading={resolving === "retry"}
-            onClick={async () => {
-              setResolving("retry");
-              await recorder.retrySave();
-              setResolving(null);
-            }}
-          >
-            再存一次
-          </Button>
-          <Button
-            variant="secondary"
-            block
-            loading={resolving === "text"}
-            onClick={async () => {
-              setResolving("text");
-              // 没存成的录音不留半截：边录边写时可能已经写进去几块，删掉，免得下次打开当成“被打断的录音”。
-              // 存储还坏着时删除也会失败，忽略——打字屏照样打开，打的字存不进时那里会提示。
-              const draftId = await recorder.discard().catch(() => null);
-              if (draftId) {
-                await queue.discard((item) => item.id === draftId).catch(() => undefined);
-              }
-              onDone({ kind: "switch_to_text" });
-            }}
-          >
-            改为打字记下要点
-          </Button>
-        </div>
-      </Sheet>
-    </div>
+    </RecordingView>
   );
 }
 
-function TypingScreen({
+export function TypingScreen({
   target,
   replaceItemId,
-  onDone,
+  behindIt,
+  onDone = () => undefined,
 }: {
   target: ItemTarget;
   /** “改为打字”：打的字代替这条录音（首次保存时间不变）。 */
   replaceItemId?: string;
-  onDone: (done: CaptureDone) => void;
+  /**
+   * 从“这段录音没存进手机”面板进来的：后面还有一段录音。存下来由 `save` 负责（失败时抛出），
+   * ✕ 和浏览器后退走同一条路，回到面板（Designer 2026-12-25）。给了它就不会调用 `onDone`。
+   */
+  behindIt?: { save: (text: string) => Promise<void>; onBack: () => void };
+  onDone?: (done: CaptureDone) => void;
 }) {
   const queue = useDeviceQueue();
   const [text, setText] = useState("");
@@ -301,6 +326,10 @@ function TypingScreen({
     setSaving(true);
     setFailed(false);
     try {
+      if (behindIt) {
+        await behindIt.save(text);
+        return;
+      }
       if (replaceItemId) {
         await queue.replaceWithText(replaceItemId, text);
         onDone({ kind: "cancelled" });
@@ -314,6 +343,16 @@ function TypingScreen({
     }
   }
 
+  const leave = () => (behindIt ? behindIt.onBack() : onDone({ kind: "cancelled" }));
+  /** 写了字再关会丢掉这段文字，先问一句；没写字直接关（Designer PR #49 复核第 5 处）。 */
+  function close() {
+    // 文字正在写进手机：等它有结果，不然会一边回到面板一边把录音清掉。
+    if (behindIt && saving) return;
+    if (text.trim()) setConfirmClose(true);
+    else leave();
+  }
+  useBackAttempt(behindIt ? close : undefined);
+
   return (
     <div
       role="dialog"
@@ -322,15 +361,7 @@ function TypingScreen({
       className="fixed inset-0 z-40 flex flex-col bg-paper px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
     >
       <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          aria-label="关闭"
-          onClick={() => {
-            // 写了字再关会丢掉这段文字，先问一句；没写字直接关（Designer PR #49 复核第 5 处）。
-            if (text.trim()) setConfirmClose(true);
-            else onDone({ kind: "cancelled" });
-          }}
-        >
+        <Button variant="ghost" aria-label="关闭" onClick={close}>
           ✕
         </Button>
         <h1 id="typing-title" className="m-0 flex-1 text-title font-bold">
@@ -379,15 +410,10 @@ function TypingScreen({
         open={confirmClose}
         onClose={() => setConfirmClose(false)}
         title="放弃这段文字？"
-        description="写好的内容不会保存。"
+        description={behindIt ? "写好的内容不会保存。录音还在。" : "写好的内容不会保存。"}
       >
         <div className="grid gap-2">
-          <Button
-            variant="danger-solid"
-            size="lg"
-            block
-            onClick={() => onDone({ kind: "cancelled" })}
-          >
+          <Button variant="danger-solid" size="lg" block onClick={leave}>
             放弃
           </Button>
           <Button variant="ghost" block onClick={() => setConfirmClose(false)}>
@@ -422,8 +448,6 @@ export function CaptureFlow({
   onDone: (done: CaptureDone) => void;
 }) {
   const [stage, setStage] = useState<"checking" | "notice" | "capturing">("checking");
-  // 录音没存进手机、改为打字：同一个入口里换成打字屏（目标不变），调用方不用知道。
-  const [switchedToText, setSwitchedToText] = useState(false);
 
   useEffect(() => {
     if (mode !== "voice") return;
@@ -437,23 +461,18 @@ export function CaptureFlow({
     };
   }, [mode, userId, dataFlow]);
 
-  const finish = useCallback(
-    (done: CaptureDone) => {
-      setSwitchedToText(false);
-      onDone(done);
-    },
-    [onDone],
-  );
-  const finishRecording = useCallback(
-    (done: RecordingDone) => {
-      if (done.kind === "switch_to_text") setSwitchedToText(true);
-      else finish(done);
-    },
-    [finish],
-  );
+  // 没存进手机的那段后来存成了（`UnsavedCaptureHost`）：和这一页自己存成时一样告诉调用方。
+  const leadId = target.kind === "lead" ? target.leadId : null;
+  useEffect(() => {
+    if (replaceItemId) return;
+    return onUnsavedSaved(({ context }, done) => {
+      const savedFor = context.target.kind === "lead" ? context.target.leadId : null;
+      if (savedFor === leadId) onDone(done);
+    });
+  }, [replaceItemId, leadId, onDone]);
 
-  if (mode === "text" || (mode === "voice" && switchedToText))
-    return <TypingScreen target={target} replaceItemId={replaceItemId} onDone={finish} />;
+  if (mode === "text")
+    return <TypingScreen target={target} replaceItemId={replaceItemId} onDone={onDone} />;
   if (mode !== "voice") return null;
   return (
     <>
@@ -464,10 +483,10 @@ export function CaptureFlow({
           void setMeta(noticeKey(userId), dataUseNotice(dataFlow).key).catch(() => undefined);
           setStage("capturing");
         }}
-        onDecline={() => finish({ kind: "cancelled" })}
+        onDecline={() => onDone({ kind: "cancelled" })}
       />
       {stage === "capturing" ? (
-        <RecordingScreen exhibitionName={exhibitionName} target={target} onDone={finishRecording} />
+        <RecordingScreen exhibitionName={exhibitionName} target={target} onDone={onDone} />
       ) : null}
     </>
   );

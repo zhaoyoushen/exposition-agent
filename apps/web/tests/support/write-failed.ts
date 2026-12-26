@@ -1,0 +1,107 @@
+import { expect, type Page } from "@playwright/test";
+import { FAIR, json, NOW, stub, type Handler } from "./shell-stub";
+
+/*
+ * “这段录音没存进手机”面板的共用步骤（ea08-write-failed-panel、ea08-recording-holder）。
+ * 后端是替身；录音、IndexedDB、历史记录是浏览器真实的。
+ */
+const NOTES = "c0000000-0000-4000-8000-0000000000aa";
+/** 录音时长：停止之前把（冻结的）时钟拨快这么多，所以存下的时长是确定的。 */
+export const RECORDED_MS = 42_000;
+
+export const panel = (page: Page) => page.getByRole("alertdialog", { name: "这段录音没存进手机" });
+
+export const setFailWrites = (page: Page, fail: boolean) =>
+  page.evaluate((value) => {
+    (window as unknown as { failWrites: boolean }).failWrites = value;
+  }, fail);
+
+export type Uploads = { audio: number[]; submits: Record<string, unknown>[] };
+
+/**
+ * 替身后端 + 可以让手机存储拒绝写入的开关。`upload: false`：转写一直 503，内容留在手机上，
+ * 用例可以从 IndexedDB 里读出来核对。
+ */
+export async function prepare(
+  page: Page,
+  { upload = true, extra }: { upload?: boolean; extra?: Handler } = {},
+): Promise<Uploads> {
+  const state: Uploads = { audio: [], submits: [] };
+  await page.addInitScript(() => {
+    const w = window as unknown as { failWrites: boolean };
+    w.failWrites = false;
+    for (const name of ["add", "put"] as const) {
+      const original = IDBObjectStore.prototype[name];
+      IDBObjectStore.prototype[name] = function (this: IDBObjectStore, ...args: unknown[]) {
+        if (w.failWrites && (this.name === "items" || this.name === "chunks"))
+          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        return (original as (...a: unknown[]) => IDBRequest).apply(this, args);
+      } as typeof original;
+    }
+  });
+  await stub(page, async (route, method, p) => {
+    if (extra && (await extra(route, method, p)) !== false) return;
+    if (!upload && p.startsWith("/conversations/"))
+      return json(route, { error: { code: "UNAVAILABLE", message: "", retryable: true } }, 503);
+    if (p === `/exhibitions/${FAIR}/conversation`) return json(route, { id: NOTES, messages: [] });
+    if (p === `/conversations/${NOTES}/transient-transcription`) {
+      state.audio.push(route.request().postDataBuffer()?.length ?? 0);
+      return json(route, { status: "succeeded", original_text: "Casa Brisa 的 Marco" });
+    }
+    if (p === `/conversations/${NOTES}/messages` && method === "POST") {
+      state.submits.push(route.request().postDataJSON());
+      return json(route, { id: "m1" }, 201);
+    }
+    if (p === "/sync/receipts") return json(route, { accepted: [] });
+    return false;
+  });
+  return state;
+}
+
+/** 在记录首页开始录音，录到有声音写进来为止。 */
+export async function startRecording(page: Page) {
+  await page.getByRole("button", { name: /说一位客户/ }).click();
+  await page.getByRole("button", { name: "知道了，开始录音" }).click();
+  await expect(page.getByRole("button", { name: "说完了" })).toBeEnabled();
+  await page.waitForTimeout(1200);
+}
+
+/** 从“我的”走到记录首页（历史里有上一页），录一段，写手机存储失败，出现面板。 */
+export async function recordUntilWriteFails(
+  page: Page,
+  options: { upload?: boolean; via?: string[] } = {},
+): Promise<Uploads> {
+  const state = await prepare(page, options);
+  await page.goto("/me");
+  for (const tab of [...(options.via ?? []), "记录"]) {
+    const link = page.getByRole("navigation").getByRole("link", { name: new RegExp(`^${tab}`) });
+    await link.click();
+    await expect(link).toHaveAttribute("aria-current", "page");
+  }
+  await startRecording(page);
+  await setFailWrites(page, true);
+  await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
+  await page.getByRole("button", { name: "说完了" }).click();
+  await expect(panel(page)).toBeVisible();
+  // 之后做什么都在十分钟以后：存下的时长和时间不能变成“再存”的时候。
+  await page.clock.setFixedTime(NOW.getTime() + 600_000);
+  return state;
+}
+
+/** 手机上的内容，直接从 IndexedDB 读。 */
+export const storedItems = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<Record<string, unknown>[]>((resolve, reject) => {
+        const open = indexedDB.open("ea-device");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const all = open.result.transaction("items").objectStore("items").getAll();
+          all.onsuccess = () => {
+            open.result.close();
+            resolve(all.result);
+          };
+          all.onerror = () => reject(all.error);
+        };
+      }),
+  );
