@@ -29,6 +29,8 @@ export default defineConfig({
     "leave-back.spec.ts",
     // 邀请流程的端到端测试由 playwright.invites.config.ts 单独运行（多浏览器项目、测试账号清理）。
     "team-invites*.spec.ts",
+    // Data API 关闭的真实栈检查也由它运行（同一个栈、同一套清理）。
+    "data-api-off.spec.ts",
     // EA-08 手机本地队列的替身测试由 playwright.ea08.config.ts 单独运行（两个手机项目）。
     "ea08-*.spec.ts",
   ],

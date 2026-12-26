@@ -92,7 +92,12 @@ MIN_DB_TESTS = 190
 
 
 def write_test_config(port_base: int) -> None:
-    """生成独立测试栈配置：只改 project_id 和 543xx 端口（换到 port_base 段），其余相同。"""
+    """生成独立测试栈配置：改 project_id、543xx 端口（换到 port_base 段）并打开 Data API，其余相同。
+
+    仓库配置关闭了 Data API（EA-SEC-03）。这里有意打开：PR #9 的探针（tests/test_team_structure.py）
+    必须打到真实的 PostgREST，才能证明数据库层的权限撤销本身有效；Data API 关着时这些请求
+    一律失败，探针什么也证明不了。tests/test_data_api_off.py 固定这个差异。
+    """
     source = (ROOT / "supabase/config.toml").read_text(encoding="utf-8")
     config = re.sub(
         r'^project_id = ".*"$',
@@ -106,6 +111,14 @@ def write_test_config(port_base: int) -> None:
         config,
         flags=re.MULTILINE,
     )
+    config, replaced = re.subn(
+        r"^(\[api\]\n(?:#.*\n)*enabled = )false$",
+        r"\g<1>true",
+        config,
+        flags=re.MULTILINE,
+    )
+    if replaced != 1:
+        raise RuntimeError("supabase/config.toml: expected [api] enabled = false")
     target = WORKDIR / "supabase/config.toml"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(config, encoding="utf-8")

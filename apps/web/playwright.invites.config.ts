@@ -7,6 +7,8 @@ import base from "./playwright.config";
  *
  *   TEST_LOCAL_SUPABASE=1 npx playwright test -c playwright.invites.config.ts --project=edge
  *
+ * 另外运行 tests/data-api-off.spec.ts（EA-SEC-03）：同一个栈上 Data API 关闭、登录不受影响，不打开页面。
+ *
  * 三个浏览器项目（不加 --project 时三个都跑）：
  * - edge：桌面 Microsoft Edge（与 playwright.config.ts 相同，本机开发用）；
  * - webkit-iphone：WebKit + iPhone 13 设备参数（390×844、触屏、移动端 UA）；
@@ -21,7 +23,7 @@ process.env.E2E_RUN_ID ||= randomUUID().slice(0, 6);
 
 export default defineConfig({
   ...base,
-  testMatch: ["team-invites*.spec.ts"],
+  testMatch: ["team-invites*.spec.ts", "data-api-off.spec.ts"],
   testIgnore: [],
   forbidOnly: !!process.env.CI,
   globalTeardown: "./tests/support/invites-teardown.ts",
