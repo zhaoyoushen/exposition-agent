@@ -162,7 +162,9 @@ test("面板开着时 /me 读失败、下一次又读到：面板还在，录音
   await expectSameRecording(page);
 });
 
-test("重新登录后 /me 读不到，点“重新读取”整个外壳重读：面板一直在，录音能存下", async ({ page }) => {
+test("重新登录后 /me 读不到，点“重新读取”整个外壳重读：面板一直在，录音能存下", async ({
+  page,
+}) => {
   let down = false;
   await recordUntilWriteFails(page, {
     upload: false,
