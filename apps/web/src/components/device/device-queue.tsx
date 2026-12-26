@@ -64,7 +64,8 @@ export type DeviceQueue = {
   ready: boolean;
   items: LocalItem[];
   counts: QueueCounts;
-  sync: SyncStatus;
+  /** 胶囊的状态；null：还没数出（或数不出）手机上有几条，这时不能说“已全部上传”。 */
+  sync: SyncStatus | null;
   online: boolean;
   /** 还没告知的已删除内容（只给所属账号看）。 */
   unnotified: DeletedEntry[];
@@ -183,16 +184,28 @@ export function syncStatusOf(counts: QueueCounts, online: boolean): SyncStatus {
 
 export function DeviceQueueProvider({
   base,
+  ownerId = base?.userId ?? null,
+  reloadAccount,
   children,
 }: {
   /** 当前账号和团队；外壳还没读到 `/me` 时为 null（这时不上传，只读本机内容）。 */
   base: CaptureBase | null;
+  /**
+   * 登录会话的账号，读本机内容用。和 `base` 分开：`/me` 失败时 `base` 是 null，可是手机上的内容还在，
+   * 数量和胶囊必须照实显示——否则空列表会被说成“已全部上传”，内容就一直留在手机上没人知道。
+   */
+  ownerId?: string | null;
+  /** `/me` 读取失败时重新读取：没有它就不能上传，“立即同步”先做这一步，读到后自动开始上传。 */
+  reloadAccount?: () => void;
   children: ReactNode;
 }) {
+  // 有 `/me` 才有：上传、到期检查、录音草稿转正都等它。
   const userId = base?.userId ?? null;
   const [items, setItems] = useState<LocalItem[]>([]);
   const [deleted, setDeleted] = useState<DeletedEntry[]>([]);
   const [ready, setReady] = useState(false);
+  // 最近一次读本机内容成功了：只有这时“一条都没有”才可信。
+  const [counted, setCounted] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [online, setOnline] = useState(() =>
@@ -210,19 +223,21 @@ export function DeviceQueueProvider({
 
   // 订阅本机内容的变化（本页和别的标签页），读当前账号的内容和已删除清单。
   useEffect(() => {
-    if (!userId) return;
+    if (!ownerId) return;
     let active = true;
     const load = async () => {
       try {
-        const [mine, removed] = await Promise.all([listItems(userId), listDeleted(userId)]);
+        const [mine, removed] = await Promise.all([listItems(ownerId), listDeleted(ownerId)]);
         if (!active) return;
         setItems(mine);
         setDeleted(removed);
         setUploading(engine.uploading);
         setInFlight(engine.inFlight);
+        setCounted(true);
         setReady(true);
       } catch {
         if (!active) return;
+        setCounted(false);
         setUnavailable(true);
         setReady(true);
       }
@@ -233,7 +248,7 @@ export function DeviceQueueProvider({
       active = false;
       unsubscribe();
     };
-  }, [userId, engine]);
+  }, [ownerId, engine]);
 
   // 页面加载：记下最后有会话的账号；把上次没来得及转正的录音草稿转成正式内容。
   useEffect(() => {
@@ -276,24 +291,30 @@ export function DeviceQueueProvider({
         void runAll();
       }
     };
-    const onOnline = () => {
-      setOnline(true);
-      void runAll();
-    };
-    const onOffline = () => setOnline(false);
+    const onOnline = () => void runAll();
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void runAll();
     }, EXPIRY_CHECK_MS);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
     };
   }, [userId, engine, runAll]);
+
+  // 有没有网络和 `/me` 无关：读取失败的页面上胶囊也要照常显示“离线”。
+  useEffect(() => {
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   const captureContext = useCallback(
     (target: ItemTarget = { kind: "inbox" }) => {
@@ -332,41 +353,46 @@ export function DeviceQueueProvider({
 
   const discard = useCallback(
     async (filter: (item: LocalItem) => boolean = () => true): Promise<DiscardResult> => {
-      if (!userId) return { ok: true, deleted: 0 };
+      if (!ownerId) return { ok: true, deleted: 0 };
       // 令牌不可能刷新时不等进行中的一轮（它卡在刷新重试里约 25 秒，发不出请求；PO 2026-12-24）。
       // 它之后在每个请求前都会发现自己被叫停、内容已不在，什么都不发。其余情况照旧等它结束。
       await engine.stop({ wait: !refreshImpossible() });
       try {
-        const result = await deleteItems(userId, filter);
+        const result = await deleteItems(ownerId, filter);
         return result.remaining > 0
           ? { ok: false, deleted: result.deleted, remaining: result.remaining }
           : { ok: true, deleted: result.deleted };
       } catch {
-        const remaining = (await listItems(userId).catch(() => [])).filter(filter).length;
+        const remaining = (await listItems(ownerId).catch(() => [])).filter(filter).length;
         return { ok: false, deleted: 0, remaining };
       } finally {
         engine.resume();
       }
     },
-    [engine, userId],
+    [engine, ownerId],
   );
 
   const value = useMemo<DeviceQueue>(() => {
     const counts = countsOf(items, uploading);
+    const sync = syncStatusOf(counts, online);
     return {
-      userId,
+      userId: ownerId,
       unavailable,
       ready,
       items,
       counts,
-      sync: syncStatusOf(counts, online),
+      sync: sync.kind === "synced" && !counted ? null : sync,
       online,
-      unnotified: deleted.filter((entry) => !entry.notified),
+      // 删除告知等 `/me` 读到再弹，不盖在“没有读取到你的展会”上面。
+      unnotified: userId ? deleted.filter((entry) => !entry.notified) : [],
       recovered,
       clearRecovered: () => setRecovered(null),
       captureContext,
       saveTyped,
-      syncNow: () => runAll(true),
+      syncNow: async () => {
+        if (!userId && reloadAccount) reloadAccount();
+        else await runAll(true);
+      },
       discard,
       retryTranscription: async (id) => {
         await retryTranscription(id);
@@ -394,6 +420,9 @@ export function DeviceQueueProvider({
     };
   }, [
     userId,
+    ownerId,
+    reloadAccount,
+    counted,
     items,
     uploading,
     unavailable,

@@ -104,6 +104,8 @@ function RecordingScreen({
 }) {
   const queue = useDeviceQueue();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // 写入失败面板上点了哪个按钮、还没有结果：这期间面板不消失（Designer 2026-12-25）。
+  const [resolving, setResolving] = useState<"retry" | "text" | null>(null);
   const recorder = useRecorder({
     getContext: () => queue.captureContext(target),
     onSaved: (result: RecorderResult) => {
@@ -232,7 +234,8 @@ function RecordingScreen({
         </div>
       </Sheet>
       <Sheet
-        open={phase === "write_failed"}
+        open={phase === "write_failed" || resolving !== null}
+        busy={resolving !== null}
         onClose={() => undefined}
         title="这段录音没存进手机"
         description="手机存储写入失败，录音还在这一页上。请先别关掉页面。"
@@ -240,13 +243,24 @@ function RecordingScreen({
         hideClose
       >
         <div className="grid gap-2">
-          <Button size="lg" block onClick={() => void recorder.retrySave()}>
+          <Button
+            size="lg"
+            block
+            loading={resolving === "retry"}
+            onClick={async () => {
+              setResolving("retry");
+              await recorder.retrySave();
+              setResolving(null);
+            }}
+          >
             再存一次
           </Button>
           <Button
             variant="secondary"
             block
+            loading={resolving === "text"}
             onClick={async () => {
+              setResolving("text");
               // 没存成的录音不留半截：边录边写时可能已经写进去几块，删掉，免得下次打开当成“被打断的录音”。
               // 存储还坏着时删除也会失败，忽略——打字屏照样打开，打的字存不进时那里会提示。
               const draftId = await recorder.discard().catch(() => null);
