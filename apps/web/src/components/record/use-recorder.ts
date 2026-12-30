@@ -29,6 +29,9 @@ import {
   startRecording,
 } from "@/lib/local-queue/store";
 import type { CaptureContext, LocalItem } from "@/lib/local-queue/types";
+import { levelMeter, micError, SILENCE_LEVEL, type MicError } from "./mic";
+
+export type { MicError };
 
 export type RecorderPhase = "idle" | "requesting" | "recording" | "saving";
 
@@ -46,46 +49,7 @@ export type FailedRecording = {
   reason: StopReason;
 };
 
-export type MicError = "denied" | "missing" | "busy" | "other";
-
-function micError(error: unknown): MicError {
-  const name = error instanceof DOMException ? error.name : "";
-  if (name === "NotAllowedError" || name === "SecurityError") return "denied";
-  if (name === "NotFoundError") return "missing";
-  if (name === "NotReadableError") return "busy";
-  return "other";
-}
-
 type WakeLockLike = { release: () => Promise<void> };
-
-/** 电平 0–1（用于电平条和“没听到声音”）。 */
-function levelMeter(stream: MediaStream): { read: () => number; close: () => void } | null {
-  const Ctx =
-    typeof window !== "undefined"
-      ? (window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
-      : undefined;
-  if (!Ctx) return null;
-  try {
-    const context = new Ctx();
-    const source = context.createMediaStreamSource(stream);
-    const analyser = context.createAnalyser();
-    analyser.fftSize = 512;
-    source.connect(analyser);
-    const data = new Uint8Array(analyser.fftSize);
-    return {
-      read: () => {
-        analyser.getByteTimeDomainData(data);
-        let peak = 0;
-        for (const value of data) peak = Math.max(peak, Math.abs(value - 128));
-        return Math.min(1, peak / 64);
-      },
-      close: () => void context.close().catch(() => undefined),
-    };
-  } catch {
-    return null;
-  }
-}
 
 export function useRecorder({
   getContext,
@@ -268,7 +232,7 @@ export function useRecorder({
       setElapsed(ms);
       const value = meter.current?.read() ?? 0;
       setLevel(value);
-      setSilentFor((old) => (value < 0.02 ? old + 250 : 0));
+      setSilentFor((old) => (value < SILENCE_LEVEL ? old + 250 : 0));
       if (ms >= MAX_RECORDING_MS) stop("limit");
     }, 250);
   }, [phase, getContext, release, stop]);

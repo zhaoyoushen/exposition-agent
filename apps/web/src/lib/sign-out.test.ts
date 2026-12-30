@@ -151,7 +151,14 @@ describe("signOutWithStatus：离线且访问令牌已过期（架构师 2026-12
     expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBeNull();
     expect(result).toEqual({ failure: null, offline: true });
     expect(deleteMeta).toHaveBeenCalledWith(
-      expect.arrayContaining([`shell:${userId}`, `notice_seen:${userId}`]),
+      expect.arrayContaining([
+        `shell:${userId}`,
+        `notice_seen:${userId}`,
+        // 上手引导的三个标记（EA-21）：主动退出后再登录，试录那一步和提示卡可以再出现一次。
+        `onboarding_done:${userId}`,
+        `tip_sender_closed:${userId}`,
+        `tip_invite_done:${userId}`,
+      ]),
     );
     expect(clearAccountRecords).toHaveBeenCalledWith(userId);
   });

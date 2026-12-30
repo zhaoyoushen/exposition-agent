@@ -32,6 +32,8 @@ export default defineConfig({
     "data-api-off.spec.ts",
     // EA-08 手机本地队列的替身测试由 playwright.ea08.config.ts 单独运行（两个手机项目）。
     "ea08-*.spec.ts",
+    // EA-21 上手引导的替身测试由 playwright.onboarding.config.ts 单独运行（假麦克风、拒绝麦克风、WebKit）。
+    "onboarding.spec.ts",
   ],
   // 开发服务器会改写 next-env.d.ts 和 AGENTS.md；跑完后恢复，防止误提交（scripts/restore-generated.mjs）。
   globalTeardown: "./scripts/restore-generated.mjs",

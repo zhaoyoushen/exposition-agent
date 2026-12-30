@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 /*
  * EA-15 基础组件在真实浏览器里的行为：模态焦点、Esc、遮罩、键盘焦点环、自动可访问性扫描。

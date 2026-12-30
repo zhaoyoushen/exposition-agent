@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "./support/test";
 import path from "node:path";
 import { NOT_MULTIPLE_NOTE } from "../src/components/leads/multi-customer-block";
 import { FAIR, apiError, json, noHorizontalOverflow, shoot, stub } from "./support/shell-stub";
