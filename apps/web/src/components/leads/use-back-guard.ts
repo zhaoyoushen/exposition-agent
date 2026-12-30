@@ -8,7 +8,8 @@ const GUARD = "__eaLeaveGuard";
 /** 修改没了以后，等这么久还是没修改才退掉守卫条目（输入法提交时会先删拼音再插入汉字）。 */
 const DISARM_DELAY_MS = 400;
 
-function onGuard(): boolean {
+/** 历史最上面是不是守卫条目。修改没了以后还会留 `DISARM_DELAY_MS`，这段时间离开也要走 `leaveTo`。 */
+export function onGuard(): boolean {
   const state = window.history.state as Record<string, unknown> | null;
   return Boolean(state && state[GUARD]);
 }
