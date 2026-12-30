@@ -86,7 +86,7 @@ async function editAndSubmit(page: Page) {
 }
 
 async function expectRetryOffered(page: Page) {
-  await expect(page.getByText("没能确认是否提交成功")).toBeVisible();
+  await expect(page.getByRole("alert").getByText("没能确认是否提交成功")).toBeVisible();
   await expect(page.getByRole("button", { name: "重新确认" })).toBeEnabled();
   await expect(page.getByLabel("记录文字")).toHaveValue(EDITED);
   await expect
@@ -98,7 +98,7 @@ async function expectRetryOffered(page: Page) {
 test("核对文字 503 + 回执读不懂：重试成功，照常提交改过的文字", async ({ page }) => {
   const state = await stubReview(page, [503, 202], ["unreadable", "not_done"]);
   await editAndSubmit(page);
-  await expect(page.getByText("没能确认是否提交成功")).toBeVisible();
+  await expect(page.getByRole("alert").getByText("没能确认是否提交成功")).toBeVisible();
   await shoot(page, "01-review-unreadable");
   await expectRetryOffered(page);
   await page.getByRole("button", { name: "重新确认" }).click();
@@ -125,7 +125,7 @@ test("核对文字 503 + 回执读不懂：重试又失败，文字和“重新�
   await expectRetryOffered(page);
   await page.getByRole("button", { name: "重新确认" }).click();
   await expect.poll(state.receiptCalls).toBe(2);
-  await expect(page.getByText("没能确认是否提交成功")).toBeVisible();
+  await expect(page.getByRole("alert").getByText("没能确认是否提交成功")).toBeVisible();
   await shoot(page, "02-review-recheck-failed");
   await expectRetryOffered(page);
   expect(state.sent).toHaveLength(1);

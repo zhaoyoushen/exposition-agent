@@ -51,8 +51,8 @@ function onPop() {
  * 用的时候守两条规则（架构师，PR #65 的条件）：
  * 1. 不要在放开（关闭阻断面板）的同一步里换页面。放开时的 `history.back()` 是异步的，会和换页面撞在一起，
  *    把用户带离刚打开的那一页。
- * 2. 用了 `leads/use-back-guard.ts`（`useBackGuard`）的页面上不要放阻断面板，直到两者知道对方的存在：
- *    两边各放一条历史记录、各听 popstate，后退时会互相抢。
+ * 2. a page that uses useBackGuard must not open its own blocking panel; the app-level holder
+ *    (unsaved-capture-host.tsx) is the one allowed case, see PR #67
  */
 export function stayOnBack(): () => void {
   holds += 1;

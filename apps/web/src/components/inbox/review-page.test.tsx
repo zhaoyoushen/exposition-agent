@@ -82,7 +82,7 @@ async function editAndSubmit() {
 
 /** 停在这一页：说没能确认、有“重新确认”、文字还在，任何地方都不叫用户刷新。 */
 async function expectRetryOffered() {
-  expect(await screen.findByText("没能确认是否提交成功")).toBeTruthy();
+  expect(await screen.findByText("没能确认是否提交成功", { selector: ":not(h2)" })).toBeTruthy();
   expect(screen.getByText("服务暂时不可用，请稍后再试。改过的文字还在这一页。")).toBeTruthy();
   expect(document.body.textContent).not.toContain("刷新");
   expect(screen.getByLabelText<HTMLTextAreaElement>("记录文字").value).toBe(EDITED);
