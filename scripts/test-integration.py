@@ -95,10 +95,11 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 整理、重放、种类冲突）、校验和展会笔记再分配、我的待处理分组和转交项、按客户合成的需要重试、首页数字、
 # 客户搜索、tb0008 回填，共 137 个；
 # 之后各 PR 只改了下面的数字；EA-09 名片再加 9 个：tests/test_card_flow.py 3 个、tests/test_card_drafts.py 6 个，
-# 190 → 199；
-# 第 67 项：实际加载集合的主用例在 APP_ENV=production 下再跑一遍，199 → 200）。
+# 190 → 199；EA-02b 删除路径的索引（tb0013）再加 2 个 tests/test_delete_path_indexes.py：三个索引的定义和
+# 外键那种查找用得上、降级再升级，199 → 201；
+# 第 67 项：实际加载集合的主用例在 APP_ENV=production 下再跑一遍，201 → 202）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 200
+MIN_DB_TESTS = 202
 
 
 # 测试栈在一个端口段里实际用到的端口（supabase/config.toml 里 543xx 的末两位）。
