@@ -20,7 +20,8 @@
 4. 以环境变量（覆盖 backend/.env）设置 ``TEST_LOCAL_SUPABASE=1`` 并运行 pytest。
 5. 防跳过：没有测试因“未开启本地集成”被跳过；完整运行（额外 pytest 参数不缩小测试集合，
    例如只有 ``-v``/``-x``）时，使用 ``local_users`` 夹具并真正执行的数据库测试不少于 MIN_DB_TESTS 个
-   （由 scripts/pytest_db_counter.py 统计，不依赖跳过原因的文字）。
+   （由 scripts/pytest_db_counter.py 统计，不依赖跳过原因的文字）。是否缩小了集合也由该插件按
+   pytest 解析后的配置报告，不按命令行文字猜；``--min-db-tests`` 只能把要求调高。
 6. 默认 ``supabase stop --no-backup`` 停止测试栈并删除其数据卷，下次从空库开始。
 
 副作用：只在 Docker 中创建/删除 ``*_exhibition-leads-test-<哈希>`` 容器和卷；不写 backend/.env。
@@ -90,9 +91,10 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 整理、重放、种类冲突）、校验和展会笔记再分配、我的待处理分组和转交项、按客户合成的需要重试、首页数字、
 # 客户搜索、tb0008 回填，共 137 个；
 # 之后各 PR 只改了下面的数字；EA-09 名片再加 9 个：tests/test_card_flow.py 3 个、tests/test_card_drafts.py 6 个，
-# 190 → 199）。
+# 190 → 199；第 36 项再加 1 个 tests/test_runtime_role_change.py：运行中误授 BYPASSRLS 时
+# 已建立的连接、/ready 和新连接各自的结果，共 200 个）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 199
+MIN_DB_TESTS = 200
 
 
 def copy_templates() -> None:
@@ -181,28 +183,28 @@ def opt_in_skips(junit_path: Path) -> list[str]:
     return skipped
 
 
-def executed_db_tests(counts_path: Path) -> int:
-    """读取插件统计的已执行数据库测试数；文件缺失（插件未加载）时按 0 处理。"""
+def db_test_report(counts_path: Path) -> tuple[int, list[str]]:
+    """读取插件的统计：(已执行的数据库测试数, 缩小测试集合的参数名)。
+
+    文件缺失（插件没加载，或 pytest 没跑到结束）时按 (0, []) 处理，也就是当作完整运行、
+    一个都没执行：下限检查会失败，而不是因为“不知道”就放过。
+    """
     if not counts_path.exists():
-        return 0
-    return len(json.loads(counts_path.read_text(encoding="utf-8"))["executed"])
+        return 0, []
+    report = json.loads(counts_path.read_text(encoding="utf-8"))
+    return len(report["executed"]), list(report.get("narrowed", []))
 
 
-# 会缩小测试集合的 pytest 参数；只有带这些参数（或位置参数路径/节点 ID）时才跳过最少 DB 测试数检查。
-# 仅输出类参数（如 -v、-x、--tb=long）不能绕过防跳过校验。
-_SELECTION_OPTIONS = ("-k", "-m", "--lf", "--last-failed", "--deselect", "--ignore")
+def floor_failure(executed: int, narrowed: list[str], minimum: int) -> str | None:
+    """完整运行却没达到数据库测试下限时返回失败说明，否则 None。
 
-
-def narrows_selection(pytest_args: list[str]) -> bool:
-    """判断额外 pytest 参数是否会缩小测试集合（筛选运行时不要求 MIN_DB_TESTS）。"""
-    for arg in pytest_args:
-        if arg.startswith(_SELECTION_OPTIONS):
-            return True
-        if not arg.startswith("-") and (
-            arg.endswith(".py") or "::" in arg or (ROOT / "backend" / arg).is_dir()
-        ):
-            return True
-    return False
+    只有 pytest 自己确认缩小了测试集合（``-k``、``-m``、``--deselect``、``--ignore``、``--lf``
+    或测试路径/节点 ID）才不检查。只影响输出或失败处理的参数（``-v``、``-x``、``--tb=long``）
+    和带值的参数（``-W ignore::DeprecationWarning``、``--rootdir .``）都不能绕过。
+    """
+    if narrowed or executed >= minimum:
+        return None
+    return f"FAIL: expected at least {minimum} executed database tests"
 
 
 def main() -> int:
@@ -212,7 +214,7 @@ def main() -> int:
         "--min-db-tests",
         type=int,
         default=MIN_DB_TESTS,
-        help="完整运行时至少真实执行的数据库测试数",
+        help=f"完整运行时至少真实执行的数据库测试数；只能调高，不能低于 {MIN_DB_TESTS}",
     )
     parser.add_argument(
         "--port-base",
@@ -221,6 +223,13 @@ def main() -> int:
         help="测试栈端口段起点（API=起点+21，DB=起点+22）；必须是 55300..57200 中 100 的整数倍",
     )
     args, pytest_args = parser.parse_known_args()
+    if args.min_db_tests < MIN_DB_TESTS:
+        # 调低等于关掉防跳过检查；只想跑一部分测试时用 -k 或测试路径，那时本来就不检查下限。
+        print(
+            f"--min-db-tests {args.min_db_tests} is below the required {MIN_DB_TESTS}; "
+            "it can only raise the minimum. To run a subset, pass -k or test paths."
+        )
+        return 2
     if args.port_base not in ALLOWED_PORT_BASES:
         print(
             f"--port-base {args.port_base} is not allowed; use one of 55300, 55400, ..., 57200 "
@@ -280,16 +289,19 @@ def main() -> int:
                 command, cwd=ROOT / "backend", env=test_env, check=False
             ).returncode
             skipped = opt_in_skips(junit)
-            executed = executed_db_tests(counts_path)
+            executed, narrowed = db_test_report(counts_path)
         if skipped:
             print("Integration tests were skipped despite TEST_LOCAL_SUPABASE=1:")
             print("\n".join("  " + name for name in skipped))
             return code or 3
         print(f"Database tests executed: {executed}")
-        if not narrows_selection(pytest_args) and executed < args.min_db_tests:
+        if narrowed:
             print(
-                f"FAIL: expected at least {args.min_db_tests} executed database tests"
+                f"Minimum of {args.min_db_tests} database tests not enforced: "
+                f"selection narrowed by {', '.join(narrowed)}"
             )
+        if failure := floor_failure(executed, narrowed, args.min_db_tests):
+            print(failure)
             return code or 4
         return code
     finally:

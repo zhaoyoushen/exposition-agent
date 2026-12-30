@@ -1,0 +1,4 @@
+# Next.js 自动生成的类型入口：next dev、next build、next typegen 都会重写它，内容因模式而不同
+# （dev 引用 .next/dev/types，build 引用 .next/types），所以不进版本库（Next.js 文档的建议）。
+# `npm run typecheck` 会先执行 next typegen 生成它。
+next-env.d.ts

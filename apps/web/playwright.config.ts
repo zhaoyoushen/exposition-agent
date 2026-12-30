@@ -33,8 +33,6 @@ export default defineConfig({
     // EA-08 手机本地队列的替身测试由 playwright.ea08.config.ts 单独运行（两个手机项目）。
     "ea08-*.spec.ts",
   ],
-  // 开发服务器会改写 next-env.d.ts 和 AGENTS.md；跑完后恢复，防止误提交（scripts/restore-generated.mjs）。
-  globalTeardown: "./scripts/restore-generated.mjs",
   // CI 上误提交的 test.only 会让只跑那一个测试还显示通过；有 test.only 时直接失败。
   forbidOnly: !!process.env.CI,
   fullyParallel: false,

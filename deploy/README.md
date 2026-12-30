@@ -120,6 +120,30 @@ SITE_ADDRESS 填真实域名，A/AAAA 记录指向服务器，80/443 可达，Ca
 
 API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接、运行角色（超级用户、BYPASSRLS 或 app 表 owner 时返回 503，API 启动时也会拒绝启动）、数据库迁移 revision（不是代码期望的 head `tb0004` 时同样返回 503 并拒绝启动，所以必须先迁移再启动）和团队基线表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
 
+### 数据库不可用和运行角色不安全时的表现与日志
+
+业务接口在下面三种情况都返回 503 `SERVICE_UNAVAILABLE`（可重试），不是 500；原因只写在 API 日志里，用响应里的 `request_id` 找到对应的行：
+
+| 情况 | 日志行 | 处理 |
+| --- | --- | --- |
+| 连不上数据库（数据库重启、网络断开、连接数已满、连接用到一半断开） | `database_unreachable request_id=… exception_type=…`（只有异常类型，不带主机、端口和密码） | 检查数据库和网络；恢复后 API 自己重连，不用重启 |
+| 运行角色能绕过 RLS | `database_not_servable request_id=… reason=unsafe_role flags=bypassrls role='…'`（`flags` 是 `superuser`、`bypassrls`、`table_owner` 中命中的几项，`role` 是数据库报告的当前角色名） | 见下一段 |
+| 库的迁移 revision 不是程序期望的 | `database_not_servable request_id=… reason=stale_schema detail='…'` | 先迁移再重启 API |
+
+`/ready` 失败时对应的日志是 `readiness_failed reason=…`，内容相同。响应里不带角色名。
+
+**运行期间运行角色被误授 BYPASSRLS（或变成超级用户、表 owner）时，被拒绝的只有新建立的连接。** 角色只在 API 启动、`/ready` 和连接池建立新连接时检查；已经在连接池里的连接不会再查，而 PostgreSQL 对这些属性是每条语句按当时的角色判断的，所以这些连接会继续提供服务，并且团队隔离（RLS）在它们上面已经失效（应用自己的查询仍按团队筛选，但数据库这道防线没有了）。`/ready` 每次都重新检查，会立刻变成 503。所以：把 `/ready` 接到监控上；一旦看到 `reason=unsafe_role`，先收回属性（`ALTER ROLE app_runtime NOBYPASSRLS` 等），再**重启 API**（丢掉旧连接），然后按日志时间核对这段时间的访问。理由和测试见 [ADR 0014](../docs/adr/0014-团队数据空间与成员权限.md) 的“运行角色自检绑定到建连”。
+
+### 资料格式损坏的客户
+
+数据库只保证客户的已确认资料和草稿“是 JSON 对象”，字段清单由程序校验。如果某个客户已保存的资料不符合字段清单（例如有人绕过程序直接改了库），表现是：
+
+- 修改已确认资料、整理、写跟进邮件返回 409 `STORED_DATA_INVALID`（“这个客户已保存的资料格式不正确……请联系管理员处理”），整理显示“整理失败”，重试结果相同；
+- 导出 Excel 时跳过这一行，响应头 `X-Export-Skipped-Rows` 给出跳过的行数，API 日志只记客户 ID 和错误类型；
+- 客户仍出现在列表里，详情能打开。
+
+**应用里没有修复入口，只能删除这个客户，而且只有它的创建人（第一个录入的人）或团队管理员能删**（`DELETE /api/v1/leads/{id}`，界面上是客户详情里的删除；其他成员得到 403 `FORBIDDEN_NOT_CREATOR`）。创建人已被移出团队时，由管理员删除。删除会连同这个客户的记录和草稿一起删掉、不能恢复，所以先把详情页里还看得到的内容抄下来，删除后重新录入。不要用迁移账号直接改 `confirmed_data` 来“修”：字段清单只在程序里（`LeadFieldsV1`），手改容易再次写坏，也绕过了版本号和确认记录。
+
 ```powershell
 docker compose --env-file deploy/.env -f deploy/compose.yaml ps
 docker compose --env-file deploy/.env -f deploy/compose.yaml logs --tail 100 api web gateway
