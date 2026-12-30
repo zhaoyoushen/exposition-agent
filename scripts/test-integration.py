@@ -12,15 +12,19 @@
    （基数为 55300–57200 中 100 的整数倍，原 543xx 端口的末两位不变，即只用 xx20–xx29；
    其他基数会被拒绝，因为局域网模式的防火墙规则只覆盖这些段）。这样既不会复用、停止或清空开发者
    正在使用的 exhibition-leads 本地栈，也不会与其他 git worktree 同时运行的测试栈互相干扰
-   （名称固定时，另一个 worktree 收尾的 stop 会删掉正在使用的栈）。端口段冲突时
-   ``supabase start`` 会报端口占用，可用 ``--port-base`` 指定。
+   （名称固定时，另一个 worktree 收尾的 stop 会删掉正在使用的栈）。端口段只有 20 个，
+   两个目录可能按哈希落到同一段，那一段也可能被别的程序占用：没写 ``--port-base`` 时，
+   默认段有端口被占用就依次换到下一个空闲段并打印一行说明；本目录的测试栈已经在运行
+   （上次用了 ``--keep``）时沿用它所在的段。写了 ``--port-base`` 而那一段被占用时不换段，
+   直接报出被占用的端口并退出（退出码 2）。见 ``choose_port_base``。
    同时把 ``supabase/templates``（邮件模板）整个换成仓库里的内容，见 ``copy_templates``。
 2. ``supabase start`` 启动测试栈（与 ``npm run infra:start`` 排除同一批非必要服务）。
 3. 创建无特权 ``app_runtime`` 角色、执行 Alembic 迁移（不再创建音频 bucket）。
 4. 以环境变量（覆盖 backend/.env）设置 ``TEST_LOCAL_SUPABASE=1`` 并运行 pytest。
 5. 防跳过：没有测试因“未开启本地集成”被跳过；完整运行（额外 pytest 参数不缩小测试集合，
    例如只有 ``-v``/``-x``）时，使用 ``local_users`` 夹具并真正执行的数据库测试不少于 MIN_DB_TESTS 个
-   （由 scripts/pytest_db_counter.py 统计，不依赖跳过原因的文字）。
+   （由 scripts/pytest_db_counter.py 统计，不依赖跳过原因的文字）。是否缩小了集合也由该插件按
+   pytest 解析后的配置报告，不按命令行文字猜；``--min-db-tests`` 只能把要求调高。
 6. 默认 ``supabase stop --no-backup`` 停止测试栈并删除其数据卷，下次从空库开始。
 
 副作用：只在 Docker 中创建/删除 ``*_exhibition-leads-test-<哈希>`` 容器和卷；不写 backend/.env。
@@ -33,12 +37,14 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -91,9 +97,138 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 客户搜索、tb0008 回填，共 137 个；
 # 之后各 PR 只改了下面的数字；EA-09 名片再加 9 个：tests/test_card_flow.py 3 个、tests/test_card_drafts.py 6 个，
 # 190 → 199；EA-02b 删除路径的索引（tb0013）再加 2 个 tests/test_delete_path_indexes.py：三个索引的定义和
-# 外键那种查找用得上、降级再升级，199 → 201）。
+# 外键那种查找用得上、降级再升级，199 → 201；
+# 第 67 项：实际加载集合的主用例在 APP_ENV=production 下再跑一遍，201 → 202；
+# 第 36 项再加 1 个 tests/test_runtime_role_change.py：运行中误授 BYPASSRLS 时已建立的连接、
+# /ready 和新连接各自的结果，202 → 203。合计：tb0013 +2、第 67 项 +1、第 36 项 +1）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 201
+MIN_DB_TESTS = 203
+
+
+# 测试栈在一个端口段里实际用到的端口（supabase/config.toml 里 543xx 的末两位）。
+PORT_OFFSETS = tuple(range(20, 30))
+
+
+def _port_is_busy(port: int) -> bool:
+    """这个 TCP 端口现在是否有人在用。三种探测，任何一种说“在用”就算在用：
+
+    1. 连 127.0.0.1:port，连上了就是有人在监听（最直接；0.1 秒没连上算没人）；
+    2. 在所有 IPv4 地址（0.0.0.0）上试绑；
+    3. 在所有 IPv6 地址（::）上试绑。
+    只试绑不够：实测（Windows 11、Docker Desktop 29）Docker 发布的端口，IPv4 上独占试绑
+    仍然成功，IPv6 试绑和连接才发现得了。Windows 上试绑用 ``SO_EXCLUSIVEADDRUSE``，
+    否则别的进程占着的端口也可能绑成功。机器没有 IPv6 时跳过第 3 种。
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.1)
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            return True
+    for family, address in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+        try:
+            probe = socket.socket(family, socket.SOCK_STREAM)
+        except OSError:  # 没有这个地址族
+            continue
+        with probe:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                # Linux/macOS：刚停掉的栈留下的 TIME_WAIT 不算占用；有人在监听时照样绑不上。
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind((address, port))
+            except OSError as error:
+                if family == socket.AF_INET6 and error.errno == errno.EADDRNOTAVAIL:
+                    continue  # IPv6 被禁用：不能说明端口被占用
+                return True
+    return False
+
+
+def busy_ports(port_base: int) -> list[int]:
+    """返回这个端口段（base+20..base+29）里现在有人在用的端口；空列表表示整段空闲。
+
+    只是启动前的检查：检查之后、``supabase start`` 之前端口仍可能被别人占走，那时 CLI 会报端口占用。
+    """
+    return [
+        port for port in (port_base + offset for offset in PORT_OFFSETS) if _port_is_busy(port)
+    ]
+
+
+def running_port_base() -> int | None:
+    """本目录的测试栈（数据库容器 ``supabase_db_<TEST_PROJECT_ID>``）正在运行时，返回它所在的端口段。
+
+    没在运行、Docker 查询失败或端口不在允许的段里时返回 None。数据库端口是 base+22。
+    """
+    result = subprocess.run(
+        ["docker", "ps", "--filter", f"name=^supabase_db_{TEST_PROJECT_ID}$", "--format", "{{.Ports}}"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    match = re.search(r":(\d+)->5432/tcp", result.stdout) if result.returncode == 0 else None
+    base = int(match.group(1)) - 22 if match else None
+    return base if base in ALLOWED_PORT_BASES else None
+
+
+class PortBlockUnavailable(RuntimeError):
+    """没有可用的端口段；信息是给人看的一段说明（退出码 2）。"""
+
+
+def choose_port_base(
+    requested: int | None,
+    *,
+    running: int | None,
+    busy=busy_ports,
+    default: int = DEFAULT_PORT_BASE,
+) -> tuple[int, str | None]:
+    """决定测试栈用哪个端口段，返回 ``(端口基数, 要打印的说明或 None)``。
+
+    - 本目录的测试栈已在运行（``running`` 不为 None）：端口是它自己占着的，不算冲突。没写
+      ``--port-base`` 时沿用它；写了且和它不同则报错（同一个项目不能同时在两个段上）。
+    - 写了 ``--port-base``：那一段有端口被占用就抛 PortBlockUnavailable，写明哪些端口，不自动换段。
+    - 没写：从按路径哈希选的默认段开始，依次找第一个整段空闲的；换了段就返回一行说明。
+      20 段都被占用时抛 PortBlockUnavailable。
+
+    ``busy``、``default`` 是参数，方便单元测试不碰真实端口。
+    """
+    if running is not None:
+        if requested in (None, running):
+            return running, None
+        raise PortBlockUnavailable(
+            f"This directory's test stack ({TEST_PROJECT_ID}) is already running on port block "
+            f"{running}; --port-base {requested} cannot be used until it is stopped. Run without "
+            f"--port-base to reuse it, or stop it first:\n"
+            f"    npx supabase stop --no-backup --workdir {WORKDIR}"
+        )
+    if requested is not None:
+        taken = busy(requested)
+        if taken:
+            raise PortBlockUnavailable(
+                f"--port-base {requested}: ports {', '.join(map(str, taken))} are already in use "
+                "(another worktree's test stack or another program). Choose another block "
+                "(55300, 55400, ..., 57200), or omit --port-base to pick a free one automatically."
+            )
+        return requested, None
+    start = ALLOWED_PORT_BASES.index(default)
+    candidates = ALLOWED_PORT_BASES[start:] + ALLOWED_PORT_BASES[:start]
+    taken_in_default: list[int] = []
+    for candidate in candidates:
+        taken = busy(candidate)
+        if candidate == default:
+            taken_in_default = taken
+        if not taken:
+            if candidate == default:
+                return candidate, None
+            return candidate, (
+                f"Port block {default} (chosen from this directory's path) has ports in use: "
+                f"{', '.join(map(str, taken_in_default))}. "
+                f"Using the next free block {candidate} instead."
+            )
+    raise PortBlockUnavailable(
+        "All 20 test port blocks (55300..57200) have ports in use. Stop a test stack that is no "
+        "longer needed (docker ps --filter name=supabase_db_exhibition-leads-test), then retry."
+    )
 
 
 def copy_templates() -> None:
@@ -182,28 +317,28 @@ def opt_in_skips(junit_path: Path) -> list[str]:
     return skipped
 
 
-def executed_db_tests(counts_path: Path) -> int:
-    """读取插件统计的已执行数据库测试数；文件缺失（插件未加载）时按 0 处理。"""
+def db_test_report(counts_path: Path) -> tuple[int, list[str]]:
+    """读取插件的统计：(已执行的数据库测试数, 缩小测试集合的参数名)。
+
+    文件缺失（插件没加载，或 pytest 没跑到结束）时按 (0, []) 处理，也就是当作完整运行、
+    一个都没执行：下限检查会失败，而不是因为“不知道”就放过。
+    """
     if not counts_path.exists():
-        return 0
-    return len(json.loads(counts_path.read_text(encoding="utf-8"))["executed"])
+        return 0, []
+    report = json.loads(counts_path.read_text(encoding="utf-8"))
+    return len(report["executed"]), list(report.get("narrowed", []))
 
 
-# 会缩小测试集合的 pytest 参数；只有带这些参数（或位置参数路径/节点 ID）时才跳过最少 DB 测试数检查。
-# 仅输出类参数（如 -v、-x、--tb=long）不能绕过防跳过校验。
-_SELECTION_OPTIONS = ("-k", "-m", "--lf", "--last-failed", "--deselect", "--ignore")
+def floor_failure(executed: int, narrowed: list[str], minimum: int) -> str | None:
+    """完整运行却没达到数据库测试下限时返回失败说明，否则 None。
 
-
-def narrows_selection(pytest_args: list[str]) -> bool:
-    """判断额外 pytest 参数是否会缩小测试集合（筛选运行时不要求 MIN_DB_TESTS）。"""
-    for arg in pytest_args:
-        if arg.startswith(_SELECTION_OPTIONS):
-            return True
-        if not arg.startswith("-") and (
-            arg.endswith(".py") or "::" in arg or (ROOT / "backend" / arg).is_dir()
-        ):
-            return True
-    return False
+    只有 pytest 自己确认缩小了测试集合（``-k``、``-m``、``--deselect``、``--ignore``、``--lf``
+    或测试路径/节点 ID）才不检查。只影响输出或失败处理的参数（``-v``、``-x``、``--tb=long``）
+    和带值的参数（``-W ignore::DeprecationWarning``、``--rootdir .``）都不能绕过。
+    """
+    if narrowed or executed >= minimum:
+        return None
+    return f"FAIL: expected at least {minimum} executed database tests"
 
 
 def main() -> int:
@@ -213,16 +348,26 @@ def main() -> int:
         "--min-db-tests",
         type=int,
         default=MIN_DB_TESTS,
-        help="完整运行时至少真实执行的数据库测试数",
+        help=f"完整运行时至少真实执行的数据库测试数；只能调高，不能低于 {MIN_DB_TESTS}",
     )
     parser.add_argument(
         "--port-base",
         type=int,
-        default=DEFAULT_PORT_BASE,
-        help="测试栈端口段起点（API=起点+21，DB=起点+22）；必须是 55300..57200 中 100 的整数倍",
+        default=None,
+        help=(
+            "测试栈端口段起点（API=起点+21，DB=起点+22）；必须是 55300..57200 中 100 的整数倍。"
+            f"不写时用按目录路径选的 {DEFAULT_PORT_BASE}，被占用就自动换到下一个空闲段"
+        ),
     )
     args, pytest_args = parser.parse_known_args()
-    if args.port_base not in ALLOWED_PORT_BASES:
+    if args.min_db_tests < MIN_DB_TESTS:
+        # 调低等于关掉防跳过检查；只想跑一部分测试时用 -k 或测试路径，那时本来就不检查下限。
+        print(
+            f"--min-db-tests {args.min_db_tests} is below the required {MIN_DB_TESTS}; "
+            "it can only raise the minimum. To run a subset, pass -k or test paths."
+        )
+        return 2
+    if args.port_base is not None and args.port_base not in ALLOWED_PORT_BASES:
         print(
             f"--port-base {args.port_base} is not allowed; use one of 55300, 55400, ..., 57200 "
             "(ports base+20..base+29 are covered by the LAN-mode firewall rule)."
@@ -237,6 +382,13 @@ def main() -> int:
             "Docker is not running; start Docker Desktop (or the docker daemon) first."
         )
         return 2
+    try:
+        args.port_base, notice = choose_port_base(args.port_base, running=running_port_base())
+    except PortBlockUnavailable as error:
+        print(error)
+        return 2
+    if notice:
+        print(notice)
     write_test_config(args.port_base)
     print(
         f"Starting isolated Supabase test stack ({TEST_PROJECT_ID}, "
@@ -281,16 +433,19 @@ def main() -> int:
                 command, cwd=ROOT / "backend", env=test_env, check=False
             ).returncode
             skipped = opt_in_skips(junit)
-            executed = executed_db_tests(counts_path)
+            executed, narrowed = db_test_report(counts_path)
         if skipped:
             print("Integration tests were skipped despite TEST_LOCAL_SUPABASE=1:")
             print("\n".join("  " + name for name in skipped))
             return code or 3
         print(f"Database tests executed: {executed}")
-        if not narrows_selection(pytest_args) and executed < args.min_db_tests:
+        if narrowed:
             print(
-                f"FAIL: expected at least {args.min_db_tests} executed database tests"
+                f"Minimum of {args.min_db_tests} database tests not enforced: "
+                f"selection narrowed by {', '.join(narrowed)}"
             )
+        if failure := floor_failure(executed, narrowed, args.min_db_tests):
+            print(failure)
             return code or 4
         return code
     finally:

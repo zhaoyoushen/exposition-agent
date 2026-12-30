@@ -76,16 +76,38 @@ def scrub_tracing_environment(environ: MutableMapping[str, str] | None = None) -
     return detected
 
 
+def detect_tracing_destinations(environ: MutableMapping[str, str] | None = None) -> list[str]:
+    """返回环境里存在且非空的 LangSmith 凭证/上报地址变量名（只返回名称，不返回值）。"""
+    env = os.environ if environ is None else environ
+    return [name for name in TRACING_DESTINATIONS if env.get(name, "").strip()]
+
+
 # app/__init__.py 导入时记录的结果。导入时已经把开关改写成 false，
 # 若不保存，create_app 再检查时就看不到原始配置，生产拒绝启动会失效。
 DETECTED_AT_IMPORT: list[str] = []
+# 同理记下导入时存在的凭证/上报地址变量名（清理时已删除）：生产环境只配了 Key 或地址、
+# 开关没开时要提醒一次（PO 2026-12-22），否则部署者不知道这些变量被丢弃了。
+DESTINATIONS_AT_IMPORT: list[str] = []
+# 本进程已经警告过的变量名。create_app 在同一个进程里可能被调用多次（测试、脚本、
+# 模块级 ``app = create_app()`` 之外再建一个实例），同一件事只说一次。
+_WARNED: set[str] = set()
 
 
 def disable_tracing_at_import() -> None:
-    """供 ``app/__init__.py`` 调用：导入 LangChain 前清理环境并记住原始开关。"""
+    """供 ``app/__init__.py`` 调用：导入 LangChain 前清理环境并记住原始开关和凭证/地址变量名。"""
+    for name in detect_tracing_destinations():
+        if name not in DESTINATIONS_AT_IMPORT:
+            DESTINATIONS_AT_IMPORT.append(name)
     for name in scrub_tracing_environment():
         if name not in DETECTED_AT_IMPORT:
             DETECTED_AT_IMPORT.append(name)
+
+
+def _not_yet_warned(names: list[str]) -> list[str]:
+    """返回还没警告过的变量名，并把它们记为已警告。"""
+    fresh = [name for name in names if name not in _WARNED]
+    _WARNED.update(fresh)
+    return fresh
 
 
 def enforce_tracing_policy(app_env: str) -> None:
@@ -95,18 +117,32 @@ def enforce_tracing_policy(app_env: str) -> None:
     uvicorn 导入 ``app.main`` 时即失败退出，部署健康检查会立刻暴露问题。
     选择“拒绝启动”而不是“忽略并警告”：配置了开关说明部署者以为追踪在工作，
     静默忽略会掩盖错误认知；而部署模板本身从不设置这些变量，拒绝不会影响正常发布。
+
+    生产环境开关没开、但配了 LangSmith 的 Key 或上报地址时不拒绝启动（追踪并没有开），
+    只警告一次并写明变量名：这些变量已被删除、不起作用，应从部署环境里去掉。
+
+    两种警告在同一个进程里对同一个变量名只打印一次，重复调用（多次 ``create_app``）不重复打印。
     """
     detected = list(dict.fromkeys([*DETECTED_AT_IMPORT, *detect_tracing_switches()]))
+    destinations = list(dict.fromkeys([*DESTINATIONS_AT_IMPORT, *detect_tracing_destinations()]))
     if detected and app_env == "production":
         raise TracingConfiguredError(
             "生产环境禁止启用 LangSmith/LangChain 追踪，客户内容不得经追踪外发。"
             f"请从部署环境删除这些变量后重启：{', '.join(detected)}"
         )
-    if detected:
+    fresh = _not_yet_warned(detected)
+    if fresh:
         logger.warning(
             "!!! 检测到追踪开关 %s；已强制关闭，客户内容不会发送到 LangSmith。"
             "生产环境配置这些变量会拒绝启动。",
-            ", ".join(detected),
+            ", ".join(fresh),
+        )
+    fresh_destinations = _not_yet_warned(destinations) if app_env == "production" else []
+    if fresh_destinations and not detected:
+        logger.warning(
+            "!!! 生产环境配置了 LangSmith 凭证或上报地址 %s，但追踪开关没有开启。"
+            "本系统禁止追踪，这些变量已被删除、不会生效；请从部署环境中去掉它们。",
+            ", ".join(fresh_destinations),
         )
     scrub_tracing_environment()
     lock_tracing_off()

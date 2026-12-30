@@ -30,7 +30,17 @@ Copy-Item deploy/.env.maintenance.example deploy/.env.maintenance
 
 **任何环境都绝不能启用追踪**：追踪会把提示词里的客户原文和模型输出上传到 LangSmith，即使没有 API Key 也会尝试发送。不要在 `.env.api`、`.env.maintenance`、Compose 或宿主机环境中设置 `LANGSMITH_TRACING`、`LANGCHAIN_TRACING_V2`、`LANGSMITH_TRACING_V2`、`LANGCHAIN_TRACING`、`LANGCHAIN_HANDLER`、`LANGSMITH_OTEL_ENABLED`/`LANGCHAIN_OTEL_ENABLED`、`LANGSMITH_OTEL_ONLY`/`LANGCHAIN_OTEL_ONLY`，也不要配置 `LANGSMITH_API_KEY`/`LANGSMITH_ENDPOINT` 等凭证或上报地址。
 
-后端在导入 LangChain 之前会把这些开关强制改写为 `false` 并删除凭证/地址，再设置 langsmith 进程级 `enabled=False`。`APP_ENV=production` 时若发现任一开关为开启值（非空且不是 `false`/`0`/`no`/`off`），API 拒绝启动，日志出现 `TracingConfiguredError` 和变量名（不含值）；删除变量后重建 API 容器即可。开发/测试环境只打 `!!!` 警告并强制关闭。实现见 `backend/src/app/shared/infrastructure/tracing_guard.py`。
+后端在导入 LangChain 之前会把这些开关强制改写为 `false` 并删除凭证/地址，再设置 langsmith 进程级 `enabled=False`。`APP_ENV=production` 时若发现任一开关为开启值（非空且不是 `false`/`0`/`no`/`off`），API 拒绝启动，日志出现 `TracingConfiguredError` 和变量名（不含值）；删除变量后重建 API 容器即可。开发/测试环境只打 `!!!` 警告并强制关闭（同一个进程里同一个变量只警告一次）。
+
+**配错时的表现：API 容器反复重启。** Compose 里 API 是 `restart: unless-stopped`，进程因为 `TracingConfiguredError` 退出后 Docker 会一次次把它拉起来，`docker compose ps` 里 api 的状态是 `Restarting`（或刚启动又退出），网关返回 502，`/ready` 一直不通。看到这种情况先读日志，不要反复重建：
+
+```bash
+docker compose --env-file deploy/.env -f deploy/compose.yaml logs --tail 50 api
+```
+
+日志里有 `TracingConfiguredError` 和要删除的变量名。其他启动检查不通过（例如 `UnsafeConfiguration`、运行账号能绕过 RLS、数据库修订号不对）也是同样的表现，同样先读这段日志。
+
+只配了 `LANGSMITH_API_KEY`、`LANGSMITH_ENDPOINT` 这类凭证或上报地址、没有开任何开关时，生产环境照常启动（追踪并没有开），日志里有一条 `!!!` 警告写明变量名：这些变量已被删除、不会生效，请从部署环境里去掉。实现见 `backend/src/app/shared/infrastructure/tracing_guard.py`。
 
 NEXT_PUBLIC_SUPABASE_URL 和 publishable key 会编译进浏览器；后改运行环境变量不能改变已有前端镜像。BACKEND_ORIGIN 在容器构建时固定为 `http://api:8000`，外部请求通常由 Caddy 直接路由到 API。Supabase URL 必须是手机/PC 都能访问的 HTTPS 地址，不要填容器 localhost。
 
@@ -114,11 +124,37 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps 
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api web gateway
 ```
 
-先迁移，成功后再启动服务。API 在启动时、`/ready` 和每个新数据库连接上都核对迁移 revision 等于代码期望的 head（ADR 0014），所以部署顺序固定为“先迁移、再重启 API”：迁移完成到新 API 启动之间，旧进程新建的数据库连接会因 revision 不匹配被拒绝，相关请求返回 503（已建立的连接不受影响）；单机部署下这是预期的短暂中断，重启新版本后恢复。生产迁移前须有经过验证的备份，当前尚未做云端恢复演练。迁移不是 API 启动的隐式副作用，不给 HTTP 进程管理连接。
+先迁移，成功后再启动服务。API 在启动时、`/ready` 和每个新数据库连接上都核对迁移 revision 等于代码期望的 head（ADR 0014），所以部署顺序固定为“先迁移、再重启 API”：迁移完成到新 API 启动之间，旧进程新建的数据库连接会因 revision 不匹配被拒绝，相关请求返回 503，提示里写明数据库实际的修订号和程序需要的修订号（例如“数据库修订号为 tb0011，程序需要 tb0012”）；单机部署下这是预期的短暂中断，重启新版本后恢复。
+
+**连接池里已有的连接不会重新检查。** 角色和 revision 只在三个时刻核对：API 启动时、每次请求 `/ready` 时、连接池每次新建物理连接时。API 运行期间数据库被迁移（或运行账号的属性被改）之后，池里原有的连接照常被业务请求使用，直到它们被回收或 API 重启——这段时间旧代码在新结构上运行，`/ready` 却已经返回 503（它每次都重新查）。所以：迁移之后必须重启 API，不能只等它“自己恢复”；`/ready` 返回 503 而业务接口还在响应时，不代表服务正常，按上面的顺序重启。给已有连接加定期复查（每次取连接多一次查询）没有做，原因和取舍见技术方案第 13 节。生产迁移前须有经过验证的备份，当前尚未做云端恢复演练。迁移不是 API 启动的隐式副作用，不给 HTTP 进程管理连接。
 
 SITE_ADDRESS 填真实域名，A/AAAA 记录指向服务器，80/443 可达，Caddy 数据卷持久保存。满足条件后 Caddy 自动申请、续期并将 HTTP 重定向 HTTPS；当前没有验证实际证书签发。依据：[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)。不要执行带 `-v` 的 down 来清除证书卷。
 
-API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接、运行角色（超级用户、BYPASSRLS 或 app 表 owner 时返回 503，API 启动时也会拒绝启动）、数据库迁移 revision（不是代码期望的 head `tb0004` 时同样返回 503 并拒绝启动，所以必须先迁移再启动）和团队基线表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
+API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接、运行角色（超级用户、BYPASSRLS 或 app 表 owner 时返回 503，API 启动时也会拒绝启动）、数据库迁移 revision（不是代码期望的 head 时同样返回 503 并拒绝启动，所以必须先迁移再启动；期望值是 `backend/src/app/shared/infrastructure/role_check.py` 的 `EXPECTED_SCHEMA_REVISION`）和团队基线表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
+
+### 数据库不可用和运行角色不安全时的表现与日志
+
+业务接口在下面三种情况都返回 503 `SERVICE_UNAVAILABLE`（可重试），不是 500；原因只写在 API 日志里，用响应里的 `request_id` 找到对应的行。例外：登录服务也连不上时（例如登录服务和业务库是同一个库、整个停掉），503 是核对登录令牌那一步返回的，请求还没用到数据库，API 日志里没有下面这些原因行，只有那一次请求的 `status=503`：
+
+| 情况 | 日志行 | 处理 |
+| --- | --- | --- |
+| 连不上数据库（数据库重启、网络断开、连接数已满、连接用到一半断开） | `database_unreachable request_id=… exception_type=…`（只有异常类型，不带主机、端口和密码） | 检查数据库和网络；恢复后 API 自己重连，不用重启 |
+| 运行角色能绕过 RLS | `database_not_servable request_id=… reason=unsafe_role flags=bypassrls role='…'`（`flags` 是 `superuser`、`bypassrls`、`table_owner` 中命中的几项，`role` 是数据库报告的当前角色名） | 见下一段 |
+| 库的迁移 revision 不是程序期望的 | `database_not_servable request_id=… reason=stale_schema detail='…'` | 先迁移再重启 API |
+
+`/ready` 因为运行角色不安全或库的迁移 revision 不对而失败时，对应的日志是 `readiness_failed reason=…`，内容相同；连不上数据库时 `/ready` 只返回 503，不写这一行，也不写别的原因行。响应里不带角色名。
+
+**运行期间运行角色被误授 BYPASSRLS（或变成超级用户、表 owner）时，被拒绝的只有新建立的连接。** 角色只在 API 启动、`/ready` 和连接池建立新连接时检查；已经在连接池里的连接不会再查，而 PostgreSQL 对这些属性是每条语句按当时的角色判断的，所以这些连接会继续提供服务，并且团队隔离（RLS）在它们上面已经失效（应用自己的查询仍按团队筛选，但数据库这道防线没有了）。`/ready` 每次都重新检查，会立刻变成 503。所以：把 `/ready` 接到监控上；一旦看到 `reason=unsafe_role`，先收回属性（`ALTER ROLE app_runtime NOBYPASSRLS` 等），再**重启 API**（丢掉旧连接），然后按日志时间核对这段时间的访问。理由和测试见 [ADR 0014](../docs/adr/0014-团队数据空间与成员权限.md) 的“运行角色自检绑定到建连”。
+
+### 资料格式损坏的客户
+
+数据库只保证客户的已确认资料和草稿“是 JSON 对象”，字段清单由程序校验。如果某个客户已保存的资料不符合字段清单（例如有人绕过程序直接改了库），表现是：
+
+- 修改已确认资料、整理、写跟进邮件返回 409 `STORED_DATA_INVALID`（“这个客户已保存的资料格式不正确……请联系管理员处理”），整理显示“整理失败”，重试结果相同；
+- 导出 Excel 时跳过这一行，响应头 `X-Export-Skipped-Rows` 给出跳过的行数，API 日志只记客户 ID 和错误类型；
+- 客户仍出现在列表里，详情能打开。
+
+**应用里没有修复入口，只能删除这个客户，而且只有它的创建人（第一个录入的人）或团队管理员能删**（`DELETE /api/v1/leads/{id}`，界面上是客户详情里的删除；其他成员得到 403 `FORBIDDEN_NOT_CREATOR`）。创建人已被移出团队时，由管理员删除。删除会连同这个客户的记录和草稿一起删掉、不能恢复，所以先把详情页里还看得到的内容抄下来，删除后重新录入。不要用迁移账号直接改 `confirmed_data` 来“修”：字段清单只在程序里（`LeadFieldsV1`），手改容易再次写坏，也绕过了版本号和确认记录。
 
 ```powershell
 docker compose --env-file deploy/.env -f deploy/compose.yaml ps
@@ -165,8 +201,12 @@ python -m uv export --frozen --no-dev --format requirements-txt --no-emit-projec
 数据去向指录音转写、文字整理、名片识别各发给谁，也就是 `STT_PROVIDER`、`AI_PROVIDER` 和名片识别的配置（服务商换了、境内外变了、换成或换掉本应用自己的服务器都算）。
 
 - [ ] **展会期间不改数据去向。** 改之前核对所有团队的展会日期，没有正在举办的展会才改。
-- [ ] **改之前，先确认没有成员的手机上还有待上传的内容**：每位成员在自己的手机上打开应用，记录首页顶部的胶囊显示“已全部上传”。确认不了的，等满 30 天再改（手机上的内容最长保留 30 天，owner 2026-12-23 定的硬上限）。
-- [ ] 做不到上面两条又必须改：先回到 Product Owner 决定，不自行处理。
+- [ ] **改之前，确认没有成员的手机上还有待上传的内容。下面两条路二选一，不要求两条都做：**
+  - (a) 每位成员在自己用过的每台手机、每个浏览器上，用自己的账号登录、联网后看记录首页顶部的胶囊显示“已全部上传”。
+    - 要在手机联网时看：断网时胶囊不管有没有内容都显示“离线”，必须联网后显示“已全部上传”才算。
+    - 胶囊只数当前登录的账号在这台手机、这个浏览器里的内容。同一台手机上别的账号的内容、同一个人在另一台设备或另一个浏览器里的内容，它看不到，所以每个账号、每台设备、每个浏览器要分别看。
+  - (b) 等满 30 天再改：从最后一条在旧说明下记下的内容起满 30 天（通常就是最后一场展会里最后一次记录之后），这期间团队不再记新内容。这条路是给联系不上某台手机时用的。手机上的内容最长保留 30 天，这是 owner 2026-12-22 定的硬上限。
+- [ ] 上面做不到又必须改：先回到 Product Owner 决定，不自行处理。
 - [ ] 改完后核对“我的 › 数据去向说明”里的写法和新配置一致。
 
 原因（Product Owner 2026-12-30 接受这两个限制，见 [EA-08 技术提案](../docs/EA-08-本地暂存与同步-技术提案.md)第 15 节“已知限制”）：
