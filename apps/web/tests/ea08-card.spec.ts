@@ -641,9 +641,23 @@ test("核对文字：同组的录音和名片是一项，一起提交", async ({
   await expect(page.getByText("录音 + 名片")).toBeVisible();
   await shoot(page, "09-inbox-group");
   await page.getByRole("link", { name: /莱娜要 500/ }).click();
+  await expect(page).toHaveURL(/\/inbox\/review\//, { timeout: 30_000 }); // 开发服务器第一次编译
   await expect(page.getByLabel("录音转写的文字")).toHaveValue("莱娜要 500 个保温杯");
   await page.getByLabel("名片上识别出的文字").fill(`${CARD_TEXT}\n改过`);
   await shoot(page, "10-review-group");
+  // 只改了第二条（名片）：后退和“稍后”都先问，留下后文字还在。
+  const leave = page.getByRole("dialog", { name: "改过的文字还没提交" });
+  for (const go of [
+    () => page.goBack({ timeout: 3000 }).catch(() => undefined),
+    () => page.getByRole("button", { name: "稍后" }).click(),
+  ]) {
+    await go();
+    await expect(leave).toBeVisible();
+    await page.waitForTimeout(600); // 面板刚出现时按钮不响应（防连点）
+    await leave.getByRole("button", { name: "留在这里" }).click();
+    await expect(leave).toBeHidden();
+    await expect(page.getByLabel("名片上识别出的文字")).toHaveValue(`${CARD_TEXT}\n改过`);
+  }
   await page.getByRole("button", { name: "文字没问题，开始整理" }).click();
   await expect.poll(() => state.reviews.length).toBe(1);
   expect(state.reviews[0]).toMatchObject({
@@ -653,6 +667,76 @@ test("核对文字：同组的录音和名片是一项，一起提交", async ({
       { message_id: card.id, content: `${CARD_TEXT}\n改过` },
     ],
   });
+});
+
+test("核对页改到一半，之前拍的名片没存成：后退名片面板还在；存下后后退先问，仍然离开到待处理", async ({
+  page,
+}) => {
+  const id = "a0000000-0000-4000-8000-000000000003";
+  const record = {
+    id,
+    content: "汉堡的 Nordlicht",
+    original_content: "汉堡的 Nordlicht",
+    capture_kind: "voice",
+    captured_at: "2026-03-12T09:14:00Z",
+    created_by: USER_ID,
+    is_mine: true,
+    resolution: "needs_selection",
+  };
+  // 慢手机：照片写进存储之前等测试放行，这时用户已经到了核对页。
+  await page.addInitScript(() => {
+    const w = window as unknown as { letGo: () => void; writing: boolean };
+    const gate = new Promise<void>((resolve) => (w.letGo = resolve));
+    const original = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function () {
+      if (this.type === "image/jpeg") {
+        w.writing = true;
+        await gate;
+      }
+      return original.call(this);
+    };
+  });
+  await open(page, backend({ review: [record] }));
+  await expect(page.getByRole("button", { name: /拍名片/ })).toBeVisible();
+  await failWrites(page);
+  await openSheet(page);
+  await takePhoto(page);
+  await page.waitForFunction(() => (window as unknown as { writing?: boolean }).writing);
+  await pushRoute(page, `/inbox/review/${id}`);
+  const review = new RegExp(`/inbox/review/${id}$`);
+  await expect(page).toHaveURL(review, { timeout: 30_000 });
+  const text = page.locator("#review-text");
+  await text.fill("汉堡的 Nordlicht，改过");
+  const card = page.getByRole("alertdialog", { name: "这张名片没存进手机" });
+  const leave = page.getByRole("dialog", { name: "改过的文字还没提交" });
+  await expect(card).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+  await expect(card).toBeVisible();
+
+  // 后退一次：名片面板还在，不叠一个离开面板，也不换页。
+  await page.evaluate(() => history.back());
+  await page.waitForTimeout(1500);
+  await expect(card).toBeVisible();
+  await expect(leave).toHaveCount(0);
+  await expect(page).toHaveURL(review);
+
+  // 存下以后，改过的文字还在，后退照常先问。
+  await restoreWrites(page);
+  await card.getByRole("button", { name: "再存一次" }).click();
+  await expect(card).toHaveCount(0);
+  await page.waitForTimeout(500); // 面板多放的那条历史记录稍后才退掉
+  await expect(page).toHaveURL(review);
+  await expect(text).toHaveValue("汉堡的 Nordlicht，改过");
+  await page.evaluate(() => history.back());
+  await expect(leave).toBeVisible();
+  await expect(page).toHaveURL(review);
+  await page.waitForTimeout(600); // 面板刚出现时按钮不响应（防连点）
+  await leave.getByRole("button", { name: "仍然离开" }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  // 没有底部导航的页面不出提示，到待处理才出；一秒后还停在待处理。
+  await expect(page.getByText("已存到手机，可以接待下一位了。")).toBeVisible();
+  await page.waitForTimeout(1000);
+  await expect(page).toHaveURL(/\/inbox$/);
 });
 
 test("同组后到的名片：默认选中同一位客户，点“确认归属”才提交", async ({ page }) => {

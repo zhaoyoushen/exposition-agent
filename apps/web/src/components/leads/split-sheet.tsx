@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { withoutRefresh } from "@/lib/failure-text";
 import { draftConflict, promptDecided, sendSplit, type DraftConflict } from "@/lib/draft-review";
 import type { SplitPrompt } from "@/lib/lead-fields";
 import { ApiError } from "@/lib/api-client";
@@ -128,7 +129,8 @@ export function SplitSheet({
       }
       setPhase({
         kind: "rejected",
-        message: error instanceof ApiError ? error.message : "没有拆分成功，请再试一次。",
+        message:
+          error instanceof ApiError ? withoutRefresh(error.message) : "没有拆分成功，请再试一次。",
       });
     }
   }
