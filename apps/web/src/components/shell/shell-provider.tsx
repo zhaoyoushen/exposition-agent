@@ -412,6 +412,32 @@ function ShellStateProvider({
     };
   }, [userId, attempt]);
 
+  /**
+   * 同步引擎读 `/me` 时读到的数据去向（EA-17 验收 8）。外壳自己只在加载和回到前台时读 `/me`；应用一直
+   * 开着（例如离线打开、之后恢复联网）时，同步已经按新的配置把内容发出去，这里还是旧的，下一次录音或
+   * 拍名片前就不会再出说明。所以同步读到不一样的就换上，手机上存的那份外壳数据也跟着改（离线打开时用它）。
+   *
+   * 只换 `data_flow` 这一项，内容相同时不动：`me` 换成新对象会让依赖它的页面白白重画。
+   * 正在录的那一段不受影响：`CaptureFlow` 只在打开时看一次要不要出说明。
+   */
+  const learnDataFlow = useCallback(
+    (flow: DataFlow) => {
+      const changed = (old: Me) => JSON.stringify(old.data_flow) !== JSON.stringify(flow);
+      setMe((old) => (old && changed(old) ? { ...old, data_flow: flow } : old));
+      void getMeta<ShellSnapshot>(snapshotKey(userId))
+        .then((saved) =>
+          saved && changed(saved.me)
+            ? setMeta<ShellSnapshot>(snapshotKey(userId), {
+                ...saved,
+                me: { ...saved.me, data_flow: flow },
+              })
+            : undefined,
+        )
+        .catch(() => undefined);
+    },
+    [userId],
+  );
+
   const reload = useCallback(() => {
     setStatus("loading");
     setAttempt((value) => value + 1);
@@ -536,6 +562,7 @@ function ShellStateProvider({
         base={base}
         ownerId={userId}
         reloadAccount={status === "error" ? reload : undefined}
+        onDataFlow={learnDataFlow}
       >
         {children}
         <UnsavedCaptureHost userId={userId} />
