@@ -24,10 +24,16 @@
 - 退出码 2：命令没能完成工作（邮箱参数不合格、目标不是本机、Supabase 未启动、
   管理接口出错或返回了看不懂的内容等）。stderr 只写一行 ``error: ...``（不含密钥、用户 ID、
   令牌、响应体），从不打印 Python 堆栈；这时不能对账号状态做任何假设。
+  命令行参数写错（缺 ``--email``、多了不认识的参数）和按 Ctrl+C 中断也是这样的一行、退出码 2。
+  以 ``-`` 开头的邮箱要写成 ``--email=-x@example.test``（argparse 的规则）。
 
-邮箱参数在发出任何请求之前检查：不能为空、不能有控制字符（换行、回车、ESC 等）、首尾不能有空白、
-必须含 ``@``；不做更多格式校验。不合格时报错信息里不回显邮箱，避免控制字符伪造输出行。
+邮箱参数在发出任何请求之前检查：不能为空、不能有控制字符（换行、回车、ESC 等）和看不见的
+格式字符（零宽空格、BOM、从右到左覆盖符等，Unicode Cf 类）、首尾不能有空白、必须含 ``@``；
+不做更多格式校验。不合格时报错信息里不回显邮箱，避免这些字符伪造或打乱输出行。
 输出按 UTF-8 写出，编码不了的字符转成 ``\\uXXXX`` 形式，打印时不会因为控制台编码（例如 GBK）崩溃。
+已知现象（QA EA-QA-13 N-1）：中文 Windows 的 PowerShell 把输出收进变量或管道时按控制台代码页
+（GBK）解读，回显的非 ASCII 邮箱会显示成乱码；退出码不受影响，直接显示在控制台窗口里也正常。
+真实账号的邮箱只可能是 ASCII（Auth 服务拒绝非 ASCII 邮箱），所以只影响打错的邮箱的回显。
 
 查找账号：管理接口 ``GET /admin/users`` 是分页的，这里逐页读到最后一页（某页少于 per_page 条），
 邮箱按忽略大小写比较，因此账号再多也不会漏掉。SSO 账号可能与密码账号同邮箱，所以只看非 SSO 账号；
@@ -67,6 +73,13 @@ def is_control(char: str) -> bool:
     return unicodedata.category(char) in ("Cc", "Zl", "Zp")
 
 
+def is_invisible(char: str) -> bool:
+    """控制字符，加上看不见的格式字符（Unicode Cf：零宽空格 U+200B、零宽连接符 U+200D、
+    BOM U+FEFF、从右到左覆盖符 U+202E 等）。它们不占位置或会改变终端上的显示顺序，
+    回显出来的邮箱看上去和实际查的不是同一个（QA EA-QA-13 N-3）。"""
+    return is_control(char) or unicodedata.category(char) == "Cf"
+
+
 def one_line(text: str) -> str:
     """把错误信息压成一行：换行变成 `` | ``，其余控制字符转义成 ``\\xNN`` 等可见形式。"""
     lines = [line.strip() for line in str(text).splitlines() if line.strip()]
@@ -80,13 +93,18 @@ def one_line(text: str) -> str:
 def validate_email(email: str) -> None:
     """发请求前检查邮箱参数；不合格抛 ConfirmError，信息里不回显邮箱（可能含控制字符）。
 
-    只做四项检查：非空、无控制字符、首尾无空白、含 ``@``。不做更多格式校验——
+    只做四项检查：非空、无控制字符和看不见的格式字符、首尾无空白、含 ``@``。不做更多格式校验——
     查不到的邮箱交给 ``email not found``（退出码 1）。
     """
     if not email:
         raise ConfirmError("invalid --email: it is empty")
     if any(is_control(char) for char in email):
         raise ConfirmError("invalid --email: it contains control characters (not shown)")
+    if any(is_invisible(char) for char in email):
+        raise ConfirmError(
+            "invalid --email: it contains invisible characters such as zero-width or "
+            "right-to-left marks (not shown)"
+        )
     if email != email.strip():
         raise ConfirmError("invalid --email: it has leading or trailing whitespace")
     if "@" not in email:
@@ -99,6 +117,8 @@ def require_loopback(url: str) -> None:
     按 urlparse 解析出的主机判断，所以 ``http://127.0.0.1.evil.test``、``http://user@evil.test``
     之类都会被拒绝。地址里有空白或控制字符时直接拒绝（httpx 构造请求时也会失败）。
     """
+    if not url:
+        raise ConfirmError("refusing to run: Supabase API URL is missing or empty")
     if any(is_control(char) or char.isspace() for char in url):
         raise ConfirmError("Supabase API URL contains whitespace or control characters")
     try:
@@ -106,11 +126,17 @@ def require_loopback(url: str) -> None:
         host = parsed.hostname
     except ValueError as error:
         raise ConfirmError(f"cannot parse Supabase API URL: {error}") from None
+    if "://" not in url or not parsed.scheme:
+        # ``127.0.0.1:54321`` 会被 urlparse 当成 scheme “127.0.0.1”，``//127.0.0.1`` 的 scheme
+        # 为空；两种都是“没写协议”，单独说明（QA EA-QA-13 N-4）。
+        raise ConfirmError(
+            "refusing to run: Supabase API URL has no scheme (expected http://127.0.0.1:<port>)"
+        )
     if parsed.scheme not in ALLOWED_SCHEMES:
         raise ConfirmError(
             f"refusing to run: unsupported URL scheme {parsed.scheme!r} (only http or https)"
         )
-    if host == "localhost":
+    if host is not None and host.rstrip(".") == "localhost":
         raise ConfirmError(
             "refusing to run: Supabase API host 'localhost' is not accepted; use 127.0.0.1 or [::1]"
         )
@@ -134,8 +160,8 @@ def load_local_target(workdir: Path | None) -> tuple[str, str]:
         raise ConfirmError(f"cannot read local Supabase status: {error}") from None
     except Exception as error:  # 解析错误等：只报类型，避免把含密钥的输出带出来
         raise ConfirmError(f"cannot read local Supabase status ({type(error).__name__})") from None
-    api_url = status.get("API_URL", "")
-    if not isinstance(api_url, str):
+    api_url = status.get("API_URL")
+    if not api_url or not isinstance(api_url, str):
         raise ConfirmError("local Supabase status has no usable API_URL")
     require_loopback(api_url)
     key = status.get("SERVICE_ROLE_KEY")
@@ -278,9 +304,31 @@ def run(
     return EXIT_NOT_FOUND if result == "email not found" else EXIT_OK
 
 
+class OneLineParser(argparse.ArgumentParser):
+    """命令行参数出错时只在 stderr 写一行 ``error: ...``、退出码 2，和其他失败的格式一致。
+
+    argparse 默认写两行（一行 usage、一行 ``<程序名>: error: ...``，QA EA-QA-13 N-2）。
+    错误信息可能带着用户敲的参数，所以同样经过 ``one_line`` 转义控制字符。
+    """
+
+    def error(self, message: str) -> None:  # type: ignore[override]  基类标注为 NoReturn
+        print(f"error: {one_line(message)} (see --help)", file=sys.stderr)
+        raise SystemExit(EXIT_ERROR)
+
+
 def main(argv: list[str] | None = None) -> int:
     use_utf8(sys.stdout, sys.stderr)
-    parser = argparse.ArgumentParser(
+    try:
+        return run_command(argv)
+    except KeyboardInterrupt:
+        # Ctrl+C：不打印堆栈。请求可能已经发出，所以和其他错误一样是退出码 2——不能假设账号状态。
+        print("error: interrupted; the account may or may not have been changed", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def run_command(argv: list[str] | None) -> int:
+    """解析参数并执行；``main`` 只在外面包一层 Ctrl+C 处理。"""
+    parser = OneLineParser(
         description="Mark a local Supabase account's email as confirmed (no email, no session)."
     )
     parser.add_argument("--email", required=True, help="account email (case-insensitive)")
