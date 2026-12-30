@@ -36,6 +36,7 @@ from app.presentation.health import router as health_router
 from app.presentation.nul_filter import NulFilterMiddleware
 from app.presentation.rate_limit import RateLimiter
 from app.shared.infrastructure.config import Settings, enforce_startup_policies
+from app.shared.infrastructure.db_availability import DatabaseUnreachable, install_unreachable_guard
 from app.shared.infrastructure.outbound import OutboundHttp, Purpose
 from app.shared.infrastructure.role_check import assert_runtime_role, install_role_guard
 from app.shared.infrastructure.text_guard import install_text_guard
@@ -54,8 +55,11 @@ async def check_database_role(engine: AsyncEngine) -> None:
     try:
         async with engine.connect() as connection:
             await assert_runtime_role(connection)
-    except (SQLAlchemyError, OSError) as exc:
-        logger.warning("database_role_check_skipped exception_type=%s", type(exc).__name__)
+    except (SQLAlchemyError, DatabaseUnreachable, OSError) as exc:
+        logger.warning(
+            "database_role_check_skipped exception_type=%s",
+            type(exc.__cause__ or exc).__name__,
+        )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -84,6 +88,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else None
         )
         if engine is not None:
+            # 连不上数据库时抛 DatabaseUnreachable，业务接口返回 503 而不是 500。
+            install_unreachable_guard(engine)
             install_role_guard(engine)
             # 写库前去掉字符串参数里的 NUL（QA EA-QA-23，第二道；第一道是 NulFilterMiddleware）。
             install_text_guard(engine)
