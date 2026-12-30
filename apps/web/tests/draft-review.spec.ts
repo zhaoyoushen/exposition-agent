@@ -1654,6 +1654,20 @@ test("确认过的客户再拍名片，1 处电话不一致：写明是已确认
   );
 });
 
+test("确认过的客户又说了一个新电话再拍名片：整行算已确认的，点了以后两个电话都在", async ({
+  page,
+}) => {
+  const both = `${PHONE_CONFLICT.spoken} / +49 40 222 2222`;
+  await open(page, confirmedLead([{ ...PHONE_CONFLICT, spoken: both }]));
+  const block = page.getByRole("region", { name: "电话：名片和已确认的资料不一致" });
+  await expect(block.getByText(REPLACED_HINT, { exact: true })).toBeVisible();
+  await conflictFits(page, block);
+  await block.getByText("已确认的", { exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "联系方式", exact: true })).toHaveValue(
+    new RegExp(both.replaceAll("+", "\\+")),
+  );
+});
+
 test("确认过的客户再拍名片，都是已确认的：选回已确认的，确认时发的就是它", async ({ page }) => {
   let saved: Record<string, string> | null = null;
   let confirmed = false;

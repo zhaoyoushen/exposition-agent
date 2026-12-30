@@ -161,12 +161,41 @@ describe("另一边是已确认的值（QA EA-QA-36）", () => {
     ["联系方式里有这个电话", phone, { contact_details: "+49 170 000 0000，微信 lena" }, true],
     ["联系方式里没有这个电话", phone, { contact_details: "+49 170 999 9999" }, false],
     ["几个电话都在", phones, { contact_details: "0421 2222；+49 170 1111" }, true],
-    ["几个电话只有一个在", phones, { contact_details: "+49 170 1111" }, false],
+    ["几个电话只有一个在", phones, { contact_details: "+49 170 1111" }, true],
+    ["几个电话一个都不在", phones, { contact_details: "+49 170 9999" }, false],
     ["联系方式里有这个邮箱", email, { contact_details: "邮箱：lena@x.de" }, true],
     ["备注里有这个职位", job, { notes: "聊得不错\n职位：采购" }, true],
     ["备注里只有名片那个更长的职位", job, { notes: "职位：采购经理" }, false],
   ] as const)("%s", (_name, conflict, confirmed, expected) => {
     expect(isConfirmedValue(conflict, confirmed as LeadFields | null)).toBe(expected);
+  });
+
+  it("已确认一个电话，又说了一个新的：整行算已确认的，点了以后两个电话都在", async () => {
+    const both = "+49 170 111 1111 / +49 40 222 2222";
+    const conflict = { ...phone, card: "+49 421 000 0000", spoken: both };
+    function Form() {
+      const [text, setText] = useState(conflict.card);
+      return (
+        <>
+          <CardConflicts
+            conflicts={[conflict]}
+            values={{ contact_details: text }}
+            confirmed={{ contact_details: "+49 170 111 1111" } as LeadFields}
+            onChange={(_target, next) => setText(next)}
+          />
+          <output>{text}</output>
+        </>
+      );
+    }
+    render(<Form />);
+    expect(screen.getByRole("heading", { level: 3 }).textContent).toBe(
+      "电话：名片和已确认的资料不一致",
+    );
+    expect(screen.getByText(/^已按默认/).textContent).toBe(
+      "已按默认换成名片上的。要保留已确认的，点那一行。",
+    );
+    await userEvent.click(screen.getByText("已确认的"));
+    expect(screen.getByRole("status").textContent).toBe(both);
   });
 
   const all = { city: "Hamburg", contact_details: phone.spoken, product: "Hamburg" };
