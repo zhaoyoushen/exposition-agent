@@ -10,6 +10,21 @@ import type { CaptureContext } from "@/lib/local-queue/types";
  * 只是不上传。存储是 fake-indexeddb，走真实的读写代码。
  */
 vi.mock("./sync-panel", () => ({ SyncPanel: () => null }));
+// 同步引擎的网络操作换成替身（只有给了 `base` 的用例才会同步）；登录会话固定是 USER。
+const me = vi.fn();
+vi.mock("@/lib/local-queue/queue-api", () => ({
+  queueApi: {
+    me: (owner: string) => me(owner),
+    notesConversation: async () => "notes-1",
+    submit: async () => ({}),
+    receipts: async () => [],
+  },
+}));
+vi.mock("@/lib/supabase", () => ({
+  getSupabase: () => ({
+    auth: { getSession: async () => ({ data: { session: { user: { id: "user-1" } } } }) },
+  }),
+}));
 vi.mock("./deletion-notice", () => ({ DeletionNotice: () => null }));
 const store = await import("@/lib/local-queue/store");
 const { DeviceQueueProvider, useDeviceQueue } = await import("./device-queue");
@@ -51,6 +66,44 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("同步读到的数据去向交给外壳（EA-17 验收 8）", () => {
+  const base = {
+    userId: USER,
+    teamId: "team-1",
+    teamName: "展位团队",
+    epoch: "epoch-1",
+    exhibition: { id: "fair-1", timezone: "Europe/Berlin" },
+  };
+  const flow = {
+    transcription: { recipient: "own_server", name: "", outside_mainland_china: false },
+    extraction: { recipient: "third_party", name: "Acme", outside_mainland_china: true },
+  } as const;
+  const mount = (onDataFlow: (value: unknown) => void) =>
+    render(
+      <DeviceQueueProvider base={base} onDataFlow={onDataFlow}>
+        <Probe />
+      </DeviceQueueProvider>,
+    );
+
+  it("有内容要传：同步读 /me，读到的数据去向交给 onDataFlow，内容照常传走", async () => {
+    me.mockResolvedValue({ userId: USER, epoch: "epoch-1", teamId: "team-1", dataFlow: flow });
+    await saveText(context(USER), "第一条");
+    const learned = vi.fn();
+    mount(learned);
+    await waitFor(() => expect(learned).toHaveBeenCalledWith(flow));
+    await shows('读完 {"kind":"synced"}');
+  });
+
+  it("旧服务器的 /me 没有 data_flow：不调用", async () => {
+    me.mockResolvedValue({ userId: USER, epoch: "epoch-1", teamId: "team-1" });
+    await saveText(context(USER), "第一条");
+    const learned = vi.fn();
+    mount(learned);
+    await shows('读完 {"kind":"synced"}');
+    expect(learned).not.toHaveBeenCalled();
+  });
 });
 
 describe("没有 /me 时的同步状态", () => {

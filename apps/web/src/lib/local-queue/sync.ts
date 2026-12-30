@@ -2,7 +2,7 @@
  * 同步和到期（技术提案 §4、§5；ea08c、ea08d、ea08e；架构师 Q12、Q16）。
  *
  * `SyncEngine.run()` 一轮做这些事，前提是有登录会话，且只处理**当前账号**的内容：
- * 1. 读 `/me`（拿当前 epoch 和团队）。失败 → 这轮不上传，到期内容按“没网”处理；
+ * 1. 读 `/me`（拿当前 epoch 和团队；读到的数据去向交给 `onAccount`）。失败 → 这轮不上传，到期内容按“没网”处理；
  * 2. 补查“可能已发出”的：`maybe_sent` 的内容每 200 个一批查回执，查到已入库就按成功删除；
  * 3. 比较 epoch：存下时的 epoch 和现在不同 → 标“无法上传”，不发上传请求；
  * 4. 到期的内容（满 7×24 小时）：本次打开每条只试一次补传（ea08d 第 7 点 + ea08e 更正）；
@@ -39,6 +39,7 @@ import {
   setMaybeSent,
   storeTranscript,
 } from "./store";
+import type { DataFlow } from "@/content/data-use-notice";
 import { deleteAt, hardLimitAt, isUnuploadable, NEW_OPEN_AFTER_HIDDEN_MS } from "./time";
 import type { LocalItem, RejectReason, TranscribeFailure } from "./types";
 
@@ -51,7 +52,13 @@ export type SyncError = {
   retryAfter?: number;
 };
 
-export type MeInfo = { userId: string; epoch: string; teamId: string };
+export type MeInfo = {
+  userId: string;
+  epoch: string;
+  teamId: string;
+  /** `/me` 里的数据去向（EA-17 验收 8）；旧服务器没有这一项时不给。引擎自己不用，只交给 `onAccount`。 */
+  dataFlow?: DataFlow;
+};
 
 /** 同步需要的网络操作（真实实现见 `queue-api.ts`）。失败时抛 `SyncError` 形状的错误。 */
 /**
@@ -110,6 +117,11 @@ export type SyncDeps = {
    */
   currentAccount?: () => Promise<string | null>;
   now?: () => number;
+  /**
+   * 这一轮读到了当前账号的 `/me`（已核对是同一个账号）。页面用它跟上数据去向：同步是按**现在**的
+   * 配置把内容发出去的，页面上那份 `/me` 只在加载和回到前台时重读，会比它旧（EA-17 验收 8）。
+   */
+  onAccount?: (me: MeInfo) => void;
   /** 跨标签页的互斥（Web Locks）；没有时退回“只有可见的页面上传”。 */
   lock?: (work: () => Promise<void>) => Promise<boolean>;
 };
@@ -172,6 +184,7 @@ export class SyncEngine {
   private readonly sessionUser: () => string | null;
   private readonly currentAccount: () => Promise<string | null>;
   private readonly now: () => number;
+  private readonly onAccount?: SyncDeps["onAccount"];
   private readonly lock?: SyncDeps["lock"];
   /** 本次打开里补传过的到期内容（架构师 Q12：页面加载或后台满 10 分钟回来算一次新的打开）。 */
   private readonly triedThisOpen = new Set<string>();
@@ -203,6 +216,7 @@ export class SyncEngine {
     this.sessionUser = deps.sessionUser;
     this.currentAccount = deps.currentAccount ?? (async () => deps.sessionUser());
     this.now = deps.now ?? Date.now;
+    this.onAccount = deps.onAccount;
     this.lock = deps.lock;
   }
 
@@ -362,6 +376,8 @@ export class SyncEngine {
     }
     if (me && me.userId !== owner) return; // 账号刚换过：这一轮作废。
     if (me) {
+      // 先告诉页面再上传：这一轮接下来的转写和提交用的就是这份配置。
+      this.onAccount?.(me);
       if (!(await this.reconcileReceipts(owner))) return;
       await this.compareEpochs(owner, me);
     }
