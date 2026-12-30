@@ -200,6 +200,71 @@ describe("存下和上传", () => {
   });
 });
 
+describe("同步读到的 /me 交给页面（EA-17 验收 8）", () => {
+  const flow = (name: string) => ({
+    transcription: { recipient: "own_server", name: "", outside_mainland_china: false } as const,
+    extraction: { recipient: "third_party", name, outside_mainland_china: true } as const,
+  });
+  function watched(api: FakeApi, user: () => string | null = () => ALICE) {
+    const seen: MeInfo[] = [];
+    const sync = new SyncEngine({
+      api,
+      sessionUser: user,
+      now: () => T0,
+      onAccount: (me) => seen.push(me),
+    });
+    return { sync, seen };
+  }
+
+  it("有内容要传的一轮：上传之前先把读到的数据去向交出去；每一轮都交，由页面比较", async () => {
+    await saveText(context(), "x", T0);
+    const api = new FakeApi();
+    api.meInfo = { userId: ALICE, epoch: "e1", teamId: "team-a", dataFlow: flow("Acme") };
+    const submitsWhenTold: number[] = [];
+    const sync = new SyncEngine({
+      api,
+      sessionUser: () => ALICE,
+      now: () => T0,
+      onAccount: (me) => {
+        expect(me.dataFlow).toEqual(flow("Acme"));
+        submitsWhenTold.push(api.submits.length);
+      },
+    });
+    await sync.run();
+    expect(submitsWhenTold).toEqual([0]);
+    expect(api.submits).toHaveLength(1);
+    await saveText(context(), "y", T0);
+    await sync.run();
+    expect(submitsWhenTold).toEqual([0, 1]);
+  });
+
+  it("手机上没有内容：不读 /me，也就不交", async () => {
+    const api = new FakeApi();
+    const { sync, seen } = watched(api);
+    await sync.run();
+    expect(seen).toEqual([]);
+  });
+
+  it("/me 读不到（离线）：不交", async () => {
+    await saveText(context(), "x", T0);
+    const api = new FakeApi();
+    api.meInfo = { status: 0 };
+    const { sync, seen } = watched(api);
+    await sync.run();
+    expect(seen).toEqual([]);
+  });
+
+  it("读到的是别的账号（账号刚换过）：不交，这一轮作废", async () => {
+    await saveText(context(), "x", T0);
+    const api = new FakeApi();
+    api.meInfo = { userId: BOB, epoch: "e9", teamId: "team-b", dataFlow: flow("Acme") };
+    const { sync, seen } = watched(api);
+    await sync.run();
+    expect(seen).toEqual([]);
+    expect(api.submits).toEqual([]);
+  });
+});
+
 describe("名片（EA-09）", () => {
   const photo = (text = "photo") => new Blob([text], { type: "image/jpeg" });
 

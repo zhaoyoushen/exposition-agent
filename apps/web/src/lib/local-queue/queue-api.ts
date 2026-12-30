@@ -4,6 +4,7 @@
  *
  * 上传时 `X-Membership-Epoch` 用内容**存下那一刻**的 epoch（`membershipEpoch` 参数），不取当前值。
  */
+import type { DataFlow } from "@/content/data-use-notice";
 import { apiRequest } from "../api-client";
 import type { MeInfo, SendGuard, SyncApi } from "./sync";
 
@@ -20,13 +21,23 @@ export const NO_SPEECH = "TRANSCRIPTION_INVALID_TEXT";
 /** 这张照片再试也没有用的结果：没认出文字、服务器没有配置识别。其余按暂时失败重试。 */
 const CARD_FINAL = new Set(["CARD_NO_TEXT", "CARD_RECOGNITION_NOT_CONFIGURED"]);
 
-type MeBody = { user_id: string; membership_epoch: string; team: { id: string } };
+type MeBody = {
+  user_id: string;
+  membership_epoch: string;
+  team: { id: string };
+  data_flow?: DataFlow;
+};
 
 // 每个请求都带 `owner`（内容的所有人）：`apiRequest` 在读令牌时比较，别的账号的会话一律不发（D1）。
 export const queueApi: SyncApi = {
   async me(owner: string): Promise<MeInfo> {
     const body = (await apiRequest("/me", {}, { expectedUser: owner })) as MeBody;
-    return { userId: body.user_id, epoch: body.membership_epoch, teamId: body.team.id };
+    return {
+      userId: body.user_id,
+      epoch: body.membership_epoch,
+      teamId: body.team.id,
+      dataFlow: body.data_flow,
+    };
   },
   async notesConversation(exhibitionId: string, owner: string, guard?: SendGuard): Promise<string> {
     const body = (await apiRequest(
