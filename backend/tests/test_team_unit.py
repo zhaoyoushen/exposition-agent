@@ -194,6 +194,34 @@ def test_stale_schema_reasons_are_specific(revisions, fragment):
     assert fragment in error.value.reason_zh
 
 
+def test_stale_schema_response_states_the_actual_revision():
+    """第 67 项 D1：旧库上业务接口的 503 提示写明数据库实际的修订号和程序需要的修订号
+    （不只是“未就绪”），部署的人不用猜是没迁移还是迁移到了别的版本。不需要数据库。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.presentation.errors import register_error_handlers
+    from app.shared.infrastructure.role_check import EXPECTED_SCHEMA_REVISION, _raise_if_stale
+
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.middleware("http")
+    async def with_request_id(request, call_next):  # 错误信封里要带 request_id
+        request.state.request_id = "test"
+        return await call_next(request)
+
+    @app.get("/probe")
+    async def probe() -> None:
+        _raise_if_stale(["tb0003"])
+
+    response = TestClient(app).get("/probe")
+    assert response.status_code == 503
+    message = response.json()["error"]["message"]
+    assert "数据库修订号为 tb0003" in message
+    assert f"程序需要 {EXPECTED_SCHEMA_REVISION}" in message
+
+
 def test_delete_preview_caps_names_at_five_and_orders_by_count():
     """EA-20 C17：删除客户前的录入人最多 5 个，按条数从多到少；人数单独给出。"""
     import asyncio

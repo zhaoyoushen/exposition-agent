@@ -66,16 +66,49 @@ def test_non_loopback_urls_are_refused(url):
         confirm.require_loopback(url)
 
 
-@pytest.mark.parametrize("url", ["http://localhost:54321", "https://LOCALHOST:8443/auth/v1"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:54321",
+        "https://LOCALHOST:8443/auth/v1",
+        "http://localhost.:54321",  # 带结尾点的写法是同一个名字（QA EA-QA-13 N-4）
+        "http://LOCALHOST.:54321",
+    ],
+)
 def test_localhost_is_refused_with_its_own_message(url):
     """第 4 项：只接受 127.0.0.1 和 ::1，localhost 被拒绝并提示改用哪个地址。"""
     with pytest.raises(confirm.ConfirmError, match="'localhost' is not accepted; use 127.0.0.1"):
         confirm.require_loopback(url)
 
 
-@pytest.mark.parametrize(
-    "url", ["ftp://127.0.0.1:54321", "file:///etc/passwd", "127.0.0.1:54321", ""]
-)
+@pytest.mark.parametrize("url", ["127.0.0.1:54321", "//127.0.0.1:54321", "localhost:54321"])
+def test_url_without_scheme_has_its_own_message(url):
+    """QA EA-QA-13 N-4：没写协议时说“没有协议”，不是 ``unsupported URL scheme ''``。"""
+    with pytest.raises(confirm.ConfirmError, match="has no scheme") as info:
+        confirm.require_loopback(url)
+    assert "unsupported" not in str(info.value) and "not loopback" not in str(info.value)
+
+
+def test_empty_url_has_its_own_message():
+    with pytest.raises(confirm.ConfirmError, match="URL is missing or empty"):
+        confirm.require_loopback("")
+
+
+@pytest.mark.parametrize("status", [{}, {"API_URL": ""}, {"API_URL": None}, {"API_URL": 54321}])
+def test_status_without_api_url_says_so(monkeypatch, status):
+    """QA EA-QA-13 N-4：status 里缺 API_URL（或为空）时说缺这个字段，不提协议。"""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import local_supabase
+
+    monkeypatch.setattr(
+        local_supabase, "supabase_status", lambda workdir: {**status, "SERVICE_ROLE_KEY": FAKE_KEY}
+    )
+    with pytest.raises(confirm.ConfirmError, match="has no usable API_URL") as info:
+        confirm.load_local_target(None)
+    assert "scheme" not in str(info.value) and FAKE_KEY not in str(info.value)
+
+
+@pytest.mark.parametrize("url", ["ftp://127.0.0.1:54321", "file:///etc/passwd"])
 def test_unsupported_scheme_has_its_own_message(url):
     """第 5 项：协议不对时单独说明，而不是笼统的“不是本机”。"""
     with pytest.raises(confirm.ConfirmError, match="unsupported URL scheme") as info:
@@ -375,14 +408,23 @@ def test_unreadable_put_and_unconfirmed_or_unreadable_reread_exit_2(reread):
         "user0@example.test\t",
         "user0@example.test ",
         "no-at-sign.example.test",
+        # QA EA-QA-13 N-3：看不见的格式字符（Unicode Cf）
+        "nobody\u200b@example.test",  # 零宽空格
+        "nobody\u200d@example.test",  # 零宽连接符
+        "\ufeffnobody@example.test",  # BOM
+        "nobody@\u202etset.elpmaxe",  # 从右到左覆盖符
+        "nobody\u2066@example.test",  # 方向隔离符
+        "nobody\u00ad@example.test",  # 软连字符
     ],
 )
 def test_bad_email_is_refused_before_any_request_and_not_echoed(email):
-    """第 2 项：空、控制字符、首尾空白、没有 @ 的邮箱在发请求前被拒，输出里不回显原文。"""
+    """第 2 项：空、控制字符、看不见的格式字符、首尾空白、没有 @ 的邮箱在发请求前被拒，
+    输出里不回显原文。"""
     code, out, err, calls = run_raw(list_then(httpx.Response(200)), email=email)
     assert (code, out, calls) == (2, "", [])
     assert err.startswith("error: invalid --email: ") and err.count("\n") == 1
     assert "\x1b" not in err and "\r" not in err and "\x00" not in err and "\u2028" not in err
+    assert err.isascii()
     assert "ceo@example.test" not in err and "nobody" not in err
 
 
@@ -444,6 +486,53 @@ def test_main_switches_stdout_and_stderr_to_utf8(monkeypatch):
     monkeypatch.setattr(confirm, "run", fake_run)
     assert confirm.main(["--email", "user0@example.test"]) == 0
     assert seen == {"encodings": ("utf-8", "utf-8"), "errors": ("backslashreplace",) * 2}
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["--email"],
+        ["--email", "user0@example.test", "-v"],
+        ["--email", "-x@example.test"],
+        ["--email", "user0@example.test", "--workdir"],
+        ["--bogus\x1b[2K\nconfirmed: ceo@example.test"],
+    ],
+)
+def test_argument_errors_are_one_line_and_exit_2(argv, capsys):
+    """QA EA-QA-13 N-2：argparse 报的错也是一行 ``error: ...``、退出码 2，没有 usage 行。"""
+    with pytest.raises(SystemExit) as stop:
+        confirm.main(argv)
+    captured = capsys.readouterr()
+    assert stop.value.code == 2 and captured.out == ""
+    assert captured.err.startswith("error: ") and captured.err.count("\n") == 1
+    assert "usage:" not in captured.err and "\x1b" not in captured.err
+
+
+def test_email_starting_with_a_dash_works_with_equals_form(monkeypatch):
+    seen = []
+    monkeypatch.setattr(confirm, "run", lambda email, *rest: seen.append(email) or 0)
+    assert confirm.main(["--email=-x@example.test"]) == 0
+    assert seen == ["-x@example.test"]
+
+
+def test_help_still_prints_usage_and_exits_0(capsys):
+    with pytest.raises(SystemExit) as stop:
+        confirm.main(["--help"])
+    assert stop.value.code == 0 and "--email" in capsys.readouterr().out
+
+
+def test_ctrl_c_prints_one_line_and_exits_2(monkeypatch, capsys):
+    """QA EA-QA-13 第 9 节：Ctrl+C 不打印堆栈；退出码 2（账号状态不明）。"""
+
+    def interrupted(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(confirm, "run", interrupted)
+    assert confirm.main(["--email", "user0@example.test"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("error: interrupted") and captured.err.count("\n") == 1
 
 
 # ---------- 集成测试（真实本地 Supabase） ----------
