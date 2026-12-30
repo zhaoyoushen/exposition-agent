@@ -16,6 +16,9 @@ import {
   listDeleted,
   listItems,
   readAudio,
+  replaceCard,
+  replaceWithText,
+  saveCard,
   saveRecording,
   retryTranscription,
   saveText,
@@ -62,6 +65,17 @@ class FakeApi implements SyncApi {
     this.transcribeCalls += 1;
     if (typeof this.transcript !== "string") throw this.transcript;
     return this.transcript;
+  }
+  cardText: string | SyncError = "Lena Vogt";
+  /** 识别请求在路上时做的事（例如用户点了“重拍”）。 */
+  duringCard: (() => Promise<unknown>) | null = null;
+  cardCalls = 0;
+  async recognizeCard(_conversation: string, photo: Blob) {
+    this.cardCalls += 1;
+    expect(photo.type).toBe("image/jpeg");
+    await this.duringCard?.();
+    if (typeof this.cardText !== "string") throw this.cardText;
+    return this.cardText;
   }
   async submit(
     _conversation: string,
@@ -183,6 +197,115 @@ describe("存下和上传", () => {
     expect(api.submits.filter((s) => s.id === second.id)).toHaveLength(1); // 没有重发
     expect(await listItems(ALICE)).toEqual([]);
     void item;
+  });
+});
+
+describe("名片（EA-09）", () => {
+  const photo = (text = "photo") => new Blob([text], { type: "image/jpeg" });
+
+  it("识别成功：同一事务写回文字、删照片，再带组编号提交", async () => {
+    const card = await saveCard(context(), photo(), T0);
+    expect(card.captureGroupId).toMatch(/^[0-9a-f-]{36}$/);
+    const spoken = await saveText(
+      { ...context(), captureGroupId: card.captureGroupId },
+      "要 500 个",
+      T0 + 1,
+    );
+    expect(spoken.captureGroupId).toBe(card.captureGroupId);
+    const api = new FakeApi();
+    api.submitError = { status: 503 };
+    const sync = engine(api, { now: T0 + 2 });
+    await sync.run();
+    const after = await getItem(card.id);
+    expect(after).toMatchObject({ text: "Lena Vogt", chunkCount: 0 });
+    expect(await readAudio(after!)).toBeNull();
+    api.submitError = null;
+    await sync.run({ manual: true });
+    expect(api.cardCalls).toBe(1);
+    expect(api.transcribeCalls).toBe(0);
+    expect(api.stored.get(card.id)).toBe("Lena Vogt");
+    expect(await listItems(ALICE)).toEqual([]);
+  });
+
+  it("补充给已有客户的名片不带组编号", async () => {
+    const target = { kind: "lead", leadId: "l", conversationId: "c", leadName: null } as const;
+    expect((await saveCard({ ...context(), target }, photo(), T0)).captureGroupId).toBeNull();
+  });
+
+  it.each([
+    [{ status: 422, code: "CARD_NO_TEXT" }, "no_speech"],
+    [{ status: 422, code: "CARD_RECOGNITION_NOT_CONFIGURED" }, "not_configured"],
+    [{ status: 413, code: "HTTP_413" }, "failed"],
+    ["  ", "no_speech"],
+  ] as const)("再试也没用的失败 %j：照片保留，等用户处理", async (result, reason) => {
+    const card = await saveCard(context(), photo(), T0);
+    const api = new FakeApi();
+    api.cardText = result;
+    await engine(api, { now: T0 }).run();
+    const after = await getItem(card.id);
+    expect(after).toMatchObject({ state: "transcribe_failed", transcribeFailure: reason });
+    expect(await readAudio(after!)).not.toBeNull();
+    expect(api.submits).toEqual([]);
+  });
+
+  it("暂时失败（超时、服务不可用）：照片保留，下一轮自动再试", async () => {
+    const card = await saveCard(context(), photo(), T0);
+    const api = new FakeApi();
+    api.cardText = { status: 503, code: "CARD_RECOGNITION_TIMEOUT" };
+    const sync = engine(api, { now: T0 });
+    await sync.run();
+    expect(await getItem(card.id)).toMatchObject({ state: "saved", attempts: 1, text: null });
+    api.cardText = "Lena Vogt";
+    await sync.run({ manual: true });
+    expect(await listItems(ALICE)).toEqual([]);
+  });
+
+  it("重拍：换新编号，旧照片同时删掉；组、目标、首次保存时间不变", async () => {
+    const old = await saveCard(context(), photo("old"), T0);
+    const next = await replaceCard(old, photo("new"));
+    expect(next.id).not.toBe(old.id);
+    expect(next).toMatchObject({
+      captureGroupId: old.captureGroupId,
+      firstSavedAt: old.firstSavedAt,
+      target: old.target,
+    });
+    expect((await listItems(ALICE)).map((item) => item.id)).toEqual([next.id]);
+    expect(await (await readAudio(next))!.text()).toBe("new");
+    expect(await readAudio(old)).toBeNull();
+  });
+
+  it("识别途中重拍：旧照片的结果不提交，新照片照常识别", async () => {
+    const old = await saveCard(context(), photo("old"), T0);
+    const api = new FakeApi();
+    api.duringCard = () => replaceCard(old, photo("new"));
+    const sync = engine(api, { now: T0 });
+    await sync.run();
+    expect(api.submits).toEqual([]);
+    api.duringCard = null;
+    const [next] = await listItems(ALICE);
+    await sync.run();
+    expect(api.submits.map((item) => item.id)).toEqual([next.id]);
+  });
+
+  it("重拍时旧的已经识别出文字：旧的留着，新照片也存下，不丢内容", async () => {
+    const old = await saveCard(context(), photo(), T0);
+    const api = new FakeApi();
+    api.submitError = { status: 503 };
+    await engine(api, { now: T0 }).run();
+    const next = await replaceCard(old, photo("new"));
+    expect((await listItems(ALICE)).map((item) => item.id).sort()).toEqual(
+      [old.id, next.id].sort(),
+    );
+  });
+
+  it("手动填写：文字代替照片，仍在同一组", async () => {
+    const card = await saveCard(context(), photo(), T0);
+    expect(await replaceWithText(card.id, "Lena")).toMatchObject({
+      captureKind: "text",
+      captureGroupId: card.captureGroupId,
+      chunkCount: 0,
+    });
+    expect(await readAudio(card)).toBeNull();
   });
 });
 
@@ -925,6 +1048,66 @@ describe("429 只表示等一会儿", () => {
     }
     expect(await readAudio(failed!)).not.toBeNull();
   });
+
+  const card = (at = T0) => saveCard(context(), new Blob(["photo"], { type: "image/jpeg" }), at);
+
+  it("名片收到 429：内容原样，标签“在手机上”；等满后再试，成功后不再算等待", async () => {
+    const item = await card();
+    const api = new FakeApi();
+    api.cardText = { ...LIMITED, retryAfter: 40 };
+    const clock = { now: T0 };
+    const sync = engine(api, clock);
+    expect(sync.waitingAfterLimit()).toBe(false);
+    await sync.run();
+    expect(await getItem(item.id)).toEqual(item);
+    expect(syncRow(item, { now: T0, online: true, inFlight: null }).chip.text).toBe("在手机上");
+    expect(sync.waitingAfterLimit()).toBe(true);
+    await sync.run();
+    expect(api.cardCalls).toBe(1);
+    api.cardText = "Lena Vogt";
+    clock.now += 40_000;
+    expect(sync.waitingAfterLimit()).toBe(true);
+    await sync.run();
+    expect(await getItem(item.id)).toBeNull();
+    expect(sync.waitingAfterLimit()).toBe(false);
+  });
+
+  it("名片到期补传收到 429：照片不删，等满后再试", async () => {
+    const item = await card();
+    const api = new FakeApi();
+    api.cardText = { ...LIMITED, retryAfter: 40 };
+    const clock = { now: T0 + 7 * DAY_MS };
+    const sync = engine(api, clock);
+    await sync.run();
+    const waiting = await getItem(item.id);
+    expect(waiting).toMatchObject({ expiry: "waiting", state: "saved", attempts: 0 });
+    expect(await readAudio(waiting!)).not.toBeNull();
+    api.cardText = "Lena Vogt";
+    clock.now += 40_000;
+    await sync.run();
+    expect(await getItem(item.id)).toBeNull();
+    expect(await listDeleted(ALICE, clock.now)).toEqual([]);
+  });
+
+  it.each(["CARD_NO_TEXT", "CARD_RECOGNITION_NOT_CONFIGURED", "CARD_IMAGE_TOO_LARGE"])(
+    "等待期间点“重新识别”（原来是 %s）：不发请求，回到原来的失败状态",
+    async (code) => {
+      const item = await card();
+      const api = new FakeApi();
+      api.cardText = { status: 422, code };
+      const sync = engine(api, { now: T0 });
+      await sync.run();
+      const failed = await getItem(item.id);
+      expect(failed?.state).toBe("transcribe_failed");
+      await saveText(context(), "让这个账号收到 429 的一条", T0);
+      api.submitError = { ...LIMITED, retryAfter: 40 };
+      await sync.run();
+      await retryTranscription(item.id);
+      await sync.run();
+      expect(api.cardCalls).toBe(1);
+      expect(await getItem(item.id)).toEqual(failed);
+    },
+  );
 
   it("读 /me 收到 429：到期的内容不删，等满后照常补传", async () => {
     const item = await saveText(context(), "x", T0);

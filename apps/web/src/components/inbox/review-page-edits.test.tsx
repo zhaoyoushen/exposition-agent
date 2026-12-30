@@ -385,3 +385,92 @@ it("离开面板开着时读到这条已经被处理：面板关掉，文字只�
   expectLocked(EDITED);
   expect(reloadPrompts()).toBe(true);
 });
+
+describe("一起记的录音和名片（EA-09）", () => {
+  const VOICE = { id: "record-1", content: ORIGINAL, capture_kind: "voice" };
+  const CARD = { id: "record-2", content: "Lena Vogt", capture_kind: "card" };
+  const list = (...records: object[]): Read => ({
+    body: {
+      review: records.map((record) => ({
+        original_content: "",
+        capture_group_id: "group-1",
+        captured_at: "2026-03-12T08:58:00Z",
+        is_mine: true,
+        resolution: "needs_selection",
+        ...record,
+      })),
+      exhibition_timezone: "Europe/Berlin",
+    },
+  });
+  const open = async () => {
+    const user = userEvent.setup();
+    const page = () => <ReviewPage messageId="record-1" fromNotes={false} />;
+    const view = render(page());
+    await screen.findByRole("heading", { name: "核对文字" });
+    const foreground = async (count: number) => {
+      shell = { ...shell, current: { id: "fair-1" } };
+      view.rerender(page());
+      await vi.waitFor(() => expect(readCount()).toBe(count));
+      await act(async () => {});
+    };
+    return { user, foreground };
+  };
+  const field = (name: string) => screen.queryByLabelText<HTMLTextAreaElement>(name);
+  const card = () => field("名片上识别出的文字");
+
+  it("只改名片那一条也算改过：刷新提示；改回原值就不提示", async () => {
+    answer({ reads: [list(VOICE, CARD)] });
+    const { user } = await open();
+    expect(reloadPrompts()).toBe(false);
+    await user.type(card()!, "!");
+    expect(reloadPrompts()).toBe(true);
+    await user.type(card()!, "{Backspace}");
+    expect(reloadPrompts()).toBe(false);
+  });
+
+  it("改录音文字时名片刚到：改过的还在，只提交打开时的那一条", async () => {
+    const sent = answer({ reads: [list(VOICE), list(VOICE, CARD)], submits: [{ records: [] }] });
+    const { user, foreground } = await open();
+    await user.type(field("记录文字")!, "!");
+    await foreground(2);
+    expect(field("记录文字")!.value).toBe(`${ORIGINAL}!`);
+    expect(card()).toBeNull();
+    await user.click(button("文字没问题，开始整理"));
+    expect(sent[0].records).toHaveLength(1);
+    expect(sent[0].records[0].content).toBe(`${ORIGINAL}!`);
+    // 名片和这一条是一组，不是下一条。
+    expect(replace).toHaveBeenCalledWith("/inbox");
+  });
+
+  it("没改过时名片刚到：换成两条的一组", async () => {
+    answer({ reads: [list(VOICE), list(VOICE, CARD)] });
+    const { foreground } = await open();
+    await foreground(2);
+    expect(field("录音转写的文字")!.value).toBe(ORIGINAL);
+    expect(card()!.value).toBe("Lena Vogt");
+  });
+
+  it("改过这一项后换到下一项：显示下一项，不留着上一项的表单", async () => {
+    const other = { ...CARD, id: "record-3", content: "下一项", capture_group_id: "group-2" };
+    answer({ reads: [list(VOICE, other)] });
+    const user = userEvent.setup();
+    const view = render(<ReviewPage messageId="record-1" fromNotes={false} />);
+    await user.type(await screen.findByLabelText("记录文字"), "!");
+    view.rerender(<ReviewPage messageId="record-3" fromNotes={false} />);
+    await vi.waitFor(() => expect(card()?.value).toBe("下一项"));
+    expect(field("记录文字")).toBeNull();
+    expect(reloadPrompts()).toBe(false);
+  });
+
+  it("改过名片文字，其中一条已经被处理：两条都只读留着，不能提交", async () => {
+    answer({ reads: [list(VOICE, CARD), list(VOICE)] });
+    const { user, foreground } = await open();
+    await user.type(card()!, "!");
+    await foreground(2);
+    expect(screen.getByText("这条记录已经处理过了")).toBeTruthy();
+    expect(card()!.value).toBe("Lena Vogt!");
+    expect(card()!.readOnly && field("录音转写的文字")!.readOnly).toBe(true);
+    expect(screen.queryByRole("button", { name: "文字没问题，开始整理" })).toBeNull();
+    expect(reloadPrompts()).toBe(true);
+  });
+});

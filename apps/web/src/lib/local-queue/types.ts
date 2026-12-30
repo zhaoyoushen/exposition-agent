@@ -16,10 +16,13 @@ export type CaptureKind = "voice" | "text" | "card";
  * 叠加在上面的标记（`blocked`、`expiry`），因为它们各有独立的进入和退出规则。
  * - recording：只有边录边写的引擎（Chromium）有，第一块写进去后到“说完了”之前；
  * - saved：存下了、等上传（含上传暂时失败、还会再试）；
- * - transcribe_failed：转写明确失败或没认出文字，录音还在，等用户“重新转写”或“改为打字”；
+ * - transcribe_failed：转写或名片识别明确失败、没认出文字；录音或照片还在，等用户处理
+ *   （录音“重新转写”“改为打字”，名片“重拍”“手动填写”）；
  * - rejected：服务器明确拒绝（epoch 以外的 4xx），标“无法上传”，不再自动试。
  */
 export type ItemState = "recording" | "saved" | "transcribe_failed" | "rejected";
+
+export type TranscribeFailure = "no_speech" | "failed" | "not_configured";
 
 /** 新记的进待处理；在客户详情里“补充一条”的直接进这位客户的会话（PO Q4）。 */
 export type ItemTarget =
@@ -51,11 +54,14 @@ export type LocalItem = {
   text: string | null;
   durationMs: number | null;
   mime: string | null;
-  /** 录音二进制分成几块（每块一条 `chunks` 记录）；0 = 没有二进制（打字，或录音已转写删除）。 */
+  /** 录音或照片的二进制分成几块（每块一条 `chunks` 记录）；0 = 没有二进制（打字，或录音已转写删除）。 */
   chunkCount: number;
   state: ItemState;
-  /** 转写失败的原因；点了“重新转写”后（`state` 回到 saved）仍留着上一次的，得到文字才清掉。 */
-  transcribeFailure: "no_speech" | "failed" | null;
+  /**
+   * 转写或识别失败的原因。no_speech：没认出文字（录音、名片都用）；not_configured：服务器没有配置名片识别。
+   * 点了“重新转写”“重新识别”后（`state` 回到 saved）仍留着上一次的，得到文字才清掉。
+   */
+  transcribeFailure: TranscribeFailure | null;
   blocked: Blocked | null;
   rejectReason: RejectReason | null;
   /** 发出提交请求之前写 true；途中被关掉时，下次打开先按编号查回执（提案 §4.3）。 */
@@ -92,6 +98,8 @@ export type CaptureContext = {
   exhibitionId: string;
   exhibitionTimeZone: string;
   target: ItemTarget;
+  /** 和一张名片一起记的（06-02 的两个按钮）：同一组，默认同一位客户。 */
+  captureGroupId?: string | null;
 };
 
 /** 一个账号在这台手机上的数量（ea08b 第 1 点“待上传状态可订阅”）。 */

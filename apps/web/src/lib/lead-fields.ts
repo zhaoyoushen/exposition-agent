@@ -1,3 +1,5 @@
+import type { CardConflict } from "./card-conflicts";
+
 /** 与后端 LeadFieldsV1 对应的固定表单；空白提交为 null，不能把未知变成猜测值。 */
 export const leadFields = [
   ["company", "公司"],
@@ -59,6 +61,10 @@ export type Draft = {
   updated_by_name?: string | null;
   updated_at?: string | null;
   split_prompt?: SplitPrompt | null;
+  /** 名片和口述不一致的项（EA-09）；没有时是空数组，旧服务器没有这一项。 */
+  source_conflicts?: CardConflict[];
+  /** 名片上因为备注放不下而没写进去的项（职位、地址、网站）。 */
+  omitted_notes?: string[];
 };
 
 /** 一条记录的整理状态（服务器读取时推导，EA-05/06）：已整理 / 整理中 / 整理失败。 */

@@ -19,6 +19,7 @@ from openrouter import sdkconfiguration  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.modules.capture.application.contracts import TranscriptionFailed  # noqa: E402
 from app.modules.capture.infrastructure import dashscope_fun_asr, transcriber  # noqa: E402
+from app.modules.leads.application.card_contracts import CardExtractionInput  # noqa: E402
 from app.modules.leads.application.contracts import (  # noqa: E402
     ExtractionFailed,
     ExtractionInput,
@@ -43,6 +44,14 @@ def main(port: int, provider: str) -> None:
         )
         try:
             return {"result": (await app.state.extractor.extract(source)).fields.contact_name}
+        except ExtractionFailed as error:
+            return {"error": str(error)}
+
+    @app.post("/probe/extract-card")
+    async def extract_card():
+        source = CardExtractionInput.build("Lena Vogt", "", {})
+        try:
+            return {"result": (await app.state.extractor.extract_card(source)).card.contact_name}
         except ExtractionFailed as error:
             return {"error": str(error)}
 

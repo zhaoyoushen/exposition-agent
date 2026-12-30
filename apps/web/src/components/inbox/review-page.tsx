@@ -11,6 +11,9 @@
  * 查到已处理按成功；确认没处理显示“没提交成功，请再试一次”，再提交复用同一个编号；查询也失败显示
  * “没能确认是否提交成功”，主按钮“重新确认”只再查一次、不重新提交。文字一直保留在页面上。
  *
+ * 一起记的录音（或打字）和名片是一项（EA-09）：每条一个文字框，一个归属，一起提交。
+ * 另一半已经先分给客户时，后到的这一半默认选同一位客户，按钮是“确认归属”，仍要用户点（25-09）。
+ *
  * 改过的文字不能悄悄丢掉（states.md §2，Designer 2026-12-25）：
  * - 表单打开以后就一直挂着（一卸载，`useState` 里的文字就没了）。回到前台时重新读取是后台刷新：失败了
  *   什么都不变，下次回到前台再读；读到这条已经不在列表里、而文字改过，留着表单（只读，可以复制）。
@@ -18,6 +21,8 @@
  *   内容可能交不上去。确认没处理后可以再改；改过再提交换新编号，因为服务器把同编号的重发当重放，
  *   旧编号万一后来生效，新文字不会写入却返回成功。
  * - 读取回答 200 但列表读不懂，按读取失败处理：不能当成“列表里没有这一条”。
+ * - 同组的几条里改过任何一条都算改过。这时重新读取发现组变了（另一半刚到，或其中一条已经处理），
+ *   表单仍是打开时的那几条；没改过才换成新的一组。
  * - 文字改过、只在这一页上时，离开要先问（`useBackGuard`，用法同 `draft-review.tsx`）：浏览器后退、
  *   “稍后”和返回条打开同一个面板；刷新、关标签页由浏览器自己提示。
  *
@@ -32,18 +37,21 @@ import {
   useState,
   type MouseEvent,
   type Ref,
+  type RefObject,
 } from "react";
 import { withoutRefresh } from "@/lib/failure-text";
 import { setFlashNotice } from "@/lib/flash-notice";
 import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { formatShortTime } from "@/lib/lead-title";
-import { KIND_LABEL } from "@/lib/local-queue/labels";
+import { kindsLabel } from "@/lib/local-queue/labels";
 import {
+  groupRecords,
   loadNotes,
   loadPending,
   submitReview,
   type PendingRecord,
   type ReviewTarget,
+  type SuggestedCustomer,
 } from "@/lib/pending-api";
 import { readFailureText } from "@/lib/request-failure";
 import { checkReceipt, createSubmission, submitWithReceipt } from "@/lib/submission";
@@ -113,6 +121,8 @@ function readableRecords(list: unknown): PendingRecord[] {
   return list as PendingRecord[];
 }
 
+const idsOf = (records: PendingRecord[]) => records.map((item) => item.id).join();
+
 export function ReviewPage({
   messageId,
   fromNotes,
@@ -129,10 +139,12 @@ export function ReviewPage({
   const [attempt, setAttempt] = useState(0);
   // 打开过的这一条：之后的重新读取失败或读不到它，表单都用它继续挂着。
   const [opened, setOpened] = useState<{
-    record: PendingRecord;
+    records: PendingRecord[];
     exhibitionId: string;
     position: string;
   } | null>(null);
+  // 表单里有改过的文字，或正在等提交结果：组变了也不能换掉表单。
+  const hold = useRef(false);
 
   useEffect(() => {
     if (!current) return;
@@ -150,13 +162,22 @@ export function ReviewPage({
         setRecords(list);
         setZone(tz);
         setLoadFailure(null);
-        const at = list.findIndex((item) => item.id === messageId);
-        if (at >= 0)
-          setOpened({
-            record: list[at],
-            exhibitionId: current.id,
-            position: `${at + 1} / ${list.length}`,
-          });
+        const groups = groupRecords(list);
+        const at = groups.findIndex((group) => group.some((item) => item.id === messageId));
+        if (at < 0) return;
+        const latest = {
+          records: groups[at],
+          exhibitionId: current.id,
+          position: `${at + 1} / ${groups.length}`,
+        };
+        // `hold` 只管正开着的这一项；换到下一项时，上一项留下的值不算。
+        setOpened((old) =>
+          hold.current &&
+          old?.records.some((item) => item.id === messageId) &&
+          idsOf(old.records) !== idsOf(latest.records)
+            ? old
+            : latest,
+        );
       })
       .catch((error: unknown) => active && setLoadFailure(readFailureText(error)));
     return () => {
@@ -164,7 +185,7 @@ export function ReviewPage({
     };
   }, [current, fromNotes, messageId, attempt]);
 
-  if (!opened || opened.record.id !== messageId) {
+  if (!opened || !opened.records.some((item) => item.id === messageId)) {
     if (loadFailure)
       return (
         <div role="alert">
@@ -183,28 +204,28 @@ export function ReviewPage({
       );
     return <AlreadyProcessed />;
   }
-  const { record, exhibitionId, position } = opened;
-  const list = records ?? [];
-  const index = list.findIndex((item) => item.id === messageId);
-  const next = fromNotes ? null : (list[index + 1] ?? list[0]);
+  const { records: group, exhibitionId, position } = opened;
+  const groups = groupRecords(records ?? []);
+  const index = groups.findIndex((items) => items.some((item) => item.id === messageId));
+  const following = fromNotes ? undefined : (groups[index + 1] ?? groups[0]);
+  // 同组的另一半可能刚到：它和这一项还是同一组，不算下一条。
+  const next = following?.some((item) => group.some(({ id }) => id === item.id))
+    ? undefined
+    : following;
   return (
     <ReviewForm
-      key={record.id}
-      record={record}
+      key={idsOf(group)}
+      records={group}
       position={fromNotes ? null : position}
       zone={zone}
       exhibitionId={exhibitionId}
       account={me?.user_id}
       fromNotes={fromNotes}
-      gone={index < 0}
+      // 组里少了任何一条都算：剩下的不能再按原来这一组提交。
+      gone={group.some((item) => !(records ?? []).some(({ id }) => id === item.id))}
+      holdRef={hold}
       backBarRef={backBarRef}
-      doneHref={
-        next && next.id !== record.id
-          ? `/inbox/review/${next.id}`
-          : fromNotes
-            ? "/inbox/notes"
-            : "/inbox"
-      }
+      doneHref={next ? `/inbox/review/${next[0].id}` : fromNotes ? "/inbox/notes" : "/inbox"}
     />
   );
 }
@@ -221,33 +242,46 @@ function AlreadyProcessed() {
 }
 
 function ReviewForm({
-  record,
+  records,
   position,
   zone,
   exhibitionId,
   account,
   fromNotes,
   gone,
+  holdRef,
   backBarRef,
   doneHref,
 }: {
-  record: PendingRecord;
+  records: PendingRecord[];
   position: string | null;
   zone?: string;
   exhibitionId: string;
   /** 打开这一页时登录的账号：提交时核对，别的标签页换了账号就不发（D1）。 */
   account?: string;
   fromNotes: boolean;
-  /** 最近一次读取成功，但这条已经不在列表里。 */
+  /** 最近一次读取成功，但这一组里有一条已经不在列表里。 */
   gone: boolean;
+  /** 告诉外面这个表单现在能不能换掉。 */
+  holdRef: RefObject<boolean>;
   backBarRef?: Ref<BackBarHandler>;
   /** 提交成功后去哪里：下一条，没有下一条时回列表。 */
   doneHref: string;
 }) {
   const router = useRouter();
-  const [text, setText] = useState(record.content);
-  const [choice, setChoice] = useState<Choice>(fromNotes ? "note" : "new");
-  const [customer, setCustomer] = useState<ChosenCustomer | null>(null);
+  const record = records[0];
+  const [texts, setTexts] = useState(() => records.map((item) => item.content));
+  const suggested =
+    (fromNotes ? null : records.find((item) => item.suggested_customer)?.suggested_customer) ??
+    null;
+  const [choice, setChoice] = useState<Choice>(fromNotes ? "note" : suggested ? "existing" : "new");
+  const [customer, setCustomer] = useState<ChosenCustomer | null>(
+    suggested && {
+      leadId: suggested.lead_id,
+      contactName: suggested.contact_name,
+      company: suggested.company,
+    },
+  );
   const [picking, setPicking] = useState(false);
   const [missingCustomer, setMissingCustomer] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
@@ -256,15 +290,20 @@ function ReviewForm({
   const [newLeadId] = useState(() => crypto.randomUUID());
   // 当前编号发出去的是哪一版（文字 + 归属）。
   const sentVersion = useRef<string | null>(null);
-  const check = checkRecordText(text);
-  const over = !check.ok && check.reason === "too_long" ? check.over : 0;
+  const valid = texts.every((text) => checkRecordText(text).ok);
+  const hasCard = records.some((item) => item.capture_kind === "card");
+  // 只有一条录音或打字时照旧，不加小标题。
+  const titled = hasCard || records.length > 1;
   const busy = outcome.kind === "submitting" || outcome.kind === "checking";
   const unknown = outcome.kind === "unknown";
   // 正在提交、正在确认、没能确认时，列表里没有它多半就是这次提交生效了：等提交自己的结果，不抢先说。
   const processed = gone && !busy && !unknown;
-  const edited = text !== record.content;
+  const edited = texts.some((text, i) => text !== records[i].content);
   // 有改过的文字就不让应用自己换页去带用户回没存成的录音。用 `edited`：已经处理过了的只读文字也只剩这一份。
   useKeepPage(edited);
+  useEffect(() => {
+    holdRef.current = edited || busy || unknown;
+  }, [holdRef, edited, busy, unknown]);
   // 改过的文字只在这一页上。提交中、没能确认、确认中都一样：守卫不跟着结果开关，
   // 不然每次切换都要在历史里放一条、退一条，正好和提交成功后的跳转撞上。
   const guarded = edited && !processed;
@@ -324,19 +363,24 @@ function ReviewForm({
   }
 
   async function submit() {
-    if (busy || !check.ok) return;
+    if (busy || !valid) return;
     const chosen = target();
     if (!chosen) {
       setMissingCustomer(true);
       document.getElementById("choice-existing")?.focus();
       return;
     }
-    const version = JSON.stringify([text, chosen]);
+    const version = JSON.stringify([texts, chosen]);
     if (sentVersion.current !== null && sentVersion.current !== version) submission.finish();
     sentVersion.current = version;
     setOutcome({ kind: "submitting" });
     const result = await submitWithReceipt(submission, (id) =>
-      submitReview(id, { id: record.id, content: text }, chosen, account),
+      submitReview(
+        id,
+        records.map((item, i) => ({ id: item.id, content: texts[i] })),
+        chosen,
+        account,
+      ),
     );
     if (result.status === "succeeded" || result.status === "confirmed") return done();
     if (result.status === "rejected")
@@ -367,7 +411,9 @@ function ReviewForm({
           ? "重新确认"
           : outcome.kind === "not_done"
             ? "再提交一次"
-            : "文字没问题，开始整理";
+            : suggested
+              ? "确认归属"
+              : "文字没问题，开始整理";
 
   return (
     <>
@@ -377,7 +423,8 @@ function ReviewForm({
           {position ? <span className="text-meta text-muted">{position}</span> : null}
         </div>
         <p className="m-0 text-meta text-muted">
-          {formatShortTime(record.captured_at, zone)} · {KIND_LABEL[record.capture_kind]}
+          {formatShortTime(record.captured_at, zone)} ·{" "}
+          {kindsLabel(records.map((item) => item.capture_kind))}
           {record.created_by_name ? ` · 录入人 ${record.created_by_name}` : null}
         </p>
         {processed ? (
@@ -397,32 +444,30 @@ function ReviewForm({
             {outcome.reason}改过的文字还在这一页。
           </Banner>
         ) : null}
-        <label htmlFor="review-text" className="sr-only">
-          记录文字
-        </label>
-        <textarea
-          id="review-text"
-          value={text}
-          // 只读而不是禁用或 inert：文字还能选中、复制。
-          readOnly={locked}
-          onChange={(event) => setText(event.target.value)}
-          rows={8}
-          className="w-full rounded-md border border-line-strong bg-surface p-3 text-body text-ink"
-        />
-        <div className="flex items-center justify-between text-meta">
-          <span className="text-muted">识别有误直接改。改好后 AI 才开始整理。</span>
-          <span className={cx("font-num tabular-nums", over ? "text-alert-ink" : "text-muted")}>
-            {textLength(text)} 字
+        {suggested ? <SuggestionNote record={record} suggested={suggested} zone={zone} /> : null}
+        {records.map((item, i) => (
+          <RecordText
+            key={item.id}
+            record={item}
+            id={i === 0 ? "review-text" : `review-text-${i}`}
+            titled={titled}
+            text={texts[i]}
+            locked={locked}
+            onChange={(value) => setTexts((all) => all.map((old, j) => (j === i ? value : old)))}
+          />
+        ))}
+
+        <div className="flex items-center justify-between gap-2 text-meta">
+          <span className="text-muted">
+            识别有误直接改。改好后 AI 才开始整理。
+            {hasCard ? "名片照片识别后已删除，这里只有文字。" : null}
           </span>
+          {titled ? null : (
+            <span className={cx("font-num tabular-nums", valid ? "text-muted" : "text-alert-ink")}>
+              {textLength(texts[0])} 字
+            </span>
+          )}
         </div>
-        {over ? (
-          <p role="alert" className="m-0 text-meta text-alert-ink">
-            {overLimitMessage(over)}
-          </p>
-        ) : null}
-        {edited ? (
-          <OriginalText original={record.original_content} id={`review-original-${record.id}`} />
-        ) : null}
 
         {/* 锁住时用 inert：不能聚焦和操作，但保持原来的对比度（同展会表单、公司背景页）。 */}
         <fieldset
@@ -504,7 +549,7 @@ function ReviewForm({
             <Button
               size="lg"
               loading={busy}
-              disabled={!check.ok}
+              disabled={!valid}
               onClick={() => void (unknown ? recheck() : submit())}
               className="whitespace-nowrap"
             >
@@ -530,6 +575,89 @@ function ReviewForm({
         onLeave={() => leave("/inbox")}
       />
     </>
+  );
+}
+
+const TEXT_TITLE: Record<PendingRecord["capture_kind"], string> = {
+  voice: "录音转写的文字",
+  text: "打字的内容",
+  card: "名片上识别出的文字",
+};
+
+const THIS_RECORD: Record<PendingRecord["capture_kind"], string> = {
+  voice: "这段录音",
+  text: "这条打字记录",
+  card: "这张名片",
+};
+const OTHER_RECORD: Record<PendingRecord["capture_kind"], string> = {
+  voice: "录音",
+  text: "打字记录",
+  card: "名片",
+};
+
+/** 同组后到（25-09）：说明为什么已经选好了客户。 */
+function SuggestionNote({
+  record,
+  suggested,
+  zone,
+}: {
+  record: PendingRecord;
+  suggested: SuggestedCustomer;
+  zone?: string;
+}) {
+  const name = suggested.contact_name || suggested.company || "这位客户";
+  // 同一天只写“10:14”；补录或跨过午夜时带上日期，不然会看错是哪天。
+  const [day, clock] = formatShortTime(suggested.captured_at, zone).split(" ");
+  const sameDay = formatShortTime(record.captured_at, zone).startsWith(`${day} `);
+  return (
+    <p className="m-0 rounded-md border-l-4 border-flow bg-flow-tint px-3.5 py-3 text-body text-flow-ink [overflow-wrap:anywhere]">
+      {THIS_RECORD[record.capture_kind]}和 {sameDay ? clock : `${day} ${clock}`} 的
+      {OTHER_RECORD[suggested.capture_kind]}是一起拍的，默认补充给 {name}。
+    </p>
+  );
+}
+
+/** 一条记录的文字框；`titled` 时标题写清来源（25-07、25-08）。 */
+function RecordText({
+  record,
+  id,
+  titled,
+  text,
+  locked,
+  onChange,
+}: {
+  record: PendingRecord;
+  id: string;
+  titled: boolean;
+  text: string;
+  locked: boolean;
+  onChange: (value: string) => void;
+}) {
+  const check = checkRecordText(text);
+  const over = !check.ok && check.reason === "too_long" ? check.over : 0;
+  return (
+    <div className="grid gap-1.5">
+      <label htmlFor={id} className={titled ? "text-body font-semibold text-ink" : "sr-only"}>
+        {titled ? TEXT_TITLE[record.capture_kind] : "记录文字"}
+      </label>
+      <textarea
+        id={id}
+        value={text}
+        // 只读而不是禁用或 inert：文字还能选中、复制。
+        readOnly={locked}
+        onChange={(event) => onChange(event.target.value)}
+        rows={titled ? 6 : 8}
+        className="w-full rounded-md border border-line-strong bg-surface p-3 text-body text-ink"
+      />
+      {over ? (
+        <p role="alert" className="m-0 text-meta text-alert-ink">
+          {overLimitMessage(over)}
+        </p>
+      ) : null}
+      {text !== record.content ? (
+        <OriginalText original={record.original_content} id={`review-original-${record.id}`} />
+      ) : null}
+    </div>
   );
 }
 

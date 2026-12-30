@@ -16,6 +16,7 @@ vi.mock("../shell/shell-gate", () => ({
     children(fair),
 }));
 vi.mock("./capture-flow", () => ({ CaptureFlow: () => null }));
+vi.mock("./card-capture", () => ({ CardCapture: () => null, CardSavedPage: () => null }));
 vi.mock("@/lib/api-client", async (original) => ({
   ...(await original<typeof import("@/lib/api-client")>()),
   apiRequest: async () => ({ recorded_today: 0, needs_action: 0, confirmed: 0 }),

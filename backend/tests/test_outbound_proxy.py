@@ -26,6 +26,7 @@ import httpx
 import pytest
 from pydantic import SecretStr, ValidationError
 
+from app.modules.leads.application.card_contracts import CardFactsV1
 from app.modules.leads.application.contracts import LeadFieldsV1
 from app.shared.infrastructure.config import Settings
 from app.shared.infrastructure.outbound import OutboundHttp, Purpose
@@ -99,12 +100,21 @@ class Stub(Handler):
         if "groq" in self.path:
             return self.reply(200, {"text": "转写文字"})
         fields = {**dict.fromkeys(LeadFieldsV1.model_fields), "contact_name": "John"}
-        # 摘要的 schema 只有 content；两种请求的提示词不同，用摘要提示词里的字段名区分。
-        # 跟进邮件（EA-10）的 schema 有 paragraphs，另外两种没有。
-        if b"paragraphs" in body:
-            content = json.dumps({"subject": "Hello", "paragraphs": ["Hi."], "used_fields": []})
-        else:
-            content = json.dumps({"content": "摘要"} if b"previous_summary" in body else fields)
+        # 摘要的 schema 只有 content；四种请求的提示词和 schema 不同，用各自独有的字段名区分。
+        if b"previous_summary" in body:
+            fields = {"content": "摘要"}
+        elif b"spoken_job_title" in body:
+            card = dict.fromkeys(CardFactsV1.model_fields)
+            card |= {"contact_name": "Lena Vogt", "emails": [], "phones": []}
+            fields = {
+                "card": card,
+                "spoken_job_title": None,
+                "target_markets": [],
+                "same_fields": [],
+            }
+        elif b"paragraphs" in body:  # 跟进邮件（EA-10）
+            fields = {"subject": "Hello", "paragraphs": ["Hi."], "used_fields": []}
+        content = json.dumps(fields)
         if self.path == "/api/chat":
             return self.reply(
                 200, {"message": {"content": content}, "done": True, "done_reason": "stop"}
@@ -157,7 +167,10 @@ SCENARIOS = [
 
 
 def run_api(directory: Path, ai: str, stt: str, proxied: bool) -> dict:
-    """启动一个 API 进程，依次核对令牌、提取、摘要、写邮件、转写，返回各服务器看到的内容和输出。"""
+    """启动一个 API 进程，依次核对令牌、提取、名片提取、摘要、写邮件、转写。
+
+    返回各服务器看到的内容和进程输出。
+    """
     steps = {}
     with serving(Stub) as stub, serving(Decoy) as decoy:
         with serving(Handler) as probe:  # 只为拿到一个空闲端口
@@ -206,6 +219,7 @@ def run_api(directory: Path, ai: str, stt: str, proxied: bool) -> dict:
                 for step, method, path in (
                     ("token", "GET", "/api/v1/me"),
                     ("extract", "POST", "/probe/extract"),
+                    ("extract_card", "POST", "/probe/extract-card"),
                     ("summarize", "POST", "/probe/summarize"),
                     ("email", "POST", "/probe/email"),
                     ("transcribe", "POST", "/probe/transcribe"),
@@ -257,6 +271,7 @@ def test_proxy_variables_alone_reach_no_proxy(runs, scenario):
     assert_token_check_is_direct(run)
     expected = {
         "extract": "John",
+        "extract_card": "Lena Vogt",
         "summarize": "摘要",
         "email": "Hello",
         "transcribe": "转写文字",
@@ -271,7 +286,7 @@ def test_provider_proxy_applies_to_providers_only(runs, scenario):
     run = runs[scenario]
     assert_token_check_is_direct(run)
     own_server = scenario[0] == "ollama"
-    for step in ("extract", "summarize", "email", "transcribe"):
+    for step in ("extract", "extract_card", "summarize", "email", "transcribe"):
         seen = run["steps"][step]
         if own_server and step != "transcribe":
             assert seen["decoy_connections"] == 0

@@ -47,6 +47,12 @@ function onPop() {
  * 做法：多放一条同一地址的历史记录；后退只退掉它，随即**前进**回来。用前进而不是再放一条：
  * 没有新的点按时由脚本放的记录，浏览器的后退按钮会跳过，连按就真的离开了；前进不增加记录。
  * 结束时把多放的这条退掉，之后一次后退就能离开。
+ *
+ * 用的时候守两条规则（架构师，PR #65 的条件）：
+ * 1. 不要在放开（关闭阻断面板）的同一步里换页面。放开时的 `history.back()` 是异步的，会和换页面撞在一起，
+ *    把用户带离刚打开的那一页。
+ * 2. a page that uses useBackGuard must not open its own blocking panel; the app-level holder
+ *    (unsaved-capture-host.tsx) is the one allowed case, see PR #67
  */
 export function stayOnBack(): () => void {
   holds += 1;

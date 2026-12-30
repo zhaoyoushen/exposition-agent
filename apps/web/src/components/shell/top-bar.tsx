@@ -31,7 +31,8 @@ export function TopBar() {
   const noShows = exhibitions.length === 0;
   const emptyHint = noShows ? "点这里新建展会" : "点这里选择展会";
   return (
-    <header className="sticky top-0 z-10 bg-paper pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-2">
+    // 名片拍完的那一屏（06-02）有自己的返回行，不显示展会条：页面里有 data-own-header 时收起。
+    <header className="group-has-[[data-own-header]]/page:hidden sticky top-0 z-10 bg-paper pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-2">
       <div className="mx-auto flex w-full max-w-xl items-center gap-2 px-4">
         {current ? (
           <button

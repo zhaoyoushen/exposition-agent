@@ -3,6 +3,7 @@
 /**
  * 没存进手机的内容（样稿 08-05；M1 item 184、197）：
  * - 录音：“这段录音没存进手机”面板、从面板进的打字页、放弃的确认；
+ * - 名片照片（样稿 25-22，EA-09）：“这张名片没存进手机”，同一个面板，同样能再存、改为打字、放弃；
  * - 打的字：打字屏，字还在框里、有失败那一行。没有阻断面板，因为字要能接着改；✕ 就是放弃的出口。
  *
  * 同时有几份没存成时一份一份来：先没存成的先显示，存成或放弃以后轮到下一份。
@@ -20,7 +21,13 @@
  */
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { replaceRecording, replaceWithText, saveText } from "@/lib/local-queue/store";
+import {
+  replaceCard,
+  replaceRecording,
+  replaceWithText,
+  saveCard,
+  saveText,
+} from "@/lib/local-queue/store";
 import {
   deleteUnsavedDraft,
   discardUnsaved,
@@ -32,6 +39,7 @@ import {
   usePageInUse,
   useUnsaved,
   type UnsavedCapture,
+  type UnsavedCard,
   type UnsavedRecording,
   type UnsavedSaved,
   type UnsavedText,
@@ -43,7 +51,13 @@ import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
 import { onStay, renewStay, stayOnBack, useBackAttempt } from "../ui/use-stay-on-back";
-import { RecordingView, SAVED_FOR_LEAD_TEXT, SAVED_TEXT, TypingScreen } from "./capture-flow";
+import {
+  CARD_SAVED_FOR_LEAD_TEXT,
+  RecordingView,
+  SAVED_FOR_LEAD_TEXT,
+  SAVED_TEXT,
+  TypingScreen,
+} from "./capture-flow";
 
 /** 换页面后等这么久再看停在哪一页。 */
 const SETTLE_MS = 1000;
@@ -122,6 +136,8 @@ export function UnsavedCaptureHost({ userId }: { userId: string }) {
     <div className="contents font-sans text-body text-ink">
       {mine.kind === "voice" ? (
         <UnsavedRecordingScreen key={keyOf(mine)} capture={mine} />
+      ) : mine.kind === "card" ? (
+        <UnsavedCardScreen key={keyOf(mine)} capture={mine} />
       ) : (
         <UnsavedTextScreen key={keyOf(mine)} capture={mine} />
       )}
@@ -129,11 +145,13 @@ export function UnsavedCaptureHost({ userId }: { userId: string }) {
   );
 }
 
-/** 存成了。采集那一页不在屏幕上时没有人出提示，在这里补上；录音只有一句，文字按打字页原来的那句。 */
+/** 存成了。采集那一页不在屏幕上时没有人出提示，在这里补上；录音只有一句，文字和名片给客户补充时各有原来的那句。 */
 function finishAndTell(capture: UnsavedCapture, done: UnsavedSaved): void {
   if (!finishUnsaved(capture, done)) return;
-  const typedForLead = done.item.captureKind === "text" && capture.context.target.kind === "lead";
-  showFlashNotice(typedForLead ? SAVED_FOR_LEAD_TEXT : SAVED_TEXT);
+  const kind = capture.context.target.kind === "lead" ? done.item.captureKind : null;
+  showFlashNotice(
+    kind === "text" ? SAVED_FOR_LEAD_TEXT : kind === "card" ? CARD_SAVED_FOR_LEAD_TEXT : SAVED_TEXT,
+  );
 }
 
 /** 打的字没存成：字能接着改、能再存。后退和 ✕ 一样，有字先问，只有“放弃”才离开。 */
@@ -157,7 +175,7 @@ function UnsavedTextScreen({ capture }: { capture: UnsavedText }) {
       target={context.target}
       held={{
         failedText: capture.typed,
-        hasRecording: false,
+        stillKept: "",
         save,
         keep: (text) => keepTyped(capture, text),
         leave: () => void discardUnsaved(capture),
@@ -194,7 +212,7 @@ function UnsavedRecordingScreen({ capture }: { capture: UnsavedRecording }) {
         target={context.target}
         held={{
           failedText: capture.typed,
-          hasRecording: true,
+          stillKept: "录音还在。",
           save: saveTyped,
           keep: (text) => keepTyped(capture, text),
           leave: () => {
@@ -211,6 +229,7 @@ function UnsavedRecordingScreen({ capture }: { capture: UnsavedRecording }) {
       elapsed={capture.durationMs}
     >
       <WriteFailedSheet
+        copy={RECORDING_COPY}
         onSaveAgain={saveAgain}
         onType={() => setTyping(true)}
         onGiveUp={() => void discardUnsaved(capture)}
@@ -219,11 +238,89 @@ function UnsavedRecordingScreen({ capture }: { capture: UnsavedRecording }) {
   );
 }
 
+/** 名片照片没存成（25-22）。没有自己的背景：面板下面就是拍名片的那一页。 */
+function UnsavedCardScreen({ capture }: { capture: UnsavedCard }) {
+  const queue = useDeviceQueue();
+  const [typing, setTyping] = useState(() => capture.typed !== null);
+  const { context, photo, replace, textReplacesId, firstSavedAt } = capture;
+
+  /** 文字写进手机之后才放掉照片；写入失败会抛出，照片原样留着。 */
+  async function saveTyped(text: string) {
+    if (textReplacesId) {
+      await replaceWithText(textReplacesId, text);
+      finishUnsaved(capture, null);
+    } else {
+      const item = await saveText(context, text);
+      finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
+    }
+    queue.kick();
+  }
+
+  async function saveAgain() {
+    const item = replace
+      ? await replaceCard(replace, photo)
+      : await saveCard(context, photo, firstSavedAt);
+    finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
+    queue.kick();
+  }
+
+  if (typing)
+    return (
+      <TypingScreen
+        target={context.target}
+        held={{
+          failedText: capture.typed,
+          stillKept: "照片还在。",
+          save: saveTyped,
+          keep: (text) => keepTyped(capture, text),
+          leave: () => {
+            keepTyped(capture, null);
+            setTyping(false);
+          },
+        }}
+      />
+    );
+  return (
+    <WriteFailedSheet
+      copy={CARD_COPY}
+      onSaveAgain={saveAgain}
+      onType={() => setTyping(true)}
+      onGiveUp={() => void discardUnsaved(capture)}
+    />
+  );
+}
+
+type FailedCopy = {
+  title: string;
+  description: string;
+  giveUp: string;
+  confirmTitle: string;
+  confirmDescription: string;
+};
+
+const RECORDING_COPY: FailedCopy = {
+  title: "这段录音没存进手机",
+  description: "手机存储写入失败，录音还在这一页上。请先别关掉页面。",
+  giveUp: "放弃这段录音",
+  confirmTitle: "放弃这段录音？",
+  confirmDescription: "这段录音会被删除，不能恢复。",
+};
+
+const CARD_COPY: FailedCopy = {
+  title: "这张名片没存进手机",
+  description: "手机存储写入失败，照片还在这一页上。请先别关掉页面。",
+  giveUp: "放弃这张名片",
+  confirmTitle: "放弃这张名片？",
+  confirmDescription: "这张照片会被删除，不能恢复。",
+};
+
 function WriteFailedSheet({
+  copy,
   onSaveAgain,
   onType,
   onGiveUp,
 }: {
+  copy: FailedCopy;
   /** 存成时这个面板随之卸载；失败时抛出，面板留着。 */
   onSaveAgain: () => Promise<void>;
   onType: () => void;
@@ -248,19 +345,15 @@ function WriteFailedSheet({
       open
       busy={saving}
       onClose={keep}
-      title={confirming ? "放弃这段录音？" : "这段录音没存进手机"}
-      description={
-        confirming
-          ? "这段录音会被删除，不能恢复。"
-          : "手机存储写入失败，录音还在这一页上。请先别关掉页面。"
-      }
+      title={confirming ? copy.confirmTitle : copy.title}
+      description={confirming ? copy.confirmDescription : copy.description}
       alert
       hideClose
     >
       {confirming ? (
         <div key="confirm" className="grid gap-2">
           <Button variant="danger-solid" size="lg" block onClick={onGiveUp}>
-            放弃这段录音
+            {copy.giveUp}
           </Button>
           <Button ref={keepRef} variant="secondary" block onClick={keep}>
             先不放弃
@@ -292,7 +385,7 @@ function WriteFailedSheet({
               focusRing,
             )}
           >
-            放弃这段录音
+            {copy.giveUp}
           </button>
         </div>
       )}
