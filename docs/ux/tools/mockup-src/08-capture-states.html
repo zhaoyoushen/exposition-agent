@@ -135,12 +135,13 @@
           <div style="display:grid;gap:8px">
             <button class="btn primary block" type="button">再存一次</button>
             <button class="btn secondary block" type="button">改为打字记下要点</button>
+            <button class="btn text" type="button" style="justify-self:center;min-height:44px;padding:0 12px;font-size:14px;font-weight:400;color:var(--ink-2);text-decoration:underline">放弃这段录音</button>
           </div>
           <p style="font-size:14px;margin:10px 0 0;color:var(--muted)">一直失败时，通常是手机存储满了或浏览器在无痕模式。</p>
         </div>
       </div>
     </div>
-    <p class="frame-caption">出错 · 写入本地失败（EA-08）：这是唯一会真丢数据的时刻，所以用面板拦住，不用一闪而过的提示。“再存一次”用内存里的录音重试。</p>
+    <p class="frame-caption">出错 · 写入本地失败（EA-08）：这是唯一会真丢数据的时刻，所以用面板拦住，不用一闪而过的提示。“再存一次”用内存里的录音重试。2026-12-30 加第三个动作：两个按钮下面一行带下划线的“放弃这段录音”，点了面板就地换成 08-08 的确认。打开时焦点在“再存一次”；后退、Esc 关不掉这个面板。实现里没有“!”图标和最下面那句小字（states.md §1）。</p>
   </div>
 
   <div class="frame-wrap">
@@ -178,5 +179,25 @@
       {{TABBAR:record:0}}
     </div>
     <p class="frame-caption">空状态 · 有展会但没有当前展会（PO 2026-12-22 选择规则 ③、⑤，见 states.md §0）：今天有几个展会同时进行，或者从没打开过任何展会，不自动选。主按钮“选择展会”打开选择展会面板（标题“选择展会”）；次按钮“新建展会”。这是常见状态（多个展馆同期开展、刚加入团队的成员第一次登录）。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      {{CTX:local:1 条未上传}}
+      <div class="scroll" style="opacity:.55"><div style="height:200px;border-radius:22px;background:var(--booth);margin-top:8px"></div></div>
+      <div class="sheet-scrim">
+        <div class="sheet" role="alertdialog" aria-labelledby="gu-t-08">
+          <div class="grab"></div>
+          <h2 id="gu-t-08">放弃这段录音？</h2>
+          <p>这段录音会被删除，不能恢复。</p>
+          <div style="display:grid;gap:8px">
+            <button class="btn danger-solid block" type="button">放弃这段录音</button>
+            <button class="btn secondary block" type="button" style="outline:3px solid var(--flow);outline-offset:3px">先不放弃</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="frame-caption">08-08 写入失败 · 放弃的确认（2026-12-30）：在 08-05 点“放弃这段录音”后，同一个面板就地换内容，不另开一层。焦点在“先不放弃”；Esc、后退、点遮罩都等于“先不放弃”，回到 08-05，绝不算放弃。放弃后回到记录首页，不出提示条；从客户详情开始的录音放弃后留在客户页面。</p>
   </div>
 </div>

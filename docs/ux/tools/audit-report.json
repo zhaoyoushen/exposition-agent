@@ -308,6 +308,17 @@
     "truncated": []
   },
   {
+    "file": "08-capture-states.html",
+    "frame": 8,
+    "viewport": "360x640",
+    "shot": "screenshots/states/08-capture-states-08-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "09-inbox-states.html",
     "frame": 1,
     "viewport": "360x640",
@@ -2798,6 +2809,50 @@
     "truncated": []
   },
   {
+    "file": "25-ea09-card.html",
+    "frame": 25,
+    "viewport": "360x640",
+    "shot": "screenshots/states/25-ea09-card-25-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "25-ea09-card.html",
+    "frame": 26,
+    "viewport": "360x640",
+    "shot": "screenshots/states/25-ea09-card-26-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "25-ea09-card.html",
+    "frame": 27,
+    "viewport": "360x640",
+    "shot": "screenshots/states/25-ea09-card-27-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "25-ea09-card.html",
+    "frame": 28,
+    "viewport": "360x640",
+    "shot": "screenshots/states/25-ea09-card-28-360x640.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
     "file": "26-ea-sec-06-reset-callback.html",
     "frame": 1,
     "viewport": "360x640",
@@ -3363,6 +3418,17 @@
     "frame": 7,
     "viewport": "390x844",
     "shot": "screenshots/states/08-capture-states-07-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "08-capture-states.html",
+    "frame": 8,
+    "viewport": "390x844",
+    "shot": "screenshots/states/08-capture-states-08-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
@@ -5847,6 +5913,50 @@
     "frame": 24,
     "viewport": "390x844",
     "shot": "screenshots/states/25-ea09-card-24-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "25-ea09-card.html",
+    "frame": 25,
+    "viewport": "390x844",
+    "shot": "screenshots/states/25-ea09-card-25-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "25-ea09-card.html",
+    "frame": 26,
+    "viewport": "390x844",
+    "shot": "screenshots/states/25-ea09-card-26-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "25-ea09-card.html",
+    "frame": 27,
+    "viewport": "390x844",
+    "shot": "screenshots/states/25-ea09-card-27-390x844.png",
+    "contrast": [],
+    "touch": [],
+    "overflow": [],
+    "skipped": 0,
+    "truncated": []
+  },
+  {
+    "file": "25-ea09-card.html",
+    "frame": 28,
+    "viewport": "390x844",
+    "shot": "screenshots/states/25-ea09-card-28-390x844.png",
     "contrast": [],
     "touch": [],
     "overflow": [],
