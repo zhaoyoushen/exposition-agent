@@ -1591,6 +1591,131 @@ test("名片冲突：默认选名片，点口述就改字段；看原文标出�
   await expect.poll(() => confirmed).not.toBeNull();
 });
 
+/** 确认过的客户再拍一张名片：确认过的公司和电话是手工改的（QA EA-QA-36）。 */
+const CONFIRMED = {
+  ...FIELDS,
+  company: "Nordlicht Import",
+  contact_details: "lena.vogt@example.com · +49 170 000 0000",
+};
+const COMPANY_CONFLICT = {
+  ...NAME_CONFLICT,
+  field: "company",
+  target: "company",
+  card: FIELDS.company,
+  spoken: CONFIRMED.company,
+};
+const PHONE_CONFLICT = {
+  field: "phone",
+  target: "contact_details",
+  card: "+49 421 000 0000",
+  spoken: "+49 170 000 0000",
+  default: "card",
+};
+const confirmedLead = (conflicts: unknown[], overrides: Draft = {}) => ({
+  ...cardLead({ base_version: 1, source_conflicts: conflicts, ...overrides }),
+  version: 1,
+  confirmed_data: CONFIRMED,
+});
+const REPLACED_HINT = "已按默认换成名片上的。要保留已确认的，点那一行。";
+
+/** 标题不截断，来源标签完整、在面板里，没有横向滚动。 */
+async function conflictFits(page: Page, block: Locator) {
+  for (const size of [
+    { width: 360, height: 640 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(size);
+    await noHorizontalOverflow(page);
+    const cut = await block.evaluate((el) => {
+      const edge = el.getBoundingClientRect().right;
+      return [...el.querySelectorAll("h3, p, label span")].filter(
+        (item) =>
+          item.scrollWidth > item.clientWidth + 1 || item.getBoundingClientRect().right > edge,
+      ).length;
+    });
+    expect(cut).toBe(0);
+  }
+}
+
+test("确认过的客户再拍名片，1 处电话不一致：写明是已确认的，点那一行换回已确认的电话", async ({
+  page,
+}) => {
+  await open(page, confirmedLead([PHONE_CONFLICT]));
+  const block = page.getByRole("region", { name: "电话：名片和已确认的资料不一致" });
+  await expect(block.getByText(REPLACED_HINT, { exact: true })).toBeVisible();
+  await expect(block.getByText("名片（默认）", { exact: true })).toBeVisible();
+  await expect(block.getByText("已确认的", { exact: true })).toBeVisible();
+  await expect(block.getByText("口述")).toHaveCount(0);
+  await conflictFits(page, block);
+  await shoot(page, CARD_DIR, "23-confirmed-one", block);
+  await block.getByText("已确认的", { exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "联系方式", exact: true })).toHaveValue(
+    CONFIRMED.contact_details,
+  );
+});
+
+test("确认过的客户再拍名片，都是已确认的：选回已确认的，确认时发的就是它", async ({ page }) => {
+  let saved: Record<string, string> | null = null;
+  let confirmed = false;
+  await open(page, confirmedLead([COMPANY_CONFLICT, PHONE_CONFLICT]), (route, method, p) => {
+    if (method === "PATCH") {
+      saved = route.request().postDataJSON().fields as Record<string, string>;
+      return json(route, draft({ revision: 2, base_version: 1, candidate_data: saved }));
+    }
+    if (!p.endsWith("/confirm")) return false;
+    confirmed = true;
+    return json(route, lead({ version: 2, confirmed_data: saved, draft: null }));
+  });
+  const block = page.getByRole("region", { name: "名片和已确认的资料有 2 处不一致" });
+  await expect(block.getByText(REPLACED_HINT, { exact: true })).toBeVisible();
+  await expect(block.getByText("已确认的", { exact: true })).toHaveCount(2);
+  await conflictFits(page, block);
+  await shoot(page, CARD_DIR, "24-confirmed-all", block);
+  await block.getByText(CONFIRMED.company).click();
+  await block.getByText(PHONE_CONFLICT.spoken).click();
+  await page.getByRole("button", { name: "确认客户资料" }).click();
+  await expect.poll(() => confirmed).toBe(true);
+  expect(saved).toMatchObject({
+    company: CONFIRMED.company,
+    contact_details: CONFIRMED.contact_details,
+  });
+});
+
+test("确认过的客户，有的是已确认的、有的是口述：标题和下一行分开说", async ({ page }) => {
+  await open(page, confirmedLead([NAME_CONFLICT, COMPANY_CONFLICT, PHONE_CONFLICT]));
+  const block = page.getByRole("region", { name: "有 3 处和名片不一致" });
+  await expect(
+    block.getByText("已按默认选好，不对的点另一个。其中已确认的资料会换成名片上的。", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(block.getByText("已确认的", { exact: true })).toHaveCount(2);
+  await expect(block.getByText("口述", { exact: true })).toHaveCount(1);
+  await conflictFits(page, block);
+  await shoot(page, CARD_DIR, "25-confirmed-mixed", block);
+});
+
+test("确认过的客户，全是这次口述的：和没确认过时一样", async ({ page }) => {
+  await open(
+    page,
+    confirmedLead([NAME_CONFLICT, { ...COMPANY_CONFLICT, spoken: "Nordlicht Handel" }]),
+  );
+  const block = page.getByRole("region", { name: "名片和口述有 2 处不一致" });
+  await expect(block.getByText("已按默认选好，不对的点另一个。", { exact: true })).toBeVisible();
+  await expect(block.getByText("口述", { exact: true })).toHaveCount(2);
+  await expect(block.getByText(/^已确认的/)).toHaveCount(0);
+});
+
+test("确认过的客户再拍名片，只读的人：标题和来源一样，没有标题下那一行", async ({ page }) => {
+  await open(page, confirmedLead([PHONE_CONFLICT], { can_edit: false, can_confirm: false }));
+  const block = page.getByRole("region", { name: "电话：名片和已确认的资料不一致" });
+  await expect(block.getByText("已确认的", { exact: true })).toBeVisible();
+  await expect(block.getByText(/已按默认/)).toHaveCount(0);
+  await expect(block).toContainText("要由 王小雨 或管理员处理。");
+  await conflictFits(page, block);
+  await shoot(page, CARD_DIR, "26-confirmed-readonly", block);
+});
+
 test("名片冲突：只读的人看得到、点不了", async ({ page }) => {
   await open(page, cardLead({ can_edit: false, can_confirm: false }));
   const block = page.getByRole("region", { name: "联系人：名片和口述不一致" });

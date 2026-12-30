@@ -43,6 +43,20 @@ function contains(text: string, value: string, other: string): boolean {
   return rest.includes(value);
 }
 
+/**
+ * 不是名片的那一边和已确认的资料相同（states.md §3.2“已经确认过的客户补拍名片”）。服务器把口述和客户已有的
+ * 资料都放在 `spoken` 里，这里拿值比出来：只知道值相同，不知道当初是说的、打的还是手工改的。
+ * 整项字段比全文；字段里的一段文字看有没有，几个邮箱或电话用“ / ”连着时要每个都有。
+ */
+export function isConfirmedValue(conflict: CardConflict, confirmed: LeadFields | null): boolean {
+  const text = confirmed?.[conflict.target];
+  if (!text) return false;
+  const { card, spoken } = conflict;
+  if (!partial(conflict)) return text.trim() === spoken.trim();
+  const values = conflict.target === "contact_details" ? spoken.split(" / ") : [spoken];
+  return values.every((value) => contains(text, value, card));
+}
+
 /** 现在选中的是哪一边；null = 用户填了别的内容（两个都不在，或两个都在）。 */
 export function selectedSource(
   conflict: CardConflict,

@@ -616,6 +616,7 @@ export function DraftReview({
           <CardConflicts
             conflicts={draft.source_conflicts}
             values={fields}
+            confirmed={lead.confirmed_data}
             onChange={setField}
             readOnly={!editable}
             deciderName={draft.confirmer_name}

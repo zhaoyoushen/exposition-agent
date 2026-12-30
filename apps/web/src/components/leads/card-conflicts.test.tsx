@@ -3,7 +3,13 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { chooseSource, omittedText, selectedSource, type CardConflict } from "@/lib/card-conflicts";
+import {
+  chooseSource,
+  isConfirmedValue,
+  omittedText,
+  selectedSource,
+  type CardConflict,
+} from "@/lib/card-conflicts";
 import type { LeadFields } from "@/lib/lead-fields";
 import { CardConflicts } from "./card-conflicts";
 
@@ -138,5 +144,71 @@ describe("界面", () => {
     expect(omittedText(["address", "website"])).toBe(
       "备注放不下了：名片上的地址、网站没写进去，在“看原文”里能看到。",
     );
+  });
+});
+
+describe("另一边是已确认的值（QA EA-QA-36）", () => {
+  const email: CardConflict = { ...phone, field: "email", card: "a@x.de", spoken: "lena@x.de" };
+  const company: CardConflict = { ...city, field: "company", target: "company" };
+  const product: CardConflict = { ...city, field: "product", target: "product", default: "spoken" };
+  const phones: CardConflict = { ...phone, spoken: "+49 170 1111 / 0421 2222" };
+
+  it.each([
+    ["从没确认过", city, null, false],
+    ["整项字段一样，去掉首尾空白", city, { city: " Hamburg " }, true],
+    ["整项字段只包含它", company, { company: "Hamburg GmbH" }, false],
+    ["这一项没有确认过的值", city, { city: null }, false],
+    ["联系方式里有这个电话", phone, { contact_details: "+49 170 000 0000，微信 lena" }, true],
+    ["联系方式里没有这个电话", phone, { contact_details: "+49 170 999 9999" }, false],
+    ["几个电话都在", phones, { contact_details: "0421 2222；+49 170 1111" }, true],
+    ["几个电话只有一个在", phones, { contact_details: "+49 170 1111" }, false],
+    ["联系方式里有这个邮箱", email, { contact_details: "邮箱：lena@x.de" }, true],
+    ["备注里有这个职位", job, { notes: "聊得不错\n职位：采购" }, true],
+    ["备注里只有名片那个更长的职位", job, { notes: "职位：采购经理" }, false],
+  ] as const)("%s", (_name, conflict, confirmed, expected) => {
+    expect(isConfirmedValue(conflict, confirmed as LeadFields | null)).toBe(expected);
+  });
+
+  const all = { city: "Hamburg", contact_details: phone.spoken, product: "Hamburg" };
+  const CHOSEN = "已按默认选好，不对的点另一个。";
+  const REPLACED = "已按默认换成名片上的。要保留已确认的，点那一行。";
+  const MIXED = `${CHOSEN}其中已确认的资料会换成名片上的。`;
+
+  it.each([
+    ["没确认过", [city, phone], null, "名片和口述有 2 处不一致", CHOSEN, 0],
+    ["没确认过，1 处", [city], null, "城市：名片和口述不一致", CHOSEN, 0],
+    ["确认过，全是新口述的", [city, phone], {}, "名片和口述有 2 处不一致", CHOSEN, 0],
+    ["1 处已确认的", [phone], all, "电话：名片和已确认的资料不一致", REPLACED, 1],
+    ["2 处都是已确认的", [city, phone], all, "名片和已确认的资料有 2 处不一致", REPLACED, 2],
+    ["有一处默认不是名片", [city, product], all, "名片和已确认的资料有 2 处不一致", CHOSEN, 2],
+    ["混合", [city, phone], { city: "Hamburg" }, "有 2 处和名片不一致", MIXED, 1],
+    [
+      "混合，已确认的那处默认保留",
+      [phone, product],
+      { product: "Hamburg" },
+      "有 2 处和名片不一致",
+      CHOSEN,
+      1,
+    ],
+  ] as const)("标题、下一行和来源：%s", (_name, conflicts, confirmed, title, hint, count) => {
+    const props = {
+      conflicts: [...conflicts],
+      values: {},
+      confirmed: confirmed as LeadFields | null,
+      onChange: () => undefined,
+    };
+    const { rerender } = render(<CardConflicts {...props} />);
+    const check = () => {
+      expect(screen.getByRole("heading", { level: 3 }).textContent).toBe(title);
+      expect(screen.queryAllByText(/^已确认的(（默认）)?$/)).toHaveLength(count);
+      expect(screen.queryAllByText(/^口述(（默认）)?$/)).toHaveLength(conflicts.length - count);
+    };
+    check();
+    expect(screen.getByText(/^已按默认/).textContent).toBe(hint);
+    // 只读的人：标题和来源一样，没有标题下那一行。
+    rerender(<CardConflicts {...props} readOnly deciderName="王小雨" />);
+    check();
+    expect(screen.queryByText(/^已按默认/)).toBeNull();
+    expect(screen.getByText(/或管理员处理。$/).textContent).toBe("要由 王小雨 或管理员处理。");
   });
 });
