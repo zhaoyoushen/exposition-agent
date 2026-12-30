@@ -31,7 +31,7 @@ ROLE_CHECK_QUERY = """
 ROLE_CHECK_SQL = text(ROLE_CHECK_QUERY)
 ROLE_FLAGS = ("superuser", "bypassrls", "table owner")
 
-EXPECTED_SCHEMA_REVISION = "tb0012"
+EXPECTED_SCHEMA_REVISION = "tb0013"
 # 先判断版本表存在且可读，再读取：直接 SELECT 不存在或无权限的表会让整个连接报错。
 REVISION_READABLE_QUERY = """
     SELECT CASE WHEN to_regclass('public.alembic_version') IS NULL THEN false
@@ -133,6 +133,12 @@ def install_role_guard(engine: AsyncEngine) -> None:
     这样启动时数据库暂时连不上、自检被跳过的情况也被覆盖（QA EA-QA-06 D2）：
     之后任何入口（请求依赖、整理用的 UnitOfWork、回执查询）拿到的都是检查过的连接，
     一条业务语句都不会在不安全的角色上执行。只在建连时查一次，开销可忽略。
+
+    已知限制（PR #9 的后续，有意不改）：**池里已有的连接不会重新检查**。连接建立之后数据库被
+    迁移、或角色属性被改，这个连接照常被复用，直到被回收或进程重启；这期间只有 ``/ready``
+    （每次请求都重新查）和新建的连接能发现。为什么不在每次取连接（``checkout`` 事件）时复查：
+    每个请求多两到三条查询，而它要防的情况——API 运行期间改库——由部署顺序“先迁移、再重启 API”
+    解决（deploy/README.md）；``pool_pre_ping`` 只探测连接是否还活着，不做这项检查。
 
     实现：SQLAlchemy 连接池的 ``connect`` 事件是同步回调，异步驱动通过
     ``run_async`` 在同一个连接上执行查询（asyncpg 的 ``fetchrow``）。

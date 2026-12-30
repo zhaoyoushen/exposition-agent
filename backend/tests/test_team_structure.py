@@ -419,9 +419,14 @@ def alembic_upgrade(target: str = "head") -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", target],
         cwd=BACKEND,
-        env=alembic_child_env(url),
+        # 输出里有中文（StaleSchemaError 的提示）。子进程固定写 UTF-8、这边按 UTF-8 读，
+        # 结果不取决于系统代码页：中文 Windows（GBK）上两边编码不一致时读输出会抛
+        # UnicodeDecodeError，开发机不设任何环境变量也要能通过。
+        env=alembic_child_env(url, {"PYTHONIOENCODING": "utf-8"}),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
 
