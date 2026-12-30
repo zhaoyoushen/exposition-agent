@@ -26,6 +26,9 @@ let resumeHangs = false;
 const contexts: FakeContext[] = [];
 class FakeContext {
   state = contextState;
+  // 音量表按音频时钟算“离上次读数过了多久”（record/mic.test.ts 测这一段）；这里时钟不走，每次看整段替身波形。
+  sampleRate = 48_000;
+  currentTime = 0;
   close = vi.fn(async () => undefined);
   resume = vi.fn(async () => {
     if (resumeHangs) await new Promise(() => undefined);

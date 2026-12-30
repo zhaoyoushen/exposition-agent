@@ -8,7 +8,9 @@ import type { TrialState } from "./use-mic-trial";
  */
 
 let exhibitions: object[] = [];
-vi.mock("../shell/shell-provider", () => ({ useShell: () => ({ exhibitions }) }));
+// 当前展会：null 表示团队里没有展会，或者有展会但还没选出当前展会。
+let current: object | null = null;
+vi.mock("../shell/shell-provider", () => ({ useShell: () => ({ exhibitions, current }) }));
 
 let trial: TrialState = { phase: "idle" };
 const start = vi.fn();
@@ -39,6 +41,7 @@ const buttons = () => screen.getAllByRole("button").map((item) => item.textConte
 
 beforeEach(() => {
   exhibitions = [];
+  current = null;
   trial = { phase: "idle" };
   receipt = { busy: false, unknown: false, problem: null, phase: "idle" };
   start.mockClear();
@@ -71,11 +74,22 @@ describe("第 1 步 · 建展会", () => {
     const view = render(<Onboarding onLeave={onLeave} />);
     // 建好以后外壳里就有展会了，然后提交过程调用“建好以后”的回调。
     exhibitions = [FAIR];
+    current = FAIR;
     act(() => created());
     view.rerender(<Onboarding onLeave={onLeave} />);
     expect(screen.getByRole("group", { name: "第 2 步，共 2 步" })).toBeTruthy();
     expect(buttons()).toEqual(["开始试录", "先跳过"]);
     expect(onLeave).not.toHaveBeenCalled();
+  });
+
+  it("第 1 步刚建好的展会就是当前展会：试录结果照常写“开始记录客户”", () => {
+    const view = render(<Onboarding onLeave={onLeave} />);
+    exhibitions = [FAIR];
+    current = FAIR;
+    act(() => created());
+    trial = { phase: "result", result: "ok" };
+    view.rerender(<Onboarding onLeave={onLeave} />);
+    expect(buttons()).toEqual(["开始记录客户", "再试一次"]);
   });
 
   it("保存中：主按钮“正在创建”，“先跳过”点不动", () => {
@@ -92,6 +106,7 @@ describe("第 2 步 · 试录", () => {
   const SAFE = "只检查麦克风，这段不会保存，也不会上传。";
   function show(state: TrialState, withExhibition = true) {
     exhibitions = withExhibition ? [FAIR] : [];
+    current = withExhibition ? FAIR : null;
     trial = state;
     render(<Onboarding onLeave={onLeave} />);
     // 没有展会时引导从第 1 步开始：跳过它。
@@ -201,6 +216,55 @@ describe("第 2 步 · 试录", () => {
   ] as const)("团队里还没有展会时 %s 的按钮换说法", (result, labels) => {
     show({ phase: "result", result }, false);
     expect(buttons()).toEqual(labels);
+  });
+
+  describe("有展会但没有当前展会（被邀请的成员从没打开过展会，展会还没开始）", () => {
+    function showWithoutCurrent(state: TrialState) {
+      exhibitions = [FAIR];
+      current = null;
+      trial = state;
+      render(<Onboarding onLeave={onLeave} />);
+    }
+
+    it("只有试录一步，不出现建展会", () => {
+      showWithoutCurrent({ phase: "idle" });
+      expect(screen.queryByRole("group")).toBeNull();
+      expect(screen.queryByLabelText("展会名称")).toBeNull();
+      expect(buttons()).toEqual(["开始试录", "先跳过"]);
+    });
+
+    it.each([
+      ["ok", ["完成", "再试一次"]],
+      ["silent", ["再试一次", "先跳过"]],
+      ["denied", ["再试一次", "先跳过"]],
+      ["missing", ["再试一次", "先跳过"]],
+      ["busy", ["再试一次", "先跳过"]],
+      ["other", ["再试一次", "先跳过"]],
+      ["unmeasurable", ["完成"]],
+    ] as const)("%s：按钮和没有展会时一样，不承诺马上能记录", (result, labels) => {
+      showWithoutCurrent({ phase: "result", result });
+      expect(buttons()).toEqual(labels);
+    });
+
+    it("标题和结果句不变；“量不了音量”只留第一句", () => {
+      showWithoutCurrent({ phase: "result", result: "ok" });
+      const status = screen.getByRole("status");
+      expect(status.querySelector("h2")?.textContent).toBe("麦克风能用，声音收到了。");
+      expect(status.querySelector("p")?.textContent).toBe(
+        "在展位上也这样说就行：公司和人、要什么、数量价格、下一步。",
+      );
+      cleanup();
+      showWithoutCurrent({ phase: "result", result: "unmeasurable" });
+      expect(screen.getByRole("status").querySelector("p")?.textContent).toBe(
+        "这台手机显示不了音量，没法检查声音。",
+      );
+    });
+
+    it("“完成”照样算离开引导", () => {
+      showWithoutCurrent({ phase: "result", result: "ok" });
+      fireEvent.click(button("完成"));
+      expect(onLeave).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("团队里还没有展会时“量不了音量”只留第一句", () => {

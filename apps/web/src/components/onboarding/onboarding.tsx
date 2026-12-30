@@ -22,7 +22,7 @@ import { SaveProblemBanner } from "../ui/save-problem-banner";
 import { useMicTrial, type TrialResult } from "./use-mic-trial";
 
 export function Onboarding({ onLeave }: { onLeave: () => void }) {
-  const { exhibitions } = useShell();
+  const { exhibitions, current } = useShell();
   // 进入引导那一刻定下来：第 1 步建好展会后列表里就有展会了，进度仍然要写“2 / 2”。
   const [twoSteps] = useState(exhibitions.length === 0);
   const [step, setStep] = useState<1 | 2>(twoSteps ? 1 : 2);
@@ -30,7 +30,9 @@ export function Onboarding({ onLeave }: { onLeave: () => void }) {
   return (
     <TrialStep
       progress={twoSteps}
-      hasExhibition={exhibitions.length > 0}
+      // 离开引导时有没有当前展会：没有的话首页是“先建一个展会”或“先选一个展会”，还不能马上记录。
+      // 第 1 步刚建好的展会已经是当前展会。用外壳已经知道的，不为此多发请求。
+      canRecord={current !== null}
       // 从第 1 步过来时把焦点放到新标题上，读屏和键盘从这一步的开头继续。
       focusTitle={twoSteps}
       onLeave={onLeave}
@@ -150,7 +152,7 @@ const RESULT: Record<TrialResult, { tone: Tone; title: string; body: string }> =
   },
 };
 
-/** 团队里还没有展会时，“量不了音量”不承诺马上能记录（13-13，PR #70）。 */
+/** 没有当前展会时，“量不了音量”不承诺马上能记录（13-13，PR #70）。 */
 const UNMEASURABLE_NO_EXHIBITION = "这台手机显示不了音量，没法检查声音。";
 
 const block = "grid justify-items-center gap-2.5 rounded-lg bg-surface px-4.5 py-5 text-center";
@@ -159,19 +161,22 @@ const block = "grid justify-items-center gap-2.5 rounded-lg bg-surface px-4.5 py
  * 第 2 步 · 试录（13-03、13-04、13-06 至 13-14）。
  *
  * - `progress`：引导有两步时显示“2 / 2”；只有这一步时不显示进度；
- * - `hasExhibition`：团队里还没有展会时（第 1 步是跳过的）按钮换说法，不承诺马上能记录；
+ * - `canRecord`：离开引导时有没有当前展会。没有时按钮换说法（“完成”“先跳过”），不承诺马上能记录：
+ *   团队里一个展会都没有（第 1 步是跳过的），或者有展会但还没选出当前展会（被邀请的成员从没打开过
+ *   展会、展会还没开始；QA EA-QA-41 第 1 条，Designer 2026-12-30）。按钮写的要和点下去到的地方一致；
+ *   引导不替用户选展会；
  * - “开始试录”必须由用户点（iOS Safari 没有用户的点按不能量音量）；“再试一次”直接开始新的一次；
  * - 结果和“正在试录”放在同一个 `role="status"` 的容器里：容器一直在，内容变了读屏才会播报。
  *   倒计时和电平条 `aria-hidden`，不逐秒读。
  */
 function TrialStep({
   progress,
-  hasExhibition,
+  canRecord,
   focusTitle,
   onLeave,
 }: {
   progress: boolean;
-  hasExhibition: boolean;
+  canRecord: boolean;
   focusTitle: boolean;
   onLeave: () => void;
 }) {
@@ -203,7 +208,7 @@ function TrialStep({
   } else if (usable) {
     primary = (
       <Button size="lg" block onClick={leave}>
-        {hasExhibition ? "开始记录客户" : "完成"}
+        {canRecord ? "开始记录客户" : "完成"}
       </Button>
     );
   } else {
@@ -222,7 +227,7 @@ function TrialStep({
   else if (result !== "unmeasurable")
     secondary = (
       <Button variant="ghost" block onClick={leave}>
-        {result && hasExhibition ? "先跳过，用打字记录" : "先跳过"}
+        {result && canRecord ? "先跳过，用打字记录" : "先跳过"}
       </Button>
     );
 
@@ -275,7 +280,7 @@ function TrialStep({
             </span>
             <h2 className="m-0 text-title font-bold">{view.title}</h2>
             <p className="m-0 text-ink-2">
-              {result === "unmeasurable" && !hasExhibition ? UNMEASURABLE_NO_EXHIBITION : view.body}
+              {result === "unmeasurable" && !canRecord ? UNMEASURABLE_NO_EXHIBITION : view.body}
             </p>
           </div>
         ) : null}

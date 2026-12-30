@@ -11,7 +11,9 @@ import { json, shoot } from "./support/shell-stub";
  * 不用 tests/support/test.ts（那一份让页面以为“已经做过引导”，其它测试用）。数据都是虚构的。
  *
  * 麦克风：
- * - android-pixel：Chromium 的假麦克风（真的 getUserMedia、真的 AudioContext），不带 `mic` 的用例走这条路；
+ * - android-pixel：Chromium 的假麦克风（真的 getUserMedia、真的 AudioContext），里面放一段持续的音
+ *   （不用 Chromium 默认的哔声，见配置文件）。不带 `mic` 的用例走这条路；
+ * - chromium-short-sound：假麦克风里只有第 5.1 秒的一声 0.1 秒短音（只跑带 @short 的用例）；
  * - chromium-mic-denied：同一个 Chromium，不自动允许，getUserMedia 真的被拒绝（只跑带 @denied 的用例）；
  * - webkit-iphone：Playwright 的 WebKit 没有假麦克风，在 Windows 上连 mediaDevices、MediaStream、
  *   Web Audio 都没有。需要声音的用例（`needsAudio`）在这里跳过；其余的（什么时候出引导、标记、打不开的
@@ -52,10 +54,20 @@ type State = {
   senderName?: string;
   invites: number;
   calls: string[];
+  /** false：这个人从没打开过任何展会（服务器没有记“最近打开”的展会）。 */
+  opened: boolean;
 };
 
 function backend(values: Partial<State> = {}): State {
-  return { role: "member", exhibitions: [LATER], senderName: "", invites: 0, calls: [], ...values };
+  return {
+    role: "member",
+    exhibitions: [LATER],
+    senderName: "",
+    invites: 0,
+    calls: [],
+    opened: true,
+    ...values,
+  };
 }
 
 function fakeJwt(): string {
@@ -90,7 +102,7 @@ async function answer(route: Route, state: State) {
     return json(route, {
       name: "王小雨",
       email_signature: "",
-      last_exhibition_id: state.exhibitions[0]?.id ?? null,
+      last_exhibition_id: state.opened ? (state.exhibitions[0]?.id ?? null) : null,
       ...(state.senderName === undefined ? {} : { sender_name: state.senderName }),
     });
   }
@@ -586,6 +598,25 @@ test.describe("两步（团队里还没有展会）", () => {
     expect(await marks(page)).toEqual([MARKS[0]]);
   });
 
+  test("第 1 步刚建好的展会就是当前展会：试录结果照常写“开始记录客户”，点了就能记", async ({
+    page,
+  }) => {
+    const state = backend({ role: "admin", exhibitions: [], opened: false });
+    await open(page, state, "no-audio");
+    await page.goto("/record");
+    await page.getByLabel("展会名称").fill("法兰克福春季家居展");
+    await button(page, "下一步：试录 10 秒").click();
+    await expect(trialTitle(page)).toBeVisible();
+    await button(page, "开始试录").click();
+    await expect(result(page, "麦克风已经允许")).toBeVisible({ timeout: 5_000 });
+    await expect(
+      page.getByText("这台手机显示不了音量，没法检查声音。可以直接开始记录。"),
+    ).toBeVisible();
+    await expect(button(page, "完成")).toHaveCount(0);
+    await button(page, "开始记录客户").click();
+    await expect(homeButton(page)).toBeVisible();
+  });
+
   test("做到一半关掉：下次再出现；已经建好展会就只出试录一步", async ({ page }) => {
     const state = backend({ role: "admin", exhibitions: [] });
     await open(page, state);
@@ -633,6 +664,80 @@ test.describe("两步（团队里还没有展会）", () => {
     await expect(button(page, "先跳过，用打字记录")).toHaveCount(0);
     await button(page, "先跳过").click();
     await expect(page.getByRole("heading", { name: "先建一个展会" })).toBeVisible();
+  });
+});
+
+test.describe("两次读数之间的短音（QA EA-QA-41 第 5 条）", () => {
+  test("假麦克风里只有第 5.1 秒的一声 0.1 秒短音：也判成“能用” @short", async ({ page }) => {
+    await open(page, backend(), "real");
+    await page.goto("/record");
+    // 连做三次：第一次是页面打开后的第一次试录，之后是“再试一次”，开始计时的时刻不同。
+    await button(page, "开始试录").click();
+    for (let round = 1; round <= 3; round += 1) {
+      await expect(button(page, "正在试录")).toBeVisible();
+      await expect(page.locator("[data-trial-result]"), `第 ${round} 次试录的结果`).toHaveAttribute(
+        "data-trial-result",
+        "ok",
+        { timeout: 15_000 },
+      );
+      if (round < 3) await button(page, "再试一次").click();
+    }
+    const after = await seen(page);
+    expect(after.tracks).toEqual(["ended", "ended", "ended"]);
+    expect(after.recorders).toBe(0);
+  });
+});
+
+test.describe("有展会但没有当前展会（被邀请的成员，展会还没开始，从没打开过展会）", () => {
+  const invited = () => backend({ role: "member", exhibitions: [LATER], opened: false });
+
+  test("试录能用：主按钮写“完成”，点了到“先选一个展会”，引导不替用户选", async ({
+    page,
+    browserName,
+  }) => {
+    needsAudio(browserName);
+    const state = invited();
+    await open(page, state);
+    await page.goto("/record");
+    await expect(trialTitle(page)).toBeVisible();
+    await expect(page.getByRole("group", { name: /共 2 步/ })).toHaveCount(0);
+    await button(page, "开始试录").click();
+    await expect(result(page, "麦克风能用，声音收到了。")).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByText("在展位上也这样说就行：公司和人、要什么、数量价格、下一步。"),
+    ).toBeVisible();
+    await expect(button(page, "开始记录客户")).toHaveCount(0);
+    await button(page, "完成").click();
+    await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
+    await expect(button(page, "选择展会")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await marks(page)).toEqual([MARKS[0]]);
+    // 没有替用户选展会：没有写“最近打开”的展会。
+    expect(state.calls.filter((call) => call === "PATCH /profile")).toEqual([]);
+  });
+
+  test("量不了音量：主按钮写“完成”，正文只留第一句", async ({ page }) => {
+    await open(page, invited(), "no-audio");
+    await page.goto("/record");
+    await button(page, "开始试录").click();
+    await expect(result(page, "麦克风已经允许")).toBeVisible({ timeout: 5_000 });
+    await expect(
+      page.getByText("这台手机显示不了音量，没法检查声音。", { exact: true }),
+    ).toBeVisible();
+    await expect(button(page, "开始记录客户")).toHaveCount(0);
+    await button(page, "完成").click();
+    await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
+  });
+
+  test("不能用的结果：文字按钮写“先跳过”，点了到“先选一个展会”", async ({ page }) => {
+    await open(page, invited(), "error:NotAllowedError");
+    await page.goto("/record");
+    await button(page, "开始试录").click();
+    await expect(result(page, "浏览器不让用麦克风")).toBeVisible({ timeout: 5_000 });
+    await expect(button(page, "先跳过，用打字记录")).toHaveCount(0);
+    await button(page, "先跳过").click();
+    await expect(page.getByRole("heading", { name: "先选一个展会" })).toBeVisible();
+    expect(await marks(page)).toEqual([MARKS[0]]);
   });
 });
 
