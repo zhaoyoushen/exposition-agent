@@ -48,7 +48,7 @@
 </style>
 <div class="board-title">
   <h1>13 上手引导（EA-21）</h1>
-  <p>两步：建第一个展会，试录 10 秒。试录只检查麦克风，不保存、不上传。每一步都能跳过。团队里已经有展会时只有试录这一步。之后首页用最多两张可以关掉的卡片提示填发件人资料、邀请同事，卡片在“说一位客户”和两个入口的下面。2026-12-30 按 main 上的实现和 Product Owner 的细则修订：13-01 至 13-05 重画，13-06 至 13-15 新增。跳过了第 1 步、团队里还没有展会时，第 2 步的按钮换说法（13-13）。规则见 states.md §7。</p>
+  <p>两步：建第一个展会，试录 10 秒。试录只检查麦克风，不保存、不上传。每一步都能跳过。团队里已经有展会时只有试录这一步。之后首页用最多两张可以关掉的卡片提示填发件人资料、邀请同事，卡片在“说一位客户”和两个入口的下面。2026-12-30 按 main 上的实现和 Product Owner 的细则修订：13-01 至 13-05 重画，13-06 至 13-15 新增。离开引导时没有当前展会（团队里还没有展会，或有展会但没选出当前展会）时，第 2 步的按钮换说法（13-13）。规则见 states.md §7。2026-12-31 按 PR #76 的验收改：13-07 的主按钮改成绿底白字加转圈；13-13 的说明跟着条件改。版式以实现为准：样稿画的左右边距 20px、标题 22px、表单字段名 13px、两个按钮的操作栏高 149px，实现是 16px、24px、和“我的 › 新建展会”页相同的字段名、135px，不照样稿量。</p>
 </div>
 <div class="board">
 
@@ -194,9 +194,9 @@
           </div>
         </div>
       </div>
-      <div class="actionbar"><button class="btn primary block" type="button" aria-busy="true" aria-disabled="true"><span class="spin"></span>正在试录</button><button class="btn ghost block" type="button">先跳过</button></div>
+      <div class="actionbar"><button class="btn primary block" type="button" aria-busy="true" aria-disabled="true" style="background:var(--booth);color:#fff;border-color:var(--booth)"><span class="spin"></span>正在试录</button><button class="btn ghost block" type="button">先跳过</button></div>
     </div>
-    <p class="frame-caption">13-07 第 2 步 · 试录中：倒计时和电平条（录音屏的横条画法）。块里不放标题，“正在试录”写在转圈的主按钮上；开始时读屏播报一次“正在试录”。主按钮点不动；“先跳过”可以点，点了就停、麦克风关掉。</p>
+    <p class="frame-caption">13-07 第 2 步 · 试录中：倒计时和电平条（录音屏的横条画法）。块里不放标题，“正在试录”写在转圈的主按钮上，主按钮仍是绿底白字，和应用里其它进行中的主按钮一样（2026-12-31 按实现改，原来画的是灰底）；开始时读屏播报一次“正在试录”。主按钮点不动；“先跳过”可以点，点了就停、麦克风关掉。</p>
   </div>
 
   <div class="frame-wrap">
@@ -316,7 +316,7 @@
       </div>
       <div class="actionbar"><button class="btn primary block" type="button">完成</button><button class="btn ghost block" type="button">再试一次</button></div>
     </div>
-    <p class="frame-caption">13-13 第 2 步 · 能用（跳过了第 1 步，团队里还没有展会）：主按钮写“完成”，不写“开始记录客户”，因为出去以后是“先建一个展会”的空状态，还不能记录。同样的情况下，“量不了音量”的主按钮也写“完成”，不能用的几格里文字按钮写“先跳过”，不写“先跳过，用打字记录”。其它格不各画一遍。</p>
+    <p class="frame-caption">13-13 第 2 步 · 能用（离开引导时没有当前展会）：主按钮写“完成”，不写“开始记录客户”，因为出去以后是空状态，还不能记录。两种情况：团队里还没有展会（跳过了第 1 步），出去是“先建一个展会”（08-01）；有展会但没选出当前展会（例如被邀请的成员），出去是“先选一个展会”（08-07）。同样的情况下，“量不了音量”的主按钮也写“完成”，不能用的几格里文字按钮写“先跳过”，不写“先跳过，用打字记录”。其它格不各画一遍。</p>
   </div>
 
   <div class="frame-wrap">
