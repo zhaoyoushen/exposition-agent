@@ -160,6 +160,13 @@ python -m uv export --frozen --no-dev --format requirements-txt --no-emit-projec
 
 次数在 API 重启后清零，这是预期行为。
 
+## 数据去向（服务商）什么时候可以改
+
+- [ ] **展会期间不改数据去向，只在展会日期以外改。** 数据去向指录音转写、文字整理、名片识别各发给谁，也就是 `STT_PROVIDER`、`AI_PROVIDER` 和名片识别的配置（服务商换了、境内外变了、换成或换掉本应用自己的服务器都算）。改之前核对所有团队的展会日期，没有正在举办的展会才改。
+- [ ] 改完后核对“我的 › 数据去向说明”里的写法和新配置一致。
+
+原因：换了以后，手机要在下一次录音或拍名片之前再出一次数据去向说明。应用一直开在前台、手机上又没有待上传内容时，新的说明要到第二次才出，第一次的那一条已经按新配置发出去（Product Owner 2026-12-30 接受这个限制，见 [EA-08 技术提案](../docs/EA-08-本地暂存与同步-技术提案.md)第 15 节“已知限制”）。展会期间手机整天开着，所以这段时间不改。
+
 ## 模型供应商配置补充
 
 API 的 `.env.api` 可设置 `AI_PROVIDER=openrouter|deepseek|ollama`；默认 OpenRouter。DeepSeek 官网使用独立 `DEEPSEEK_API_KEY`，Ollama 的 `OLLAMA_BASE_URL` 必须为容器可达的受信服务地址，生产 Compose 不自动部署 Ollama。修改配置后重新创建 API 容器使配置生效；源码更新需 build。切换时同步修改 `EXTRACTION_MODEL` 并清空或修改 `SUMMARY_MODEL`，不重算已有成功结果。详见[模型配置说明](../docs/学习笔记/09_模型供应商切换与本地Ollama.md)。
