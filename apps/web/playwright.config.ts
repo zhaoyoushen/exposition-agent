@@ -35,8 +35,6 @@ export default defineConfig({
     // EA-21 上手引导的替身测试由 playwright.onboarding.config.ts 单独运行（假麦克风、拒绝麦克风、WebKit）。
     "onboarding.spec.ts",
   ],
-  // 开发服务器会改写 next-env.d.ts 和 AGENTS.md；跑完后恢复，防止误提交（scripts/restore-generated.mjs）。
-  globalTeardown: "./scripts/restore-generated.mjs",
   // CI 上误提交的 test.only 会让只跑那一个测试还显示通过；有 test.only 时直接失败。
   forbidOnly: !!process.env.CI,
   fullyParallel: false,

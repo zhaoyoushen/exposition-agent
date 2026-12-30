@@ -10,7 +10,12 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.shared.infrastructure.role_check import DatabaseNotServable, assert_runtime_role
+from app.shared.infrastructure.db_availability import DatabaseUnreachable
+from app.shared.infrastructure.role_check import (
+    DatabaseNotServable,
+    assert_runtime_role,
+    describe_for_log,
+)
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -56,8 +61,8 @@ async def get_ready(request: Request) -> dict:
             await assert_runtime_role(session)
             await session.execute(text("SELECT 1 FROM app.sync_receipts LIMIT 0"))
     except DatabaseNotServable as exc:
-        logger.error("readiness_failed reason=%s", type(exc).__name__)
+        logger.error("readiness_failed %s", describe_for_log(exc))
         raise HTTPException(503) from None
-    except (SQLAlchemyError, OSError, TimeoutError):
+    except (SQLAlchemyError, DatabaseUnreachable, OSError, TimeoutError):
         raise HTTPException(503) from None
     return {"status": "ready", "database": "ok", "request_id": request.state.request_id}

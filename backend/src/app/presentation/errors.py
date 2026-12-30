@@ -19,8 +19,9 @@ from app.shared.domain.errors import (
     NotFound,
     Unavailable,
 )
+from app.shared.infrastructure.db_availability import DatabaseUnreachable, lost_connection
 from app.shared.infrastructure.db_errors import translate_db_error
-from app.shared.infrastructure.role_check import DatabaseNotServable
+from app.shared.infrastructure.role_check import DatabaseNotServable, describe_for_log
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -120,6 +121,12 @@ def register_error_handlers(app: FastAPI) -> None:
     async def handle_unsafe_role(request: Request, exc: DatabaseNotServable) -> JSONResponse:
         # 连接建立时发现运行角色能绕过 RLS，或库结构不是期望的迁移版本：拒绝服务，
         # 不执行任何业务语句（ADR 0014 第 1 节）。结构版本不对时说明具体原因（不含连接信息）。
+        # 原因和角色名只进日志（用 request_id 对上请求那一行），响应里不说角色。
+        logger.error(
+            "database_not_servable request_id=%s %s",
+            request.state.request_id,
+            describe_for_log(exc),
+        )
         reason = getattr(exc, "reason_zh", None)
         return error_response(
             request,
@@ -130,6 +137,29 @@ def register_error_handlers(app: FastAPI) -> None:
             else "认证或数据库服务尚未就绪，请稍后重试。",
             retryable=True,
         )
+
+    def database_unreachable(request: Request, exc: BaseException) -> JSONResponse:
+        """连不上数据库：503、可重试，和“尚未就绪”同一个错误码。
+
+        建连失败时什么都没写。连接断在事务中间时 PostgreSQL 回滚没提交的事务；恰好断在提交那一刻
+        则结果不确定，客户端带原来的操作标识重试，由幂等保证不重复（ADR 0002）。
+        """
+        logger.error(
+            "database_unreachable request_id=%s exception_type=%s",
+            request.state.request_id,
+            type(getattr(exc, "orig", None) or exc.__cause__ or exc).__name__,
+        )
+        return error_response(
+            request,
+            status_code=503,
+            code="SERVICE_UNAVAILABLE",
+            message="认证或数据库服务尚未就绪，请稍后重试。",
+            retryable=True,
+        )
+
+    @app.exception_handler(DatabaseUnreachable)
+    async def handle_unreachable(request: Request, exc: DatabaseUnreachable) -> JSONResponse:
+        return database_unreachable(request, exc)
 
     @app.exception_handler(Forbidden)
     async def handle_forbidden(request: Request, exc: Forbidden) -> JSONResponse:
@@ -173,9 +203,12 @@ def register_error_handlers(app: FastAPI) -> None:
     async def handle_database_error(request: Request, exc: DBAPIError) -> JSONResponse:
         # 安全网：没经过 translate_db_error 的数据库错误。
         # 无法保存的字符（22021、22P05）→ 422、不可重试；
-        # 其他（连不上、服务器错误等）仍按 500、可重试处理（日志只记异常类型）。
+        # 连接断了或数据库不接受连接 → 503（见 db_availability.lost_connection）；
+        # 其他（服务器内部错误等）仍按 500、可重试处理（日志只记异常类型）。
         if isinstance(translate_db_error(exc), InvalidText):
             return invalid_text(request)
+        if lost_connection(exc):
+            return database_unreachable(request, exc)
         logger.error("database_error exception_type=%s", type(exc).__name__)
         return error_response(
             request,

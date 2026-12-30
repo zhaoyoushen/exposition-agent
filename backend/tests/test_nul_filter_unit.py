@@ -150,6 +150,10 @@ def test_data_exceptions_map_to_invalid_text_and_others_stay_retryable():
     async def connection_error() -> None:
         raise DBAPIError("INSERT", {}, FakeOrig("08006"))
 
+    @app.get("/other-error")
+    async def other_error() -> None:
+        raise DBAPIError("INSERT", {}, FakeOrig("22001"))
+
     @app.middleware("http")
     async def request_id(request: Request, call_next):
         request.state.request_id = "test"
@@ -160,6 +164,10 @@ def test_data_exceptions_map_to_invalid_text_and_others_stay_retryable():
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "INVALID_TEXT"
     assert response.json()["error"]["retryable"] is False
+    # 连接断了是“数据库暂时不可用”：503（第 36 项，原来是 500），照样可重试。
     response = client.get("/connection-error")
+    assert response.status_code == 503
+    assert response.json()["error"]["retryable"] is True
+    response = client.get("/other-error")
     assert response.status_code == 500
     assert response.json()["error"]["retryable"] is True
