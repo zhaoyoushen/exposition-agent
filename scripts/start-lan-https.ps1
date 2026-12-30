@@ -9,7 +9,8 @@
   4. 导出 Caddy 根证书到 .tools/lan-https/，打印手机访问地址和证书指纹。
   -Tunnel 额外启动 Cloudflare 临时隧道（可选后备，只用虚构数据）。-Down 停止此栈（保留证书卷）。
   启动前自检：本地 Supabase 的端口（数据库、Auth/REST 网关、邮件收件箱）若监听在所有地址上，
-  且没有覆盖这些端口、对全部网络类型生效的 Windows 防火墙入站阻止规则，则拒绝启动——
+  且没有覆盖这些端口、对全部网络类型生效的 Windows 防火墙入站阻止规则，则拒绝启动；
+  组策略规定不合并本地防火墙规则（规则存在但不生效）时同样拒绝——
   同一 Wi-Fi 上的人可以用 CLI 公开的默认密码/密钥读库、看邮件接管账号。
   -SkipExposureCheck 跳过自检（默认关闭，只在确知网络可信时使用）。
   只能在可信 Wi-Fi 上使用，不能在展会现场或公共网络上使用。
@@ -128,6 +129,17 @@ function Get-DisabledActiveFirewallProfiles {
     return @($active | Where-Object { [string](Get-NetFirewallProfile -Name $_ -PolicyStore ActiveStore).Enabled -ne 'True' })
 }
 
+function Get-ProfilesIgnoringLocalRules {
+    # 组策略可以规定“不合并本地防火墙规则”（AllowLocalFirewallRules = False，公司电脑上常见）：
+    # 这时本机创建的规则（包括上面那条阻止规则）照样能查到、显示为启用，但根本不生效。
+    # 读 ActiveStore（组策略和本地设置合并后的实际结果）；只有明确的 False 才算，
+    # NotConfigured 和 True 都表示本地规则生效。只看当前连接所在的网络类型。
+    $map = @{ 'Public' = 'Public'; 'Private' = 'Private'; 'DomainAuthenticated' = 'Domain' }
+    $active = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { $map[[string]$_.NetworkCategory] } | Where-Object { $_ } | Sort-Object -Unique)
+    if ($active.Count -eq 0) { $active = @('Domain', 'Private', 'Public') }
+    return @($active | Where-Object { [string](Get-NetFirewallProfile -Name $_ -PolicyStore ActiveStore).AllowLocalFirewallRules -eq 'False' })
+}
+
 function Assert-SupabaseNotExposed {
     $projectId = Get-SupabaseProjectId
     $containers = @(Get-SupabaseContainers)
@@ -157,12 +169,19 @@ function Assert-SupabaseNotExposed {
     if ($disabledProfiles.Count -gt 0) {
         $problems += "Windows Firewall is turned off for the active network profile(s): $($disabledProfiles -join ', '). Turn it on (Windows Security > Firewall & network protection)."
     }
+    $ignoringProfiles = @(Get-ProfilesIgnoringLocalRules)
+    if ($ignoringProfiles.Count -gt 0) {
+        $problems += "Group policy makes Windows Firewall ignore locally created rules for the active network profile(s): $($ignoringProfiles -join ', ') (AllowLocalFirewallRules = False). Rule '$FirewallRuleName' exists on this PC but does NOT take effect. Ask the administrator to deploy the block rule through group policy, or use a PC without this policy. Check with:`n    Get-NetFirewallProfile -PolicyStore ActiveStore | Select-Object Name, Enabled, AllowLocalFirewallRules"
+    }
     # 2) 不在规则端口段内的 Supabase 栈：给出具体项目、端口和停止命令（这不是防火墙规则的问题）。
     foreach ($project in $projects) {
         $ports = @($containers | Where-Object { $_.Name.EndsWith("_$project") } | ForEach-Object { $_.Ports } | Sort-Object -Unique)
         $outside = @($ports | Where-Object { -not (Test-PortCovered $_) })
         if ($outside.Count -gt 0) {
-            $problems += "Supabase stack '$project' publishes ports $($outside -join ', ') on all interfaces, outside the firewall-covered ranges. Stop it (data volumes are kept):`n    npx supabase stop --project-id $project`n  or restart it on an allowed port block (see docs/真机测试/局域网HTTPS与证书.md section 2.1)."
+            # 停止命令按项目名停，不管是哪个目录启动的：名字是 exhibition-leads-test-<哈希> 的栈
+            # 可能是另一个工作目录里正在跑的集成测试，停掉它那次测试就失败了，所以先提醒。
+            $stopWarning = if ($project -ne $projectId) { "`n  WARNING: '$project' is not this directory's dev stack. It may be an integration test (scripts/test-integration.py) or a verification stack that is running right now from ANOTHER working directory; stopping it makes that run fail. Check that nothing is using it first (docker ps --filter name=_$project shows how long it has been up)." } else { '' }
+            $problems += "Supabase stack '$project' publishes ports $($outside -join ', ') on all interfaces, outside the firewall-covered ranges. Stop it (data volumes are kept):`n    npx supabase stop --project-id $project$stopWarning`n  or restart it on an allowed port block (see docs/真机测试/局域网HTTPS与证书.md section 2.1)."
         }
     }
     if ($problems.Count -eq 0) {

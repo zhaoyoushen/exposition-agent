@@ -12,8 +12,11 @@
    （基数为 55300–57200 中 100 的整数倍，原 543xx 端口的末两位不变，即只用 xx20–xx29；
    其他基数会被拒绝，因为局域网模式的防火墙规则只覆盖这些段）。这样既不会复用、停止或清空开发者
    正在使用的 exhibition-leads 本地栈，也不会与其他 git worktree 同时运行的测试栈互相干扰
-   （名称固定时，另一个 worktree 收尾的 stop 会删掉正在使用的栈）。端口段冲突时
-   ``supabase start`` 会报端口占用，可用 ``--port-base`` 指定。
+   （名称固定时，另一个 worktree 收尾的 stop 会删掉正在使用的栈）。端口段只有 20 个，
+   两个目录可能按哈希落到同一段，那一段也可能被别的程序占用：没写 ``--port-base`` 时，
+   默认段有端口被占用就依次换到下一个空闲段并打印一行说明；本目录的测试栈已经在运行
+   （上次用了 ``--keep``）时沿用它所在的段。写了 ``--port-base`` 而那一段被占用时不换段，
+   直接报出被占用的端口并退出（退出码 2）。见 ``choose_port_base``。
    同时把 ``supabase/templates``（邮件模板）整个换成仓库里的内容，见 ``copy_templates``。
 2. ``supabase start`` 启动测试栈（与 ``npm run infra:start`` 排除同一批非必要服务）。
 3. 创建无特权 ``app_runtime`` 角色、执行 Alembic 迁移（不再创建音频 bucket）。
@@ -33,12 +36,14 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -91,9 +96,136 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 客户搜索、tb0008 回填，共 137 个；
 # 之后各 PR 只改了下面的数字；EA-09 名片再加 9 个：tests/test_card_flow.py 3 个、tests/test_card_drafts.py 6 个，
 # 190 → 199；EA-02b 删除路径的索引（tb0013）再加 2 个 tests/test_delete_path_indexes.py：三个索引的定义和
-# 外键那种查找用得上、降级再升级，199 → 201）。
+# 外键那种查找用得上、降级再升级，199 → 201；
+# 第 67 项：实际加载集合的主用例在 APP_ENV=production 下再跑一遍，201 → 202）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 201
+MIN_DB_TESTS = 202
+
+
+# 测试栈在一个端口段里实际用到的端口（supabase/config.toml 里 543xx 的末两位）。
+PORT_OFFSETS = tuple(range(20, 30))
+
+
+def _port_is_busy(port: int) -> bool:
+    """这个 TCP 端口现在是否有人在用。三种探测，任何一种说“在用”就算在用：
+
+    1. 连 127.0.0.1:port，连上了就是有人在监听（最直接；0.1 秒没连上算没人）；
+    2. 在所有 IPv4 地址（0.0.0.0）上试绑；
+    3. 在所有 IPv6 地址（::）上试绑。
+    只试绑不够：实测（Windows 11、Docker Desktop 29）Docker 发布的端口，IPv4 上独占试绑
+    仍然成功，IPv6 试绑和连接才发现得了。Windows 上试绑用 ``SO_EXCLUSIVEADDRUSE``，
+    否则别的进程占着的端口也可能绑成功。机器没有 IPv6 时跳过第 3 种。
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.1)
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            return True
+    for family, address in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+        try:
+            probe = socket.socket(family, socket.SOCK_STREAM)
+        except OSError:  # 没有这个地址族
+            continue
+        with probe:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                # Linux/macOS：刚停掉的栈留下的 TIME_WAIT 不算占用；有人在监听时照样绑不上。
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind((address, port))
+            except OSError as error:
+                if family == socket.AF_INET6 and error.errno == errno.EADDRNOTAVAIL:
+                    continue  # IPv6 被禁用：不能说明端口被占用
+                return True
+    return False
+
+
+def busy_ports(port_base: int) -> list[int]:
+    """返回这个端口段（base+20..base+29）里现在有人在用的端口；空列表表示整段空闲。
+
+    只是启动前的检查：检查之后、``supabase start`` 之前端口仍可能被别人占走，那时 CLI 会报端口占用。
+    """
+    return [
+        port for port in (port_base + offset for offset in PORT_OFFSETS) if _port_is_busy(port)
+    ]
+
+
+def running_port_base() -> int | None:
+    """本目录的测试栈（数据库容器 ``supabase_db_<TEST_PROJECT_ID>``）正在运行时，返回它所在的端口段。
+
+    没在运行、Docker 查询失败或端口不在允许的段里时返回 None。数据库端口是 base+22。
+    """
+    result = subprocess.run(
+        ["docker", "ps", "--filter", f"name=^supabase_db_{TEST_PROJECT_ID}$", "--format", "{{.Ports}}"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    match = re.search(r":(\d+)->5432/tcp", result.stdout) if result.returncode == 0 else None
+    base = int(match.group(1)) - 22 if match else None
+    return base if base in ALLOWED_PORT_BASES else None
+
+
+class PortBlockUnavailable(RuntimeError):
+    """没有可用的端口段；信息是给人看的一段说明（退出码 2）。"""
+
+
+def choose_port_base(
+    requested: int | None,
+    *,
+    running: int | None,
+    busy=busy_ports,
+    default: int = DEFAULT_PORT_BASE,
+) -> tuple[int, str | None]:
+    """决定测试栈用哪个端口段，返回 ``(端口基数, 要打印的说明或 None)``。
+
+    - 本目录的测试栈已在运行（``running`` 不为 None）：端口是它自己占着的，不算冲突。没写
+      ``--port-base`` 时沿用它；写了且和它不同则报错（同一个项目不能同时在两个段上）。
+    - 写了 ``--port-base``：那一段有端口被占用就抛 PortBlockUnavailable，写明哪些端口，不自动换段。
+    - 没写：从按路径哈希选的默认段开始，依次找第一个整段空闲的；换了段就返回一行说明。
+      20 段都被占用时抛 PortBlockUnavailable。
+
+    ``busy``、``default`` 是参数，方便单元测试不碰真实端口。
+    """
+    if running is not None:
+        if requested in (None, running):
+            return running, None
+        raise PortBlockUnavailable(
+            f"This directory's test stack ({TEST_PROJECT_ID}) is already running on port block "
+            f"{running}; --port-base {requested} cannot be used until it is stopped. Run without "
+            f"--port-base to reuse it, or stop it first:\n"
+            f"    npx supabase stop --no-backup --workdir {WORKDIR}"
+        )
+    if requested is not None:
+        taken = busy(requested)
+        if taken:
+            raise PortBlockUnavailable(
+                f"--port-base {requested}: ports {', '.join(map(str, taken))} are already in use "
+                "(another worktree's test stack or another program). Choose another block "
+                "(55300, 55400, ..., 57200), or omit --port-base to pick a free one automatically."
+            )
+        return requested, None
+    start = ALLOWED_PORT_BASES.index(default)
+    candidates = ALLOWED_PORT_BASES[start:] + ALLOWED_PORT_BASES[:start]
+    taken_in_default: list[int] = []
+    for candidate in candidates:
+        taken = busy(candidate)
+        if candidate == default:
+            taken_in_default = taken
+        if not taken:
+            if candidate == default:
+                return candidate, None
+            return candidate, (
+                f"Port block {default} (chosen from this directory's path) has ports in use: "
+                f"{', '.join(map(str, taken_in_default))}. "
+                f"Using the next free block {candidate} instead."
+            )
+    raise PortBlockUnavailable(
+        "All 20 test port blocks (55300..57200) have ports in use. Stop a test stack that is no "
+        "longer needed (docker ps --filter name=supabase_db_exhibition-leads-test), then retry."
+    )
 
 
 def copy_templates() -> None:
@@ -218,11 +350,14 @@ def main() -> int:
     parser.add_argument(
         "--port-base",
         type=int,
-        default=DEFAULT_PORT_BASE,
-        help="测试栈端口段起点（API=起点+21，DB=起点+22）；必须是 55300..57200 中 100 的整数倍",
+        default=None,
+        help=(
+            "测试栈端口段起点（API=起点+21，DB=起点+22）；必须是 55300..57200 中 100 的整数倍。"
+            f"不写时用按目录路径选的 {DEFAULT_PORT_BASE}，被占用就自动换到下一个空闲段"
+        ),
     )
     args, pytest_args = parser.parse_known_args()
-    if args.port_base not in ALLOWED_PORT_BASES:
+    if args.port_base is not None and args.port_base not in ALLOWED_PORT_BASES:
         print(
             f"--port-base {args.port_base} is not allowed; use one of 55300, 55400, ..., 57200 "
             "(ports base+20..base+29 are covered by the LAN-mode firewall rule)."
@@ -237,6 +372,13 @@ def main() -> int:
             "Docker is not running; start Docker Desktop (or the docker daemon) first."
         )
         return 2
+    try:
+        args.port_base, notice = choose_port_base(args.port_base, running=running_port_base())
+    except PortBlockUnavailable as error:
+        print(error)
+        return 2
+    if notice:
+        print(notice)
     write_test_config(args.port_base)
     print(
         f"Starting isolated Supabase test stack ({TEST_PROJECT_ID}, "

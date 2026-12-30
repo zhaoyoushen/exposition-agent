@@ -47,14 +47,21 @@ EXTRA_MIGRATION = (
 )
 
 
-def run_production_upgrade(backend: Path, tmp_path: Path) -> dict:
-    """在 ``backend`` 目录按生产方式运行 upgrade head，返回驱动脚本写出的 JSON。"""
+def run_production_upgrade(backend: Path, tmp_path: Path, app_env: str | None = None) -> dict:
+    """在 ``backend`` 目录按生产方式运行 upgrade head，返回驱动脚本写出的 JSON。
+
+    ``app_env`` 不为 None 时把子进程的 ``APP_ENV`` 设成它（环境变量优先于 backend/.env）；
+    None 表示沿用测试运行器的环境（本机和 CI 都是 development）。
+    """
     output = tmp_path / "load-set.json"
     # 子进程环境（EA-SEC-05）：去掉全部 PG* 变量，迁移连接串（与 env.py 一样取自 Settings，
     # 必须是字面回环地址）显式传入；alembic 找配置和迁移的方式不变，仍然不带 ALEMBIC_CONFIG。
     url = Settings().migration_database_url.get_secret_value()
     env = {key: value for key, value in alembic_child_env(url).items() if key != "ALEMBIC_CONFIG"}
     env["LOAD_SET_OUTPUT"] = str(output)
+    if app_env is not None:
+        env = {key: value for key, value in env.items() if key.upper() != "APP_ENV"}
+        env["APP_ENV"] = app_env
     result = subprocess.run(
         [sys.executable, str(DRIVER)],
         cwd=backend,
@@ -117,9 +124,15 @@ def load_set_problems(loaded: set[str], expected: set[str]) -> list[str]:
     return problems
 
 
-def test_production_upgrade_loads_exactly_the_tracked_migrations(local_users, tmp_path):  # noqa: F811
-    """主用例：真实 backend/ 的 upgrade head 成功，且加载集合 == HEAD 跟踪的 versions/ 文件。"""
-    report = run_production_upgrade(BACKEND, tmp_path)
+@pytest.mark.parametrize("app_env", [None, "production"])
+def test_production_upgrade_loads_exactly_the_tracked_migrations(local_users, tmp_path, app_env):  # noqa: F811
+    """主用例：真实 backend/ 的 upgrade head 成功，且加载集合 == HEAD 跟踪的 versions/ 文件。
+
+    跑两遍：一遍沿用运行器的环境，一遍 ``APP_ENV=production``（PR #20 的后续，PO 2026-12-22）。
+    生产容器里迁移就是带着这个值运行的；env.py 会构造应用的 Settings，要确认生产环境下
+    它照样能加载、加载的文件集合也一样。两遍都用 ``local_users``，所以数据库测试数 +1。
+    """
+    report = run_production_upgrade(BACKEND, tmp_path, app_env)
     assert report["exit_code"] == 0, report["output"][-3000:]
     assert report["script_dirs"] == [os.path.realpath(BACKEND / "alembic")]
     expected = tracked_migrations()
