@@ -23,6 +23,12 @@ export const KIND_LABEL: Record<CaptureKind, string> = {
   card: "名片",
 };
 
+/** 一项的类型：一起记的写“录音 + 名片”“打字 + 名片”（Designer）。 */
+export function kindsLabel(kinds: CaptureKind[]): string {
+  if (kinds.length === 1) return KIND_LABEL[kinds[0]];
+  return kinds.map((kind) => (kind === "text" ? "打字" : KIND_LABEL[kind])).join(" + ");
+}
+
 /** 标签语气：local 在手机上（黄+点）、processing 上传中（蓝+转圈）、due 黄色删除时间、fail 红。 */
 export type ChipTone = "local" | "processing" | "due" | "fail";
 
@@ -36,10 +42,16 @@ export function itemTitle(item: LocalItem): string {
 
 export type RowContext = { now: number; online: boolean; inFlight: string | null };
 
+/** 转写或识别明确失败时的标签（名片写“识别失败”，Designer 2026-12-25）。 */
+export function transcribeFailedText(item: LocalItem): string {
+  if (item.transcribeFailure === "no_speech") return "没认出文字";
+  return item.captureKind === "card" ? "识别失败" : "转写失败";
+}
+
 function uploadState(item: LocalItem, context: RowContext): string {
-  if (item.state === "transcribe_failed")
-    return item.transcribeFailure === "no_speech" ? "没认出文字" : "转写失败";
-  if (context.inFlight === item.id) return "上传中";
+  if (item.state === "transcribe_failed") return transcribeFailedText(item);
+  if (context.inFlight === item.id)
+    return item.captureKind === "card" && item.text === null ? "识别中" : "上传中";
   if (item.attempts > 0) return `上传失败 ${item.attempts} 次`;
   return "等待网络";
 }
@@ -85,13 +97,17 @@ export function syncRow(
       detail: `${saved} · ${uploadState(item, context)}`,
     };
   const state = uploadState(item, context);
-  const tone: ChipTone =
-    state === "上传中" ? "processing" : item.state === "transcribe_failed" ? "fail" : "local";
+  const working = state === "上传中" || state === "识别中";
+  const tone: ChipTone = working
+    ? "processing"
+    : item.state === "transcribe_failed"
+      ? "fail"
+      : "local";
   return {
     chip: {
       tone,
       text: state === "等待网络" && context.online ? "在手机上" : state,
-      spinner: state === "上传中",
+      spinner: working,
     },
     detail: `${saved} · ${due(deleteAt(item))}`,
   };

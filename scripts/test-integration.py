@@ -88,9 +88,11 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 401/403/400 拒绝各 1 个，共 129 个；
 # EA-07 再加 8 个 tests/test_ea07_pending.py：提交带采集方式和按原文重试、提交核对后的文字（改文字 + 分配 +
 # 整理、重放、种类冲突）、校验和展会笔记再分配、我的待处理分组和转交项、按客户合成的需要重试、首页数字、
-# 客户搜索、tb0008 回填，共 137 个）。
+# 客户搜索、tb0008 回填，共 137 个；
+# 之后各 PR 只改了下面的数字；EA-09 名片再加 9 个：tests/test_card_flow.py 3 个、tests/test_card_drafts.py 6 个，
+# 190 → 199）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 190
+MIN_DB_TESTS = 199
 
 
 def copy_templates() -> None:

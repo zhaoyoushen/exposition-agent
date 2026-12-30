@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException
 
+from app.modules.capture.application.card_recognition import MAX_CARD_IMAGE_BYTES, CardImageTooLarge
 from app.modules.capture.application.contracts import InspectionUnavailable
 from app.presentation.rate_limit import RateLimited
 from app.shared.domain.errors import (
@@ -69,6 +70,16 @@ def register_error_handlers(app: FastAPI) -> None:
             code="AUDIO_INSPECTION_UNAVAILABLE",
             message="录音校验暂时不可用或超时，请保留原文件后重试。",
             retryable=True,
+        )
+
+    @app.exception_handler(CardImageTooLarge)
+    async def handle_card_too_large(request: Request, exc: CardImageTooLarge) -> JSONResponse:
+        # 单独的错误码：通用的 413 说的是录音，名片照片的上限不同（EA-09）。
+        return error_response(
+            request,
+            status_code=413,
+            code="CARD_IMAGE_TOO_LARGE",
+            message=f"名片照片不能超过 {MAX_CARD_IMAGE_BYTES // 1024 // 1024} MB。",
         )
 
     @app.exception_handler(Conflict)

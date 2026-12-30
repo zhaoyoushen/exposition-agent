@@ -6,7 +6,7 @@
  * 2. 补查“可能已发出”的：`maybe_sent` 的内容每 200 个一批查回执，查到已入库就按成功删除；
  * 3. 比较 epoch：存下时的 epoch 和现在不同 → 标“无法上传”，不发上传请求；
  * 4. 到期的内容（满 7×24 小时）：本次打开每条只试一次补传（ea08d 第 7 点 + ea08e 更正）；
- * 5. 其余内容按首次保存时间从早到晚、一次一条上传：录音先转写（转写成功就删录音），
+ * 5. 其余内容按首次保存时间从早到晚、一次一条上传：录音先转写、名片先识别（成功就删录音或照片），
  *    再提交 `POST /conversations/{会话}/messages`，头里带**存下时**的 epoch。
  *
  * `runExpiry()` 处理不需要网络的部分，对这台手机上**所有账号**的内容执行：30 天硬上限（登录页也执行）、
@@ -40,7 +40,7 @@ import {
   storeTranscript,
 } from "./store";
 import { deleteAt, hardLimitAt, isUnuploadable, NEW_OPEN_AFTER_HIDDEN_MS } from "./time";
-import type { LocalItem, RejectReason } from "./types";
+import type { LocalItem, RejectReason, TranscribeFailure } from "./types";
 
 /** 网络错误的形状：`status` 0 = 没有回应或超时；`code` 是服务器错误码。与 `ApiError` 兼容。 */
 export type SyncError = {
@@ -72,6 +72,13 @@ export type SyncApi = {
   transcribe(
     conversationId: string,
     audio: Blob,
+    owner: string,
+    guard?: SendGuard,
+  ): Promise<string>;
+  /** 一次性名片识别，返回照片上的文字（EA-09）；失败语义和 `transcribe` 相同。 */
+  recognizeCard(
+    conversationId: string,
+    photo: Blob,
     owner: string,
     guard?: SendGuard,
   ): Promise<string>;
@@ -142,6 +149,12 @@ function classify(error: unknown): Classified {
 function errorCode(error: unknown): string {
   const e = error as Partial<SyncError> | null;
   return e?.code ?? (typeof e?.status === "number" ? `HTTP_${e.status}` : "NETWORK");
+}
+
+/** 转写或识别被明确拒绝的原因；界面据此写“没认出文字”“转写失败”或“暂时用不了”。 */
+function transcribeFailure(code: string | undefined): TranscribeFailure {
+  if (code === "TRANSCRIPTION_INVALID_TEXT" || code === "CARD_NO_TEXT") return "no_speech";
+  return code === "CARD_RECOGNITION_NOT_CONFIGURED" ? "not_configured" : "failed";
 }
 
 export type UploadOutcome =
@@ -215,6 +228,15 @@ export class SyncEngine {
     return earliest;
   }
 
+  /**
+   * 当前账号收到过 429，之后还没有传成功过一条。比 `isLimited` 宽：等满了、正在再试的那一会儿也算，
+   * 界面的说明不会来回变。
+   */
+  waitingAfterLimit(): boolean {
+    const owner = this.sessionUser();
+    return owner !== null && this.limits.has(owner);
+  }
+
   private isLimited(owner: string): boolean {
     return (this.limits.get(owner)?.until ?? 0) > this.now();
   }
@@ -230,6 +252,7 @@ export class SyncEngine {
         : Math.min(Math.max(seconds * 1000, LIMIT_WAIT_MIN_MS), LIMIT_WAIT_MAX_MS);
     this.limits.set(owner, { until: this.now() + wait, withoutHeader });
     await restoreFailedRetries(owner);
+    notifyChanged(); // 等待不写进内容，页面靠这一次通知知道
   }
 
   /** 新的一次打开（测试和页面加载时用）。 */
@@ -555,16 +578,18 @@ export class SyncEngine {
     }
 
     let text = item.text;
-    if (item.captureKind === "voice" && text === null) {
-      const audio = await readAudio(item);
-      if (!audio) {
+    if (item.captureKind !== "text" && text === null) {
+      const binary = await readAudio(item);
+      if (!binary) {
         await deleteToList(item.id, "storage_lost", this.now());
         return "lost";
       }
       if (await this.cancelledFor(item)) return "auth";
       try {
         text = await this.guarded(item, (guard) =>
-          this.api.transcribe(conversationId, audio, item.ownerUserId, guard),
+          item.captureKind === "card"
+            ? this.api.recognizeCard(conversationId, binary, item.ownerUserId, guard)
+            : this.api.transcribe(conversationId, binary, item.ownerUserId, guard),
         );
       } catch (error) {
         if (!(await this.stillOwner(item))) return "auth"; // 账号中途换了：录音原样保留
@@ -575,8 +600,8 @@ export class SyncEngine {
           return expired ? "unclear" : this.temporaryFailure(item, errorCode(error));
         }
         if (kind === "rejected") {
-          const noSpeech = (error as SyncError).code === "TRANSCRIPTION_INVALID_TEXT";
-          if (!expired) await markTranscribeFailed(item.id, noSpeech ? "no_speech" : "failed");
+          if (!expired)
+            await markTranscribeFailed(item.id, transcribeFailure((error as SyncError).code));
           return "transcribe_failed";
         }
         return this.refused(item, error, expired);

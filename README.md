@@ -200,6 +200,8 @@ if (-not (Test-Path apps/web/.env.local)) { Copy-Item apps/web/.env.example apps
 
 录音按钮旁有可展开的口述清单，提示新客户的身份、产品、数量、价格、交付和跟进信息。转写成功后在当前页核对文字，点击“保存核对文字到会话”才进入数据库；未保存的转写文字刷新即丢失。客户页保存录音文字后自动发起一次 AI 整理，成功后仍需人工核对确认；整理失败时原文已保存，可点“整理 / 重试”，不会重新调用语音转写。展会随手记需先选择客户或仅留作笔记，不自动整理。公共记录可二次确认删除；已分配到客户的副本独立保留。音频不发送 Groq；即使环境变量选择 `groq`，一次性转写入口也会拒绝请求。旧持久化上传、对象转写、清单、下载和删除 API 已从代码中移除（请求返回 404）；`audio_assets`/`audio_transcriptions` 表仍留在历史迁移中，由团队模型新基线（EA-02a）统一重置。
 
+名片识别（EA-09）现在只有本地替身，不识别图片，返回虚构文字。要在本机看流程，在 `backend/.env` 写 `CARD_RECOGNIZER=stub` 后重启 API；默认 `disabled`，界面不显示“拍名片”。`CARD_STUB_FILE` 可以指定一个 JSON 文件，按照片的 SHA-256 返回不同文字。`stub` 只能用在 development 和 test，否则 API 拒绝启动。
+
 默认 `STT_PROVIDER=local_whisper`。先用 `experiments/faster-whisper-cpu/prepare_model.py` 从 Hugging Face 准备固定修订版模型到 `.tools/models/faster-whisper-small`，本地 Compose 只读挂载到 `/models/faster-whisper-small`；Windows 直接运行后端时设置 `STT_LOCAL_MODEL_PATH` 为本机绝对目录。`STT_LOCAL_THREADS` 默认 4，`STT_LOCAL_LANGUAGE` 默认 `zh`，可设 `en` 或 `auto`。每段最多 3 分钟、10 MB；服务端通过独立 PyAV 子进程验证 WebM/MP4/Ogg 的真实时长，模型子进程从 stdin 读音频字节。
 
 要使用百炼，在百炼**北京地域**创建 API Key，填入被 Git 忽略的 `backend/.env`：`STT_PROVIDER=dashscope_fun_asr`、`DASHSCOPE_API_KEY=你的密钥`，然后重建/重启 API：`docker compose --env-file .tools/compose.env up -d --build --wait api`。直接运行后端时也读取同一 `backend/.env`。百炼 HTTP 非实时入口使用 `fun-asr-realtime`，把 WebM/MP4/Ogg 录音以 Base64 发给供应商；不使用公开音频 URL，也不在应用中保存音频。非北京地域的密钥不可用于此入口，云端对音频的处理与保留按阿里云政策执行。2026-10-11 已用示例音频完成真实 API 调用和浏览器录音闭环；费用、真实展会噪声和手机真机仍需验收。详见 [ADR 0011](docs/adr/0011-一次性本地转写且不留存录音.md)和 [ADR 0012](docs/adr/0012-百炼可选云端转写.md)。[百炼接口文档](https://help.aliyun.com/zh/model-studio/non-real-time-speech-recognition-for-fun-asr-realtime)。

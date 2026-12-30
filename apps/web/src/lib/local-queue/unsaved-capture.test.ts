@@ -108,6 +108,26 @@ describe("没存进手机的录音", () => {
     expect(asksBeforeLeaving()).toBe(false);
   });
 
+  it("名片照片：放弃就没有了，不动手机上别的内容；关页面先问", async () => {
+    const half = await draft();
+    const card: UnsavedCapture = {
+      kind: "card",
+      context,
+      path: "/record",
+      photo: new Blob(["jpeg"], { type: "image/jpeg" }),
+      firstSavedAt: 1000,
+      replace: null,
+      textReplacesId: null,
+      typed: null,
+    };
+    holdUnsaved(card);
+    expect(asksBeforeLeaving()).toBe(true);
+    await discardUnsaved(card);
+    expect(getUnsaved()).toEqual([]);
+    expect(asksBeforeLeaving()).toBe(false);
+    expect((await listItems("user-1")).some((item) => item.id === half.id)).toBe(true);
+  });
+
   it("换账号、退出登录：整列清空", () => {
     for (const clear of [() => dropUnsavedOfOthers("user-2"), forgetUnsaved]) {
       holdUnsaved(capture());

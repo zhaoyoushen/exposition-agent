@@ -47,11 +47,12 @@ export type CaptureDone =
 /** 存进手机以后的提示：没有客户的，和给这位客户补充的。 */
 export const SAVED_TEXT = "已存到手机，可以接待下一位了。";
 export const SAVED_FOR_LEAD_TEXT = "已存到手机，联网后自动补充给这位客户。";
+export const CARD_SAVED_FOR_LEAD_TEXT = "名片已存到手机，识别后补充给这位客户。";
 
 const noticeKey = noticeSeenKey;
 
 /** 说明还要不要弹：手机上存的说明键和当前的不同就弹（架构师 E2）。 */
-async function noticeNeeded(userId: string, flow: DataFlow | null): Promise<boolean> {
+export async function noticeNeeded(userId: string, flow: DataFlow | null): Promise<boolean> {
   const seen = await getMeta<string>(noticeKey(userId)).catch(() => null);
   return seen !== dataUseNotice(flow).key;
 }
@@ -70,13 +71,26 @@ export function DataUseNoticeBody({ flow }: { flow: DataFlow | null }) {
   );
 }
 
-function DataUseSheet({
+/** 用户点了“知道了”：记下这一版的说明键。 */
+export function rememberNotice(userId: string, flow: DataFlow | null): void {
+  void setMeta(noticeKey(userId), dataUseNotice(flow).key).catch(() => undefined);
+}
+
+const NOTICE_ACTIONS = {
+  voice: { accept: "知道了，开始录音", decline: "先不录" },
+  card: { accept: "知道了，继续", decline: "先不拍" },
+};
+
+export function DataUseSheet({
   open,
+  before = "voice",
   flow,
   onAccept,
   onDecline,
 }: {
   open: boolean;
+  /** 录音前还是拍名片前弹的：只影响两个按钮的字。 */
+  before?: keyof typeof NOTICE_ACTIONS;
   flow: DataFlow | null;
   onAccept: () => void;
   onDecline: () => void;
@@ -89,10 +103,10 @@ function DataUseSheet({
       </div>
       <div className="grid gap-2 border-t border-line pt-3">
         <Button size="lg" block onClick={onAccept}>
-          知道了，开始录音
+          {NOTICE_ACTIONS[before].accept}
         </Button>
         <Button variant="ghost" block onClick={onDecline}>
-          先不录
+          {NOTICE_ACTIONS[before].decline}
         </Button>
       </div>
     </Sheet>
@@ -218,10 +232,12 @@ export function RecordingView({
 function RecordingScreen({
   exhibitionName,
   target,
+  captureGroupId,
   onDone,
 }: {
   exhibitionName: string;
   target: ItemTarget;
+  captureGroupId: string | null;
   onDone: (done: CaptureDone) => void;
 }) {
   const queue = useDeviceQueue();
@@ -229,7 +245,7 @@ function RecordingScreen({
   // 开始录音时所在的页面：没存成时要带回这里，那时用户可能已经离开。
   const path = useRef("");
   const recorder = useRecorder({
-    getContext: () => queue.captureContext(target),
+    getContext: () => queue.captureContext(target, captureGroupId),
     onSaved: (result: RecorderResult) => {
       queue.kick();
       onDone({
@@ -316,8 +332,8 @@ function RecordingScreen({
 export type HeldTyping = {
   /** 上次没存成的文字，一打开就在框里，并显示失败那一行；没有失败过是 null。 */
   failedText: string | null;
-  /** 后面还有一段没存进手机的录音：✕ 的确认里说明录音还在。 */
-  hasRecording: boolean;
+  /** 后面还有没存进手机的录音或名片照片时写“录音还在。”“照片还在。”，接在 ✕ 的确认后面；没有是空串。 */
+  stillKept: string;
   /** 存下来；失败时抛出。 */
   save: (text: string) => Promise<void>;
   /** 存失败时和之后每次修改时调用。 */
@@ -328,11 +344,13 @@ export type HeldTyping = {
 
 export function TypingScreen({
   target,
+  captureGroupId = null,
   replaceItemId,
   held,
   onDone = () => undefined,
 }: {
   target: ItemTarget;
+  captureGroupId?: string | null;
   /** “改为打字”：打的字代替这条录音（首次保存时间不变）。 */
   replaceItemId?: string;
   /** 给了它就不会调用 `onDone`。 */
@@ -371,7 +389,7 @@ export function TypingScreen({
         onDone({ kind: "cancelled" });
         return;
       }
-      const item = await queue.saveTyped(text, target);
+      const item = await queue.saveTyped(text, target, captureGroupId);
       onDone({ kind: "saved", item, interrupted: false, durationMs: null });
     } catch {
       if (!held && handOver()) return;
@@ -386,7 +404,7 @@ export function TypingScreen({
   function handOver(): boolean {
     const context = replaceItemId
       ? queue.items.find((item) => item.id === replaceItemId)
-      : queue.captureContext(target);
+      : queue.captureContext(target, captureGroupId);
     if (!context) return false;
     const { ownerUserId, teamId, teamName, membershipEpoch, exhibitionId, exhibitionTimeZone } =
       context;
@@ -400,6 +418,7 @@ export function TypingScreen({
         exhibitionId,
         exhibitionTimeZone,
         target,
+        captureGroupId: context.captureGroupId,
       },
       path: path.current,
       typed: latest.current,
@@ -489,7 +508,7 @@ export function TypingScreen({
         open={confirmClose}
         onClose={() => setConfirmClose(false)}
         title="放弃这段文字？"
-        description={held?.hasRecording ? "写好的内容不会保存。录音还在。" : "写好的内容不会保存。"}
+        description={`写好的内容不会保存。${held?.stillKept ?? ""}`}
       >
         <div className="grid gap-2">
           <Button variant="danger-solid" size="lg" block onClick={leave}>
@@ -516,8 +535,11 @@ export function CaptureFlow({
   online,
   onDone,
   replaceItemId,
+  captureGroupId = null,
 }: {
   replaceItemId?: string;
+  /** 从名片的 06-02 进来时，这一条和那张名片同一组（EA-09）。 */
+  captureGroupId?: string | null;
   mode: CaptureMode | null;
   target: ItemTarget;
   exhibitionName: string;
@@ -555,6 +577,7 @@ export function CaptureFlow({
     // 这一页正在录或正在打另一条：不认领，不然 `onDone` 会把这一条关掉；提示由外壳来出。
     if (replaceItemId || mode) return;
     return onUnsavedSaved(({ context }, done) => {
+      if (done.item.captureKind === "card") return false; // 名片由 `CardCapture` 认领
       const savedFor = context.target.kind === "lead" ? context.target.leadId : null;
       if (savedFor !== leadId) return false;
       onDone(done);
@@ -563,7 +586,14 @@ export function CaptureFlow({
   }, [mode, replaceItemId, leadId, onDone]);
 
   if (mode === "text")
-    return <TypingScreen target={target} replaceItemId={replaceItemId} onDone={onDone} />;
+    return (
+      <TypingScreen
+        target={target}
+        captureGroupId={captureGroupId}
+        replaceItemId={replaceItemId}
+        onDone={onDone}
+      />
+    );
   if (mode !== "voice") return null;
   return (
     <>
@@ -571,13 +601,18 @@ export function CaptureFlow({
         open={stage === "notice"}
         flow={online || dataFlow ? dataFlow : null}
         onAccept={() => {
-          void setMeta(noticeKey(userId), dataUseNotice(dataFlow).key).catch(() => undefined);
+          rememberNotice(userId, dataFlow);
           setStage("capturing");
         }}
         onDecline={() => onDone({ kind: "cancelled" })}
       />
       {stage === "capturing" ? (
-        <RecordingScreen exhibitionName={exhibitionName} target={target} onDone={onDone} />
+        <RecordingScreen
+          exhibitionName={exhibitionName}
+          target={target}
+          captureGroupId={captureGroupId}
+          onDone={onDone}
+        />
       ) : null}
     </>
   );

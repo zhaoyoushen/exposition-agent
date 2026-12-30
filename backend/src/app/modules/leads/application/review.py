@@ -27,6 +27,12 @@ from datetime import datetime
 from uuid import UUID
 
 from app.modules.identity.domain.actor import Actor
+from app.modules.leads.application.card_contracts import (
+    dump_conflicts,
+    load_card_facts,
+    load_conflicts,
+)
+from app.modules.leads.application.card_merge import omitted_notes
 from app.modules.leads.domain.entities import Conflict
 
 CONFLICT_CODE = "DRAFT_STATE_CHANGED"
@@ -104,12 +110,19 @@ def draft_view(actor: Actor, draft: dict | None, names: dict[UUID, str]) -> dict
 
     ``ai_candidate_data``（增补 A.5）原样带出，前端据此标“你改过”；手工草稿为 null。
     ``split_prompt`` 由 ``attach_split_prompt`` 另外加上（要查库）。
+
+    名片（EA-09）：``source_conflicts`` 总是数组；``omitted_notes`` 是名片上因为备注放不下而没写的
+    项，由 AI 原值推出，不另存。``card_facts`` 只供服务器比较，不带给前端。
     """
     if draft is None:
         return None
     allowed = draft["status"] == "pending" and actor.can_act_for(draft["confirmer_id"])
+    card = load_card_facts(draft.get("card_facts"))
+    notes = (draft.get("ai_candidate_data") or {}).get("notes")
     return {
-        **draft,
+        **{key: value for key, value in draft.items() if key != "card_facts"},
+        "source_conflicts": dump_conflicts(load_conflicts(draft.get("source_conflicts"))) or [],
+        "omitted_notes": omitted_notes(notes, card) if draft.get("ai_candidate_data") else [],
         "can_edit": allowed,
         "can_confirm": allowed,
         "confirmer_name": names.get(draft["confirmer_id"]),

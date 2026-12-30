@@ -18,6 +18,7 @@ import type {
   LocalItem,
   QueueCounts,
   RejectReason,
+  TranscribeFailure,
 } from "./types";
 
 type Chunk = { itemId: string; seq: number; data: Blob | ArrayBuffer; mime: string };
@@ -78,7 +79,7 @@ function newItem(
     exhibitionTimeZone: context.exhibitionTimeZone,
     target: context.target,
     captureKind: kind,
-    captureGroupId: null,
+    captureGroupId: context.captureGroupId ?? null,
     firstSavedAt: new Date(now).toISOString(),
     text: null,
     durationMs: null,
@@ -128,6 +129,71 @@ export async function saveRecording(
     tx.objectStore("chunks").add({ itemId: item.id, seq: 0, data, mime: item.mime } as Chunk);
   });
   return item;
+}
+
+/**
+ * 存下一张名片照片（EA-09）：和录音同样的一条内容 + 一块二进制。
+ * 新客户的名片总是带一个组编号：之后从 06-02 说的或打的那一条用同一个编号，核对时算同一位客户。
+ * 补充给已有客户的不需要：归属已经定了。
+ */
+export async function saveCard(
+  context: CaptureContext,
+  photo: Blob,
+  now: number = Date.now(),
+): Promise<LocalItem> {
+  const item = newItem(
+    context,
+    "card",
+    {
+      mime: photo.type,
+      chunkCount: 1,
+      captureGroupId: context.target.kind === "inbox" ? crypto.randomUUID() : null,
+    },
+    now,
+  );
+  await putPhoto(item, photo, null);
+  return item;
+}
+
+/**
+ * “重拍”：新照片代替旧的，同一个事务里删掉旧的。同一组、同一个目标、首次保存时间不变（到期时间不因为
+ * 重拍而推后）；编号换新的——旧编号可能正在识别或已经提交，不能让两张照片共用一张回执。
+ * 旧的刚好在这时识别出文字（或已经传上去）：旧的不动，新照片照样存下，同一组里多一条，不丢内容。
+ */
+export async function replaceCard(old: LocalItem, photo: Blob): Promise<LocalItem> {
+  const item: LocalItem = {
+    ...old,
+    id: crypto.randomUUID(),
+    captureKind: "card",
+    text: null,
+    mime: photo.type,
+    chunkCount: 1,
+    state: "saved",
+    transcribeFailure: null,
+    rejectReason: null,
+    maybeSent: false,
+    attempts: 0,
+    lastFailure: null,
+    expiry: null,
+  };
+  await putPhoto(item, photo, old.id);
+  return item;
+}
+
+async function putPhoto(item: LocalItem, photo: Blob, oldId: string | null): Promise<void> {
+  const data = await storable(photo);
+  await write(["items", "chunks"], async (tx) => {
+    const items = tx.objectStore("items");
+    if (oldId) {
+      const old = (await requestResult(items.get(oldId))) as LocalItem | undefined;
+      if (old && old.text === null) {
+        items.delete(oldId);
+        deleteChunks(tx, oldId);
+      }
+    }
+    items.add(item);
+    tx.objectStore("chunks").add({ itemId: item.id, seq: 0, data, mime: item.mime } as Chunk);
+  });
 }
 
 /**
@@ -250,7 +316,7 @@ export async function listAllItems(): Promise<LocalItem[]> {
 }
 
 /**
- * 读回录音（按块拼成一个 Blob）。缺块、读不出或大小为 0 时返回 null：调用方按“录音读不出”处理
+ * 读回录音或名片照片（按块拼成一个 Blob）。缺块、读不出或大小为 0 时返回 null：调用方按“录音读不出”处理
  * （提案 §2.4，Designer Q7）。
  */
 export async function readAudio(item: LocalItem): Promise<Blob | null> {
@@ -301,7 +367,7 @@ function deleteChunks(tx: IDBTransaction, itemId: string): void {
 }
 
 /**
- * 转写成功、得到非空文字：**同一个事务里**写回文字、删掉录音（架构师 2026-12-23，PO D11）。
+ * 转写或识别成功、得到非空文字：**同一个事务里**写回文字、删掉录音或照片（架构师 2026-12-23，PO D11）。
  * 之后提交失败用存下的文字重试，不再需要录音。空文字不算成功，调用方不要走这里。
  */
 export async function storeTranscript(itemId: string, text: string): Promise<LocalItem | null> {
@@ -323,7 +389,7 @@ export async function storeTranscript(itemId: string, text: string): Promise<Loc
 }
 
 /** 转写明确失败或没认出文字：录音保留，等用户“重新转写”或“改为打字”。 */
-export function markTranscribeFailed(itemId: string, reason: "no_speech" | "failed") {
+export function markTranscribeFailed(itemId: string, reason: TranscribeFailure) {
   return update(itemId, (item) => ({
     ...item,
     state: "transcribe_failed",
