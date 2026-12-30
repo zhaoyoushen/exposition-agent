@@ -14,10 +14,32 @@
  * 一起记的录音（或打字）和名片是一项（EA-09）：每条一个文字框，一个归属，一起提交。
  * 另一半已经先分给客户时，后到的这一半默认选同一位客户，按钮是“确认归属”，仍要用户点（25-09）。
  *
+ * 改过的文字不能悄悄丢掉（states.md §2，Designer 2026-12-25）：
+ * - 表单打开以后就一直挂着（一卸载，`useState` 里的文字就没了）。回到前台时重新读取是后台刷新：失败了
+ *   什么都不变，下次回到前台再读；读到这条已经不在列表里、而文字改过，留着表单（只读，可以复制）。
+ * - 没能确认有没有提交成功时，文字和归属都只读，直到查出结果：不确定的正是刚才那一版，这时再改的
+ *   内容可能交不上去。确认没处理后可以再改；改过再提交换新编号，因为服务器把同编号的重发当重放，
+ *   旧编号万一后来生效，新文字不会写入却返回成功。
+ * - 读取回答 200 但列表读不懂，按读取失败处理：不能当成“列表里没有这一条”。
+ * - 同组的几条里改过任何一条都算改过。这时重新读取发现组变了（另一半刚到，或其中一条已经处理），
+ *   表单仍是打开时的那几条；没改过才换成新的一组。
+ * - 文字改过、只在这一页上时，离开要先问（`useBackGuard`，用法同 `draft-review.tsx`）：浏览器后退、
+ *   “稍后”和返回条打开同一个面板；刷新、关标签页由浏览器自己提示。
+ *
  * 从“展会笔记”打开时，第三项“只是展会笔记，不是客户”已选中；改选别的再开始整理就完成分配。
  */
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type Ref,
+  type RefObject,
+} from "react";
+import { withoutRefresh } from "@/lib/failure-text";
 import { setFlashNotice } from "@/lib/flash-notice";
 import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { formatShortTime } from "@/lib/lead-title";
@@ -36,12 +58,16 @@ import { checkReceipt, createSubmission, submitWithReceipt } from "@/lib/submiss
 import { RECHECK_TEXT } from "@/lib/team-api";
 import { checkRecordText, overLimitMessage, textLength } from "@/lib/text-limit";
 import { OriginalText } from "../leads/original-text";
+import { onGuard, useBackGuard } from "../leads/use-back-guard";
+import { AppPage, BackBar } from "../shell/app-page";
+import { ShellGate } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
 import { ActionBar } from "../ui/action-bar";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { EmptyState } from "../ui/empty-state";
+import { Sheet } from "../ui/sheet";
 import { SelectCustomerSheet, type ChosenCustomer } from "./select-customer-sheet";
 
 type Choice = "new" | "existing" | "note";
@@ -54,13 +80,71 @@ type Outcome =
   | { kind: "not_done" }
   | { kind: "unknown"; reason: string };
 
-export function ReviewPage({ messageId, fromNotes }: { messageId: string; fromNotes: boolean }) {
-  const router = useRouter();
+/** 点返回条时先问表单：表单调用 `event.preventDefault()` 就不跳转。 */
+type BackBarHandler = (event: MouseEvent<HTMLAnchorElement>) => void;
+
+/**
+ * 整页：返回条在表单外面（读取中、读取失败时也要显示），所以用一个 ref 把点击交给里面的表单。
+ * .NET 类比：像父窗口持有子控件公开的一个方法；表单没挂上时 ref 是空的，返回条照常跳转。
+ */
+export function ReviewScreen({ messageId, fromNotes }: { messageId: string; fromNotes: boolean }) {
+  const backBar = useRef<BackBarHandler>(null);
+  return (
+    <AppPage
+      header={
+        <BackBar
+          href={fromNotes ? "/inbox/notes" : "/inbox"}
+          label={fromNotes ? "展会笔记" : "待处理"}
+          onNavigate={(event) => backBar.current?.(event)}
+        />
+      }
+    >
+      <ShellGate>
+        <ReviewPage messageId={messageId} fromNotes={fromNotes} backBarRef={backBar} />
+      </ShellGate>
+    </AppPage>
+  );
+}
+
+/**
+ * 列表读得懂才返回，否则抛出，由调用方按读取失败处理（文案是“返回内容读不懂”那一句）。
+ * 在存进状态之前检查：存了读不懂的列表，会被当成“这条已经不在列表里”。
+ */
+function readableRecords(list: unknown): PendingRecord[] {
+  const readable =
+    Array.isArray(list) &&
+    list.every(
+      (item: Partial<PendingRecord> | null) =>
+        typeof item?.id === "string" && typeof item.content === "string",
+    );
+  if (!readable) throw new Error("待处理列表的格式不对");
+  return list as PendingRecord[];
+}
+
+const idsOf = (records: PendingRecord[]) => records.map((item) => item.id).join();
+
+export function ReviewPage({
+  messageId,
+  fromNotes,
+  backBarRef,
+}: {
+  messageId: string;
+  fromNotes: boolean;
+  backBarRef?: Ref<BackBarHandler>;
+}) {
   const { current, me } = useShell();
   const [records, setRecords] = useState<PendingRecord[] | null>(null);
   const [zone, setZone] = useState<string | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // 打开过的这一条：之后的重新读取失败或读不到它，表单都用它继续挂着。
+  const [opened, setOpened] = useState<{
+    records: PendingRecord[];
+    exhibitionId: string;
+    position: string;
+  } | null>(null);
+  // 表单里有改过的文字，或正在等提交结果：组变了也不能换掉表单。
+  const hold = useRef(false);
 
   useEffect(() => {
     if (!current) return;
@@ -72,60 +156,87 @@ export function ReviewPage({ messageId, fromNotes }: { messageId: string; fromNo
           zone: body.exhibition_timezone,
         }))
     )
-      .then(({ list, zone: tz }) => {
+      .then(({ list: body, zone: tz }) => {
         if (!active) return;
+        const list = readableRecords(body);
         setRecords(list);
         setZone(tz);
         setLoadFailure(null);
+        const groups = groupRecords(list);
+        const at = groups.findIndex((group) => group.some((item) => item.id === messageId));
+        if (at < 0) return;
+        const latest = {
+          records: groups[at],
+          exhibitionId: current.id,
+          position: `${at + 1} / ${groups.length}`,
+        };
+        // `hold` 只管正开着的这一项；换到下一项时，上一项留下的值不算。
+        setOpened((old) =>
+          hold.current &&
+          old?.records.some((item) => item.id === messageId) &&
+          idsOf(old.records) !== idsOf(latest.records)
+            ? old
+            : latest,
+        );
       })
       .catch((error: unknown) => active && setLoadFailure(readFailureText(error)));
     return () => {
       active = false;
     };
-  }, [current, fromNotes, attempt]);
+  }, [current, fromNotes, messageId, attempt]);
 
-  if (loadFailure)
-    return (
-      <div role="alert">
-        <EmptyState
-          title="读取不到这条记录"
-          description={loadFailure}
-          action={<Button onClick={() => setAttempt((v) => v + 1)}>重新读取</Button>}
-        />
-      </div>
-    );
-  if (!records || !current)
-    return (
-      <p role="status" className="m-0 py-10 text-center text-meta text-muted">
-        正在读取…
-      </p>
-    );
-  const groups = groupRecords(records);
-  const index = groups.findIndex((group) => group.some((item) => item.id === messageId));
-  if (index < 0)
-    return (
-      <EmptyState
-        title="这条记录已经处理过了"
-        description="它可能已经分配给客户，或者被删除。"
-        action={<Button onClick={() => router.replace("/inbox")}>回到待处理</Button>}
-      />
-    );
-  const group = groups[index];
-  const next = fromNotes ? null : (groups[index + 1] ?? groups[0]);
+  if (!opened || !opened.records.some((item) => item.id === messageId)) {
+    if (loadFailure)
+      return (
+        <div role="alert">
+          <EmptyState
+            title="读取不到这条记录"
+            description={loadFailure}
+            action={<Button onClick={() => setAttempt((v) => v + 1)}>重新读取</Button>}
+          />
+        </div>
+      );
+    if (!records || !current)
+      return (
+        <p role="status" className="m-0 py-10 text-center text-meta text-muted">
+          正在读取…
+        </p>
+      );
+    return <AlreadyProcessed />;
+  }
+  const { records: group, exhibitionId, position } = opened;
+  const groups = groupRecords(records ?? []);
+  const index = groups.findIndex((items) => items.some((item) => item.id === messageId));
+  const following = fromNotes ? undefined : (groups[index + 1] ?? groups[0]);
+  // 同组的另一半可能刚到：它和这一项还是同一组，不算下一条。
+  const next = following?.some((item) => group.some(({ id }) => id === item.id))
+    ? undefined
+    : following;
   return (
     <ReviewForm
-      key={group.map((item) => item.id).join()}
+      key={idsOf(group)}
       records={group}
-      position={fromNotes ? null : `${index + 1} / ${groups.length}`}
+      position={fromNotes ? null : position}
       zone={zone}
-      exhibitionId={current.id}
+      exhibitionId={exhibitionId}
       account={me?.user_id}
       fromNotes={fromNotes}
-      onDone={() => {
-        setFlashNotice("已开始整理");
-        if (next && next !== group) router.replace(`/inbox/review/${next[0].id}`);
-        else router.replace(fromNotes ? "/inbox/notes" : "/inbox");
-      }}
+      // 组里少了任何一条都算：剩下的不能再按原来这一组提交。
+      gone={group.some((item) => !(records ?? []).some(({ id }) => id === item.id))}
+      holdRef={hold}
+      backBarRef={backBarRef}
+      doneHref={next ? `/inbox/review/${next[0].id}` : fromNotes ? "/inbox/notes" : "/inbox"}
+    />
+  );
+}
+
+function AlreadyProcessed() {
+  const router = useRouter();
+  return (
+    <EmptyState
+      title="这条记录已经处理过了"
+      description="它可能已经分配给客户，或者被删除。"
+      action={<Button onClick={() => router.replace("/inbox")}>回到待处理</Button>}
     />
   );
 }
@@ -137,7 +248,10 @@ function ReviewForm({
   exhibitionId,
   account,
   fromNotes,
-  onDone,
+  gone,
+  holdRef,
+  backBarRef,
+  doneHref,
 }: {
   records: PendingRecord[];
   position: string | null;
@@ -146,7 +260,13 @@ function ReviewForm({
   /** 打开这一页时登录的账号：提交时核对，别的标签页换了账号就不发（D1）。 */
   account?: string;
   fromNotes: boolean;
-  onDone: () => void;
+  /** 最近一次读取成功，但这一组里有一条已经不在列表里。 */
+  gone: boolean;
+  /** 告诉外面这个表单现在能不能换掉。 */
+  holdRef: RefObject<boolean>;
+  backBarRef?: Ref<BackBarHandler>;
+  /** 提交成功后去哪里：下一条，没有下一条时回列表。 */
+  doneHref: string;
 }) {
   const router = useRouter();
   const record = records[0];
@@ -168,13 +288,73 @@ function ReviewForm({
   // 一次用户操作一个编号；新客户的 ID 也是这次操作生成的（重试复用，不会建出两位客户）。
   const submission = useMemo(() => createSubmission(), []);
   const [newLeadId] = useState(() => crypto.randomUUID());
+  // 当前编号发出去的是哪一版（文字 + 归属）。
+  const sentVersion = useRef<string | null>(null);
   const valid = texts.every((text) => checkRecordText(text).ok);
   const hasCard = records.some((item) => item.capture_kind === "card");
   // 只有一条录音或打字时照旧，不加小标题。
   const titled = hasCard || records.length > 1;
   const busy = outcome.kind === "submitting" || outcome.kind === "checking";
+  const unknown = outcome.kind === "unknown";
+  // 正在提交、正在确认、没能确认时，列表里没有它多半就是这次提交生效了：等提交自己的结果，不抢先说。
+  const processed = gone && !busy && !unknown;
   const edited = texts.some((text, i) => text !== records[i].content);
+  // 有改过的文字就不让应用自己换页去带用户回没存成的录音。用 `edited`：已经处理过了的只读文字也只剩这一份。
   useKeepPage(edited);
+  useEffect(() => {
+    holdRef.current = edited || busy || unknown;
+  }, [holdRef, edited, busy, unknown]);
+  // 改过的文字只在这一页上。提交中、没能确认、确认中都一样：守卫不跟着结果开关，
+  // 不然每次切换都要在历史里放一条、退一条，正好和提交成功后的跳转撞上。
+  const guarded = edited && !processed;
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  // 面板开着时读到这条已经被处理：面板说的已经不对，关掉。
+  if (leaveOpen && !guarded) setLeaveOpen(false);
+  // 已经决定离开（提交成功，或选了“仍然离开”）：之后刷新不再提示。
+  const left = useRef(false);
+
+  function askBeforeLeaving() {
+    // 正在提交或确认：留在这一页，也不开面板——这时按钮都不能用，面板给的选择兑现不了。
+    if (!busy) setLeaveOpen(true);
+  }
+  const { leaveTo } = useBackGuard(guarded, askBeforeLeaving);
+  useImperativeHandle(backBarRef, () => (event) => {
+    if (guarded) {
+      event.preventDefault();
+      askBeforeLeaving();
+    } else if (onGuard()) {
+      // 刚改回原值：照常马上离开，但守卫条目还没退掉，要用 `leaveTo` 盖掉它。
+      event.preventDefault();
+      leaveTo(event.currentTarget.getAttribute("href") ?? "/inbox");
+    }
+  });
+
+  /**
+   * 离开这一页。守卫开着时只能走 `leaveTo`（用新地址盖掉守卫条目），并且之前不能先清掉“改过”的状态：
+   * 清掉会让守卫自己延迟后退一次，和这次跳转抢，用户会被带回来。刚变成“已经处理过了”时守卫条目
+   * 还在（`onGuard`），同样要走 `leaveTo`。
+   */
+  function leave(href: string) {
+    left.current = true;
+    if (guarded || onGuard()) leaveTo(href);
+    else router.replace(href);
+  }
+
+  useEffect(() => {
+    if (!edited) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      if (left.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [edited]);
+
+  function done() {
+    setFlashNotice("已开始整理");
+    leave(doneHref);
+  }
 
   function target(): ReviewTarget | null {
     if (choice === "note") return { target: "note" };
@@ -190,6 +370,9 @@ function ReviewForm({
       document.getElementById("choice-existing")?.focus();
       return;
     }
+    const version = JSON.stringify([texts, chosen]);
+    if (sentVersion.current !== null && sentVersion.current !== version) submission.finish();
+    sentVersion.current = version;
     setOutcome({ kind: "submitting" });
     const result = await submitWithReceipt(submission, (id) =>
       submitReview(
@@ -199,9 +382,9 @@ function ReviewForm({
         account,
       ),
     );
-    if (result.status === "succeeded" || result.status === "confirmed") return onDone();
+    if (result.status === "succeeded" || result.status === "confirmed") return done();
     if (result.status === "rejected")
-      return setOutcome({ kind: "rejected", message: result.error.message });
+      return setOutcome({ kind: "rejected", message: withoutRefresh(result.error.message) });
     if (result.status === "not_done") return setOutcome({ kind: "not_done" });
     setOutcome({ kind: "unknown", reason: RECHECK_TEXT[failureReasonFromQuery(result.reason)] });
   }
@@ -211,13 +394,14 @@ function ReviewForm({
     const result = await checkReceipt(submission.id());
     if (result.status === "done") {
       submission.finish();
-      return onDone();
+      return done();
     }
     if (result.status === "not_done") return setOutcome({ kind: "not_done" });
     setOutcome({ kind: "unknown", reason: RECHECK_TEXT[failureReasonFromQuery(result.reason)] });
   }
 
-  const unknown = outcome.kind === "unknown";
+  if (processed && !edited) return <AlreadyProcessed />;
+  const locked = busy || unknown || processed;
   const primaryLabel =
     outcome.kind === "submitting"
       ? "正在提交…"
@@ -243,7 +427,11 @@ function ReviewForm({
           {kindsLabel(records.map((item) => item.capture_kind))}
           {record.created_by_name ? ` · 录入人 ${record.created_by_name}` : null}
         </p>
-        {outcome.kind === "rejected" ? (
+        {processed ? (
+          <Banner tone="warn" title="这条记录已经处理过了">
+            它可能已经分配给客户，或者被删除。改过的文字还在这一页，可以先复制。
+          </Banner>
+        ) : outcome.kind === "rejected" ? (
           <Banner tone="alert" title="没有提交">
             {outcome.message}
           </Banner>
@@ -264,7 +452,7 @@ function ReviewForm({
             id={i === 0 ? "review-text" : `review-text-${i}`}
             titled={titled}
             text={texts[i]}
-            busy={busy}
+            locked={locked}
             onChange={(value) => setTexts((all) => all.map((old, j) => (j === i ? value : old)))}
           />
         ))}
@@ -281,7 +469,12 @@ function ReviewForm({
           )}
         </div>
 
-        <fieldset className="m-0 grid gap-2 border-0 p-0" disabled={busy}>
+        {/* 锁住时用 inert：不能聚焦和操作，但保持原来的对比度（同展会表单、公司背景页）。 */}
+        <fieldset
+          className="m-0 grid gap-2 border-0 p-0"
+          inert={locked || undefined}
+          aria-busy={busy || undefined}
+        >
           <legend className="mb-1 text-body font-semibold text-ink">这段记录属于</legend>
           <ChoiceRow checked={choice === "new"} onSelect={() => setChoice("new")} id="choice-new">
             新客户
@@ -340,20 +533,30 @@ function ReviewForm({
       {/* 页面框（AppPage）的 main 有左右和底部内边距：操作栏贴边贴底。 */}
       <ActionBar label="核对操作" className="-mx-4 -mb-6">
         {/* 360 宽时主按钮一行放下（“文字没问题，开始整理”不折行）：“稍后”收窄。 */}
-        <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
-          <Button variant="secondary" disabled={busy} onClick={() => router.push("/inbox")}>
-            稍后
+        {processed ? (
+          <Button size="lg" onClick={() => leave("/inbox")}>
+            回到待处理
           </Button>
-          <Button
-            size="lg"
-            loading={busy}
-            disabled={!valid}
-            onClick={() => void (unknown ? recheck() : submit())}
-            className="whitespace-nowrap"
-          >
-            {primaryLabel}
-          </Button>
-        </div>
+        ) : (
+          <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => (guarded ? askBeforeLeaving() : leaveTo("/inbox"))}
+            >
+              稍后
+            </Button>
+            <Button
+              size="lg"
+              loading={busy}
+              disabled={!valid}
+              onClick={() => void (unknown ? recheck() : submit())}
+              className="whitespace-nowrap"
+            >
+              {primaryLabel}
+            </Button>
+          </div>
+        )}
       </ActionBar>
       <SelectCustomerSheet
         open={picking}
@@ -364,6 +567,12 @@ function ReviewForm({
           setMissingCustomer(false);
           setPicking(false);
         }}
+      />
+      <LeaveSheet
+        open={leaveOpen}
+        unknown={unknown}
+        onStay={() => setLeaveOpen(false)}
+        onLeave={() => leave("/inbox")}
       />
     </>
   );
@@ -414,14 +623,14 @@ function RecordText({
   id,
   titled,
   text,
-  busy,
+  locked,
   onChange,
 }: {
   record: PendingRecord;
   id: string;
   titled: boolean;
   text: string;
-  busy: boolean;
+  locked: boolean;
   onChange: (value: string) => void;
 }) {
   const check = checkRecordText(text);
@@ -434,7 +643,8 @@ function RecordText({
       <textarea
         id={id}
         value={text}
-        readOnly={busy}
+        // 只读而不是禁用或 inert：文字还能选中、复制。
+        readOnly={locked}
         onChange={(event) => onChange(event.target.value)}
         rows={titled ? 6 : 8}
         className="w-full rounded-md border border-line-strong bg-surface p-3 text-body text-ink"
@@ -448,6 +658,63 @@ function RecordText({
         <OriginalText original={record.original_content} id={`review-original-${record.id}`} />
       ) : null}
     </div>
+  );
+}
+
+/** 离开面板出现后，两个按钮先不响应这么久（毫秒）。 */
+const DOUBLE_TAP_MS = 500;
+
+/**
+ * 有改过的文字时离开（画法同核对客户资料页的离开面板，10-07）。
+ * 普通面板，不用 `alert`：阻断型面板自带一套后退处理，不能和这一页的守卫同时用。
+ *
+ * 防连点（Designer 2026-12-26）：“仍然离开”正好在“稍后”原来的位置上，连点“稍后”时第二下会落在它上面，
+ * 文字就丢了。面板刚出现时两个按钮不响应，样子不变；“关闭”、Esc、点遮罩照常。
+ */
+function LeaveSheet({
+  open,
+  unknown,
+  onStay,
+  onLeave,
+}: {
+  open: boolean;
+  /** 没能确认是否提交成功。 */
+  unknown: boolean;
+  onStay: () => void;
+  onLeave: () => void;
+}) {
+  // 从这一刻起算，和点击事件的 timeStamp 是同一个时钟；用点下去的时间，页面卡住时也不会算错。
+  const quietSince = useRef(0);
+  useEffect(() => {
+    if (open) quietSince.current = performance.now();
+  }, [open]);
+
+  /** 连点里的一下不算数，并且重新计时：慢慢点三下时，第三下可能已经过了 500 毫秒。 */
+  function unlessDoubleTap(event: MouseEvent, action: () => void) {
+    if (event.timeStamp - quietSince.current < DOUBLE_TAP_MS) quietSince.current = event.timeStamp;
+    else action();
+  }
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onStay}
+      title={unknown ? "没能确认是否提交成功" : "改过的文字还没提交"}
+      description={
+        unknown
+          ? "现在离开的话，如果这次没有提交成功，改过的文字不会保存。"
+          : "现在离开，改过的文字不会保存。"
+      }
+    >
+      <div className="grid gap-2">
+        <Button size="lg" block onClick={(event) => unlessDoubleTap(event, onStay)}>
+          留在这里
+        </Button>
+        <Button variant="danger" block onClick={(event) => unlessDoubleTap(event, onLeave)}>
+          仍然离开
+        </Button>
+      </div>
+    </Sheet>
   );
 }
 

@@ -502,7 +502,7 @@ test("第一条没存成时正在改客户的草稿：不换页，改动还在�
   await expect(quantity).toHaveValue("每色 3000 个");
 });
 
-test("第一条没存成时正在核对页改文字：不换页，改动还在", async ({ page }) => {
+test("第一条没存成时正在核对页改文字：不换页，改动还在，后退照常先问", async ({ page }) => {
   const record = "a0000000-0000-4000-8000-000000000003";
   const text = page.getByRole("textbox").first();
   await failsFromElsewhere(
@@ -537,10 +537,32 @@ test("第一条没存成时正在核对页改文字：不换页，改动还在",
     },
     new RegExp(`/inbox/review/${record}$`),
   );
+  // 面板开着时后退：留在这一页，录音的面板还在，不叠一个离开面板。
+  const leave = page.getByRole("dialog", { name: "改过的文字还没提交" });
+  const review = new RegExp(`/inbox/review/${record}$`);
+  await page.goBack();
+  await page.waitForTimeout(1500);
+  await expect(page).toHaveURL(review);
+  await expect(panel(page)).toBeVisible();
+  await expect(leave).toHaveCount(0);
+  await expect(text).toHaveValue(TEXT);
+
   await setFailWrites(page, false);
   await button(page, "再存一次").click();
   await expect(panel(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(leave).toHaveCount(0);
   await expect(text).toHaveValue(TEXT);
+  // 录音存下以后，后退照常先问；仍然离开回到待处理。
+  await page.goBack();
+  await expect(leave).toBeVisible();
+  await expect(page).toHaveURL(review);
+  await expect(text).toHaveValue(TEXT);
+  await page.waitForTimeout(600); // 面板刚出现的 500 毫秒里按钮不响应（防连点）
+  await leave.getByRole("button", { name: "仍然离开" }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await page.waitForTimeout(1000);
+  await expect(page).toHaveURL(/\/inbox$/);
 });
 
 /* 设置表单也一样：改到一半不换页；保存成功以后才带回。 */

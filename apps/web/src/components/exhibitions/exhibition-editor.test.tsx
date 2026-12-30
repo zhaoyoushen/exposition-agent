@@ -96,6 +96,16 @@ describe("新建展会", () => {
     expect(screen.queryByText("请填写展会名称")).toBeNull();
   });
 
+  it("创建被拒绝、回答读不懂：不叫用户刷新，填的内容还在", async () => {
+    on("POST /exhibitions", fail(403, "出了点问题，请刷新页面再试。"));
+    render(<NewExhibition />);
+    await fillValid();
+    await userEvent.click(screen.getByRole("button", { name: "创建展会" }));
+    expect(await screen.findByText("服务暂时不可用，请稍后再试。")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("刷新");
+    expect(screen.getByLabelText<HTMLInputElement>("展会名称").value).toBe("巴黎秋季采购展");
+  });
+
   it("结束日期早于开始日期：红边在结束日期，说明在这一行下面", async () => {
     render(<NewExhibition />);
     await fillValid();

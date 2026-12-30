@@ -13,3 +13,11 @@ export const FAILURE_TEXT: Record<FailureReason, string> = {
   server: "服务暂时不可用，请稍后再试。",
   unreadable: "出了点问题，请刷新页面再试。",
 };
+
+/**
+ * 页面上有用户还没存下的内容时用：回答读不懂的那一句叫用户刷新页面，照做就丢了内容，
+ * 换成“服务暂时不可用，请稍后再试。”（PO 2026-12-25）。其他文字（包括服务器给的原因）原样返回。
+ */
+export function withoutRefresh(message: string): string {
+  return message === FAILURE_TEXT.unreadable ? FAILURE_TEXT.server : message;
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { withoutRefresh } from "@/lib/failure-text";
 import { startDeleteTapGuard } from "@/lib/delete-tap-guard";
 import { ApiError, apiRequest } from "@/lib/api-client";
 import {
@@ -150,7 +151,7 @@ export function DeleteLeadSheet({
       if (isRejection(error) && !(error instanceof ApiError && error.status === 404)) {
         working.current = false;
         setPhase("idle");
-        setFailure({ kind: "rejected", message: error.message });
+        setFailure({ kind: "rejected", message: withoutRefresh(error.message) });
       } else if (error instanceof ApiError && error.status === 404) {
         // 已经被删除（例如另一台设备刚删了）：结果和想要的一样，按成功处理。
         finish();
