@@ -328,7 +328,6 @@ body {
   /* 电平条：录音屏的画法（capture-flow.tsx 第 169–174 行，192×8px 横条），换成浅底上的颜色。 */
   .lvl { width: 192px; height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
   .lvl i { display: block; height: 100%; border-radius: 999px; background: var(--booth); }
-  .lvl.off { background: none; border: 1.5px dashed var(--line-strong); }
   /* 首页（照 main 上 record-home.tsx 的布局：三个数字、大按钮 200px、两个入口 64px、块间距 12px）。 */
   .home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; }
@@ -358,7 +357,7 @@ body {
 </style>
 <div class="board-title">
   <h1>13 上手引导（EA-21）</h1>
-  <p>两步：建第一个展会，试录 10 秒。试录只检查麦克风，不保存、不上传。每一步都能跳过。团队里已经有展会时只有试录这一步。之后首页用最多两张可以关掉的卡片提示填发件人资料、邀请同事，卡片在“说一位客户”和两个入口的下面。2026-12-30 按 main 上的实现和 Product Owner 的细则修订：13-01 至 13-05 重画，13-06 至 13-15 新增。规则见 states.md §7。</p>
+  <p>两步：建第一个展会，试录 10 秒。试录只检查麦克风，不保存、不上传。每一步都能跳过。团队里已经有展会时只有试录这一步。之后首页用最多两张可以关掉的卡片提示填发件人资料、邀请同事，卡片在“说一位客户”和两个入口的下面。2026-12-30 按 main 上的实现和 Product Owner 的细则修订：13-01 至 13-05 重画，13-06 至 13-15 新增。跳过了第 1 步、团队里还没有展会时，第 2 步的按钮换说法（13-13）。规则见 states.md §7。</p>
 </div>
 <div class="board">
 
@@ -497,16 +496,16 @@ body {
           <h1>试录 10 秒</h1>
           <p>只检查麦克风，这段不会保存，也不会上传。</p>
           <div class="state-block trial">
-            <h2>正在试录</h2>
+            <span class="sr-only" role="status">正在试录</span>
             <p class="count" style="color:var(--ink)" aria-hidden="true">7<small>秒</small></p>
             <div class="lvl" aria-hidden="true"><i style="width:62%"></i></div>
-            <p role="status">随便说一句话，到时自动结束。</p>
+            <p>随便说一句话，到时自动结束。</p>
           </div>
         </div>
       </div>
       <div class="actionbar"><button class="btn primary block" type="button" aria-busy="true" aria-disabled="true"><span class="spin"></span>正在试录</button><button class="btn ghost block" type="button">先跳过</button></div>
     </div>
-    <p class="frame-caption">13-07 第 2 步 · 试录中：倒计时和电平条（录音屏的横条画法）。主按钮转圈、点不动；“先跳过”可以点，点了就停、麦克风关掉。</p>
+    <p class="frame-caption">13-07 第 2 步 · 试录中：倒计时和电平条（录音屏的横条画法）。块里不放标题，“正在试录”写在转圈的主按钮上；开始时读屏播报一次“正在试录”。主按钮点不动；“先跳过”可以点，点了就停、麦克风关掉。</p>
   </div>
 
   <div class="frame-wrap">
@@ -600,13 +599,13 @@ body {
           <div class="state-block trial" role="status">
             <div class="state-icon flow" aria-hidden="true">i</div>
             <h2>麦克风已经允许</h2>
-            <p>这台手机显示不了音量，没法试听。可以直接开始记录。</p>
+            <p>这台手机显示不了音量，没法检查声音。可以直接开始记录。</p>
           </div>
         </div>
       </div>
       <div class="actionbar"><button class="btn primary block" type="button">开始记录客户</button></div>
     </div>
-    <p class="frame-caption">13-12 第 2 步 · 量不了音量（画法 A，不显示电平条）：少数浏览器量不了音量，既不说“收到了声音”，也不说“没听到”。允许麦克风后马上显示，不等 10 秒。不放“再试一次”和“先跳过”。</p>
+    <p class="frame-caption">13-12 第 2 步 · 量不了音量（不显示电平条）：少数浏览器量不了音量，既不说“收到了声音”，也不说“没听到”。允许麦克风后马上显示，不等 10 秒。不放“再试一次”和“先跳过”。</p>
   </div>
 
   <div class="frame-wrap">
@@ -618,16 +617,15 @@ body {
           <h1>试录 10 秒</h1>
           <p>只检查麦克风，这段不会保存，也不会上传。</p>
           <div class="state-block trial" role="status">
-            <div class="state-icon flow" aria-hidden="true">i</div>
-            <div class="lvl off" aria-hidden="true"></div>
-            <h2>麦克风已经允许</h2>
-            <p>这台手机显示不了音量，没法试听。可以直接开始记录。</p>
+            <div class="state-icon done" aria-hidden="true">✓</div>
+            <h2>麦克风能用，声音收到了。</h2>
+            <p>在展位上也这样说就行：公司和人、要什么、数量价格、下一步。</p>
           </div>
         </div>
       </div>
-      <div class="actionbar"><button class="btn primary block" type="button">开始记录客户</button></div>
+      <div class="actionbar"><button class="btn primary block" type="button">完成</button><button class="btn ghost block" type="button">再试一次</button></div>
     </div>
-    <p class="frame-caption">13-13 第 2 步 · 量不了音量（画法 B，电平条画成不可用的样子）：和 13-12 二选一。</p>
+    <p class="frame-caption">13-13 第 2 步 · 能用（跳过了第 1 步，团队里还没有展会）：主按钮写“完成”，不写“开始记录客户”，因为出去以后是“先建一个展会”的空状态，还不能记录。同样的情况下，“量不了音量”的主按钮也写“完成”，不能用的几格里文字按钮写“先跳过”，不写“先跳过，用打字记录”。其它格不各画一遍。</p>
   </div>
 
   <div class="frame-wrap">
