@@ -134,7 +134,7 @@ API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检
 
 ### 数据库不可用和运行角色不安全时的表现与日志
 
-业务接口在下面三种情况都返回 503 `SERVICE_UNAVAILABLE`（可重试），不是 500；原因只写在 API 日志里，用响应里的 `request_id` 找到对应的行：
+业务接口在下面三种情况都返回 503 `SERVICE_UNAVAILABLE`（可重试），不是 500；原因只写在 API 日志里，用响应里的 `request_id` 找到对应的行。例外：登录服务也连不上时（例如登录服务和业务库是同一个库、整个停掉），503 是核对登录令牌那一步返回的，请求还没用到数据库，API 日志里没有下面这些原因行，只有那一次请求的 `status=503`：
 
 | 情况 | 日志行 | 处理 |
 | --- | --- | --- |
@@ -142,7 +142,7 @@ API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检
 | 运行角色能绕过 RLS | `database_not_servable request_id=… reason=unsafe_role flags=bypassrls role='…'`（`flags` 是 `superuser`、`bypassrls`、`table_owner` 中命中的几项，`role` 是数据库报告的当前角色名） | 见下一段 |
 | 库的迁移 revision 不是程序期望的 | `database_not_servable request_id=… reason=stale_schema detail='…'` | 先迁移再重启 API |
 
-`/ready` 失败时对应的日志是 `readiness_failed reason=…`，内容相同。响应里不带角色名。
+`/ready` 因为运行角色不安全或库的迁移 revision 不对而失败时，对应的日志是 `readiness_failed reason=…`，内容相同；连不上数据库时 `/ready` 只返回 503，不写这一行，也不写别的原因行。响应里不带角色名。
 
 **运行期间运行角色被误授 BYPASSRLS（或变成超级用户、表 owner）时，被拒绝的只有新建立的连接。** 角色只在 API 启动、`/ready` 和连接池建立新连接时检查；已经在连接池里的连接不会再查，而 PostgreSQL 对这些属性是每条语句按当时的角色判断的，所以这些连接会继续提供服务，并且团队隔离（RLS）在它们上面已经失效（应用自己的查询仍按团队筛选，但数据库这道防线没有了）。`/ready` 每次都重新检查，会立刻变成 503。所以：把 `/ready` 接到监控上；一旦看到 `reason=unsafe_role`，先收回属性（`ALTER ROLE app_runtime NOBYPASSRLS` 等），再**重启 API**（丢掉旧连接），然后按日志时间核对这段时间的访问。理由和测试见 [ADR 0014](../docs/adr/0014-团队数据空间与成员权限.md) 的“运行角色自检绑定到建连”。
 
