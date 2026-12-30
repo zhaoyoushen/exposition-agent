@@ -3,20 +3,53 @@
   .ob { padding: 8px 4px 0; }
   .ob h1 { font-size: 22px; margin: 0 0 6px; }
   .ob > p:not(.err-text) { margin: 0 0 16px; color: var(--ink-2); } /* 出错说明保持 alert-ink（2026-12-23 核对出错说明时修正） */
-  .lbl { display: grid; gap: 6px; margin-bottom: 14px; font-size: 15px; font-weight: 600; }
-  .lbl small { font-weight: 400; color: var(--muted); font-size: 14px; }
-  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .tip-card { background: #fff; border-radius: var(--radius-l); padding: 14px 16px; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; margin-bottom: 8px; }
-  .tip-card b { font-size: 16px; }
-  .tip-card p { margin: 0; grid-column: 1; font-size: 14px; color: var(--ink-2); }
-  .tip-card .x { grid-row: 1 / span 2; grid-column: 2; }
-  .capture { position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%; height: 180px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; box-shadow: inset 0 -6px 0 var(--booth-deep); }
-  .capture strong { font-size: 24px; }
-  .capture .sub { font-size: 15px; color: #e3efe8; }
+  /* 进度：细条沿用 .steps，右边加“1 / 2”（2026-12-30）。只有一步时整行不显示。 */
+  .stepline { display: flex; align-items: center; gap: 10px; margin: 4px 0 14px; }
+  .stepline .steps { flex: 1; margin: 0; }
+  .stepline span { font-size: 14px; font-weight: 600; color: var(--muted); }
+  /* 字段照 main 上的 Field（ui/field.tsx）：字段名 13px muted 600，输入框 48px，说明 14px 在输入框下面。 */
+  .lbl { display: grid; gap: 6px; margin-bottom: 16px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .lbl + .hint { display: block; margin: -10px 0 16px; font-size: 14px; color: var(--muted); }
+  .lbl + .err-text { margin: -10px 2px 16px; }
+  .input::placeholder { color: var(--muted); }
+  /* 试录：一块白底，里面是图标或电平条、结果、一句话。 */
+  .trial { justify-items: center; text-align: center; }
+  .trial .count { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 48px; line-height: 1; font-weight: 700; }
+  .trial .count small { font-family: var(--font); font-size: 16px; font-weight: 600; margin-left: 4px; }
+  /* 电平条：录音屏的画法（capture-flow.tsx 第 169–174 行，192×8px 横条），换成浅底上的颜色。 */
+  .lvl { width: 192px; height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .lvl i { display: block; height: 100%; border-radius: 999px; background: var(--booth); }
+  .lvl.off { background: none; border: 1.5px dashed var(--line-strong); }
+  /* 首页（照 main 上 record-home.tsx 的布局：三个数字、大按钮 200px、两个入口 64px、块间距 12px）。 */
+  .home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; }
+  .tiles div { background: #fff; border: 1px solid var(--line); border-radius: var(--radius-m); padding: 8px 12px; text-align: center; font-size: 14px; color: var(--muted); }
+  .tiles b { display: block; font-family: var(--font-num); font-size: 20px; line-height: 1.3; color: var(--ink); }
+  .capture { position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; width: 100%; height: 200px; border: none; border-radius: var(--radius-l); background: var(--booth); color: #fff; font: inherit; }
+  .capture .mic { width: 56px; height: 56px; border-radius: 50%; background: rgba(255, 255, 255, 0.2); display: grid; place-items: center; }
+  .capture .mic svg { width: 28px; height: 28px; }
+  .capture strong { font-size: 20px; }
+  .capture > span:not(.mic) { font-size: 14px; color: #e3efe8; }
+  .alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .alt .btn { min-height: 64px; flex-direction: column; gap: 0; font-size: 16px; font-weight: 700; }
+  .alt .btn small { font-weight: 400; font-size: 14px; color: var(--muted); }
+  /* 提示卡：画法沿用原 13-05（白底圆角卡片、标题、一句说明、右边 ✕）。整块文字是一个链接，✕ 是单独的按钮。 */
+  .tips { display: grid; gap: 8px; }
+  .tip-card { background: #fff; border-radius: var(--radius-l); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .tip-card a { display: grid; gap: 2px; padding: 12px 4px 12px 16px; min-height: 48px; color: inherit; text-decoration: none; border-radius: var(--radius-l); }
+  .tip-card a:focus-visible { outline: 3px solid var(--flow); outline-offset: -3px; }
+  .tip-card b { font-size: 16px; color: var(--booth-deep); }
+  .tip-card b::after { content: " ›"; }
+  .tip-card a span { font-size: 14px; color: var(--ink-2); }
+  .tip-card .x { width: 48px; height: 48px; margin-right: 4px; color: var(--ink-2); font-size: 16px; }
+  .recent-h { display: flex; justify-content: space-between; align-items: center; }
+  .recent-h h2 { font-size: 18px; margin: 0; }
+  .recent-h a { font-size: 14px; font-weight: 600; color: var(--booth-deep); text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
+  .recent p { margin: 0; font-size: 14px; color: var(--muted); }
 </style>
 <div class="board-title">
   <h1>13 上手引导（EA-21）</h1>
-  <p>原样稿没有画上手引导。两步：建第一个展会，试录 10 秒（不保存，只检查麦克风）。之后首页用两张可关掉的卡片提示邀请同事、填发件人资料。被邀请加入已有团队的人跳过第 1 步。</p>
+  <p>两步：建第一个展会，试录 10 秒。试录只检查麦克风，不保存、不上传。每一步都能跳过。团队里已经有展会时只有试录这一步。之后首页用最多两张可以关掉的卡片提示填发件人资料、邀请同事，卡片在“说一位客户”和两个入口的下面。2026-12-30 按 main 上的实现和 Product Owner 的细则修订：13-01 至 13-05 重画，13-06 至 13-15 新增。规则见 states.md §7。</p>
 </div>
 <div class="board">
 
@@ -25,20 +58,20 @@
       {{STATUS}}
       <div class="scroll">
         <div class="ob">
-          <div class="steps" aria-label="第 1 步，共 2 步"><i class="on"></i><i></i></div>
+          <div class="stepline" role="group" aria-label="第 1 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i></i></div><span class="num" aria-hidden="true">1 / 2</span></div>
           <h1>先建你要去的展会</h1>
           <p>记下的客户都归到这个展会。之后可以再建。</p>
-          <label class="lbl">展会名称<input class="input" value="Ambiente 2027 法兰克福消费品展"></label>
-          <div class="two-col">
-            <label class="lbl">开始<input class="input num" value="2027-02-06"></label>
-            <label class="lbl">结束<input class="input num" value="2027-02-10"></label>
-          </div>
-          <label class="lbl">展会当地时区<small>记录时间和 Excel 都按它显示</small><input class="input" value="柏林（UTC+1）"></label>
+          <label class="lbl">展会名称<input class="input" value="法兰克福春季家居展" placeholder="例如：巴黎秋季采购展"></label>
+          <label class="lbl">开始日期<input class="input num" value="2027/02/06"></label>
+          <label class="lbl">结束日期<input class="input num" value="2027/02/10"></label>
+          <label class="lbl">展会时区<input class="input" value="Europe/Berlin"></label>
+          <span class="hint">记录时间按展会当地时间显示。</span>
+          <label class="lbl">默认负责人<input class="input" value=""></label>
         </div>
       </div>
-      <div class="actionbar"><button class="btn primary block" type="button">下一步：试录 10 秒</button></div>
+      <div class="actionbar"><button class="btn primary block" type="button">下一步：试录 10 秒</button><button class="btn ghost block" type="button">先跳过</button></div>
     </div>
-    <p class="frame-caption">第 1 步 · 正常：只问三件事。时区默认按名称猜不出时用手机时区，用户可改。</p>
+    <p class="frame-caption">13-01 第 1 步 · 建展会（团队里还没有展会时，和角色无关）：就是“我的 › 新建展会”的表单（五项，时区填 IANA 时区名、带候选），只加进度“1 / 2”、标题和一句说明、主按钮“下一步：试录 10 秒”、文字按钮“先跳过”。两个按钮固定在底部，表单在上面滚动。</p>
   </div>
 
   <div class="frame-wrap">
@@ -46,21 +79,21 @@
       {{STATUS}}
       <div class="scroll">
         <div class="ob">
-          <div class="steps" aria-label="第 1 步，共 2 步"><i class="on"></i><i></i></div>
+          <div class="stepline" role="group" aria-label="第 1 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i></i></div><span class="num" aria-hidden="true">1 / 2</span></div>
           <h1>先建你要去的展会</h1>
           <p>记下的客户都归到这个展会。之后可以再建。</p>
-          <label class="lbl">展会名称<input class="input" value="Ambiente 2027 法兰克福消费品展"></label>
-          <div class="two-col">
-            <label class="lbl">开始<input class="input num" value="2027-02-10"></label>
-            <label class="lbl">结束<input class="input num error" value="2027-02-06" aria-invalid="true" aria-describedby="f2-end-e"></label>
-          </div>
-          <p class="err-text" id="f2-end-e" style="margin-top:-8px;margin-bottom:12px">结束日期不能早于开始日期</p>
-          <label class="lbl">展会当地时区<input class="input" value="柏林（UTC+1）"></label>
+          <label class="lbl">展会名称<input class="input" value="法兰克福春季家居展" placeholder="例如：巴黎秋季采购展"></label>
+          <label class="lbl">开始日期<input class="input num" value="2027/02/10"></label>
+          <label class="lbl">结束日期<input class="input num error" value="2027/02/06" aria-invalid="true" aria-describedby="f2-end-e"></label>
+          <p class="err-text" id="f2-end-e">结束日期不能早于开始日期</p>
+          <label class="lbl">展会时区<input class="input" value="Europe/Berlin"></label>
+          <span class="hint">记录时间按展会当地时间显示。</span>
+          <label class="lbl">默认负责人<input class="input" value=""></label>
         </div>
       </div>
-      <div class="actionbar"><button class="btn primary block" type="button">下一步：试录 10 秒</button></div>
+      <div class="actionbar"><button class="btn primary block" type="button">下一步：试录 10 秒</button><button class="btn ghost block" type="button">先跳过</button></div>
     </div>
-    <p class="frame-caption">第 1 步 · 出错：错误写在出错的输入框下面，前面带红色“!”图标，按钮不禁用；点了以后把焦点移到第一个出错项。之后输入时重新校验，失去焦点时不动出错说明（tokens.md §6“表单校验”）。</p>
+    <p class="frame-caption">13-02 第 1 步 · 出错：错误写在出错的输入框下面，前面带红色“!”图标，按钮不禁用；点了以后把焦点移到第一个出错项。之后输入时重新校验，失去焦点时不动出错说明（tokens.md §6“表单校验”）。</p>
   </div>
 
   <div class="frame-wrap">
@@ -68,19 +101,19 @@
       {{STATUS}}
       <div class="scroll">
         <div class="ob">
-          <div class="steps" aria-label="第 2 步，共 2 步"><i class="on"></i><i class="on"></i></div>
+          <div class="stepline" role="group" aria-label="第 2 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i></div><span class="num" aria-hidden="true">2 / 2</span></div>
           <h1>试录 10 秒</h1>
-          <p>随便说几句，看看麦克风能不能听清。这段不会保存。</p>
-          <div class="state-block" style="justify-items:center;text-align:center">
-            <div class="meter" aria-hidden="true"><i style="height:14px"></i><i style="height:30px"></i><i style="height:44px"></i><i style="height:24px"></i><i style="height:38px"></i><i style="height:18px"></i><i style="height:40px"></i><i style="height:26px"></i></div>
-            <h2>听得很清楚</h2>
+          <p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <div class="state-block trial" role="status">
+            <div class="state-icon done" aria-hidden="true">✓</div>
+            <h2>麦克风能用，声音收到了。</h2>
             <p>在展位上也这样说就行：公司和人、要什么、数量价格、下一步。</p>
           </div>
         </div>
       </div>
-      <div class="actionbar"><button class="btn primary block" type="button">开始记录客户</button><button class="btn ghost block" type="button" style="min-height:44px">再试一次</button></div>
+      <div class="actionbar"><button class="btn primary block" type="button">开始记录客户</button><button class="btn ghost block" type="button">再试一次</button></div>
     </div>
-    <p class="frame-caption">第 2 步 · 成功：试录结束后直接告诉结果，并顺带一句“怎么说”。这里替代原录音区的大段说明（R10）。</p>
+    <p class="frame-caption">13-03 第 2 步 · 能用：10 秒里收到过声音。应用只量音量，不识别说了什么，所以只说“收到了声音”。不放“先跳过”：“开始记录客户”就是继续。</p>
   </div>
 
   <div class="frame-wrap">
@@ -88,32 +121,246 @@
       {{STATUS}}
       <div class="scroll">
         <div class="ob">
-          <div class="steps" aria-label="第 2 步，共 2 步"><i class="on"></i><i class="on"></i></div>
+          <div class="stepline" role="group" aria-label="第 2 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i></div><span class="num" aria-hidden="true">2 / 2</span></div>
           <h1>试录 10 秒</h1>
-          <p>随便说几句，看看麦克风能不能听清。这段不会保存。</p>
-          <div class="state-block" style="justify-items:center;text-align:center">
-            <div class="meter dead" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <div class="state-block trial" role="status">
+            <div class="state-icon alert" aria-hidden="true">!</div>
             <h2>没听到声音</h2>
-            <p>如果刚才弹出了权限框，请选“允许”。也可能是连着蓝牙耳机。</p>
+            <p>请靠近手机说话，或检查是否连着耳机。</p>
           </div>
         </div>
       </div>
-      <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button" style="min-height:44px">先跳过，用打字记录</button></div>
+      <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先跳过，用打字记录</button></div>
     </div>
-    <p class="frame-caption">第 2 步 · 出错（无声或权限被拒）：给出最常见的两个原因；允许跳过，不把用户卡在引导里。权限被拒时首页会显示 08 的提示。</p>
+    <p class="frame-caption">13-04 第 2 步 · 没听到声音：麦克风允许了，但 10 秒里音量一直是零，10 秒结束才知道。说法沿用录音屏（08-03），去掉“还在录。”。</p>
   </div>
 
   <div class="frame-wrap">
     <div class="phone">
       {{STATUS}}
-      {{CTX:ok:已全部上传}}
+      <div class="context-bar">
+        <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>2月6日开始 · 中欧时间</span></button>
+        <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
+      </div>
       <div class="scroll">
-        <div class="tip-card"><b>邀请同事一起记</b><p>同事的客户会汇总到同一张 Excel。</p><button class="btn text x" type="button" aria-label="关闭提示">✕</button><button class="btn secondary" type="button" style="grid-column:1/-1;margin-top:6px">邀请同事</button></div>
-        <div class="tip-card"><b>填写发件人资料</b><p>英文跟进邮件要用你的英文名和签名。</p><button class="btn text x" type="button" aria-label="关闭提示">✕</button></div>
-        <button class="capture" type="button" style="margin-top:6px"><strong>说一位客户</strong><span class="sub">点一下开始，说完再点一下</span></button>
+        <div class="home">
+          <dl class="tiles" aria-label="今天的数字"><div><b>0</b>今天已记</div><div><b>0</b>等你处理</div><div><b>0</b>已确认</div></dl>
+          <button class="capture" type="button"><span class="mic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><strong>说一位客户</strong><span>点一下开始，说完再点一下</span></button>
+          <div class="alt">
+            <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+            <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
+          </div>
+          <div class="tips"><div class="tip-card"><a href="#"><b>填写发件人资料</b><span>英文姓名还没填，邮件落款要用。</span></a><button class="btn text x" type="button" aria-label="关闭“填写发件人资料”提示">✕</button></div><div class="tip-card"><a href="#"><b>邀请同事一起记</b><span>同事的客户会汇总到同一张 Excel。</span></a><button class="btn text x" type="button" aria-label="关闭“邀请同事一起记”提示">✕</button></div></div>
+          <section class="recent">
+            <div class="recent-h"><h2>刚刚记的</h2><a href="#">全部待处理 0</a></div>
+            <p>这台手机上没有没上传的内容。记下的客户转写好后会出现在“待处理”里。</p>
+          </section>
+        </div>
       </div>
       {{TABBAR:record:0}}
     </div>
-    <p class="frame-caption">首页提示卡（管理员视角）：最多两张，在大按钮上方；关掉就不再出现。成员看不到“邀请同事”。按 PO 2026-12-22 决定，展会日期内不显示提示卡，把首屏留给录音。</p>
+    <p class="frame-caption">13-05 首页提示卡（管理员，两张都在）：卡片在“说一位客户”和两个入口的下面，出现和消失都不让上面的按钮移位。“填写发件人资料”固定在上，“邀请同事一起记”在下。点文字进对应页面，点 ✕ 关掉。展会举办期间两张都不显示。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="ob">
+          <div class="stepline" role="group" aria-label="第 2 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i></div><span class="num" aria-hidden="true">2 / 2</span></div>
+          <h1>试录 10 秒</h1>
+          <p style="margin-bottom:8px">点“开始试录”后随便说一句话，10 秒后自动结束。</p><p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <p style="font-size:14px;color:var(--muted)">浏览器问能不能用麦克风时，请选“允许”。</p>
+        </div>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button">开始试录</button><button class="btn ghost block" type="button">先跳过</button></div>
+    </div>
+    <p class="frame-caption">13-06 第 2 步 · 开始前：必须由用户点“开始试录”才开始，进页面不自动开始。说清做什么、会不会保存。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="ob">
+          <div class="stepline" role="group" aria-label="第 2 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i></div><span class="num" aria-hidden="true">2 / 2</span></div>
+          <h1>试录 10 秒</h1>
+          <p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <div class="state-block trial">
+            <h2>正在试录</h2>
+            <p class="count" style="color:var(--ink)" aria-hidden="true">7<small>秒</small></p>
+            <div class="lvl" aria-hidden="true"><i style="width:62%"></i></div>
+            <p role="status">随便说一句话，到时自动结束。</p>
+          </div>
+        </div>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button" aria-busy="true" aria-disabled="true"><span class="spin"></span>正在试录</button><button class="btn ghost block" type="button">先跳过</button></div>
+    </div>
+    <p class="frame-caption">13-07 第 2 步 · 试录中：倒计时和电平条（录音屏的横条画法）。主按钮转圈、点不动；“先跳过”可以点，点了就停、麦克风关掉。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="ob">
+          <div class="stepline" role="group" aria-label="第 2 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i></div><span class="num" aria-hidden="true">2 / 2</span></div>
+          <h1>试录 10 秒</h1>
+          <p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <div class="state-block trial" role="status">
+            <div class="state-icon alert" aria-hidden="true">!</div>
+            <h2>浏览器不让用麦克风</h2>
+            <p>可以先打字。要录音，请在浏览器的网站设置里允许使用麦克风，再点“再试一次”。</p>
+          </div>
+        </div>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先跳过，用打字记录</button></div>
+    </div>
+    <p class="frame-caption">13-08 第 2 步 · 拒绝了麦克风：点“开始试录”马上就知道，不用等 10 秒。浏览器不会再问第二次，所以文字指向浏览器的网站设置。说法逐字沿用首页（record-home.tsx 第 56 行）。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="ob">
+          <div class="stepline" role="group" aria-label="第 2 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i></div><span class="num" aria-hidden="true">2 / 2</span></div>
+          <h1>试录 10 秒</h1>
+          <p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <div class="state-block trial" role="status">
+            <div class="state-icon alert" aria-hidden="true">!</div>
+            <h2>没有找到麦克风</h2>
+            <p>请连接设备后再试一次，也可以先打字。</p>
+          </div>
+        </div>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先跳过，用打字记录</button></div>
+    </div>
+    <p class="frame-caption">13-09 第 2 步 · 没有麦克风：马上就知道。说法逐字沿用首页（record-home.tsx 第 57 行）。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="ob">
+          <div class="stepline" role="group" aria-label="第 2 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i></div><span class="num" aria-hidden="true">2 / 2</span></div>
+          <h1>试录 10 秒</h1>
+          <p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <div class="state-block trial" role="status">
+            <div class="state-icon alert" aria-hidden="true">!</div>
+            <h2>麦克风暂时用不了</h2>
+            <p>请关闭占用麦克风的程序后再试一次，也可以先打字。</p>
+          </div>
+        </div>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先跳过，用打字记录</button></div>
+    </div>
+    <p class="frame-caption">13-10 第 2 步 · 麦克风被别的应用占着：马上就知道。说法逐字沿用首页（record-home.tsx 第 58 行）。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="ob">
+          <div class="stepline" role="group" aria-label="第 2 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i></div><span class="num" aria-hidden="true">2 / 2</span></div>
+          <h1>试录 10 秒</h1>
+          <p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <div class="state-block trial" role="status">
+            <div class="state-icon alert" aria-hidden="true">!</div>
+            <h2>没能开始录音</h2>
+            <p>请再试一次，也可以先打字。</p>
+          </div>
+        </div>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先跳过，用打字记录</button></div>
+    </div>
+    <p class="frame-caption">13-11 第 2 步 · 其它原因打不开（包括浏览器不支持录音）：马上就知道。说法逐字沿用首页（record-home.tsx 第 59 行）。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="ob">
+          <div class="stepline" role="group" aria-label="第 2 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i></div><span class="num" aria-hidden="true">2 / 2</span></div>
+          <h1>试录 10 秒</h1>
+          <p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <div class="state-block trial" role="status">
+            <div class="state-icon flow" aria-hidden="true">i</div>
+            <h2>麦克风已经允许</h2>
+            <p>这台手机显示不了音量，没法试听。可以直接开始记录。</p>
+          </div>
+        </div>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button">开始记录客户</button></div>
+    </div>
+    <p class="frame-caption">13-12 第 2 步 · 量不了音量（画法 A，不显示电平条）：少数浏览器量不了音量，既不说“收到了声音”，也不说“没听到”。允许麦克风后马上显示，不等 10 秒。不放“再试一次”和“先跳过”。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="ob">
+          <div class="stepline" role="group" aria-label="第 2 步，共 2 步"><div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i></div><span class="num" aria-hidden="true">2 / 2</span></div>
+          <h1>试录 10 秒</h1>
+          <p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <div class="state-block trial" role="status">
+            <div class="state-icon flow" aria-hidden="true">i</div>
+            <div class="lvl off" aria-hidden="true"></div>
+            <h2>麦克风已经允许</h2>
+            <p>这台手机显示不了音量，没法试听。可以直接开始记录。</p>
+          </div>
+        </div>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button">开始记录客户</button></div>
+    </div>
+    <p class="frame-caption">13-13 第 2 步 · 量不了音量（画法 B，电平条画成不可用的样子）：和 13-12 二选一。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="scroll">
+        <div class="ob">
+          
+          <h1>试录 10 秒</h1>
+          <p style="margin-bottom:8px">点“开始试录”后随便说一句话，10 秒后自动结束。</p><p>只检查麦克风，这段不会保存，也不会上传。</p>
+          <p style="font-size:14px;color:var(--muted)">浏览器问能不能用麦克风时，请选“允许”。</p>
+        </div>
+      </div>
+      <div class="actionbar"><button class="btn primary block" type="button">开始试录</button><button class="btn ghost block" type="button">先跳过</button></div>
+    </div>
+    <p class="frame-caption">13-14 只有试录这一步 · 开始前：团队里已经有展会（加入已有展会团队的人、上线前已经在用的账号、上次建好展会但没做试录的人）。不显示“1 / 2”，不出现建展会；其余各格和第 2 步相同，只是没有进度那一行。</p>
+  </div>
+
+  <div class="frame-wrap">
+    <div class="phone">
+      {{STATUS}}
+      <div class="context-bar">
+        <button class="show-chip" type="button" aria-label="切换展会"><strong>法兰克福春季家居展</strong><span>2月6日开始 · 中欧时间</span></button>
+        <button class="sync-pill ok" type="button"><span class="dot"></span>已全部上传</button>
+      </div>
+      <div class="scroll">
+        <div class="home">
+          <dl class="tiles" aria-label="今天的数字"><div><b>0</b>今天已记</div><div><b>0</b>等你处理</div><div><b>0</b>已确认</div></dl>
+          <button class="capture" type="button"><span class="mic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><strong>说一位客户</strong><span>点一下开始，说完再点一下</span></button>
+          <div class="alt">
+            <button class="btn secondary" type="button">打字记录<small>不方便说话时</small></button>
+            <button class="btn secondary" type="button">拍名片<small>自动填联系方式</small></button>
+          </div>
+          <div class="tips"><div class="tip-card"><a href="#"><b>填写发件人资料</b><span>英文姓名还没填，邮件落款要用。</span></a><button class="btn text x" type="button" aria-label="关闭“填写发件人资料”提示">✕</button></div></div>
+          <section class="recent">
+            <div class="recent-h"><h2>刚刚记的</h2><a href="#">全部待处理 0</a></div>
+            <p>这台手机上没有没上传的内容。记下的客户转写好后会出现在“待处理”里。</p>
+          </section>
+        </div>
+      </div>
+      {{TABBAR:record:0}}
+    </div>
+    <p class="frame-caption">13-15 首页提示卡（成员）：只有“填写发件人资料”，没有“邀请同事一起记”。</p>
   </div>
 </div>
