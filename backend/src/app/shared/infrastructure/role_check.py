@@ -24,7 +24,8 @@ ROLE_CHECK_QUERY = """
                SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                WHERE n.nspname = 'app' AND c.relkind = 'r'
                  AND pg_has_role(current_user, c.relowner, 'MEMBER')
-           ) AS owns_app_tables
+           ) AS owns_app_tables,
+           r.rolname
     FROM pg_roles r WHERE r.rolname = current_user
 """
 ROLE_CHECK_SQL = text(ROLE_CHECK_QUERY)
@@ -45,7 +46,16 @@ class DatabaseNotServable(RuntimeError):
 
 
 class UnsafeDatabaseRole(DatabaseNotServable):
-    """运行账号能绕过 RLS；消息只含属性名，不含连接串或密码。"""
+    """运行账号能绕过 RLS；消息只含属性名，不含连接串或密码。
+
+    ``problems`` 是命中的属性（``ROLE_FLAGS`` 里的名字），``role`` 是数据库报告的当前角色名。
+    两者只写进服务日志（``describe_for_log``），不进 HTTP 响应：角色名不是秘密，
+    但也没必要告诉浏览器。
+    """
+
+    def __init__(self, problems: list[str], role: str):
+        super().__init__("DATABASE_URL role bypasses row level security: " + ", ".join(problems))
+        self.problems, self.role = problems, role
 
 
 class StaleSchema(DatabaseNotServable):
@@ -95,12 +105,26 @@ def _raise_if_stale(revisions: list[str] | None) -> None:
     )
 
 
-def _raise_if_unsafe(flags: tuple) -> None:
+def _raise_if_unsafe(row: tuple) -> None:
+    """``row`` 是 ROLE_CHECK_QUERY 的一行：三个属性，最后一列是角色名。"""
+    *flags, role = row
     problems = [name for name, flag in zip(ROLE_FLAGS, flags, strict=True) if flag]
     if problems:
-        raise UnsafeDatabaseRole(
-            "DATABASE_URL role bypasses row level security: " + ", ".join(problems)
-        )
+        raise UnsafeDatabaseRole(problems, role)
+
+
+def describe_for_log(exc: DatabaseNotServable) -> str:
+    """503 时写进服务日志的原因（QA 对 PR #9 的意见）：值班的人不用连数据库就知道为什么拒绝服务。
+
+    - 角色不安全：命中的属性和角色名，例如
+      ``reason=unsafe_role flags=bypassrls+table_owner role='postgres'``；
+    - 结构版本不对：异常消息（只有修订号和修复命令）。
+    都不含连接串、密码或业务数据。角色名来自数据库，用 ``%r`` 输出，名字里的换行不会伪造日志行。
+    """
+    if isinstance(exc, UnsafeDatabaseRole):
+        flags = "+".join(exc.problems).replace(" ", "_")
+        return f"reason=unsafe_role flags={flags} role={exc.role!r}"
+    return f"reason=stale_schema detail={str(exc)!r}"
 
 
 def install_role_guard(engine: AsyncEngine) -> None:
@@ -122,7 +146,7 @@ def install_role_guard(engine: AsyncEngine) -> None:
     或 StaleSchema（库 revision 不是期望的 head），presentation/errors.py 把它们映射为 503。
     """
 
-    async def probe(conn) -> tuple[tuple, str | None]:
+    async def probe(conn) -> tuple[tuple, list[str] | None]:
         flags = tuple(await conn.fetchrow(ROLE_CHECK_QUERY))
         readable = await conn.fetchval(REVISION_READABLE_QUERY)
         rows = await conn.fetch(REVISION_QUERY) if readable else None

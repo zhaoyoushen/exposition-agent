@@ -10,12 +10,11 @@
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:e2e": "playwright test",
-    "test:unit": "vitest run",
-    "restore-generated": "node scripts/restore-generated.mjs"
+    "test:unit": "vitest run"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.116.0",

@@ -257,7 +257,7 @@ npm run test:integration
 # 额外参数原样传给 pytest，例如：npm run test:integration -- -q -k isolation
 ```
 
-脚本 [scripts/test-integration.py](scripts/test-integration.py) 用 `uv run --project backend`（首次会在 `backend/.venv` 安装锁定依赖）启动一个**独立**的一次性 Supabase 测试栈（`project_id=exhibition-leads-test-<仓库路径哈希>`，端口段按哈希在 55300–57200 中选择，多个 worktree 可同时运行互不干扰；默认段有端口被占用时自动换到下一个空闲段并打印一行说明，写了 `--port-base 56000` 之类而那一段被占用时直接报出被占用的端口），创建无特权 `app_runtime` 角色、执行 Alembic 迁移（不再创建音频 bucket），再以 `TEST_LOCAL_SUPABASE=1` 运行 `backend/tests`。防跳过：任何集成用例因未开启而被跳过，或完整运行时真正执行的数据库测试（使用 `local_users` 夹具）少于 `scripts/test-integration.py` 里的 `MIN_DB_TESTS`（等于当前数据库测试的总数；`--min-db-tests` 可调），命令都会失败；只有 `-k`、`-m`、`--lf`、`--deselect`、`--ignore` 或测试路径/节点 ID 这类缩小测试集合的额外参数才免除该下限，`-v`、`-x` 等输出类参数不免除。结束后 `supabase stop --no-backup` 只删除测试栈及其数据卷，不影响开发用的 `exhibition-leads` 栈（54321/54322）和 `backend/.env`。加 `--keep` 可保留测试栈排查问题。
+脚本 [scripts/test-integration.py](scripts/test-integration.py) 用 `uv run --project backend`（首次会在 `backend/.venv` 安装锁定依赖）启动一个**独立**的一次性 Supabase 测试栈（`project_id=exhibition-leads-test-<仓库路径哈希>`，端口段按哈希在 55300–57200 中选择，多个 worktree 可同时运行互不干扰；默认段有端口被占用时自动换到下一个空闲段并打印一行说明，写了 `--port-base 56000` 之类而那一段被占用时直接报出被占用的端口），创建无特权 `app_runtime` 角色、执行 Alembic 迁移（不再创建音频 bucket），再以 `TEST_LOCAL_SUPABASE=1` 运行 `backend/tests`。防跳过：任何集成用例因未开启而被跳过，或完整运行时真正执行的数据库测试（使用 `local_users` 夹具）少于 `scripts/test-integration.py` 里的 `MIN_DB_TESTS`（等于当前数据库测试的总数；`--min-db-tests` 只能调高，调低会被拒绝），命令都会失败；只有 `-k`、`-m`、`--lf`、`--deselect`、`--ignore` 或测试路径/节点 ID 这类缩小测试集合的额外参数才免除该下限，这时输出会写明“Minimum of … not enforced: selection narrowed by …”。是否缩小由 pytest 插件 `scripts/pytest_db_counter.py` 按 pytest 解析后的配置判断，所以 `-v`、`-x` 等输出类参数和 `-W ignore::DeprecationWarning`、`--rootdir .` 这类带值的参数都不免除。结束后 `supabase stop --no-backup` 只删除测试栈及其数据卷，不影响开发用的 `exhibition-leads` 栈（54321/54322）和 `backend/.env`。加 `--keep` 可保留测试栈排查问题。
 
 后端依赖漏洞审计：`uv run --no-project python scripts/audit_python_deps.py`（pip-audit 审计 `backend/requirements.lock`，再向 OSV 查询严重级别，有 Critical 时失败；`--fail-on high` 可收紧；OSV 查不到级别的漏洞在输出末尾以 UNKNOWN 单独列出，不导致失败）。
 
@@ -278,7 +278,7 @@ npm.cmd run test:e2e
 
 `test:unit` 用 Vitest + jsdom 运行 `src/**/*.test.ts(x)`：基础组件（`src/components/ui/`）的结构和可访问性，以及设计令牌的对比度守护，不需要后端。基础组件预览页在开发服务器的 `/dev/ui`（`npm.cmd run dev` 后打开 http://127.0.0.1:3000/dev/ui，生产构建返回 404）；`tests/ui-preview.spec.ts` 在 Edge 里检查它的模态焦点、Esc、焦点环和 axe 扫描。
 
-`next dev`（包括 Playwright 启动的开发服务器）会改写 `apps/web/next-env.d.ts` 和 `apps/web/AGENTS.md`，这两份改写不能提交：Playwright 跑完会自动恢复，手动开过开发服务器后执行 `npm.cmd run restore-generated`；`src/generated-files.test.ts` 在单元测试里检查它们，误提交时 CI 失败。
+`next dev`（包括 Playwright 启动的开发服务器）以前会改写两个受版本管理的文件，改写被误提交过。现在不需要手工恢复（`restore-generated` 已删除）：`apps/web/next.config.ts` 设了 `agentRules: false`，Next 不再写 `apps/web/AGENTS.md`（该文件改为手写，不要加回 Next 的 `nextjs-agent-rules` 标记）；`apps/web/next-env.d.ts` 是 Next 生成的文件，dev 和 build 写出的内容不同，按 Next.js 文档的建议不进版本库（`apps/web/.gitignore`），`npm.cmd run typecheck` 会先执行 `next typegen` 生成它。刚克隆、还没跑过 typecheck、dev 或 build 时编辑器里可能提示找不到图片等类型，跑一次 `npm.cmd run typecheck` 即可。`src/generated-files.test.ts` 检查这三处配置没有被改回去。
 
 已登录外壳（EA-16）的布局、导航、当前展会规则和跳转用 `npx.cmd playwright test -c playwright.shell.config.ts` 检查：只启动 Next.js 开发服务器（3101 端口），`/api/v1` 和 `/auth/v1` 都在浏览器里用替身数据拦截，不需要后端和 Supabase，也就不验证真实接口。加 `$env:SHELL_SCREENSHOTS='1'` 时在 `docs/ux/screenshots/ea-16/` 生成 360×640、390×844 截图供视觉验收。
 
