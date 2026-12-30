@@ -94,7 +94,9 @@ def test_busy_ports_reports_a_port_that_is_really_in_use(monkeypatch, listening)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as holder:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             holder.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        holder.bind(("0.0.0.0", 0))
+        # 只绑本机回环地址（QA EA-QA-38）：绑 0.0.0.0 会在局域网地址上也开监听，
+        # Windows 上每次跑测试都可能弹防火墙提示。回环地址上的占用同样查得出来。
+        holder.bind(("127.0.0.1", 0))
         if listening:
             holder.listen(1)
         port = holder.getsockname()[1]
