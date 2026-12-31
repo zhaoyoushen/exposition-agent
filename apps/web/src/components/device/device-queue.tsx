@@ -22,6 +22,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { DataFlow } from "@/content/data-use-notice";
 import type { SyncStatus } from "../ui/sync-pill";
 import { DeletionNotice } from "./deletion-notice";
 import { SyncPanel } from "./sync-panel";
@@ -129,13 +130,23 @@ export type CaptureBase = {
  * 引擎在回调里读“现在是谁登录、在哪个展会”：放在模块级的可变对象里（一个页面只有一个外壳；
  * 换账号时外壳按用户重建，effect 立即写进新的账号）。引擎本身每个页面一个：同步只有一轮在跑。
  */
-const currentSession: { base: CaptureBase | null } = { base: null };
+const currentSession: {
+  base: CaptureBase | null;
+  /** 外壳的“同步读到了数据去向”回调（`DeviceQueueProvider` 的 `onDataFlow`）。 */
+  onDataFlow: ((flow: DataFlow) => void) | null;
+} = { base: null, onDataFlow: null };
 let engineInstance: SyncEngine | null = null;
 
 function syncEngine(): SyncEngine {
   engineInstance ??= new SyncEngine({
     api: queueApi,
     sessionUser: () => currentSession.base?.userId ?? null,
+    // 同步每一轮都读 `/me`，外壳只在加载和回到前台时读：把同步读到的数据去向交给外壳，下一次录音或
+    // 拍名片前才会按现在的配置决定要不要再出说明（EA-17 验收 8）。只交给同一个账号的外壳。
+    onAccount: (me) => {
+      if (me.dataFlow && me.userId === currentSession.base?.userId)
+        currentSession.onDataFlow?.(me.dataFlow);
+    },
     // 共用的登录会话此刻属于谁：别的标签页换了账号时它先变（D1 的兜底）。
     currentAccount: async () =>
       (await getSupabase().auth.getSession()).data.session?.user.id ?? null,
@@ -150,6 +161,7 @@ function syncEngine(): SyncEngine {
  */
 export function forgetDeviceSession(): void {
   currentSession.base = null;
+  currentSession.onDataFlow = null;
   if (retryTimer !== null) window.clearTimeout(retryTimer);
   retryTimer = null;
   void engineInstance?.stop();
@@ -193,6 +205,7 @@ export function DeviceQueueProvider({
   base,
   ownerId = base?.userId ?? null,
   reloadAccount,
+  onDataFlow,
   children,
 }: {
   /** 当前账号和团队；外壳还没读到 `/me` 时为 null（这时不上传，只读本机内容）。 */
@@ -204,6 +217,11 @@ export function DeviceQueueProvider({
   ownerId?: string | null;
   /** `/me` 读取失败时重新读取：没有它就不能上传，“立即同步”先做这一步，读到后自动开始上传。 */
   reloadAccount?: () => void;
+  /**
+   * 同步读 `/me` 时读到的数据去向（只在读到了、且是当前账号时调用）。内容没变也会调用，
+   * 由外壳比较后决定要不要更新。
+   */
+  onDataFlow?: (flow: DataFlow) => void;
   children: ReactNode;
 }) {
   // 有 `/me` 才有：上传、到期检查、录音草稿转正都等它。
@@ -228,6 +246,12 @@ export function DeviceQueueProvider({
   useEffect(() => {
     session.base = base;
   }, [session, base]);
+  useEffect(() => {
+    session.onDataFlow = onDataFlow ?? null;
+    return () => {
+      session.onDataFlow = null;
+    };
+  }, [session, onDataFlow]);
 
   // 订阅本机内容的变化（本页和别的标签页），读当前账号的内容和已删除清单。
   useEffect(() => {

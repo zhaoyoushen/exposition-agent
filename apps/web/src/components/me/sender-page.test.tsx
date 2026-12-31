@@ -17,6 +17,9 @@ vi.mock("@/lib/api-client", () => ({
   resetMembership: () => undefined,
   apiRequest: api,
 }));
+// 外壳只用到“告诉外壳英文姓名”这一项（首页提示卡据此消失，EA-21）。
+const noteSenderName = vi.fn();
+vi.mock("../shell/shell-provider", () => ({ useShell: () => ({ noteSenderName }) }));
 const { SenderPage } = await import("./sender-page");
 
 const EMPTY = { sender_name: "", email_signature: "" };
@@ -38,6 +41,16 @@ beforeEach(() => api.mockReset());
 afterEach(cleanup);
 
 describe("发件人资料页", () => {
+  it("读到和保存后的英文姓名都告诉外壳：首页“填写发件人资料”提示卡据此消失（EA-21）", async () => {
+    await show();
+    expect(noteSenderName).toHaveBeenLastCalledWith("");
+    type(name(), "Amy Wang");
+    api.mockResolvedValueOnce({ sender_name: "Amy Wang", email_signature: "" });
+    save();
+    await screen.findByText("已保存");
+    expect(noteSenderName).toHaveBeenLastCalledWith("Amy Wang");
+  });
+
   it("去首尾空白后只提交改过的字段，旧的超长签名不影响保存姓名", async () => {
     const old = { sender_name: "", email_signature: "a".repeat(600) };
     await show(old);

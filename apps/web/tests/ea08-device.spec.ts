@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "./support/test";
 import path from "node:path";
 
 /*
@@ -36,6 +36,8 @@ type Backend = {
   pending: Record<string, unknown>;
   leads: Record<string, unknown>[];
   submitStatus: number;
+  /** 文字整理发给哪家服务商（`/me` 的 `data_flow.extraction.name`）；中途改掉就是服务器换了服务商。 */
+  extractionName: string;
 };
 
 function backend(values: Partial<Backend> = {}): Backend {
@@ -59,6 +61,7 @@ function backend(values: Partial<Backend> = {}): Backend {
     holdMe: null,
     meRequests: 0,
     noExhibitions: false,
+    extractionName: "OpenRouter",
     ...values,
   };
 }
@@ -176,7 +179,7 @@ async function stub(page: Page, state: Backend) {
           transcription: { recipient: "own_server", name: "", outside_mainland_china: false },
           extraction: {
             recipient: "third_party",
-            name: "OpenRouter",
+            name: state.extractionName,
             outside_mainland_china: true,
           },
         },
@@ -441,6 +444,63 @@ test("第一次录音前：数据去向说明（按配置选写法），“先�
   await shoot(page, "09-data-use-notice");
   await notice.getByRole("button", { name: "先不录" }).click();
   await expect(page.getByRole("dialog", { name: "正在录音" })).toHaveCount(0);
+});
+
+test("同步时读到服务商换了：正在录的这段照常录完，下一次录音前再出一次说明", async ({
+  page,
+}, testInfo) => {
+  const state = backend();
+  await stub(page, state);
+  await page.goto("/record");
+  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
+  // 手机上先有一条没上传的：同步引擎只在有内容要传时才读 /me。
+  state.online = false;
+  await typeRecord(page, "汉堡的 Nordlicht 要硅胶收纳盒样品");
+  await expect(page.getByText("已存到手机，可以接待下一位了。")).toBeVisible();
+
+  const notice = page.getByRole("dialog", { name: "记下的内容会去哪里" });
+  const recording = page.getByRole("dialog", { name: "正在录音" });
+  await page.getByRole("button", { name: /说一位客户/ }).click();
+  await expect(notice.getByText(/文字会发给 OpenRouter 的 AI 模型/)).toBeVisible();
+  await notice.getByRole("button", { name: "知道了，开始录音" }).click();
+  await expect(recording).toBeVisible();
+
+  // 录音途中恢复联网，服务器这时已经换了服务商：同步读 /me、把那条文字传上去。页面没有切到后台过。
+  state.extractionName = "Acme";
+  state.online = true;
+  const meBefore = state.meRequests;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => state.submits.length).toBe(1);
+  expect(state.meRequests).toBeGreaterThan(meBefore);
+  // 正在录的这段按开始时看过的说明走：不打断、不弹说明。
+  // 录够一会儿再停：刚开始就停的录音可能一个字节都没有，那是另一回事，不归这一条管。
+  if (testInfo.project.name === "android-pixel")
+    await expect.poll(async () => (await localCounts(page)).chunks).toBeGreaterThan(1);
+  else await page.waitForTimeout(1500);
+  await expect(recording).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await page.getByRole("button", { name: "说完了" }).click();
+  await expect(recording).toHaveCount(0);
+
+  // 下一次录音前：新的说明，确认后才录。
+  await page.getByRole("button", { name: /说一位客户/ }).click();
+  await expect(notice.getByText(/文字会发给 Acme 的 AI 模型/)).toBeVisible();
+  await expect(recording).toHaveCount(0);
+  await notice.getByRole("button", { name: "知道了，开始录音" }).click();
+  await expect(recording).toBeVisible();
+  await page.getByRole("button", { name: "放弃这段录音" }).click();
+  await page
+    .getByRole("dialog", { name: "放弃这段录音？" })
+    .getByRole("button", { name: "放弃这段录音" })
+    .click();
+  await expect(recording).toHaveCount(0);
+
+  // 看过新的了：不再出。离线重新打开，用的也是新的配置（手机上存的那份跟着更新了）。
+  state.online = false;
+  await page.reload();
+  await page.getByRole("button", { name: /说一位客户/ }).click();
+  await expect(recording).toBeVisible();
+  await expect(notice).toHaveCount(0);
 });
 
 test("核对文字：补充给已有客户，选择客户面板按公司名和联系人搜索", async ({ page }) => {

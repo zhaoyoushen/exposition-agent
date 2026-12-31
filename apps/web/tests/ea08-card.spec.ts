@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "./support/test";
 import path from "node:path";
 import { pushRoute, storedItems } from "./support/write-failed";
 
@@ -259,6 +259,30 @@ test("第一次拍名片前先看数据去向说明；看过就不再出，换�
   state.card = { ...state.card!, name: "Acme" };
   await page.reload();
   await openSheet(page);
+  await page.getByRole("button", { name: "拍照" }).click();
+  await expect(notice).toContainText("名片照片会发给 Acme，认出上面的文字。");
+});
+
+test("同步时读到名片识别换了服务商：不用重新打开，下一次拍名片前再出一次说明", async ({ page }) => {
+  const state = backend();
+  await open(page, state);
+  await openSheet(page);
+  await acceptNotice(page);
+  await page.getByRole("dialog", { name: "拍名片" }).press("Escape");
+  await expect(page.getByRole("dialog", { name: "拍名片" })).toBeHidden();
+
+  // 服务器换了服务商；页面一直开着，没有切到后台。存一条文字，同步上传前读 /me 时读到新的配置。
+  state.card = { ...state.card!, name: "Acme" };
+  await page.getByRole("button", { name: /打字记录/ }).click();
+  await page.getByLabel("记录内容").fill("汉堡的 Nordlicht 要硅胶收纳盒样品");
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect.poll(() => state.submits.length).toBe(1);
+
+  await openSheet(page);
+  await expect(page.getByRole("dialog", { name: "拍名片" }).getByText(/照片会发给/)).toHaveText(
+    "照片会发给 Acme 认出上面的文字，服务器不保留照片。",
+  );
+  const notice = page.getByRole("dialog", { name: "记下的内容会去哪里" });
   await page.getByRole("button", { name: "拍照" }).click();
   await expect(notice).toContainText("名片照片会发给 Acme，认出上面的文字。");
 });

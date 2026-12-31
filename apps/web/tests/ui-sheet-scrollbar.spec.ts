@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 /*
  * Sheet 锁定背景滚动时，桌面经典滚动条消失不应让内容横移。

@@ -20,6 +20,7 @@ import { readFailureText } from "@/lib/request-failure";
 import { DeviceQueueProvider, forgetDeviceSession, type CaptureBase } from "../device/device-queue";
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
 import { takeFlashNotice } from "@/lib/flash-notice";
+import { forgetOnboardingSession } from "@/lib/onboarding";
 import { clearSignup } from "@/lib/pending-signup";
 import { loginReachable, shellSnapshotKey, signOutWithStatus } from "@/lib/sign-out";
 import { UnsavedCaptureHost } from "../record/unsaved-capture-host";
@@ -61,6 +62,8 @@ export type ShellState = {
   error: string;
   reload: () => void;
   me: Me | null;
+  /** 登录会话里的账号 id：`me` 还没读到时就有（按账号记在手机上的标记用它，EA-21）。 */
+  userId: string;
   email: string;
   /** 外壳已读取的展会（最多 100 个），用于顶部切换面板。 */
   exhibitions: Exhibition[];
@@ -76,6 +79,13 @@ export type ShellState = {
   pendingCount: number | null;
   /** 外壳数据来自手机上存的副本（离线打开）。 */
   offline: boolean;
+  /**
+   * 发件人英文姓名（EA-10），来自外壳本来就读的 `/profile`；首页提示卡“填写发件人资料”据此出现（EA-21），
+   * 不为它另发请求。null：还不知道（离线打开、接口没带这一项），这时不显示卡片。
+   */
+  senderName: string | null;
+  /** 发件人资料页读到或保存了英文姓名后告诉外壳：回到首页时卡片马上消失，不用重新读取。 */
+  noteSenderName: (name: string) => void;
   /** 切换/选择展会面板是否打开。放在外壳里：顶部条和页面正文的“选择展会”按钮打开的是同一个面板。 */
   switcherOpen: boolean;
   setSwitcherOpen: (open: boolean) => void;
@@ -124,6 +134,7 @@ function forgetAccountInMemory(): void {
   forgetJoins();
   takeFlashNotice();
   clearSignup();
+  forgetOnboardingSession();
   forgetDeviceSession();
   forgetUnsaved();
 }
@@ -327,6 +338,7 @@ function ShellStateProvider({
   }, [current]);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [senderName, setSenderName] = useState<string | null>(null);
   // 递增的“票号”：只接受最后一次读取或切换的结果，旧响应晚到时丢弃。
   const generation = useRef(0);
   // 切换展会单独计票：切换不能作废正在进行的首次读取，反之亦然。
@@ -341,7 +353,10 @@ function ShellStateProvider({
       try {
         const [meBody, profile, page] = await Promise.all([
           apiRequest("/me") as Promise<Me>,
-          apiRequest("/profile") as Promise<{ last_exhibition_id: string | null }>,
+          apiRequest("/profile") as Promise<{
+            last_exhibition_id: string | null;
+            sender_name?: string;
+          }>,
           apiRequest(`/exhibitions?limit=${SHELL_EXHIBITION_LIMIT}`) as Promise<ExhibitionPage>,
         ]);
         if (stale()) return;
@@ -379,6 +394,7 @@ function ShellStateProvider({
         setMe(meBody);
         setExhibitions(candidates);
         setCurrent(chosen);
+        setSenderName(typeof profile.sender_name === "string" ? profile.sender_name : null);
         setError("");
         setOffline(false);
         setStatus("ready");
@@ -411,6 +427,32 @@ function ShellStateProvider({
       generation.current += 1;
     };
   }, [userId, attempt]);
+
+  /**
+   * 同步引擎读 `/me` 时读到的数据去向（EA-17 验收 8）。外壳自己只在加载和回到前台时读 `/me`；应用一直
+   * 开着（例如离线打开、之后恢复联网）时，同步已经按新的配置把内容发出去，这里还是旧的，下一次录音或
+   * 拍名片前就不会再出说明。所以同步读到不一样的就换上，手机上存的那份外壳数据也跟着改（离线打开时用它）。
+   *
+   * 只换 `data_flow` 这一项，内容相同时不动：`me` 换成新对象会让依赖它的页面白白重画。
+   * 正在录的那一段不受影响：`CaptureFlow` 只在打开时看一次要不要出说明。
+   */
+  const learnDataFlow = useCallback(
+    (flow: DataFlow) => {
+      const changed = (old: Me) => JSON.stringify(old.data_flow) !== JSON.stringify(flow);
+      setMe((old) => (old && changed(old) ? { ...old, data_flow: flow } : old));
+      void getMeta<ShellSnapshot>(snapshotKey(userId))
+        .then((saved) =>
+          saved && changed(saved.me)
+            ? setMeta<ShellSnapshot>(snapshotKey(userId), {
+                ...saved,
+                me: { ...saved.me, data_flow: flow },
+              })
+            : undefined,
+        )
+        .catch(() => undefined);
+    },
+    [userId],
+  );
 
   const reload = useCallback(() => {
     setStatus("loading");
@@ -503,6 +545,7 @@ function ShellStateProvider({
       error,
       reload,
       me,
+      userId,
       email,
       exhibitions,
       current,
@@ -510,6 +553,8 @@ function ShellStateProvider({
       upsertExhibition,
       pendingCount,
       offline,
+      senderName,
+      noteSenderName: setSenderName,
       switcherOpen,
       setSwitcherOpen,
       signOut,
@@ -519,6 +564,7 @@ function ShellStateProvider({
       error,
       reload,
       me,
+      userId,
       email,
       exhibitions,
       current,
@@ -526,6 +572,7 @@ function ShellStateProvider({
       upsertExhibition,
       pendingCount,
       offline,
+      senderName,
       switcherOpen,
       signOut,
     ],
@@ -536,6 +583,7 @@ function ShellStateProvider({
         base={base}
         ownerId={userId}
         reloadAccount={status === "error" ? reload : undefined}
+        onDataFlow={learnDataFlow}
       >
         {children}
         <UnsavedCaptureHost userId={userId} />
