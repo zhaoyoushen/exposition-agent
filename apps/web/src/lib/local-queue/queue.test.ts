@@ -4,7 +4,7 @@
  */
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDatabaseForTests } from "./db";
 import { syncRow } from "./labels";
 import {
@@ -24,7 +24,7 @@ import {
   saveText,
   startRecording,
 } from "./store";
-import { SyncEngine, type MeInfo, type SyncApi, type SyncError } from "./sync";
+import { classify, SyncEngine, type MeInfo, type SyncApi, type SyncError } from "./sync";
 import { DAY_MS, deleteTimeLabel, stageOf } from "./time";
 import type { CaptureContext } from "./types";
 
@@ -109,8 +109,12 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await resetDatabaseForTests();
 });
+
+/** 浏览器明说这台手机没网（`navigator.onLine` 为 false）。 */
+const goOffline = () => vi.stubGlobal("navigator", { onLine: false });
 
 describe("存下和上传", () => {
   it("打字记录上传后从手机删除；编号、存下时的 epoch 和首次保存时间原样上传", async () => {
@@ -455,13 +459,22 @@ describe("到期（ea08d 验收 7–15，ea08e，30 天）", () => {
     expect(await listDeleted(ALICE, T0 + 8 * DAY_MS)).toEqual([]);
   });
 
-  it("到期没网：直接删除并记清单", async () => {
-    await saveText(context(), "x", T0);
+  it("到期没网：不删，不进清单；连上以后补传", async () => {
+    const item = await saveText(context(), "x", T0);
     const api = new FakeApi();
+    const ok = api.meInfo;
+    goOffline();
     api.meInfo = { status: 0 };
-    await engine(api, { now: T0 + 7 * DAY_MS }).run();
+    const sync = engine(api, { now: T0 + 7 * DAY_MS });
+    await sync.run();
+    expect(await getItem(item.id)).toEqual(item);
+    expect(await listDeleted(ALICE, T0 + 7 * DAY_MS)).toEqual([]);
+    vi.unstubAllGlobals();
+    api.meInfo = ok;
+    await sync.run();
+    expect([...api.stored.keys()]).toEqual([item.id]);
     expect(await listItems(ALICE)).toEqual([]);
-    expect((await listDeleted(ALICE, T0 + 7 * DAY_MS)).map((e) => e.reason)).toEqual(["expired"]);
+    expect(await listDeleted(ALICE, T0 + 7 * DAY_MS)).toEqual([]);
   });
 
   it("到期补传没有明确结果、回执查到：按成功，不进清单", async () => {
@@ -840,34 +853,54 @@ describe("两个标签页换账号（D1）", () => {
     expect(await listDeleted(ALICE, later)).toEqual([]);
   });
 
-  it("真的没网（/me 读不到、会话还是 A）：到期内容照旧删除并记清单", async () => {
+  it("真的没网（/me 读不到、会话还是 A）：到期内容不删，满 30 天才删除并记清单", async () => {
     const item = await saveText(context(), "A 的到期内容", T0);
     const api = new TwoTabApi();
+    goOffline();
     api.meInfo = { status: 0, code: "NETWORK" };
-    const later = T0 + 7 * DAY_MS + 3600_000;
-    await new SyncEngine({
+    const clock = { now: T0 + 7 * DAY_MS + 3600_000 };
+    const sync = new SyncEngine({
       api,
       sessionUser: () => ALICE,
       currentAccount: async () => api.account,
-      now: () => later,
-    }).run();
+      now: () => clock.now,
+    });
+    await sync.run();
+    clock.now = T0 + 30 * DAY_MS - 1;
+    await sync.runExpiry();
+    await sync.run();
+    expect(await getItem(item.id)).toEqual(item);
+    expect(await listDeleted(ALICE, clock.now)).toEqual([]);
+    clock.now = T0 + 30 * DAY_MS;
+    await sync.runExpiry();
     expect(await getItem(item.id)).toBeNull();
-    expect((await listDeleted(ALICE, later)).map((entry) => entry.reason)).toEqual(["expired"]);
+    expect((await listDeleted(ALICE, clock.now)).map((entry) => entry.reason)).toEqual([
+      "hard_limit",
+    ]);
   });
 
-  it("R1：离线满 7 天、令牌也过期（读不到会话，/me 401）：到期内容照提案 5.2 第 2 步删除并记 expired", async () => {
+  it("离线满 7 天、令牌也过期（读不到会话，/me 401）：到期内容不删，重新登录后补传（取代 R1）", async () => {
     const item = await saveText(context(), "A 的到期内容", T0);
     const api = new FakeApi();
+    const ok = api.meInfo;
     api.meInfo = { status: 401 };
     const later = T0 + 7 * DAY_MS + 3600_000;
-    await new SyncEngine({
+    let account: string | null = null;
+    const sync = new SyncEngine({
       api,
       sessionUser: () => ALICE,
-      currentAccount: async () => null,
+      currentAccount: async () => account,
       now: () => later,
-    }).run();
-    expect(await getItem(item.id)).toBeNull();
-    expect((await listDeleted(ALICE, later)).map((entry) => entry.reason)).toEqual(["expired"]);
+    });
+    await sync.run();
+    expect(await getItem(item.id)).toEqual(item);
+    expect(await listDeleted(ALICE, later)).toEqual([]);
+    account = ALICE;
+    api.meInfo = ok;
+    await sync.run();
+    expect([...api.stored.keys()]).toEqual([item.id]);
+    expect(await listItems(ALICE)).toEqual([]);
+    expect(await listDeleted(ALICE, later)).toEqual([]);
   });
 
   it("随手记会话 id 的回答到达时账号已经换了：不缓存、不上传，内容原样", async () => {
@@ -1254,5 +1287,460 @@ describe("429 只表示等一会儿", () => {
     user = BOB;
     await sync.run();
     expect(await getItem(other.id)).toBeNull();
+  });
+});
+
+describe("被网关或代理掐断（408、499）：没有明确结果，自动再试（EA-CLOUD-06）", () => {
+  const CUT = [408, 499];
+  const audio = () => new Blob(["abc"], { type: "audio/webm" });
+  const voice = (at = T0) => saveRecording(context(), audio(), 3000, at);
+  const card = (at = T0) => saveCard(context(), new Blob(["photo"], { type: "image/jpeg" }), at);
+  const row = async (id: string, now: number) =>
+    syncRow((await getItem(id))!, { now, online: true, inFlight: null });
+  const toLead = () => ({
+    ...context(),
+    target: { kind: "lead" as const, leadId: "l", conversationId: "c", leadName: null },
+  });
+
+  it.each([
+    [0, "unclear"],
+    [408, "unclear"],
+    [499, "unclear"],
+    [500, "unclear"],
+    [502, "unclear"],
+    [503, "unclear"],
+    [504, "unclear"],
+    [400, "rejected"],
+    [403, "rejected"],
+    [409, "rejected"],
+    [413, "rejected"],
+    [415, "rejected"],
+    [422, "rejected"],
+    [498, "rejected"],
+    [401, "auth"],
+    [404, "not_found"],
+    [429, "limited"],
+  ])("classify：状态 %i 归为 %s", (status, kind) => {
+    expect(classify({ status })).toBe(kind);
+  });
+
+  it("classify：带错误码的仍按原来的规则（两种成员标识、账号换了、没发出），不是对象按没有回应", () => {
+    expect(classify({ status: 409, code: "MEMBERSHIP_EPOCH_MISMATCH" })).toBe("blocked");
+    expect(classify({ status: 403, code: "TEAM_MEMBERSHIP_REVOKED" })).toBe("blocked");
+    expect(classify({ status: 401, code: "ACCOUNT_CHANGED" })).toBe("auth");
+    expect(classify({ status: 0, code: "CANCELLED" })).toBe("auth");
+    // 掐断的回答即使带了错误码也一样：408、499 不是服务器对这条内容的判断。
+    expect(classify({ status: 499, code: "X" })).toBe("unclear");
+    expect(classify(null)).toBe("unclear");
+    expect(classify(new Error("boom"))).toBe("unclear");
+  });
+
+  it.each(CUT)(
+    "录音上传收到 %i：留在手机上，显示“上传失败”，按 5 秒、30 秒、2 分钟、10 分钟自动再试；不变成“转写失败”，之后传成功只有一条",
+    async (status) => {
+      const item = await voice();
+      const api = new FakeApi();
+      api.transcript = { status };
+      const clock = { now: T0 };
+      const sync = engine(api, clock);
+      let calls = 0;
+      for (const wait of [5_000, 30_000, 120_000, 600_000, 600_000]) {
+        await sync.run();
+        calls += 1;
+        expect(api.transcribeCalls).toBe(calls);
+        const after = await getItem(item.id);
+        expect(after).toMatchObject({
+          state: "saved",
+          attempts: calls,
+          transcribeFailure: null,
+          rejectReason: null,
+          text: null,
+          maybeSent: false,
+          expiry: null,
+        });
+        expect(after?.lastFailure?.code).toBe(`HTTP_${status}`);
+        expect(await readAudio(after!)).not.toBeNull();
+        const shown = await row(item.id, clock.now);
+        expect(shown.chip.text).toBe(`上传失败 ${calls} 次`);
+        expect(`${shown.chip.text} ${shown.detail}`).not.toMatch(/转写失败|无法上传/);
+        expect(countsOf(await listItems(ALICE), false)).toMatchObject({ pending: 1, rejected: 0 });
+        expect(sync.nextRetryAt()).toBe(clock.now + wait);
+        // 退避没到不发；到了自己再试（不用点“立即同步”）。
+        clock.now += wait - 1;
+        await sync.run();
+        expect(api.transcribeCalls).toBe(calls);
+        clock.now += 1;
+      }
+      api.transcript = "转写文字";
+      await sync.run();
+      expect(await listItems(ALICE)).toEqual([]);
+      expect(api.submits.map((s) => s.id)).toEqual([item.id]);
+      expect([...api.stored.keys()]).toEqual([item.id]);
+      expect(await listDeleted(ALICE, clock.now)).toEqual([]);
+    },
+  );
+
+  it.each(CUT)(
+    "到期的录音补传收到 %i：不删除、不进清单，“已到期，等待上传”，本次打开不再试；之后传成功只有一条",
+    async (status) => {
+      const item = await voice();
+      const api = new FakeApi();
+      api.transcript = { status };
+      const clock = { now: T0 + 7 * DAY_MS + 1 };
+      const sync = engine(api, clock);
+      await sync.run();
+      const waiting = await getItem(item.id);
+      expect(waiting).toMatchObject({ state: "saved", expiry: "waiting", transcribeFailure: null });
+      expect(await readAudio(waiting!)).not.toBeNull();
+      expect(await listDeleted(ALICE, clock.now)).toEqual([]);
+      expect((await row(item.id, clock.now)).chip.text).toBe("已到期，等待上传");
+      await sync.run();
+      expect(api.transcribeCalls).toBe(1); // 本次打开只试一次（和没有回应、5xx 一样）
+      expect(await getItem(item.id)).not.toBeNull();
+
+      api.transcript = "转写文字";
+      sync.newOpen();
+      await sync.run();
+      expect(await listItems(ALICE)).toEqual([]);
+      expect(api.submits.map((s) => s.id)).toEqual([item.id]);
+      expect([...api.stored.keys()]).toEqual([item.id]);
+      expect(await listDeleted(ALICE, clock.now)).toEqual([]);
+    },
+  );
+
+  it.each(CUT)(
+    "名片上传收到 %i：照片留着，自动再试，不变成“识别失败”；到期补传也不删",
+    async (status) => {
+      const item = await card();
+      const api = new FakeApi();
+      api.cardText = { status };
+      const clock = { now: T0 };
+      const sync = engine(api, clock);
+      await sync.run();
+      const after = await getItem(item.id);
+      expect(after).toMatchObject({ state: "saved", attempts: 1, transcribeFailure: null });
+      expect(await readAudio(after!)).not.toBeNull();
+      expect(sync.nextRetryAt()).toBe(T0 + 5_000);
+
+      // 同一张照片到期以后（新的一次打开）补传又被掐断：不删。
+      clock.now = T0 + 7 * DAY_MS;
+      const later = engine(api, clock);
+      await later.run();
+      const waiting = await getItem(item.id);
+      expect(waiting).toMatchObject({ state: "saved", expiry: "waiting" });
+      expect(await readAudio(waiting!)).not.toBeNull();
+      expect(await listDeleted(ALICE, clock.now)).toEqual([]);
+      api.cardText = "Lena Vogt";
+      await later.run({ manual: true });
+      expect(await listItems(ALICE)).toEqual([]);
+      expect([...api.stored.keys()]).toEqual([item.id]);
+      expect(await listDeleted(ALICE, clock.now)).toEqual([]);
+    },
+  );
+
+  it.each(CUT)(
+    "提交文字收到 %i、服务器没有存下：按编号查回执，没查到就留着再试，用同一个编号，最后只有一条",
+    async (status) => {
+      const item = await saveText(context(), "x", T0);
+      const api = new FakeApi();
+      api.submitError = { status };
+      const clock = { now: T0 };
+      const sync = engine(api, clock);
+      await sync.run();
+      expect(await getItem(item.id)).toMatchObject({
+        state: "saved",
+        attempts: 1,
+        rejectReason: null,
+        maybeSent: false,
+      });
+      expect(sync.nextRetryAt()).toBe(T0 + 5_000);
+      api.submitError = null;
+      clock.now = T0 + 5_000;
+      await sync.run();
+      expect(api.submits.map((s) => s.id)).toEqual([item.id, item.id]);
+      expect([...api.stored.keys()]).toEqual([item.id]);
+      expect(await listItems(ALICE)).toEqual([]);
+    },
+  );
+
+  it.each(CUT)(
+    "提交文字收到 %i、服务器其实已经存下：回执查到，按成功删除，不重发",
+    async (status) => {
+      const item = await saveText(context(), "x", T0);
+      const api = new FakeApi();
+      const submit = api.submit.bind(api);
+      api.submit = async (...args) => {
+        await submit(...args);
+        throw { status } satisfies SyncError;
+      };
+      await engine(api, { now: T0 }).run();
+      expect(api.submits.map((s) => s.id)).toEqual([item.id]);
+      expect(await listItems(ALICE)).toEqual([]);
+    },
+  );
+
+  it.each(CUT)(
+    "提交收到 %i、查回执也没有结果：保留“可能已发出”，下一轮先查、不重发",
+    async (status) => {
+      const item = await saveText(context(), "x", T0);
+      const api = new FakeApi();
+      const submit = api.submit.bind(api);
+      api.submit = async (...args) => {
+        await submit(...args);
+        throw { status } satisfies SyncError;
+      };
+      api.receiptsError = { status };
+      const sync = engine(api, { now: T0 });
+      await sync.run();
+      expect(await getItem(item.id)).toMatchObject({ state: "saved", maybeSent: true });
+      // 查回执本身又被掐断：这一轮不上传，仍然不重发。
+      await sync.run({ manual: true });
+      expect(await getItem(item.id)).toMatchObject({ state: "saved", maybeSent: true });
+      api.receiptsError = null;
+      await sync.run({ manual: true });
+      expect(api.submits).toHaveLength(1);
+      expect(await listItems(ALICE)).toEqual([]);
+    },
+  );
+
+  it.each(CUT)(
+    "到期的文字补传，提交收到 %i：没有明确结果——回执查不了就等待；查到没入库也不删，之后用同一个编号再提交",
+    async (status) => {
+      const now = T0 + 7 * DAY_MS;
+      const waits = await saveText(context(), "查不了", T0);
+      const api = new FakeApi();
+      api.submitError = { status };
+      api.receiptsError = { status: 0 };
+      await engine(api, { now }).run();
+      expect(await getItem(waits.id)).toMatchObject({ expiry: "waiting", maybeSent: true });
+      expect(await listDeleted(ALICE, now)).toEqual([]);
+
+      // 回执明确说没入库：只说明这一次没传到，不是服务器不要它，所以不删（PO 2026-12-31）。
+      api.receiptsError = null;
+      await engine(api, { now }).run();
+      expect(await getItem(waits.id)).toMatchObject({ expiry: "waiting", maybeSent: false });
+      expect(await listDeleted(ALICE, now)).toEqual([]);
+
+      api.submitError = null;
+      await engine(api, { now }).run();
+      expect(await listItems(ALICE)).toEqual([]);
+      expect([...api.stored.keys()]).toEqual([waits.id]);
+      expect(await listDeleted(ALICE, now)).toEqual([]);
+    },
+  );
+
+  it.each(CUT)("读随手记会话收到 %i：内容留着，按退避再试", async (status) => {
+    const item = await saveText(context(), "x", T0);
+    const api = new FakeApi();
+    const notes = api.notesConversation.bind(api);
+    api.notesConversation = async () => {
+      throw { status };
+    };
+    const clock = { now: T0 };
+    const sync = engine(api, clock);
+    await sync.run();
+    expect(await getItem(item.id)).toMatchObject({ state: "saved", attempts: 1, maybeSent: false });
+    expect(api.submits).toEqual([]);
+    api.notesConversation = notes;
+    clock.now = T0 + 5_000;
+    await sync.run();
+    expect(await listItems(ALICE)).toEqual([]);
+  });
+
+  it.each(CUT)(
+    "404 之后分辨“展会还是客户被删”时收到 %i：读不清，先不标被删除，留到下一轮",
+    async (status) => {
+      const item = await saveText(toLead(), "x", T0);
+      const api = new FakeApi();
+      api.submitError = { status: 404 };
+      api.notesConversation = async () => {
+        throw { status };
+      };
+      const sync = engine(api, { now: T0 });
+      await sync.run();
+      expect(await getItem(item.id)).toMatchObject({
+        state: "saved",
+        attempts: 1,
+        rejectReason: null,
+      });
+      expect(sync.nextRetryAt()).toBe(T0 + 5_000);
+    },
+  );
+
+  it.each([400, 413, 415, 422])(
+    "别的 4xx 不变：录音上传收到 %i 仍是“转写失败”，不自动再试；到期补传仍然删除并记清单",
+    async (status) => {
+      const item = await voice();
+      const api = new FakeApi();
+      api.transcript = { status };
+      const sync = engine(api, { now: T0 });
+      await sync.run();
+      expect(await getItem(item.id)).toMatchObject({
+        state: "transcribe_failed",
+        transcribeFailure: "failed",
+        attempts: 0,
+      });
+      expect((await row(item.id, T0)).chip.text).toBe("转写失败");
+      expect(sync.nextRetryAt()).toBeNull();
+      await sync.run({ manual: true });
+      expect(api.transcribeCalls).toBe(1);
+
+      const now = T0 + 7 * DAY_MS;
+      await engine(api, { now }).run();
+      expect(await getItem(item.id)).toBeNull();
+      expect((await listDeleted(ALICE, now)).map((e) => e.reason)).toEqual(["expired"]);
+    },
+  );
+});
+
+/**
+ * PO 2026-12-31：掐断或暂时失败（408、499、5xx、没有回应、超时）永远不是删除手机上内容的理由；
+ * 只有服务器明确不收，或满 30 天，才删除并记清单。
+ */
+describe("到期的内容碰到掐断或暂时失败：不删（EA-CLOUD-06）", () => {
+  const CUTS: SyncError[] = [
+    { status: 0, code: "NETWORK" },
+    { status: 0, code: "TIMEOUT" },
+    ...[408, 499, 500, 502, 503, 504].map((status) => ({ status })),
+  ];
+  const DUE = T0 + 7 * DAY_MS;
+  const shown = async (id: string, now: number) =>
+    syncRow((await getItem(id))!, { now, online: true, inFlight: null });
+  const saveVoice = () =>
+    saveRecording(context(), new Blob(["abc"], { type: "audio/webm" }), 3000, T0);
+
+  it.each(CUTS)(
+    "读 /me 失败（$status $code）：这一轮不删、不算试过；同一次打开的下一轮读到了就补传",
+    async (error) => {
+      const item = await saveText(context(), "x", T0);
+      const api = new FakeApi();
+      const ok = api.meInfo;
+      api.meInfo = error;
+      const sync = engine(api, { now: DUE });
+      await sync.run();
+      await sync.run();
+      expect(await getItem(item.id)).toEqual(item);
+      expect(await listDeleted(ALICE, DUE)).toEqual([]);
+      expect(api.submits).toEqual([]);
+      const row = await shown(item.id, DUE);
+      expect(row.chip.text).toBe("已到期，等待上传");
+      expect(row.detail).toContain("最晚");
+
+      api.meInfo = ok;
+      await sync.run();
+      expect([...api.stored.keys()]).toEqual([item.id]);
+      expect(await listItems(ALICE)).toEqual([]);
+      expect(await listDeleted(ALICE, DUE)).toEqual([]);
+    },
+  );
+
+  it.each(CUTS)(
+    "录音已转写、提交失败（$status $code）、回执说没入库：文字留着，下次用同一个编号再提交，不重新转写",
+    async (error) => {
+      const item = await saveVoice();
+      const api = new FakeApi();
+      api.submitError = error;
+      const sync = engine(api, { now: DUE });
+      await sync.run();
+      await sync.run(); // 本次打开只自动试一次
+      expect(api.submits).toHaveLength(1);
+      expect(await getItem(item.id)).toMatchObject({
+        state: "saved",
+        text: "转写文字",
+        expiry: "waiting",
+        maybeSent: false,
+      });
+      expect((await shown(item.id, DUE)).chip.text).toBe("已到期，等待上传");
+      expect(await listDeleted(ALICE, DUE)).toEqual([]);
+
+      api.submitError = null;
+      await sync.run({ manual: true });
+      expect(api.transcribeCalls).toBe(1);
+      expect(api.submits.map((submit) => submit.id)).toEqual([item.id, item.id]);
+      expect([...api.stored.keys()]).toEqual([item.id]);
+      expect(await listItems(ALICE)).toEqual([]);
+      expect(await listDeleted(ALICE, DUE)).toEqual([]);
+    },
+  );
+
+  it.each(CUTS)("提交和查回执都失败（$status $code）：不删，保持“可能已发出”", async (error) => {
+    const item = await saveVoice();
+    const api = new FakeApi();
+    api.submitError = error;
+    api.receiptsError = error;
+    await engine(api, { now: DUE }).run();
+    expect(await getItem(item.id)).toMatchObject({
+      text: "转写文字",
+      expiry: "waiting",
+      maybeSent: true,
+    });
+    expect(await listDeleted(ALICE, DUE)).toEqual([]);
+  });
+
+  it("服务器没有配置名片识别：到期的照片不删，配置好以后补传成功", async () => {
+    const photo = new Blob(["jpg"], { type: "image/jpeg" });
+    const item = await saveCard(context(), photo, T0);
+    const api = new FakeApi();
+    api.cardText = { status: 422, code: "CARD_RECOGNITION_NOT_CONFIGURED" };
+    // 到期之前已经失败过一次（“识别失败”），到期以后再试还是没有配置。
+    await engine(api, { now: T0 }).run();
+    expect((await getItem(item.id))?.state).toBe("transcribe_failed");
+    const sync = engine(api, { now: DUE });
+    await sync.run();
+    const kept = await getItem(item.id);
+    expect(kept?.expiry).toBe("waiting");
+    expect(await readAudio(kept!)).not.toBeNull();
+    expect((await shown(item.id, DUE)).chip.text).toBe("已到期，等待上传");
+    expect(await listDeleted(ALICE, DUE)).toEqual([]);
+
+    api.cardText = "Lena Vogt";
+    sync.newOpen();
+    await sync.run();
+    expect([...api.stored.keys()]).toEqual([item.id]);
+    expect(await listItems(ALICE)).toEqual([]);
+  });
+
+  it("明确的回答照旧删除：照片没认出文字、提交被拒绝（422）、内容存下以后换过成员身份", async () => {
+    const photo = new Blob(["jpg"], { type: "image/jpeg" });
+    await saveCard(context(), photo, T0);
+    const api = new FakeApi();
+    api.cardText = { status: 422, code: "CARD_NO_TEXT" };
+    await engine(api, { now: DUE }).run();
+    await saveText(context(), "x", T0);
+    api.submitError = { status: 422 };
+    await engine(api, { now: DUE }).run();
+    await saveText(context(ALICE, "旧的身份"), "y", T0);
+    await engine(api, { now: DUE }).run();
+    expect(await listItems(ALICE)).toEqual([]);
+    expect((await listDeleted(ALICE, DUE)).map((entry) => entry.reason).sort()).toEqual([
+      "expired",
+      "expired",
+      "unuploadable_expired",
+    ]);
+  });
+
+  it("30 天硬上限照旧：一直读不到 /me、一直提交失败、一直没有配置识别的，满 30 天都删除并记清单", async () => {
+    const api = new FakeApi();
+    const clock = { now: DUE };
+    const sync = engine(api, clock);
+    await saveVoice();
+    await saveCard(context(), new Blob(["jpg"], { type: "image/jpeg" }), T0);
+    api.submitError = { status: 504 };
+    api.cardText = { status: 422, code: "CARD_RECOGNITION_NOT_CONFIGURED" };
+    await sync.run();
+    api.meInfo = { status: 499 };
+    await saveText(context(), "x", T0);
+    clock.now = T0 + 30 * DAY_MS - 1;
+    await sync.runExpiry();
+    await sync.run();
+    expect(await listItems(ALICE)).toHaveLength(3);
+    clock.now = T0 + 30 * DAY_MS;
+    await sync.runExpiry();
+    expect(await listItems(ALICE)).toEqual([]);
+    expect((await listDeleted(ALICE, clock.now)).map((entry) => entry.reason)).toEqual([
+      "hard_limit",
+      "hard_limit",
+      "hard_limit",
+    ]);
   });
 });
