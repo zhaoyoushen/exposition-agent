@@ -28,6 +28,8 @@ type Backend = {
   card: { recipient: string; name: string; outside_mainland_china: boolean } | null;
   /** 识别接口的回答；设成错误码就是失败。 */
   recognition: { text: string } | { code: string } | { limited: number };
+  /** 识别接口等多久才回答（毫秒）。 */
+  slow?: number;
   photos: { type: string | undefined; body: Buffer }[];
   submits: Record<string, unknown>[];
   reviews: Record<string, unknown>[];
@@ -128,6 +130,7 @@ async function open(page: Page, state: Backend, url = "/record") {
         type: request.headers()["content-type"],
         body: request.postDataBuffer() ?? Buffer.alloc(0),
       });
+      if (state.slow) await new Promise((resolve) => setTimeout(resolve, state.slow));
       if ("limited" in state.recognition)
         return route.fulfill({
           status: 429,
@@ -320,6 +323,22 @@ test("拍名片再打字：照片缩成 JPEG 只传去识别，两条同组提�
   await page.getByRole("button", { name: "存下来" }).click();
   await expect.poll(() => state.submits.length).toBe(3);
   expect(state.submits[2].capture_group_id).toBeNull();
+});
+
+test("名片还在识别时打字补一句：名片一传完就接着传，不等每分钟的检查", async ({ page }) => {
+  const state = backend({ slow: 5_000 });
+  await open(page, state);
+  await openSheet(page);
+  await takePhoto(page);
+  await page.getByRole("button", { name: /打字补充/ }).click();
+  await page.getByLabel("记录内容").fill("要 500 个保温杯");
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect(page.getByText("已存到手机，可以接待下一位了。")).toBeVisible();
+  expect(state.submits).toHaveLength(0); // 名片还在识别
+  // 识别 5 秒，再留几秒：两条都到了。以前补的那句要等到下一次每分钟的检查。
+  await expect.poll(() => state.submits.length, { timeout: 10_000 }).toBe(2);
+  expect(state.submits.map((body) => body.capture_kind)).toEqual(["card", "text"]);
+  expect(state.photos).toHaveLength(1);
 });
 
 test("识别暂时失败：照片留着、自动再试；点底部“记录”结束这一屏", async ({ page }) => {
