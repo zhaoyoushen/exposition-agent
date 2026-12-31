@@ -34,6 +34,10 @@
    ``client_seconds`` 就自己放弃，并把这条连接直接丢掉（它的状态已经不可知）：不在上面
    ``ROLLBACK``（那要再等一次超时），也不放回连接池。
 
+   等的人自己被取消时（``/ready`` 的 3 秒到点、后台任务被取消）也一样直接丢掉。取消是
+   ``CancelledError``，不是 ``Exception``，``except Exception`` 接不住，所以统一在连接池的
+   ``invalidate`` 事件里断开（``install_unreachable_guard``），不靠每一处自己记得接。
+
 不在这里处理的：运行角色不安全、库结构版本不对（``role_check.DatabaseNotServable``，同样是 503）。
 它们发生在连接建立之后的 ``connect`` 事件里，不经过这里的 ``do_connect``。
 
@@ -71,7 +75,9 @@ class DatabaseTimeouts:
       正常情况下让服务器先取消。
 
     为什么是 8 而不是更宽：数据库不回应时，拿着池里旧连接的请求先等满 ``client_seconds``，再等
-    ``connect_seconds`` 建新连接，8 + 5 = 13 秒，在“15 秒内得到 503”的验收之内。
+    ``connect_seconds`` 建新连接，8 + 5 = 13 秒，在“15 秒内得到 503”的验收之内。例外：登录能过、
+    之后才不回应时，新连接上的角色检查还要再等一次 ``client_seconds``，8 + 8 = 16 秒，并发时实测
+    约 16–18 秒（EA-QA-43；Product Owner 接受）。
 
     这些值不是环境变量：只在这里一处，云端数据库更慢时实测后改这里。测试用 ``create_app`` 的
     ``database_timeouts`` 参数换成更短的值。只用于 API 的运行连接；迁移（alembic，
@@ -165,6 +171,21 @@ def install_unreachable_guard(engine: AsyncEngine) -> None:
             return DatabaseUnreachable("TimeoutError")
         return None
 
+    @event.listens_for(engine.sync_engine, "invalidate")
+    def abort_before_graceful_close(dbapi_connection, _record, _exception):
+        """连接池作废任何一条连接之前，先直接断开它。
+
+        为什么需要：等数据库的人被取消时（``CancelledError``），SQLAlchemy 自己会作废这条连接，但
+        接着要礼貌地关闭它；asyncpg 的 ``close(timeout=2)`` 先等“请服务器取消这条语句”的消息送达，
+        这一步不受 2 秒限制，数据库不回应时永远等不到。结果是请求挂住、连接池的位置不还
+        （EA-QA-43：``/ready`` 每次漏一个，15 个漏完后所有请求都是 503，直到重启）。
+        已经断开的连接再关一次什么也不等，所以位置立刻还回去。
+
+        放在这个事件里是因为所有路径都经过它：探测、语句、COMMIT 时被取消，``/ready`` 和业务
+        请求都一样。被作废的连接本来就不再使用，没有“礼貌关闭”的必要；未提交的事务由服务器回滚。
+        """
+        abort_connection(dbapi_connection)
+
 
 def install_liveness_ping(engine: AsyncEngine, seconds: float) -> None:
     """每次从连接池取出连接时先发一条空语句，``seconds`` 秒内没有回应就丢掉它、另建一条。
@@ -190,18 +211,15 @@ def install_liveness_ping(engine: AsyncEngine, seconds: float) -> None:
             raise DisconnectionError() from exc
 
 
-async def _terminate(driver_connection) -> None:
-    driver_connection.terminate()
-
-
 def abort_connection(dbapi_connection) -> None:
     """立刻关掉一条没有回应的连接，不等对端确认。
 
-    ``dbapi_connection`` 是 SQLAlchemy 给 asyncpg 连接套的适配器；``run_async`` 把 asyncpg 自己的
-    连接交给 ``_terminate``。asyncpg 的 ``terminate()`` 直接关套接字，并取消它为“请服务器取消
-    这条语句”而另开的后台连接（否则数据库不回应期间每次超时都会留下一个）。
+    ``dbapi_connection`` 是 SQLAlchemy 给 asyncpg 连接套的适配器，``driver_connection`` 是 asyncpg
+    自己的连接。asyncpg 的 ``terminate()`` 直接关套接字，并取消它为“请服务器取消这条语句”而另开的
+    后台连接（否则数据库不回应期间每次超时都会留下一个）。它是同步方法、中途不会让出，所以不会
+    在这里又被取消一次；对已经关掉的连接再调用没有效果。
     """
-    dbapi_connection.run_async(_terminate)
+    dbapi_connection.driver_connection.terminate()
 
 
 def lost_connection(error: DBAPIError) -> bool:

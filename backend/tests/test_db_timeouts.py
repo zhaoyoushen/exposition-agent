@@ -27,6 +27,7 @@ from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from tcp_forwarder import Forwarder
 from team_support import as_admin, runtime_url
 from test_db_unavailable import Verifier, db_error, handler_app
@@ -40,7 +41,7 @@ from app.shared.infrastructure.db_availability import (
     create_runtime_engine,
     statement_timed_out,
 )
-from app.shared.infrastructure.role_check import check_new_connection
+from app.shared.infrastructure.role_check import check_new_connection, install_role_guard
 
 needs_database = pytest.mark.skipif(
     os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local integration opt-in"
@@ -49,12 +50,14 @@ CONCURRENT = 20
 DEADLINE_SECONDS = 15
 
 
-def burst(client: TestClient, headers: dict, count: int = CONCURRENT) -> list[tuple[int, float]]:
-    """同时发 ``count`` 个读列表请求；返回每个请求的 (状态码, 耗时秒)。"""
+def burst(
+    client: TestClient, headers: dict, count: int = CONCURRENT, path: str = "/api/v1/exhibitions"
+) -> list[tuple[int, float]]:
+    """同时发 ``count`` 个读请求（默认读列表）；返回每个请求的 (状态码, 耗时秒)。"""
 
     def call(_index: int) -> tuple[int, float]:
         started = time.perf_counter()
-        response = client.get("/api/v1/exhibitions", headers=headers)
+        response = client.get(path, headers=headers)
         return response.status_code, time.perf_counter() - started
 
     with ThreadPoolExecutor(max_workers=count) as pool:
@@ -135,21 +138,31 @@ def test_statement_cancelled_by_the_server_is_503_and_other_states_are_not(caplo
 
 
 class SilentConnection:
-    """连接建好了，但角色检查的查询没有回应（驱动抛内置 TimeoutError）。"""
+    """连接建好了，但角色检查的查询没有回应：超时（内置 TimeoutError）或等的人被取消。"""
 
-    terminated = False
+    def __init__(self, error: BaseException):
+        self.error, self.terminated = error, False
+        self.driver_connection = self  # 适配器和驱动连接用同一个替身
 
     def run_async(self, _probe):
-        if _probe.__name__ == "_terminate":
-            self.terminated = True
-            return
-        raise TimeoutError
+        raise self.error
+
+    def terminate(self):
+        self.terminated = True
 
 
 def test_role_probe_that_gets_no_answer_is_database_unreachable_not_500():
     """新连接上的角色检查超时：换成 DatabaseUnreachable（503），并且不再等这条连接。"""
-    connection = SilentConnection()
+    connection = SilentConnection(TimeoutError())
     with pytest.raises(DatabaseUnreachable, match="^TimeoutError$"):
+        check_new_connection(connection)
+    assert connection.terminated is True
+
+
+def test_role_probe_that_is_cancelled_drops_the_connection_and_stays_a_cancellation():
+    """等角色检查时被取消（/ready 的 3 秒到点）：连接也要断开，取消原样往外抛（EA-QA-43）。"""
+    connection = SilentConnection(asyncio.CancelledError())
+    with pytest.raises(asyncio.CancelledError):
         check_new_connection(connection)
     assert connection.terminated is True
 
@@ -233,6 +246,102 @@ def test_frozen_database_gives_503_within_15_seconds_and_recovers_without_restar
     assert not any("unhandled_error" in line or "status=500" in line for line in lines), lines
     assert [status for status, _ in recovered] == [200] * CONCURRENT, recovered
     assert ready_again.status_code == 200
+
+
+def slots_in_use(pool, wait_seconds: float = 1.0) -> int:
+    """还没有还回连接池的位置数；会话收尾在另一个任务里，所以给它一点时间，等到 0 就返回。"""
+    deadline = time.perf_counter() + wait_seconds
+    while pool.checkedout() and time.perf_counter() < deadline:
+        time.sleep(0.02)
+    return pool.checkedout()
+
+
+@needs_database
+def test_ready_gives_up_in_three_seconds_and_returns_its_pool_slot_every_time(
+    local_users,  # noqa: F811
+    caplog,
+):
+    """``/ready`` 自己拿到不回应的旧连接：约 3 秒得到 503，位置还回连接池，不累积（EA-QA-43）。
+
+    ``/ready`` 到 3 秒是“取消”，不是驱动的超时，走的是另一条路：以前取消之后没有直接断开连接，
+    SQLAlchemy 改为礼貌关闭，而那一步没有时限，于是响应挂住、位置不还。
+    所以这里在业务请求丢掉旧连接**之前**直接发 ``/ready``；每轮 3 个、共 6 轮，18 次大于连接池的
+    15 个位置：每次漏一个的话，最后一轮之前就排满了。
+    """
+    settings, (alice, _bob) = local_users
+    with Forwarder(database_endpoint(settings)) as forwarder:
+        with TestClient(create_app(through(forwarder, settings))) as client:
+            pool = client.app.state.session_factory.kw["bind"].pool
+            for round_number in range(6):
+                # 热池：保证冻结时池里有不止 3 条已建立的连接。
+                warm = burst(client, alice["headers"], 5)
+                assert {status for status, _ in warm} == {200}, (round_number, warm)
+                assert pool.checkedin() >= 3, pool.status()
+                forwarder.mode = "freeze"
+                with caplog.at_level("INFO", logger="uvicorn.error"), forwarder.cut_after(10):
+                    ready = burst(client, {}, 3, "/api/v1/ready")
+                assert [status for status, _ in ready] == [503] * 3, (round_number, ready)
+                assert all(2.9 <= seconds < 4 for _, seconds in ready), (round_number, ready)
+                assert slots_in_use(pool) == 0, (round_number, pool.status())
+                forwarder.mode = "pass"
+            recovered = burst(client, alice["headers"])
+            ready_again = client.get("/api/v1/ready")
+            assert slots_in_use(pool) == 0, pool.status()
+    assert [status for status, _ in recovered] == [200] * CONCURRENT, recovered
+    assert ready_again.status_code == 200
+    assert not any("unhandled_error" in line for line in log_lines(caplog))
+
+
+@needs_database
+@pytest.mark.parametrize("moment", ["ping", "new_connection", "statement", "commit"])
+def test_cancelled_work_on_a_silent_database_ends_at_once_and_returns_the_slot(
+    local_users,  # noqa: F811
+    moment,
+):
+    """业务代码在等数据库时被取消（外层时限到点、进程关闭）：立刻结束，位置还回连接池。
+
+    四个会等数据库的时刻各一次：取出旧连接时的探测、新连接上的角色检查、语句、COMMIT。
+    用 API 自己的引擎和角色检查，上限是生产的值（8 秒），取消在 0.5 秒：1.5 秒内结束说明没有等到
+    任何一个上限。之后恢复转发，同一个引擎照常使用。
+    """
+    settings, _users = local_users
+
+    async def run(forwarder: Forwarder) -> tuple[float, int, int, int]:
+        engine = create_runtime_engine(through(forwarder, settings).database_url.get_secret_value())
+        install_role_guard(engine)
+        factory = async_sessionmaker(engine)
+        try:
+            async with factory() as session:  # 引擎第一次连接的初始化；之后池里有一条连接
+                await session.execute(text("SELECT 1"))
+            if moment == "new_connection":
+                await engine.dispose()
+                forwarder.mode = "login_silent"
+            elif moment == "ping":
+                forwarder.mode = "freeze"
+            started = time.perf_counter()
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.5) as limit, factory() as session:
+                    await session.execute(text("SELECT 1"))
+                    limit.reschedule(asyncio.get_running_loop().time() + 0.5)
+                    forwarder.mode = "freeze"
+                    if moment == "commit":
+                        await session.commit()
+                    await session.execute(text("SELECT 1"))
+            waited = time.perf_counter() - started
+            await asyncio.sleep(0.2)
+            in_use, still_open = engine.pool.checkedout(), forwarder.open_connections
+            forwarder.mode = "pass"
+            async with factory() as session:
+                value = (await session.execute(text("SELECT 7"))).scalar_one()
+            return waited, in_use, still_open, value
+        finally:
+            await engine.dispose()
+
+    with Forwarder(database_endpoint(settings)) as forwarder, forwarder.cut_after(10):
+        waited, in_use, still_open, value = asyncio.run(run(forwarder))
+    print("cancelled during", moment, round(waited, 2))
+    assert waited < 1.5, waited
+    assert (in_use, still_open, value) == (0, 0, 7)  # 坏连接和“请求取消”的那条都断开了
 
 
 def hold_table_lock(settings: Settings, locked: threading.Event, release: threading.Event) -> None:

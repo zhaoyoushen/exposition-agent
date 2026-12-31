@@ -168,12 +168,13 @@ def install_role_guard(engine: AsyncEngine) -> None:
 
     实现：SQLAlchemy 连接池的 ``connect`` 事件是同步回调，异步驱动通过
     ``run_async`` 在同一个连接上执行查询（asyncpg 的 ``fetchrow``）。
-    失败时先关闭这个原始连接（事件里抛错时连接池不会替我们关闭），再抛 UnsafeDatabaseRole
+    失败时先断开这个原始连接（事件里抛错时连接池不会替我们关闭），再抛 UnsafeDatabaseRole
     或 StaleSchema（库 revision 不是期望的 head），presentation/errors.py 把它们映射为 503。
 
     检查用的查询本身失败（超时、连接刚建好就断了）时抛 ``DatabaseUnreachable``，同样是 503：
     这里拿到的是驱动的原始连接，异常不经过 SQLAlchemy 的包装，不换掉就会原样冒到最外层变成 500
     （QA EA-QA-39 F7）。这时用 ``abort_connection`` 直接关掉：连接可能已经没有回应，不再等它。
+    等的人被取消时（``CancelledError``）同样先关掉，异常原样往外抛，不换成 503。
     """
 
     @event.listens_for(engine.sync_engine, "connect")
@@ -193,12 +194,14 @@ def check_new_connection(dbapi_connection) -> None:
     """``install_role_guard`` 的事件体；单独成函数是为了不连数据库也能测失败的分支。"""
     try:
         flags, revisions = dbapi_connection.run_async(_probe)
-    except Exception as exc:
+    except BaseException as exc:
         abort_connection(dbapi_connection)
+        if not isinstance(exc, Exception):
+            raise  # 取消不是“连不上”，不能吞掉
         raise DatabaseUnreachable(type(exc).__name__) from exc
     try:
         _raise_if_unsafe(flags)
         _raise_if_stale(revisions)
     except DatabaseNotServable:
-        dbapi_connection.close()
+        abort_connection(dbapi_connection)  # 不用 close()：它等对端确认，没有时限
         raise
