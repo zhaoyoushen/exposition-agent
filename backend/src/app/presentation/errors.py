@@ -66,6 +66,28 @@ def invalid_text(request: Request) -> JSONResponse:
     )
 
 
+def not_servable_response(request: Request, exc: DatabaseNotServable) -> JSONResponse:
+    """数据库连得上但不能提供服务时的 503；业务接口和 ``/ready`` 共用，两处的说法一致。
+
+    - 结构版本不对：说明具体原因，例如“数据库修订号为 tb0012，程序需要 tb0013”（只有修订号，
+      不含连接信息）。部署的人靠它判断是“还没迁移”还是“程序版本旧了”，所以 ``/ready`` 也带；
+    - 运行角色不安全：只有通用的那一句。命中的属性和角色名只写进日志，不告诉浏览器。
+
+    只构造响应，不写日志：两处的日志行不同（``database_not_servable`` 带 request_id，
+    ``readiness_failed`` 不带），由调用方各自写。
+    """
+    reason = getattr(exc, "reason_zh", None)
+    return error_response(
+        request,
+        status_code=503,
+        code="SERVICE_UNAVAILABLE",
+        message=f"数据库结构与程序版本不一致：{reason}。"
+        if reason
+        else "认证或数据库服务尚未就绪，请稍后重试。",
+        retryable=True,
+    )
+
+
 def register_error_handlers(app: FastAPI) -> None:
     """在应用装配时注册处理器，避免每条路由复制 try/except。"""
 
@@ -133,16 +155,7 @@ def register_error_handlers(app: FastAPI) -> None:
             request.state.request_id,
             describe_for_log(exc),
         )
-        reason = getattr(exc, "reason_zh", None)
-        return error_response(
-            request,
-            status_code=503,
-            code="SERVICE_UNAVAILABLE",
-            message=f"数据库结构与程序版本不一致：{reason}。"
-            if reason
-            else "认证或数据库服务尚未就绪，请稍后重试。",
-            retryable=True,
-        )
+        return not_servable_response(request, exc)
 
     def database_unreachable(
         request: Request, exc: BaseException, *, log_name: str | None = None

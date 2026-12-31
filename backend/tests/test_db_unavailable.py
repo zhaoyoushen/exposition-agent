@@ -2,7 +2,9 @@
 
 - 连不上数据库：业务接口返回 503 ``SERVICE_UNAVAILABLE``、可重试，不是 500；
 - 运行角色不安全：503，日志里有原因和角色名，响应里没有角色名；
-- 连接用到一半断了：503；其他数据库错误仍是 500。
+- 连接用到一半断了：503；其他数据库错误仍是 500；
+- ``/ready`` 因为库的修订号不对而 503 时带着和业务接口同一句话；角色不安全时不带角色名
+  （EA-CLOUD-01 1c）。
 
 超时（建连、等连接池、语句）的 503 在 ``test_db_timeouts.py``。
 """
@@ -21,6 +23,7 @@ from app.presentation.errors import register_error_handlers
 from app.shared.infrastructure.config import Settings
 from app.shared.infrastructure.db_availability import lost_connection
 from app.shared.infrastructure.role_check import (
+    EXPECTED_SCHEMA_REVISION,
     ROLE_FLAGS,
     StaleSchema,
     UnsafeDatabaseRole,
@@ -184,3 +187,62 @@ def test_dropped_connection_is_503_and_other_database_errors_stay_500(caplog):
         "database_error exception_type=DBAPIError",
     ]
     assert "db.internal" not in dropped.text + other.text
+
+
+class FailingSession:
+    """/ready 用的会话替身：第一条语句就抛指定的异常。"""
+
+    def __init__(self, error: Exception):
+        self.error = error
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+    async def execute(self, *_args, **_kwargs):
+        raise self.error
+
+
+def ready_with(error: Exception, caplog):
+    with TestClient(create_app(Settings(app_env="test", database_url=""))) as client:
+        client.app.state.session_factory = lambda: FailingSession(error)
+        with caplog.at_level("INFO", logger="uvicorn.error"):
+            return client.get("/api/v1/ready")
+
+
+def test_ready_says_which_revision_the_database_has_and_which_the_program_needs(caplog):
+    """库的修订号不对：/ready 的 503 和业务接口说的是同一句话（QA EA-QA-37 2-2）。"""
+    with pytest.raises(StaleSchema) as raised:
+        _raise_if_stale(["tb0001"])
+    sentence = f"数据库修订号为 tb0001，程序需要 {EXPECTED_SCHEMA_REVISION}"
+    response = ready_with(raised.value, caplog)
+    assert response.status_code == 503
+    assert response.json()["error"] == {
+        "code": "SERVICE_UNAVAILABLE",
+        "message": f"数据库结构与程序版本不一致：{sentence}。",
+        "retryable": True,
+    }
+    assert response.json()["request_id"] == response.headers["X-Request-ID"]
+    business = handler_app(raised.value).get("/boom")
+    assert business.json()["error"] == response.json()["error"]
+    lines = [record.getMessage() for record in caplog.records]
+    assert any(line.startswith("readiness_failed reason=stale_schema detail=") for line in lines)
+
+
+def test_ready_does_not_name_the_role_when_the_role_is_unsafe(caplog):
+    unsafe = UnsafeDatabaseRole(["createrole", "role member"], "app_runtime")
+    response = ready_with(unsafe, caplog)
+    assert response.status_code == 503
+    assert response.json()["error"] == {
+        "code": "SERVICE_UNAVAILABLE",
+        "message": "认证或数据库服务尚未就绪，请稍后重试。",
+        "retryable": True,
+    }
+    for word in ("app_runtime", "createrole", "role", "member"):
+        assert word not in response.text
+    assert (
+        "readiness_failed reason=unsafe_role flags=createrole+role_member role='app_runtime'"
+        in [record.getMessage() for record in caplog.records]
+    )

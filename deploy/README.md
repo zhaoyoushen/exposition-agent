@@ -163,7 +163,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api we
 
 SITE_ADDRESS 填真实域名，A/AAAA 记录指向服务器，80/443 可达，Caddy 数据卷持久保存。满足条件后 Caddy 自动申请、续期并将 HTTP 重定向 HTTPS；当前没有验证实际证书签发。依据：[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)。不要执行带 `-v` 的 down 来清除证书卷。
 
-API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接、运行角色（超级用户、BYPASSRLS 或 app 表 owner 时返回 503，API 启动时也会拒绝启动）、数据库迁移 revision（不是代码期望的 head 时同样返回 503 并拒绝启动，所以必须先迁移再启动；期望值是 `backend/src/app/shared/infrastructure/role_check.py` 的 `EXPECTED_SCHEMA_REVISION`）和团队基线表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
+API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检查受限数据库连接、运行角色（超级用户、BYPASSRLS、app 表 owner、可建角色、可建库、可做复制、是任何角色的成员，命中任何一项就返回 503，API 启动时也会拒绝启动）、数据库迁移 revision（不是代码期望的 head 时同样返回 503 并拒绝启动，响应里写明“数据库修订号为 X，程序需要 Y”，所以必须先迁移再启动；期望值是 `backend/src/app/shared/infrastructure/role_check.py` 的 `EXPECTED_SCHEMA_REVISION`）和团队基线表可查询，不读取客户行。不配置数据库/连接失败/尚未迁移时返回 503；成功不代表 Auth、Storage、模型或所有数据库结构都已验收。请用两个账号执行真实业务隔离与录音全流程。
 
 ### 数据库不可用和运行角色不安全时的表现与日志
 
@@ -176,9 +176,9 @@ API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检
 | 一条语句超过 5 秒，被数据库取消 | 同一行，`exception_type=QueryCanceledError` | 偶尔一条：多半是等别的事务的锁，重试即可。持续出现：数据库慢或被锁住，查数据库；上限写在 `backend/src/app/shared/infrastructure/db_availability.py` 的 `DatabaseTimeouts`，要改先实测再找开发 |
 | API 自己的连接池排满（全部 15 条连接都被占着，请求等了 5 秒没等到空位） | 同一行，`exception_type=PoolTimeout` | 数据库这时可能是好的。看同一时间有没有上面两行：有，就是数据库慢或不回应把连接占住了，按那两行处理；没有，是同时进来的请求超过了一个进程的连接数，报给开发，不要靠多开 API 进程解决（见“进程和实例数量”） |
 | 运行角色不安全（能绕过 RLS，或带着不该有的属性、成员关系） | `database_not_servable request_id=… reason=unsafe_role flags=bypassrls role='…'`（`flags` 是 `superuser`、`bypassrls`、`table_owner`、`createrole`、`createdb`、`replication`、`role_member` 中命中的几项，用 `+` 连起来；`role_member` 表示它是某个角色的成员；`role` 是数据库报告的当前角色名） | 见下一段；后四项用 `ALTER ROLE app_runtime NOCREATEROLE`（`NOCREATEDB`、`NOREPLICATION`）或 `REVOKE <角色> FROM app_runtime` 收回 |
-| 库的迁移 revision 不是程序期望的 | `database_not_servable request_id=… reason=stale_schema detail='…'` | 先迁移再重启 API |
+| 库的迁移 revision 不是程序期望的 | `database_not_servable request_id=… reason=stale_schema detail='…'`；这一种响应里也写明原因：“数据库结构与程序版本不一致：数据库修订号为 X，程序需要 Y。” | 库比程序旧：先迁移再重启 API。库比程序新（退回了旧版本的程序）：见“更新与恢复” |
 
-`/ready` 因为运行角色不安全或库的迁移 revision 不对而失败时，对应的日志是 `readiness_failed reason=…`，内容相同；连不上数据库、数据库不回应或语句超时时 `/ready` 只返回 503（它自己最多等 3 秒），不写这一行，也不写别的原因行。响应里不带角色名。
+`/ready` 因为运行角色不安全或库的迁移 revision 不对而失败时，对应的日志是 `readiness_failed reason=…`，内容相同；连不上数据库、数据库不回应或语句超时时 `/ready` 只返回 503（它自己最多等 3 秒），不写这一行，也不写别的原因行。revision 不对时 `/ready` 的响应和业务接口是同一句话（“数据库修订号为 X，程序需要 Y”），不用翻日志就知道是没迁移还是程序版本不对；运行角色不安全时响应只有通用的那一句，不带角色名和原因。
 
 **运行期间运行角色被误授 BYPASSRLS（或变成超级用户、表 owner，或得到上表 `flags` 里的其他任何一项）时，被拒绝的只有新建立的连接。** 角色只在 API 启动、`/ready` 和连接池建立新连接时检查；已经在连接池里的连接不会再查，而 PostgreSQL 对这些属性是每条语句按当时的角色判断的，所以这些连接会继续提供服务，并且团队隔离（RLS）在它们上面已经失效（应用自己的查询仍按团队筛选，但数据库这道防线没有了）。`/ready` 每次都重新检查，会立刻变成 503。所以：把 `/ready` 接到监控上；一旦看到 `reason=unsafe_role`，先收回属性（`ALTER ROLE app_runtime NOBYPASSRLS` 等），再**重启 API**（丢掉旧连接），然后按日志时间核对这段时间的访问。理由和测试见 [ADR 0014](../docs/adr/0014-团队数据空间与成员权限.md) 的“运行角色自检绑定到建连”。
 
@@ -220,7 +220,27 @@ python -m uv export --frozen --no-dev --format requirements-txt --no-emit-projec
 
 ## 更新与恢复
 
-新版本使用不同 IMAGE_TAG，构建/保存好旧镜像再执行迁移和 up。只有数据库结构兼容时才可切回旧镜像；不自动执行 alembic downgrade，已有迁移含防止丢数据的限制。备份需覆盖业务数据库、Auth 及 Storage 对象，证书卷只用于恢复网关；具体生产备份方案与恢复演练仍待托管环境确定。
+新版本使用不同 IMAGE_TAG，构建/保存好旧镜像再执行迁移和 up。备份需覆盖业务数据库、Auth 及 Storage 对象，证书卷只用于恢复网关；具体生产备份方案与恢复演练仍待托管环境确定。
+
+**新旧程序各只认自己的修订号，没有兼容窗口。** 每个版本的程序只接受数据库正好是它期望的那一个迁移修订号（`role_check.py` 的 `EXPECTED_SCHEMA_REVISION`）：库旧了不行，库新了也不行。不一致时 API 拒绝启动，已经在运行的 API 的新连接和 `/ready` 返回 503，响应里写着“数据库修订号为 X，程序需要 Y”。
+
+**更新的顺序：先迁移，再启动新版本。**
+
+1. 备份数据库（迁移和下面的降级都可能需要它）。
+2. 构建新镜像，保留旧镜像。
+3. 执行迁移（上面的 `maintenance` 那一条）。从这一刻到新 API 启动，旧 API 的新连接会得到 503，这是预期的短暂中断。
+4. 启动新版本（`up -d --wait api web gateway`），看 `/api/v1/ready` 返回 200。
+
+**退回旧版本：先把数据库降一级，再启动旧镜像。** 只换回旧镜像不行：旧程序看到的是新的修订号，会拒绝启动。降级不会自动执行，要手工做，每次只降一级：
+
+```powershell
+docker compose --env-file deploy/.env -f deploy/compose.yaml stop api
+docker compose --env-file deploy/.env -f deploy/compose.yaml run --rm --no-deps maintenance python -m alembic downgrade -1
+```
+
+这条命令用的是新镜像里的迁移文件（旧镜像里没有要撤销的那个迁移），所以在换回旧镜像之前执行。它没有在 Compose 或云端跑过；本机和 CI 里验证过的是迁移的降级再升级（`backend/tests/test_team_structure.py`、`test_delete_path_indexes.py`）。降级成功后把 IMAGE_TAG 换回旧值再 `up`，`/ready` 返回 200 才算退回成功。新版本跨了几个迁移就要降几次，每次降完用 `python -m alembic current` 核对。
+
+**迁移带防丢数据限制时，降级会被拒绝，这时不能退回旧版本。** 有的迁移的降级会删掉新版本写进去的数据（新列、新表里的内容），这些迁移在降级时先检查，有会丢的数据就报错并停下，数据库保持在新的修订号。这时不要绕过检查（不要手改版本表、不要手工删列）：旧版本回不去，只能在新版本上修问题，或者从更新前的备份恢复整个数据库（会丢掉更新之后写入的全部数据，要 Product Owner 决定）。所以更新前先确认备份可用，更新后先在新版本上核对，再放用户进来。哪些迁移带这种限制要看各迁移文件的 `downgrade()`（`backend/alembic/versions/`；目前 tb0001、tb0002、tb0003、tb0006 有）。
 
 参考：[Compose 启动依赖](https://docs.docker.com/compose/how-tos/startup-order/)、[Compose 生产部署](https://docs.docker.com/compose/how-tos/production/)。
 
