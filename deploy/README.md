@@ -102,6 +102,7 @@ uv run --project backend python scripts/check-data-api-off.py --url https://<项
   - 控制台里这个开关叫什么、在哪一页，没有核对过（文档只说在项目的 Auth 设置里）；设好以后把位置补到这里。
   - 云端没法把会话拨到 24 小时以前，所以这一项在云端只能核对开关本身；行为由 `backend/tests/test_password_reset_sessions.py` 在本机栈上守住。
 - 重设密码后，这个账号在别的设备上的会话立刻失效（下一个请求 401，刷新失败），那些设备要重新登录。这是认证服务自己做的，不需要配置；同一个测试文件守住（本机栈 GoTrue v2.196.0 实测，云端版本可能不同，没有验证）。
+- 本机栈：合并 EA-CLOUD-03（`supabase/config.toml` 的 `secure_password_change = true`）之后，正在运行的本地服务必须先停止再启动，新的认证设置才会生效（不停止、只再启动一次不够），数据不会丢：在项目根目录执行 `npm.cmd run infra:stop` 再运行 `scripts/start-infra.ps1`，或者直接运行 `scripts/start-infra.ps1 -Restart`。
 
 **删除用户**：曾经加入过团队的用户，在 Supabase 管理后台直接删除会报外键错误（`team_members_user_id_fkey`）。这是预期行为（ADR 0014“删除用户：已定方案，未实现”）：外键有意阻止绕过删除流程。需要删除这类用户时使用删除脚本（脚本还没有实现，见该 ADR 节），**不要**在管理后台删除，也不要改外键。
 
