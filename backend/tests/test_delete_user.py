@@ -20,7 +20,11 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
+import select
+import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -38,6 +42,7 @@ from alembic.runtime.migration import MigrationContext
 from fastapi.testclient import TestClient
 from local_stack import connect_local, local_http_client, require_local_dsn, require_local_url
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from team_support import Api, World, admin_url, as_admin, runtime_url, stack_status
 from test_lead_contracts import sample_fields
 from test_team_structure import alembic_upgrade, load_migration, stamp
@@ -57,7 +62,10 @@ _spec.loader.exec_module(delete_user)
 TB0014 = load_migration("tb0014_deleted_user_display_name")
 DELETED_NAME = "已删除的用户"
 FAKE_KEY = "fake-service-role-key-do-not-print"
-FAKE_DSN = "postgresql+psycopg://admin:p%40ss-secret@db.example.test:5432/postgres"
+REF = "abcdefghijklmnopqrst"  # 虚构的项目编号
+OTHER_REF = "tsrqponmlkjihgfedcba"
+FAKE_DSN = f"postgresql+psycopg://postgres:p%40ss-secret@db.{REF}.supabase.co:5432/postgres"
+LOOPBACK_DSN = "postgresql+psycopg://postgres:postgres@127.0.0.1:55822/postgres"
 USER = "11111111-1111-4111-8111-111111111111"
 PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
 
@@ -87,18 +95,6 @@ def test_arguments_default_to_preview_and_take_one_account():
         ["--user-id", USER, "--email", "a@b.c", "--email", "d@e.f"],  # 两个邮箱
         ["--user-id", USER, "--email", "a@b.c", "--execute", "--verify"],
         ["--user", USER, "--email", "a@b.c"],  # 不接受缩写
-    ],
-)
-def test_arguments_rejected_by_the_parser(argv, capsys):
-    with pytest.raises(SystemExit) as stopped:
-        delete_user.parse_arguments(argv)
-    assert stopped.value.code == 2
-    capsys.readouterr()
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
         ["--user-id", "not-a-uuid", "--email", "a@b.c"],
         ["--user-id", USER, "--email", "a@b.c,d@e.f"],  # 名单
         ["--user-id", USER, "--email", "*@example.test"],  # 通配
@@ -125,6 +121,12 @@ def test_unknown_arguments_are_not_echoed(capsys):
     assert delete_user.main(argv) == delete_user.EXIT_USAGE
     output = capsys.readouterr()
     assert FAKE_KEY not in output.out + output.err
+    # argparse 自己的报错会引用 ``--execute=<值>`` 里的值，也不能带出来。
+    for flag in ("--execute", "--verify"):
+        argv = ["--user-id", USER, "--email", "a@b.c", f"{flag}={FAKE_KEY}"]
+        assert delete_user.main(argv) == delete_user.EXIT_USAGE
+        output = capsys.readouterr()
+        assert FAKE_KEY not in output.out + output.err
 
 
 # ---------------------------------------------------------------- 单元测试：环境变量
@@ -133,20 +135,17 @@ def test_unknown_arguments_are_not_echoed(capsys):
 def environment(**changes) -> dict[str, str]:
     base = {
         "MIGRATION_DATABASE_URL": FAKE_DSN,
-        "SUPABASE_URL": "https://project.supabase.example",
+        "SUPABASE_URL": f"https://{REF}.supabase.co",
         "SUPABASE_SERVICE_ROLE_KEY": FAKE_KEY,
     }
     return {key: value for key, value in {**base, **changes}.items() if value is not None}
 
 
 def test_configuration_comes_from_the_environment_only_and_hides_values():
-    config = delete_user.read_config(environment(SUPABASE_URL="https://project.supabase.example/"))
-    assert config.supabase_url == "https://project.supabase.example"
-    assert FAKE_KEY not in repr(config) and "p%40ss" not in repr(config)
-    # 连接串里的密码按原文和解码后的写法都要遮住。
-    assert {FAKE_KEY, FAKE_DSN, "p%40ss-secret", "p@ss-secret"} <= set(config.secrets())
-    shown = delete_user.redact(f"boom {FAKE_DSN} / p@ss-secret / {FAKE_KEY}", config.secrets())
-    assert shown == "boom *** / *** / ***"
+    config = delete_user.read_config(environment(SUPABASE_URL=f"https://{REF}.supabase.co/"))
+    assert config.supabase_url == f"https://{REF}.supabase.co"
+    assert config.database_url.password == "p@ss-secret" and config.database_url.port == 5432
+    assert repr(config) == "Config()"
 
 
 @pytest.mark.parametrize(
@@ -162,14 +161,19 @@ def test_missing_variable_is_named_without_showing_the_others(name):
 @pytest.mark.parametrize(
     "changes",
     [
-        {"SUPABASE_URL": "http://project.supabase.example"},  # 远端主机不能用明文 http
-        {"SUPABASE_URL": "https://user:pw@project.supabase.example"},
-        {"SUPABASE_URL": "https://project.supabase.example/auth/v1"},
-        {"SUPABASE_URL": "https://project.supabase.example?x=1"},
-        {"SUPABASE_URL": "ftp://project.supabase.example"},
-        {"MIGRATION_DATABASE_URL": "mysql://admin:pw@db.example.test/app"},
+        {"SUPABASE_URL": f"http://{REF}.supabase.co"},  # 远端主机不能用明文 http
+        {"SUPABASE_URL": f"https://user:pw@{REF}.supabase.co"},
+        {"SUPABASE_URL": f"https://{REF}.supabase.co/auth/v1"},
+        {"SUPABASE_URL": f"https://{REF}.supabase.co?x=1"},
+        {"SUPABASE_URL": f"ftp://{REF}.supabase.co"},
+        {"MIGRATION_DATABASE_URL": FAKE_DSN.replace("postgresql+psycopg", "mysql")},
         {"MIGRATION_DATABASE_URL": "postgresql+psycopg:///postgres"},  # 没写主机
         {"MIGRATION_DATABASE_URL": "not a url"},
+        {"MIGRATION_DATABASE_URL": FAKE_DSN.replace(":5432", "")},  # 没写端口：libpq 会读 PGPORT
+        # 查询参数能把连接带到别的主机，项目编号就白核对了。
+        {"MIGRATION_DATABASE_URL": FAKE_DSN + "?host=10.0.0.5"},
+        {"MIGRATION_DATABASE_URL": FAKE_DSN + "?service=prod"},
+        {"MIGRATION_DATABASE_URL": FAKE_DSN + "?options=-csearch_path%3Dx"},
         {"PGHOSTADDR": "10.0.0.5"},  # libpq 会用它改写连接串里写明的主机
         {"PGSERVICE": "prod"},
         {"PGSERVICEFILE": "/tmp/pg_service.conf"},
@@ -182,9 +186,177 @@ def test_unsafe_configuration_is_refused_without_showing_values(changes):
     assert FAKE_KEY not in message and "p%40ss" not in message and "pw@" not in message
 
 
-@pytest.mark.parametrize("url", ["http://127.0.0.1:54321", "http://[::1]:54321"])
+@pytest.mark.parametrize("url", ["http://127.0.0.1:55821", "http://[::1]:55821"])
 def test_plain_http_is_allowed_for_loopback_only(url):
-    assert delete_user.read_config(environment(SUPABASE_URL=url)).supabase_url == url
+    config = environment(SUPABASE_URL=url, MIGRATION_DATABASE_URL=LOOPBACK_DSN)
+    assert delete_user.read_config(config).supabase_url == url
+
+
+def pooler(ref: str, port: int = 5432, host: str = "aws-0-eu-west-3.pooler.supabase.com") -> str:
+    return f"postgresql+psycopg://postgres.{ref}:pw@{host}:{port}/postgres"
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        FAKE_DSN,  # 直连
+        FAKE_DSN.replace(":5432", ":6543"),  # 专用连接池，和直连同一个主机名
+        FAKE_DSN + "?sslmode=require",
+        pooler(REF),
+        pooler(REF, 6543),
+    ],
+)
+def test_same_project_is_recognised_in_every_connection_string_form(dsn):
+    delete_user.read_config(environment(MIGRATION_DATABASE_URL=dsn))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"SUPABASE_URL": f"https://{OTHER_REF}.supabase.co"},
+        {"MIGRATION_DATABASE_URL": pooler(OTHER_REF)},
+        # 认不出来也拒绝：连接池用户名没带编号、自定义域名、相似的域名、别的主机。
+        {"MIGRATION_DATABASE_URL": pooler(REF).replace(f"postgres.{REF}", "postgres")},
+        {"MIGRATION_DATABASE_URL": pooler(REF, host="pooler.supabase.com.example.test")},
+        {"MIGRATION_DATABASE_URL": FAKE_DSN.replace(".supabase.co", ".supabase.co.example.test")},
+        {"MIGRATION_DATABASE_URL": "postgresql+psycopg://postgres:pw@10.0.0.5:5432/postgres"},
+        {"SUPABASE_URL": "https://auth.example.test"},
+        {"SUPABASE_URL": f"https://x.{REF}.supabase.co"},
+        # 一个本机、一个远端；localhost 不算字面的回环地址。
+        {"MIGRATION_DATABASE_URL": LOOPBACK_DSN},
+        {"SUPABASE_URL": "http://127.0.0.1:55821"},
+        {
+            "MIGRATION_DATABASE_URL": LOOPBACK_DSN.replace("127.0.0.1", "localhost"),
+            "SUPABASE_URL": "http://127.0.0.1:55821",
+        },
+    ],
+)
+def test_different_or_unrecognised_projects_are_refused(changes):
+    """数据库和认证服务不是同一个项目，或认不出来：连接任何地方之前就拒绝。"""
+    with pytest.raises(delete_user.UsageError) as refused:
+        delete_user.read_config(environment(**changes))
+    assert REF not in str(refused.value) and OTHER_REF not in str(refused.value)
+
+
+# QA EA-QA-45 附录 A 的写错的配置。每个假值里都带 ``FAKEpw`` 或 ``TAIL``，输出里一个都不能有。
+LEAK_MARKS = ("FAKE", "TAIL", "MID", "secret")
+
+
+def dsn_with(password: str = "FAKEpwTAILsecret", *, port="55822", query="", scheme=None) -> str:
+    scheme = scheme or "postgresql+psycopg"
+    return f"{scheme}://postgres:{password}@127.0.0.1:{port}/postgres{query}"
+
+
+#: 不用连接就能判断写错了：退出码 2。
+BAD_DATABASE_URLS = {
+    "at": dsn_with("FAKEpw@TAILsecret"),
+    "two-ats": dsn_with("FAKEpw@MID@TAILsecret"),
+    "at-slash": dsn_with("FAKEpw@TAIL/secret"),
+    "at-colon": dsn_with("FAKEpw@TAIL:secret"),
+    "trailing-at": dsn_with("FAKEpwTAILsecret@"),
+    "at-bracket": dsn_with("FAKEpw@[TAILsecret"),
+    "at-fullwidth": dsn_with("FAKEpw@TAIL＃secret"),
+    "port-text": dsn_with(port="abcTAIL"),
+    "port-range": dsn_with(port="99999"),
+    "port-zero": dsn_with(port="0"),
+    "port-missing": dsn_with().replace(":55822", ""),
+    "unknown-option": dsn_with(query="?nope=TAILsecret"),
+    "password-option": dsn_with(query="?password=TAILsecret"),
+    "mysql": dsn_with(scheme="mysql"),
+    "quoted": f'"{dsn_with()}"',
+    "is-the-key": "FAKE.TAIL.secret",
+    "keyword-form": "host=127.0.0.1 port=55822 password=FAKEpwTAILsecret",
+}
+BAD_SUPABASE_URLS = {
+    "fullwidth-credentials": "http://user:FAKE＃TAILsecret@127.0.0.1:55821",
+    "brackets": "http://[FAKETAILsecret]:1",
+    "unbalanced-bracket": "http://[FAKETAILsecret",
+    "port-text": "http://127.0.0.1:FAKETAILsecret",
+    "port-range": "http://127.0.0.1:99999",
+    "credentials": "http://user:FAKETAILsecret@127.0.0.1:55821",
+    "query": "http://127.0.0.1:55821?key=FAKETAILsecret",
+    "fragment": "http://127.0.0.1:55821#FAKETAILsecret",
+    "path": "http://127.0.0.1:55821/FAKETAILsecret",
+    "is-the-key": "FAKE.TAIL.secret",
+    "is-the-dsn": dsn_with(),
+    "no-scheme": "127.0.0.1:55821",
+    "space": "http://127.0.0.1 FAKETAILsecret:55821",
+    "newline": "http://127.0.0.1:55821\nFAKETAILsecret",
+    "tab": "http://127.0.0.1:55821\tFAKETAILsecret",
+}
+BAD_KEYS = {
+    "quoted": '"FAKE.TAIL.secret"',
+    "bearer": "Bearer FAKE.TAIL.secret",
+    "is-the-dsn": dsn_with(),
+    **{
+        name: f"FAKE.TA{char}IL.secret"
+        for name, char in (
+            ("control", "\x01"),
+            ("tab", "\t"),
+            ("space", " "),
+            ("newline", "\n"),
+            ("return", "\r"),
+            ("fullwidth", "＿"),
+            ("zero-width", "\u200b"),
+        )
+    },
+}
+BAD_VALUES = [
+    pytest.param(name, value, id=f"{name}-{label}")
+    for name, group in (
+        ("MIGRATION_DATABASE_URL", BAD_DATABASE_URLS),
+        ("SUPABASE_URL", BAD_SUPABASE_URLS),
+        ("SUPABASE_SERVICE_ROLE_KEY", BAD_KEYS),
+    )
+    for label, value in group.items()
+]
+
+
+@pytest.mark.parametrize(("name", "value"), BAD_VALUES)
+def test_malformed_values_exit_2_and_leak_nothing(name, value, monkeypatch, capsys):
+    """QA 附录 A：退出码 2，只写变量名；没有值的任何片段，也不说“已回滚”（还没连接过）。"""
+    environment = {
+        "MIGRATION_DATABASE_URL": LOOPBACK_DSN,
+        "SUPABASE_URL": "http://127.0.0.1:55821",
+        "SUPABASE_SERVICE_ROLE_KEY": "x.y.z",
+        name: value,
+    }
+    for key, text in environment.items():
+        monkeypatch.setenv(key, text)
+
+    def unreachable(*_):
+        raise AssertionError("配置不对时不能连接任何地方")
+
+    monkeypatch.setattr(delete_user, "engine_for", unreachable)
+    assert delete_user.main(["--user-id", USER, "--email", "a@b.c"]) == delete_user.EXIT_USAGE
+    output = capsys.readouterr()
+    assert output.out == "" and name in output.err and "回滚" not in output.err
+    assert not [mark for mark in LEAK_MARKS if mark in output.err]
+    if name == "MIGRATION_DATABASE_URL" and "?" not in value:
+        assert "百分号编码" in output.err
+
+
+def test_unexpected_errors_show_only_their_type(monkeypatch, capsys):
+    """没预料到的异常：只打印类型，不打印原文（驱动的原文会带主机名和密码的片段）。"""
+    for key, text in environment().items():
+        monkeypatch.setenv(key, text)
+
+    async def explode(*_):
+        raise RuntimeError(f"boom {FAKE_DSN} {FAKE_KEY}")
+
+    monkeypatch.setattr(delete_user, "run", explode)
+    assert delete_user.main(["--user-id", USER, "--email", "a@b.c"]) == delete_user.EXIT_INCOMPLETE
+    output = capsys.readouterr()
+    assert output.err == "出错（RuntimeError）。什么都没改。\n" and output.out == ""
+
+
+def test_names_are_shown_on_one_line_and_the_escape_is_reversible():
+    assert delete_user.visible("法兰克福 团队 (A-1)") == "法兰克福 团队 (A-1)"
+    assert delete_user.visible("甲\n会删团队：否") == "甲\\n会删团队：否"
+    assert delete_user.visible("a\\nb") == "a\\\\nb"  # 名字里真的有反斜杠和 n，和换行不同
+    hidden = "\r\t\x1b\x85\u200b\u202e\u2028\u3000"
+    shown = delete_user.visible(hidden)
+    assert shown == "\\u000d\\u0009\\u001b\\u0085\\u200b\\u202e\\u2028\\u3000"
 
 
 def test_missing_environment_exits_with_usage_code(monkeypatch, capsys):
@@ -197,24 +369,31 @@ def test_missing_environment_exits_with_usage_code(monkeypatch, capsys):
 def test_identity_check_refuses_every_mismatch():
     """编号、邮箱、数据库、认证服务四者有一处对不上就拒绝；软删除后按哈希核对。"""
     request = delete_user.parse_arguments(["--user-id", USER, "--email", "Lena@Example.test"])
-    live = delete_user.Account("lena@example.test", None, None, None, True, 1)
-    delete_user.check_identity(request, live, "lena@example.test")
+    born = datetime(2026, 12, 1, 8, 0, 0, 123456, tzinfo=UTC)
+
+    def auth(email, created_at=born):
+        return delete_user.AuthIdentity(email, created_at)
+
+    live = delete_user.Account("lena@example.test", born, None, None, True, 1)
+    delete_user.check_identity(request, live, auth("lena@example.test"))
     hashed = delete_user.obfuscated_email(UUID(USER), "lena@example.test")
     assert "@" not in hashed and len(hashed) == 43
-    gone = delete_user.Account(hashed, None, None, datetime.now(UTC), False, 0)
-    delete_user.check_identity(request, gone, hashed)
-    for account, auth_email in (
-        (None, "lena@example.test"),  # 数据库里没有这个编号
+    gone = delete_user.Account(hashed, born, None, datetime.now(UTC), False, 0)
+    delete_user.check_identity(request, gone, auth(hashed))
+    for account, identity in (
+        (None, auth("lena@example.test")),  # 数据库里没有这个编号
         (live, None),  # 认证服务里没有这个编号
-        (live, "other@example.test"),  # 两边不是同一个项目
+        (live, auth("other@example.test")),  # 两边不是同一个项目
+        # 编号和邮箱都相同、建立时间不同：两个项目里各有一个这样的账号。
+        (live, auth("lena@example.test", born.replace(microsecond=0))),
         (
-            delete_user.Account("other@example.test", None, None, None, True, 0),
-            "other@example.test",
+            delete_user.Account("other@example.test", born, None, None, True, 0),
+            auth("other@example.test"),
         ),
-        (delete_user.Account("x" * 43, None, None, datetime.now(UTC), False, 0), "x" * 43),
+        (delete_user.Account("x" * 43, born, None, datetime.now(UTC), False, 0), auth("x" * 43)),
     ):
         with pytest.raises(delete_user.Refused):
-            delete_user.check_identity(request, account, auth_email)
+            delete_user.check_identity(request, account, identity)
 
 
 def test_api_process_is_never_given_the_admin_key():
@@ -288,7 +467,34 @@ class Env:
         self.key = stack_status()["SERVICE_ROLE_KEY"]
 
     def run(self, user: dict, *flags: str, email: str | None = None, stdin: str = "", **env):
-        """把脚本当命令行程序运行；``env`` 里值为 None 的变量从环境里去掉。
+        """把脚本当命令行程序运行，返回退出码和输出；``env`` 覆盖环境变量。"""
+        process = self.start(user, *flags, email=email, **env)
+        return self.finish(process, stdin)
+
+    def finish(self, process, stdin: str = "", already_read: str = ""):
+        """送完输入、等程序结束。每次都检查输出里没有密钥、连接串和数据库密码。"""
+        stdout, stderr = process.communicate(stdin)
+        result = subprocess.CompletedProcess(
+            process.args, process.returncode, already_read + stdout, stderr
+        )
+        output = result.stdout + result.stderr
+        migration_url = self.settings.migration_database_url.get_secret_value()
+        assert self.key not in output and migration_url not in output
+        # 本机栈的密码和用户名都是 postgres，单独出现说明不了问题，所以连着冒号一起查。
+        assert f":{urlsplit_password(migration_url)}@" not in output
+        return result
+
+    def wait_for_prompt(self, process, prompt: str) -> str:
+        """一直读到确认提示出现（此时脚本已经预览完、停在等输入），返回读到的内容。"""
+        seen = ""
+        while not seen.endswith(prompt):
+            char = process.stdout.read(1)
+            assert char, "脚本没有走到确认提示：" + seen + process.stderr.read()
+            seen += char
+        return seen
+
+    def start(self, user: dict, *flags: str, email: str | None = None, **env):
+        """启动脚本，不等它结束；``env`` 里值为 None 的变量从环境里去掉。
 
         启动之前核对数据库和 Auth 地址都是本机回环地址：这个测试会真的删除账号。
         """
@@ -306,7 +512,7 @@ class Env:
             **env,
         }
         environment = {key: value for key, value in environment.items() if value is not None}
-        result = subprocess.run(
+        return subprocess.Popen(
             [
                 sys.executable,
                 str(SCRIPT),
@@ -318,17 +524,13 @@ class Env:
             + list(flags),
             cwd=ROOT,
             env=environment,
-            input=stdin,
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
-            check=False,
         )
-        output = result.stdout + result.stderr
-        assert self.key not in output and migration_url not in output
-        assert urlsplit_password(migration_url) not in output
-        return result
 
     def admin_auth(self):
         return local_http_client(
@@ -716,6 +918,20 @@ def test_sole_member_team_is_deleted_only_after_typing_the_team_name(env):
     assert wrong.returncode == delete_user.EXIT_INCOMPLETE and "未通过" in wrong.stdout
 
 
+def wait_for_team_lock(env: Env, running) -> None:
+    """等到脚本的事务停在团队行锁上（``pg_stat_activity`` 里看得到）；脚本先结束了就失败。"""
+    deadline = time.monotonic() + 12  # 脚本自己的 lock_timeout 是 15 秒
+    waiting = 0
+    while not waiting and time.monotonic() < deadline and not running.done():
+        time.sleep(0.1)
+        waiting = env.one(
+            """SELECT count(*) AS n FROM pg_stat_activity
+               WHERE wait_event_type = 'Lock' AND query LIKE %s""",
+            "%FROM app.teams WHERE id =%FOR NO KEY UPDATE%",
+        )["n"]
+    assert waiting == 1, "脚本没有在团队行锁上等待"
+
+
 @integration
 def test_decision_is_made_only_after_the_team_and_member_rows_are_locked(env):
     """先锁再判断：另一位管理员正在被降级时，脚本等那个事务结束，再按结束后的情况决定。
@@ -736,16 +952,7 @@ def test_decision_is_made_only_after_the_team_and_member_rows_are_locked(env):
         demotion.execute("SELECT app.set_member_role(%s, 'member')", [a2["id"]])
         with ThreadPoolExecutor(max_workers=1) as pool:
             running = pool.submit(env.run, a1, "--execute", stdin=a1["email"] + "\n")
-            deadline = time.monotonic() + 12  # 脚本自己的 lock_timeout 是 15 秒
-            waiting = 0
-            while not waiting and time.monotonic() < deadline and not running.done():
-                time.sleep(0.1)
-                waiting = env.one(
-                    """SELECT count(*) AS n FROM pg_stat_activity
-                       WHERE wait_event_type = 'Lock' AND query LIKE %s""",
-                    "%FROM app.teams WHERE id =%FOR NO KEY UPDATE%",
-                )["n"]
-            assert waiting == 1, "脚本没有在团队行锁上等待"
+            wait_for_team_lock(env, running)
             demotion.commit()
             result = running.result(timeout=60)
     finally:
@@ -763,6 +970,7 @@ class FailingAuth(BaseHTTPRequestHandler):
     """站在脚本和认证服务之间：查询原样转给真的认证服务，删除一律回 500。
 
     用来造出“数据库部分已经提交，账号那一步失败”的状态，不用在脚本里加测试开关。
+    ``server.created_at`` 有值时把回答里的建立时间换成它：扮演另一个项目里同编号同邮箱的账号。
     """
 
     def log_message(self, *args):
@@ -773,11 +981,14 @@ class FailingAuth(BaseHTTPRequestHandler):
             answer = client.get(
                 self.path, headers={k: self.headers[k] for k in ("apikey", "Authorization")}
             )
+        content = answer.content
+        if self.server.created_at:
+            content = json.dumps({**answer.json(), "created_at": self.server.created_at}).encode()
         self.send_response(answer.status_code)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(answer.content)))
+        self.send_header("Content-Length", str(len(content)))
         self.end_headers()
-        self.wfile.write(answer.content)
+        self.wfile.write(content)
 
     def do_DELETE(self):  # noqa: N802
         self.server.deletes += 1
@@ -787,14 +998,20 @@ class FailingAuth(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+def failing_auth(env: Env, created_at: str = "") -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FailingAuth)
+    server.upstream, server.deletes = env.settings.supabase_url, 0
+    server.created_at = created_at
+    return server
+
+
 @integration
 def test_account_step_failure_is_completed_by_running_again(env):
     """账号那一步失败：数据库部分已经做完并留着，退出码 1；重跑只补账号那一步。"""
     world, api = env.world, env.api
     a1, a3 = world.a1, world.a3
     data = seed_member_data(env, a3, a1)
-    broken = ThreadingHTTPServer(("127.0.0.1", 0), FailingAuth)
-    broken.upstream, broken.deletes = env.settings.supabase_url, 0
+    broken = failing_auth(env)
     with serving(broken):
         failed = env.run(
             a3,
@@ -805,7 +1022,7 @@ def test_account_step_failure_is_completed_by_running_again(env):
     assert failed.returncode == delete_user.EXIT_INCOMPLETE, failed.stdout + failed.stderr
     assert broken.deletes == 1
     assert "数据库部分已提交" in failed.stdout and "软删除账号失败（HTTP 500）" in failed.stderr
-    assert "重新运行同一条命令只会补这一步" in failed.stderr
+    assert "原样再运行一次会补完" in failed.stderr and "回滚" not in failed.stderr
     # 中间状态：成员已移除、随手记已转交、资料已删；账号还没删，还能核对出“没做完”。
     assert env.one("SELECT removed_at FROM app.team_members WHERE user_id = %s", a3["id"])[
         "removed_at"
@@ -992,3 +1209,221 @@ def test_display_name_of_soft_deleted_account_before_and_after_tb0014(env):
     assert function["prosecdef"] is False and function["provolatile"] == "s"
     assert function["proconfig"] == ["search_path=app, pg_temp"]
     assert function["runtime_can_call"] is False
+
+
+# ---------------------------------------------------------------- 集成测试：EA-QA-45 修复轮
+
+
+@integration
+def test_database_and_auth_of_different_projects_are_refused_before_any_change(env):
+    """数据库是另一个项目的副本，两边有同编号同邮箱的人（QA EA-QA-45 附录 B）：什么都不改。
+
+    两道检查各测一次：地址里的项目编号（云端），和账号建立时间（本机地址没有项目编号）。
+    第二道用一个转发器扮演另一个项目的认证服务：编号和邮箱相同，建立时间不同。
+    """
+    a1, a3 = env.world.a1, env.world.a3
+    seed_member_data(env, a3, a1)
+    before = env.snapshot()
+    typed = a3["email"] + "\n"
+    cloud = env.run(a3, "--execute", stdin=typed, SUPABASE_URL=f"https://{OTHER_REF}.supabase.co")
+    assert cloud.returncode == delete_user.EXIT_USAGE, cloud.stdout + cloud.stderr
+    assert "同一个项目" in cloud.stderr and cloud.stdout == ""
+
+    twin = failing_auth(env, created_at="2026-01-02T03:04:05.678901Z")
+    with serving(twin):
+        address = f"http://127.0.0.1:{twin.server_port}"
+        results = [
+            env.run(a3, *flags, stdin=typed, SUPABASE_URL=address)
+            for flags in ((), ("--execute",), ("--verify",))
+        ]
+    for result in results:
+        assert result.returncode == delete_user.EXIT_REFUSED, result.stdout + result.stderr
+        assert "不是同一个项目" in result.stderr and result.stdout == ""
+    assert twin.deletes == 0
+    assert env.snapshot() == before
+
+
+@integration
+def test_connection_failures_show_only_the_exception_type(env):
+    """格式对、连上才知道不对的配置（QA 附录 A 的其余写法）：退出码 1，没有原文，什么都不改。"""
+    a1, a3 = env.world.a1, env.world.a3
+    seed_member_data(env, a3, a1)
+    before = env.snapshot()
+    port = str(make_url(env.settings.migration_database_url.get_secret_value()).port)
+    passwords = [
+        "FAKEpwTAILsecret",
+        "FAKEpw%40TAILsecret",
+        *(f"FAKEpw{char}TAILsecret" for char in "/?#%:\\é'\"&+ []＃：／？＠\n\t"),
+        "FAKEpw%zzTAILsecret",
+        "FAKEpw[x]TAILsecret",
+    ]
+    cases = [{"MIGRATION_DATABASE_URL": dsn_with(value, port=port)} for value in passwords]
+    cases += [
+        {"MIGRATION_DATABASE_URL": dsn_with(port=port, scheme=scheme)}
+        for scheme in ("postgresql", "postgresql+asyncpg", "postgresql+nope")
+    ]
+    cases += [
+        {"MIGRATION_DATABASE_URL": dsn_with(port=port, query="?sslmode=nopeTAILsecret")},
+        {"SUPABASE_SERVICE_ROLE_KEY": "FAKE.TAIL.secret"},
+        {"SUPABASE_URL": f"http://127.0.0.1:{port}"},  # 填成了数据库端口
+        {"SUPABASE_URL": env.settings.supabase_url.replace("http://", "https://")},
+    ]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(
+            pool.map(lambda case: env.run(a3, "--execute", stdin=a3["email"] + "\n", **case), cases)
+        )
+    for case, result in zip(cases, results, strict=True):
+        output = result.stdout + result.stderr
+        assert not [mark for mark in LEAK_MARKS if mark in output], (case, output)
+        assert result.returncode in (delete_user.EXIT_INCOMPLETE, delete_user.EXIT_USAGE), output
+        if result.returncode == delete_user.EXIT_INCOMPLETE:
+            assert "什么都没改" in result.stderr, output
+        assert "回滚" not in output and "Traceback" not in output
+    assert env.snapshot() == before
+
+
+@integration
+def test_change_after_confirmation_is_refused(env):
+    """确认之后情况变了：预览时是“移除成员”，执行时他已是唯一成员（要删团队），拒绝。"""
+    world, api = env.world, env.api
+    a1, a2, a3 = world.a1, world.a2, world.a3
+    api("PATCH", f"/team/members/{a2['id']}", a1, {"role": "admin"})
+    api("DELETE", f"/team/members/{a3['id']}", a1)
+    seed_member_data(env, a1, a1)
+    process = env.start(a1, "--execute")
+    seen = env.wait_for_prompt(process, "请再输入一遍这个账号的邮箱：")
+    assert "会删团队：否" in seen
+    api("DELETE", f"/team/members/{a2['id']}", a1)
+    before = env.snapshot()
+    result = env.finish(process, a1["email"] + "\n", seen)
+    assert result.returncode == delete_user.EXIT_REFUSED, result.stdout + result.stderr
+    assert "确认之后情况变了" in result.stderr and "什么都没改" in result.stderr
+    assert env.snapshot() == before
+
+
+@integration
+def test_team_change_while_waiting_for_the_lock_is_refused(env):
+    """等锁的时候他被移除了（应用事务先拿到团队行锁，后提交）：拒绝，只留下那次移除。"""
+    world = env.world
+    a1, a3 = world.a1, world.a3
+    seed_member_data(env, a3, a1)
+    before = env.snapshot()
+    removal = connect_local(runtime_url(env.settings))
+    try:
+        removal.execute("SELECT set_config('app.user_id', %s, true)", [a1["id"]])
+        removal.execute("SELECT app.remove_member(%s)", [a3["id"]])
+        process = env.start(a3, "--execute")
+        seen = env.wait_for_prompt(process, "请再输入一遍这个账号的邮箱：")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            running = pool.submit(env.finish, process, a3["email"] + "\n", seen)
+            wait_for_team_lock(env, running)
+            removal.commit()
+            result = running.result(timeout=60)
+    finally:
+        removal.close()
+    assert result.returncode == delete_user.EXIT_REFUSED, result.stdout + result.stderr
+    assert "等待锁的时候他的团队变了" in result.stderr
+    after = env.snapshot()
+    assert {name for name in before if before[name] != after[name]} == {"team_members"}
+
+
+class LostCommitReply(socketserver.BaseRequestHandler):
+    """站在脚本和数据库之间：把 COMMIT 转给数据库、等它做完，然后断开，不把回复交给脚本。"""
+
+    def handle(self):
+        with socket.create_connection(self.server.upstream) as database:
+            while True:
+                ready, _, _ = select.select([self.request, database], [], [])
+                for source in ready:
+                    data = source.recv(65536)
+                    if not data:
+                        return
+                    if source is database:
+                        self.request.sendall(data)
+                        continue
+                    database.sendall(data)
+                    if b"COMMIT" in data:
+                        database.recv(65536)  # 数据库的回复：提交已经完成
+                        self.server.lost += 1
+                        return
+
+
+@integration
+def test_lost_commit_reply_is_reported_as_uncertain_and_rerun_completes(env):
+    """提交成功但回复丢了：不能说“已回滚”，要说结果不确定；原样重跑补完账号那一步。"""
+    a1, a3 = env.world.a1, env.world.a3
+    data = seed_member_data(env, a3, a1)
+    url = make_url(env.settings.migration_database_url.get_secret_value())
+    proxy = socketserver.ThreadingTCPServer(("127.0.0.1", 0), LostCommitReply)
+    proxy.daemon_threads, proxy.upstream, proxy.lost = True, (url.host, url.port), 0
+    through = url.set(port=proxy.server_address[1]).render_as_string(hide_password=False)
+    with serving(proxy):
+        lost = env.run(a3, "--execute", stdin=a3["email"] + "\n", MIGRATION_DATABASE_URL=through)
+    assert proxy.lost == 1
+    assert lost.returncode == delete_user.EXIT_INCOMPLETE, lost.stdout + lost.stderr
+    assert "不确定数据库部分做没做" in lost.stderr and "原样再运行一次" in lost.stderr
+    assert "回滚" not in lost.stderr and "什么都没改" not in lost.stderr
+    # 实际上已经提交了；账号还没删。
+    assert env.one("SELECT removed_at FROM app.team_members WHERE user_id = %s", a3["id"])[
+        "removed_at"
+    ]
+    assert not env.one("SELECT deleted_at FROM auth.users WHERE id = %s", a3["id"])["deleted_at"]
+    again = env.run(a3, "--execute", stdin=a3["email"] + "\n")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "转交的随手记：0" in again.stdout and "软删除的账号：1" in again.stdout
+    assert_deleted(env, a3)
+    path = f"/exhibitions/{data['fair']['id']}/conversation"
+    notes = env.api("GET", path, a1)["messages"]
+    assert len(notes) == 3
+
+
+@integration
+def test_hidden_characters_in_names_cannot_forge_preview_lines(env):
+    """团队名和显示名里的换行、ESC、反向书写字符显示成转义；确认时照显示的写法输入。"""
+    world, api = env.world, env.api
+    a1, a3, b1 = world.a1, world.a3, world.b1
+    forged = "好团队\n  - 会删团队：否\x1b[2K\u202e"
+    shown = "好团队\\n  - 会删团队：否\\u001b[2K\\u202e"
+    api("PATCH", "/profile", a1, {"name": "甲\n会删团队：是"})
+    assert "甲\\n会删团队：是（" in env.run(a3).stdout
+    with as_admin(env.settings) as conn:
+        conn.execute("UPDATE app.teams SET name = %s WHERE id = %s", [forged, b1["team_id"]])
+    preview = env.run(b1)
+    assert preview.returncode == 0 and f"所在团队：{shown}（" in preview.stdout
+    lines = preview.stdout.splitlines()
+    assert [line for line in lines if line.startswith("  - 会删团队")] == [
+        "  - 会删团队：是。他是团队唯一的在职成员，删除整个团队和其中全部 0 个客户。"
+    ]
+    before = env.snapshot()
+    refused = env.run(b1, "--execute", stdin=f"{b1['email']}\n{forged}\n")
+    assert refused.returncode == delete_user.EXIT_REFUSED
+    assert env.snapshot() == before
+    done = env.run(b1, "--execute", stdin=f"{b1['email']}\n{shown}\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert_deleted(env, b1)
+
+
+@integration
+def test_invite_link_survives_its_creator_being_removed_or_deleted(env):
+    """他建的邀请链接：移除成员之后仍然有效，删除用户之后也一样；管理员生成新链接后旧的失效。
+
+    这里记下的是现在的行为（移除和删除一致），不是说它理想；要改时两处一起改。
+    """
+    world, api = env.world, env.api
+    a1, a2, a3, c = world.a1, world.a2, world.a3, world.c
+    for user in (a2, a3):
+        api("PATCH", f"/team/members/{user['id']}", a1, {"role": "admin"})
+
+    def works(token: str, status: int = 200) -> None:
+        api("POST", "/invites/preview", c, {"token": token}, status)
+
+    by_removed = api("POST", "/team/invite", a2, status=201)["token"]
+    works(by_removed)
+    api("DELETE", f"/team/members/{a2['id']}", a1)
+    works(by_removed)
+    by_deleted = api("POST", "/team/invite", a3, status=201)["token"]
+    works(by_removed, 404)  # 同时只有一条有效链接
+    assert env.run(a3, "--execute", stdin=a3["email"] + "\n").returncode == 0
+    works(by_deleted)
+    api("POST", "/team/invite", a1, status=201)
+    works(by_deleted, 404)
