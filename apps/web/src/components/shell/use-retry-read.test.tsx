@@ -59,7 +59,7 @@ describe("useRetryRead", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
-  it("恢复联网和回到前台一起发生、网络来回跳：一秒内只读一次", async () => {
+  it("恢复联网和回到前台一起发生、网络来回跳：最多一秒读一次", async () => {
     const retry = mount();
     read.mockImplementation(() => retry.failed(DOWN));
     retry.failed(DOWN);
@@ -68,9 +68,35 @@ describe("useRetryRead", () => {
       setVisibility("visible");
     }
     expect(read).toHaveBeenCalledTimes(1);
-    await pass(1000);
-    online();
+    await pass(999);
+    expect(read).toHaveBeenCalledTimes(1);
+    await pass(1); // 这一秒里的事件合成一次，推迟到现在
     expect(read).toHaveBeenCalledTimes(2);
+    await pass(4999); // 之后没有事件：回到退避
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("退到 10 分钟时，自动再读刚失败、一秒内恢复联网：满一秒马上读，不等 10 分钟", async () => {
+    const retry = mount();
+    for (let i = 0; i < 4; i += 1) retry.failed(DOWN);
+    read.mockImplementationOnce(() => retry.failed(DOWN));
+    await pass(600_000);
+    expect(read).toHaveBeenCalledTimes(1); // 自动再读，又失败，下一次要再等 10 分钟
+    await pass(300);
+    online();
+    expect(read).toHaveBeenCalledTimes(1);
+    await pass(700);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("一秒内恢复联网，但那次读到了：不再多读", async () => {
+    const retry = mount();
+    retry.failed(DOWN);
+    await pass(5000);
+    online();
+    retry.done();
+    await pass(60_000);
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it("页面在后台：到点不读，恢复联网也不读；回到前台立即读", async () => {
