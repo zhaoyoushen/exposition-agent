@@ -20,6 +20,7 @@ export default defineConfig({
     "leads-workflow.spec.ts",
     "audio-auto-process.spec.ts",
     "app-shell.spec.ts",
+    "external-apps.spec.ts",
     "processing-states.spec.ts",
     "draft-review.spec.ts",
     "followup-email.spec.ts",
