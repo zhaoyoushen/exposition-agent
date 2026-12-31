@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./support/test";
 import path from "node:path";
 import { stub } from "./support/shell-stub";
 import { panel, recordUntilWriteFails, setFailWrites } from "./support/write-failed";

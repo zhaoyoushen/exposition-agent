@@ -16,6 +16,7 @@ import {
   type InviteStatus,
   type MemberList,
 } from "@/lib/team-api";
+import { setMark, tipInviteDoneKey } from "@/lib/onboarding";
 import { useOnForeground } from "@/lib/use-on-foreground";
 import { TeamView, type StaleList } from "./team-view";
 
@@ -30,6 +31,7 @@ import { TeamView, type StaleList } from "./team-view";
 export function TeamPage() {
   const router = useRouter();
   const { session, loading } = useAuth();
+  const userId = session?.user.id;
   const [members, setMembers] = useState<MemberList | null>(null);
   const [invite, setInvite] = useState<InviteStatus | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -96,6 +98,8 @@ export function TeamPage() {
       actions={{
         createInvite: async () => {
           const created = await createInvite();
+          // 在这台手机上生成过邀请链接：首页“邀请同事一起记”提示卡不再出现（EA-21）。
+          if (userId) void setMark(tipInviteDoneKey(userId));
           setInvite({ active: true, expires_at: created.expires_at });
           return {
             link: inviteLink(window.location.origin, created.token),

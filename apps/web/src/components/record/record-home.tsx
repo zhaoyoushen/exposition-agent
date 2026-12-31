@@ -9,13 +9,14 @@
  * - “说一位客户”大按钮（全屏录音）、“打字记录”、“拍名片”。服务器没有配置名片识别时不显示“拍名片”，
  *   “打字记录”占满一行（PO Q5，EA-09）；
  * - 拍完名片换成 06-02（`CardSavedPage`）：只有从那里的两个按钮说的或打的，才和名片算同一位客户；
+ * - 提示卡“填写发件人资料”“邀请同事一起记”（EA-21，`HomeTips`）：在两个入口下面，展会举办期间不显示；
  * - “刚刚记的”：这台手机上还没上传的内容（当前展会），每条带状态标签；
  * - 存下后提示“已存到手机”；录音被打断时提示“录音被打断，已存下 42 秒。”（不自动消失，“知道了”）。
  *
  * 没有当前展会时不能录（EA-17 验收 4）：交给 `WithCurrentExhibition` 显示 08-01 / 08-07。
  */
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Exhibition } from "@/lib/exhibition-context";
 import { apiRequest } from "@/lib/api-client";
 import { itemMeta, itemTitle, listChip } from "@/lib/local-queue/labels";
@@ -36,6 +37,7 @@ import { StatusChip, type StatusTone } from "../ui/status-chip";
 import { CardCapture, CardSavedPage, type SavedCard } from "./card-capture";
 import { CaptureFlow, SAVED_TEXT, type CaptureDone, type CaptureMode } from "./capture-flow";
 import { chooseHomeBanner, HomeBannerView, storageLow } from "./home-banner";
+import { HomeTips } from "./home-tips";
 import type { MicError } from "./use-recorder";
 
 const TONE: Record<string, StatusTone> = {
@@ -55,7 +57,7 @@ const MIC_TEXT: Record<MicError, string> = {
   denied:
     "浏览器不让用麦克风。可以先打字。要录音，请在浏览器的网站设置里允许使用麦克风，再点“再试一次”。",
   missing: "没有找到麦克风。请连接设备后再试一次，也可以先打字。",
-  busy: "麦克风暂时用不了，请关闭占用麦克风的程序后再试一次，也可以先打字。",
+  busy: "麦克风暂时用不了，请关闭占用麦克风的应用后再试一次，也可以先打字。",
   other: "没能开始录音。请再试一次，也可以先打字。",
 };
 
@@ -134,6 +136,9 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
   const [micError, setMicError] = useState<MicError | null>(null);
   const [lowStorage, setLowStorage] = useState(false);
   const [reminderDay, setReminderDay] = useState<string | null>("unknown");
+  // 最后一张提示卡关掉后焦点落在“刚刚记的”标题上（EA-21）。
+  const recentTitle = useRef<HTMLHeadingElement>(null);
+  const focusRecent = useCallback(() => recentTitle.current?.focus(), []);
 
   const loadSummary = useCallback(async () => {
     const body = (await apiRequest(`/exhibitions/${exhibition.id}/summary`)) as Summary;
@@ -329,9 +334,16 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
         ) : null}
       </div>
 
+      <HomeTips exhibition={exhibition} now={now} focusAfterLast={focusRecent} />
+
       <section aria-labelledby="recent-title" className="grid grid-cols-[minmax(0,1fr)] gap-2">
         <div className="flex items-center justify-between">
-          <h2 id="recent-title" className="m-0 text-title font-bold">
+          <h2
+            id="recent-title"
+            ref={recentTitle}
+            tabIndex={-1}
+            className="m-0 text-title font-bold outline-none"
+          >
             {mine.length ? `还在手机上 ${mine.length} 条` : "刚刚记的"}
           </h2>
           <Link href="/inbox" className="text-meta font-semibold text-booth-deep">

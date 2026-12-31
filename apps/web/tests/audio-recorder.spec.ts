@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 // 浏览器提供合成音频设备；设备检查录音结束即丢弃，不代表物理麦克风验收。
 test.use({

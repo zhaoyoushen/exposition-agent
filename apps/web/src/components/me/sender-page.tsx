@@ -13,6 +13,7 @@ import { limitMessage } from "@/lib/text-limits";
 import { useDocumentTitle } from "@/lib/use-document-title";
 import { useReceiptSave, type SaveDone } from "@/lib/use-receipt-save";
 import { AppPage, BackBar } from "../shell/app-page";
+import { useShell } from "../shell/shell-provider";
 import { ActionBar } from "../ui/action-bar";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
@@ -45,6 +46,7 @@ function changedFields(values: SenderProfile, saved: SenderProfile): Partial<Sen
  * 已保存，不一样就让用户再保存（架构师 2026-12-25）。重复保存同样的值没有副作用，所以不需要编号。
  */
 export function SenderPage() {
+  const { noteSenderName } = useShell();
   const [saved, setSaved] = useState<SenderProfile | null>(null);
   const [values, setValues] = useState<SenderProfile | null>(null);
   const [loadError, setLoadError] = useState<FailureReason | null>(null);
@@ -64,12 +66,17 @@ export function SenderPage() {
   }, []);
   const submission = useReceiptSave<SenderProfile>(compare);
 
-  const show = useCallback((row: SenderProfile) => {
-    const next = { sender_name: row.sender_name, email_signature: row.email_signature };
-    setSaved(next);
-    setValues(next);
-    setErrors({});
-  }, []);
+  const show = useCallback(
+    (row: SenderProfile) => {
+      const next = { sender_name: row.sender_name, email_signature: row.email_signature };
+      // 外壳也记一份英文姓名：填好后回到首页，“填写发件人资料”提示卡马上消失（EA-21）。
+      noteSenderName(next.sender_name);
+      setSaved(next);
+      setValues(next);
+      setErrors({});
+    },
+    [noteSenderName],
+  );
 
   const load = useCallback(async () => {
     setLoadError(null);
