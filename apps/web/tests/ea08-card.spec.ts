@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "./support/test";
 import path from "node:path";
 import { pushRoute, storedItems } from "./support/write-failed";
 

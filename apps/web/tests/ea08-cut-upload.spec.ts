@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./support/test";
 import { prepare, RECORDED_MS, startRecording, storedItems } from "./support/write-failed";
 import { NOW } from "./support/shell-stub";
 
