@@ -11,11 +11,13 @@
  *
  * 退出成功后还删掉这个账号留在手机上的三样东西（QA EA-QA-21，架构师确认）：外壳的离线副本
  * `shell:<账号>`（完整的 `/me`：团队、公司背景、产品术语）、看过的数据去向说明 `notice_seen:<账号>`、
- * 最后登录的账号 `last_session_user`，以及已删除的内容清单和提醒标记（`clearAccountRecords`）。主动退出就是“这台手机不再给这个人用”，这些不该留给下一个人；
+ * 最后登录的账号 `last_session_user`，以及已删除的内容清单和提醒标记（`clearAccountRecords`），
+ * 还有上手引导的三个标记（EA-21，`onboardingKeys`：引导做过、两张首页提示卡不再出现）。主动退出就是“这台手机不再给这个人用”，这些不该留给下一个人；
  * 被动的登录过期不删（还是同一个人，重新登录后要接着用）。删不掉（存储坏了）不影响退出。
  */
 import { clearRecoveryMark } from "./email-code";
 import { clearAccountRecords, deleteMeta, getMeta } from "./local-queue/store";
+import { onboardingKeys } from "./onboarding";
 import {
   AUTH_STORAGE_KEY,
   getSupabase,
@@ -30,7 +32,8 @@ export const shellSnapshotKey = (userId: string) => `shell:${userId}`;
 export const noticeSeenKey = (userId: string) => `notice_seen:${userId}`;
 
 async function forgetAccount(userId: string): Promise<void> {
-  const keys = [shellSnapshotKey(userId), noticeSeenKey(userId)];
+  // 上手引导的三个标记（EA-21）也按账号记在手机上，主动退出时一起删：之后再登录只出现试录那一步。
+  const keys = [shellSnapshotKey(userId), noticeSeenKey(userId), ...onboardingKeys(userId)];
   // 最后登录的账号只在是这个人时删（另一个标签页可能刚换成别人登录）。
   if ((await getMeta<string>(LAST_SESSION_KEY).catch(() => null)) === userId)
     keys.push(LAST_SESSION_KEY);
