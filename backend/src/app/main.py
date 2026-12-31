@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.modules.capture.application.card_recognition import MAX_CONCURRENT_RECOGNITIONS
 from app.modules.capture.infrastructure.card_recognizer import create_card_recognizer
@@ -36,7 +36,11 @@ from app.presentation.health import router as health_router
 from app.presentation.nul_filter import NulFilterMiddleware
 from app.presentation.rate_limit import RateLimiter
 from app.shared.infrastructure.config import Settings, enforce_startup_policies
-from app.shared.infrastructure.db_availability import DatabaseUnreachable, install_unreachable_guard
+from app.shared.infrastructure.db_availability import (
+    DatabaseTimeouts,
+    DatabaseUnreachable,
+    create_runtime_engine,
+)
 from app.shared.infrastructure.outbound import OutboundHttp, Purpose
 from app.shared.infrastructure.role_check import assert_runtime_role, install_role_guard
 from app.shared.infrastructure.text_guard import install_text_guard
@@ -62,8 +66,14 @@ async def check_database_role(engine: AsyncEngine) -> None:
         )
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """每次创建独立应用实例，测试可以注入配置，不依赖进程全局状态。"""
+def create_app(
+    settings: Settings | None = None, *, database_timeouts: DatabaseTimeouts | None = None
+) -> FastAPI:
+    """每次创建独立应用实例，测试可以注入配置，不依赖进程全局状态。
+
+    ``database_timeouts`` 只给测试用（把语句上限调短）；不传就是 ``DatabaseTimeouts`` 的默认值，
+    也就是生产用的值。
+    """
     settings = settings or Settings()
     # 先于模型装配：生产环境配置了追踪开关就拒绝启动，其他环境强制关闭后继续。
     enforce_tracing_policy(settings.app_env)
@@ -80,16 +90,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI):
         outbound.log_policy()
         # 每个进程共享连接池；每个请求独立 session。关闭时释放连接和 HTTP 客户端。
+        # 建连、等连接池、单条语句都有上限；连不上或超时抛 DatabaseUnreachable，
+        # 业务接口返回 503 而不是 500（db_availability）。迁移不用这个引擎，不受这些上限影响。
         engine = (
-            create_async_engine(
-                settings.database_url.get_secret_value(), pool_pre_ping=True, hide_parameters=True
-            )
+            create_runtime_engine(settings.database_url.get_secret_value(), database_timeouts)
             if settings.database_url.get_secret_value()
             else None
         )
         if engine is not None:
-            # 连不上数据库时抛 DatabaseUnreachable，业务接口返回 503 而不是 500。
-            install_unreachable_guard(engine)
             install_role_guard(engine)
             # 写库前去掉字符串参数里的 NUL（QA EA-QA-23，第二道；第一道是 NulFilterMiddleware）。
             install_text_guard(engine)

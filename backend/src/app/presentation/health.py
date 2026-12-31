@@ -6,10 +6,12 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.presentation.errors import not_servable_response
 from app.shared.infrastructure.db_availability import DatabaseUnreachable
 from app.shared.infrastructure.role_check import (
     DatabaseNotServable,
@@ -44,13 +46,15 @@ async def get_health(request: Request) -> HealthResponse:
     )
 
 
-@router.get("/ready")
-async def get_ready(request: Request) -> dict:
+@router.get("/ready", response_model=None)
+async def get_ready(request: Request) -> dict | JSONResponse:
     """三秒内检查受限数据库连接、运行角色和当前基线表可查询；不会读取客户行。
 
     类似 .NET readiness health check，区别于仅检查进程的 /health。
-    运行角色能绕过 RLS（超级用户、BYPASSRLS、表 owner），或库的迁移 revision 不是代码期望的
-    head（旧基线或未迁移）时返回 503（ADR 0014 第 1 节）。
+    运行角色不安全（role_check.ROLE_FLAGS 里任何一项），或库的迁移 revision 不是代码期望的
+    head（旧基线或未迁移）时返回 503（ADR 0014 第 1 节）。revision 不对时响应里写明
+    “数据库修订号为 X，程序需要 Y”，和业务接口的 503 是同一句（QA EA-QA-37 2-2：上云后靠
+    ``/ready`` 排查时要看得出原因）；角色不安全时响应只有通用的一句，原因和角色名只进日志。
     LIMIT 0 检查权限/表存在而不绕过 RLS；成功不代表外部供应商或全部业务验收通过。
     """
     factory = request.app.state.session_factory
@@ -62,7 +66,7 @@ async def get_ready(request: Request) -> dict:
             await session.execute(text("SELECT 1 FROM app.sync_receipts LIMIT 0"))
     except DatabaseNotServable as exc:
         logger.error("readiness_failed %s", describe_for_log(exc))
-        raise HTTPException(503) from None
+        return not_servable_response(request, exc)
     except (SQLAlchemyError, DatabaseUnreachable, OSError, TimeoutError):
         raise HTTPException(503) from None
     return {"status": "ready", "database": "ok", "request_id": request.state.request_id}
