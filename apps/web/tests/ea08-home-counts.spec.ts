@@ -11,8 +11,10 @@ const DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/ea-fix-01");
 const FAIR_B = "e1a0c0de-0000-4000-8000-00000000000b";
 const NAME_A = "法兰克福春季家居展";
 const NAME_B = "科隆五金展";
-/** 数字最多晚多久：两次读取之间的 5 秒，加上请求和渲染。没有这次修改时要 60 秒。 */
-const SOON = 8_000;
+/** 服务器回答以后数字最多晚多久（QA 的通过标准）。没有这次修改时要 60 秒。 */
+const SOON = 3_000;
+/** 打开页面、断网打开以后恢复。 */
+const OPEN = 6_000;
 
 type Counts = { recorded_today: number; needs_action: number; confirmed: number };
 type Server = {
@@ -21,6 +23,8 @@ type Server = {
   leads: string[];
   down: boolean;
   uploadStatus: number;
+  /** 每条上传服务器要多久才回答。 */
+  uploadMs: number;
   /** 每次读数字：哪个展会、什么时候。 */
   reads: { fair: string; at: number }[];
   /** 给了就先等它，再按**请求到达时**的数字回答。 */
@@ -159,6 +163,7 @@ async function start(page: Page, counts: Partial<Counts> = {}): Promise<Server> 
     leads: [],
     down: false,
     uploadStatus: 201,
+    uploadMs: 0,
     reads: [],
     hold: {},
   };
@@ -190,6 +195,7 @@ async function start(page: Page, counts: Partial<Counts> = {}): Promise<Server> 
       if (server.uploadStatus !== 201)
         return route.fulfill({ status: server.uploadStatus, body: "" });
       const body = route.request().postDataJSON();
+      await new Promise((resolve) => setTimeout(resolve, server.uploadMs));
       server.rows.set(body.client_message_id, body.content);
       const fair = server.counts[part[2].replace("notes-", "")];
       fair.recorded_today += 1;
@@ -290,7 +296,7 @@ test("有网时连续记 3 位：显示“已全部上传”后数字和角标�
 }) => {
   const server = await start(page);
   await page.goto("/record");
-  await expectHome(page, [0, 0, 0]);
+  await expectHome(page, [0, 0, 0], OPEN);
   for (const text of ["Marco，竹砧板", "Anna，麻布袋", "Piotr，纸袋"]) await typeOne(page, text);
   await expect(pill(page)).toHaveText("已全部上传", { timeout: SOON });
   await expectHome(page, [3, 3, 0]);
@@ -302,10 +308,10 @@ test("有网时连续记 3 位：显示“已全部上传”后数字和角标�
   await shoot(page, "01-after-3-recordings");
 });
 
-test("10 秒内记 5 位：全部入库，读数字不超过 3 次", async ({ page }) => {
+test("10 秒内记 5 位：全部入库，读数字不超过 5 次", async ({ page }) => {
   const server = await start(page);
   await page.goto("/record");
-  await expectHome(page, [0, 0, 0]);
+  await expectHome(page, [0, 0, 0], OPEN);
   await page.waitForTimeout(500);
   const before = server.reads.length;
   const from = Date.now();
@@ -314,13 +320,39 @@ test("10 秒内记 5 位：全部入库，读数字不超过 3 次", async ({ pa
   expect(Date.now() - from).toBeLessThan(10_000);
   await expectHome(page, [5, 5, 0]);
   await page.waitForTimeout(6_000);
-  expect(server.reads.length - before).toBeLessThanOrEqual(3);
+  expect(server.reads.length - before).toBeLessThanOrEqual(5);
 });
 
-test("切换展会：马上变成“—”、角标消失，旧展会晚到的数字丢弃，然后是新展会的", async ({ page }) => {
+for (const [each, most] of [
+  [300, 4],
+  [600, 6],
+])
+  test(`一次补传 10 条，每条 ${each} 毫秒：读数字不超过 ${most} 次，传完 3 秒内是 10`, async ({
+    page,
+  }) => {
+    const server = await start(page);
+    server.uploadMs = each;
+    await page.goto("/record");
+    await expectHome(page, [0, 0, 0], OPEN);
+    server.down = true; // 替身在浏览器断网时也会回答，要一起关掉
+    await page.context().setOffline(true);
+    for (let i = 1; i <= 10; i += 1) await typeOne(page, `客户 ${i}`);
+    await page.waitForTimeout(500);
+    const before = server.reads.length;
+    server.down = false;
+    await page.context().setOffline(false);
+    await expect.poll(() => server.rows.size, { timeout: 20_000 }).toBe(10);
+    await expectHome(page, [10, 10, 0]);
+    await page.waitForTimeout(6_000);
+    expect(server.reads.length - before).toBeLessThanOrEqual(most);
+  });
+
+test("切换展会：马上变成“—”、角标消失，然后是新展会的，旧展会晚到 5 秒的数字丢弃", async ({
+  page,
+}) => {
   const server = await start(page, { recorded_today: 9, needs_action: 3, confirmed: 2 });
   await page.goto("/record");
-  await expectHome(page, [9, 3, 2]);
+  await expectHome(page, [9, 3, 2], OPEN);
   let answerOld = () => {};
   let answerNew = () => {};
   server.hold[FAIR] = new Promise((resolve) => (answerOld = resolve));
@@ -333,18 +365,19 @@ test("切换展会：马上变成“—”、角标消失，旧展会晚到的�
   await switchTo(page, NAME_B);
   await expectHome(page, null, 1_000);
   await shoot(page, "02-switching");
-  answerOld();
-  await page.waitForTimeout(500);
-  await expectHome(page, null, 1_000);
   answerNew();
   await expectHome(page, [1, 2, 3], 2_000);
+  await page.waitForTimeout(4_000); // 旧展会的回答晚到约 5 秒
+  answerOld();
+  await page.waitForTimeout(500);
+  await expectHome(page, [1, 2, 3], 1_000);
   await shoot(page, "03-after-switch");
 });
 
 test("断网打开、记 2 位、恢复联网：补传完数字从“—”变成真的，内容都在", async ({ page }) => {
   const server = await start(page);
   await page.goto("/record");
-  await expectHome(page, [0, 0, 0]);
+  await expectHome(page, [0, 0, 0], OPEN);
   server.down = true;
   await page.reload();
   await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible({ timeout: 20_000 });
@@ -355,15 +388,21 @@ test("断网打开、记 2 位、恢复联网：补传完数字从“—”变�
   server.down = false;
   await page.context().setOffline(false);
   await expect(pill(page)).toHaveText("已全部上传", { timeout: 20_000 });
-  await expectHome(page, [2, 2, 0]);
+  await expectHome(page, [2, 2, 0], OPEN);
   expect([...server.rows.values()].sort()).toEqual(["Anna，麻布袋", "Marco，竹砧板"]);
 });
 
 /** 手机上放一条“转写失败”：先存一条传不上去的，再在 IndexedDB 里改成那个状态。 */
 async function leaveFailedItem(page: Page, server: Server) {
   server.uploadStatus = 503;
+  const refused = page.waitForResponse(
+    (response) => response.url().endsWith("/messages") && response.status() === 503,
+  );
   await page.goto("/record");
   await typeOne(page, "会改成转写失败");
+  // 等第一次上传被拒并记下来再改，否则那一次可能赶上后面的 201，真的传上去了。
+  await refused;
+  await page.waitForTimeout(500);
   await expect(pill(page)).toHaveText("1 条未上传");
   await page.evaluate(
     () =>
@@ -400,7 +439,7 @@ test("手机上有 1 条转写失败：首页和角标都是 5；连续确认两
   server.leads = [1, 2, 3, 4].map(leadId);
   await leaveFailedItem(page, server);
   await page.reload();
-  await expectHome(page, [0, 5, 0]);
+  await expectHome(page, [0, 5, 0], OPEN);
   await shoot(page, "04-badge-matches-before");
   await inbox(page).click();
   for (const [n, left] of [
@@ -422,7 +461,7 @@ test("提交核对、删除客户、删除一条记录：角标马上减 1", asy
   server.rows.set(REVIEW, "Marco，竹砧板");
   server.leads = [leadId(1), leadId(2)];
   await page.goto("/inbox");
-  await expectBadge(page, 3);
+  await expectBadge(page, 3, OPEN);
 
   await page.getByRole("link", { name: /竹砧板/ }).click();
   await page.getByRole("button", { name: "文字没问题，开始整理" }).click();
@@ -443,4 +482,31 @@ test("提交核对、删除客户、删除一条记录：角标马上减 1", asy
   await expect.poll(() => server.reads.length, { timeout: 2_000 }).toBeGreaterThan(reads);
   await page.goBack();
   await expectBadge(page, undefined, 2_000);
+});
+
+test("转写失败的改为打字：传上去后数字还是 1，不丢也不重复", async ({ page }) => {
+  const server = await start(page);
+  await leaveFailedItem(page, server);
+  await page.reload();
+  await expectHome(page, [0, 1, 0], OPEN);
+  await inbox(page).click();
+  await page.getByRole("button", { name: "改为打字" }).click();
+  await page.getByLabel("记录内容").fill("Marco，竹砧板");
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect.poll(() => [...server.rows.values()]).toEqual(["Marco，竹砧板"]);
+  await expectBadge(page, 1);
+  await nav(page).getByRole("link", { name: "记录" }).click();
+  await expectHome(page, [1, 1, 0]);
+});
+
+test("核对时选“只是展会笔记”：角标马上减 1", async ({ page }) => {
+  const server = await start(page, { needs_action: 1 });
+  server.rows.set(REVIEW, "展馆 3 的咖啡不错");
+  await page.goto("/inbox");
+  await expectBadge(page, 1, OPEN);
+  await page.getByRole("link", { name: /咖啡/ }).click();
+  await page.getByText("只是展会笔记", { exact: false }).click();
+  await page.getByRole("button", { name: "文字没问题，开始整理" }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expectBadge(page, undefined);
 });

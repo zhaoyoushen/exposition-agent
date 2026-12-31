@@ -194,8 +194,8 @@ function scheduleRetry(engine: SyncEngine): void {
   );
 }
 
-/** 一轮上传很长时，首页数字最多压这么久就读一次。 */
-const COUNTS_HOLD_MS = 5_000;
+/** 一轮上传很长时，首页数字最多压这么久就读一次；要短于 `QUEUE_READ_GAP_MS`，两个等待才不会加起来。 */
+const COUNTS_HOLD_MS = 2_000;
 
 export function syncStatusOf(counts: QueueCounts, online: boolean): SyncStatus {
   const unuploadable = counts.rejected + counts.blocked;
@@ -264,7 +264,7 @@ export function DeviceQueueProvider({
   // 订阅本机内容的变化（本页和别的标签页），读当前账号的内容和已删除清单。
   // 顺便看有没有影响首页数字的变化（EA-FIX-01）：一条不在了（传上去了，在哪个标签页传的都算；删除也算，
   // 多读一次无妨），或变成、不再是“需要重试”。在这里比较而不在渲染后比较：两次读取可能合成一次渲染，
-  // 中间那条很快传完的就看不见了。一轮上传还没结束时先不说，等传完一起说；一轮很长时最多压 5 秒。
+  // 中间那条很快传完的就看不见了。一轮上传还没结束时先不说，等传完一起说；一轮很长时最多压 2 秒。
   useEffect(() => {
     if (!ownerId) return;
     let active = true;

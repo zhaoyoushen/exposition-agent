@@ -173,9 +173,15 @@ it("打开首页：正在读就不再读，没有在读才读", async () => {
   expect(calls).toHaveLength(2);
 });
 
-it.each([0, 100, 1000, 2000, 2400])(
-  "不到 10 秒传上去 5 条（每条隔 %i 毫秒）：最多读 3 次，最后一次在最后一条之后",
-  async (every) => {
+it.each([
+  [5, 0, 2],
+  [5, 2400, 5],
+  [10, 400, 3], // 4 秒内传完 10 条（QA 上限 4）
+  [10, 600, 4], // 每条 0.6 秒（QA 上限 6）
+  [20, 490, 5], // 不到 10 秒，条数再多也是 5
+])(
+  "传上去 %i 条，每条隔 %i 毫秒：最多读 %i 次，最后一条传完 2.5 秒内有一次更晚的读取",
+  async (count, every, most) => {
     mount("a");
     await calls[0].answer(0);
     let lastRead = -1;
@@ -186,14 +192,14 @@ it.each([0, 100, 1000, 2000, 2400])(
       return { recorded_today: 0, needs_action: 0, confirmed: 0 };
     });
     load.mockClear();
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < count; i += 1) {
       if (i) await pass(every);
       lastUpload = step++;
       await tell("queue");
       if (i === 0) expect(load).toHaveBeenCalledTimes(1); // 第一条不等
     }
     await pass(QUEUE_READ_GAP_MS);
-    expect(load.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(load.mock.calls.length).toBeLessThanOrEqual(most);
     expect(lastRead).toBeGreaterThan(lastUpload);
     const reads = load.mock.calls.length;
     await pass(QUEUE_READ_GAP_MS * 3);

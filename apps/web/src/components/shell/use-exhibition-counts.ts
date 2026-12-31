@@ -9,9 +9,10 @@ export const COUNTS_REFRESH_MS = 60_000;
 
 /**
  * 手机上的内容变化引起的读取，两次之间至少隔这么久：第一次马上读，这段时间里再来的合成一次，到点再读。
- * 所以不到 10 秒内传上去的，不管几条，最多读 3 次（第 0、5、10 秒）。
+ * 所以不到 10 秒内传上去的，不管几条，最多读 5 次（第 0、2.5、5、7.5、10 秒）。
+ * 不能更长：传上去以后 3 秒内数字要对（QA 的通过标准）。
  */
-export const QUEUE_READ_GAP_MS = 5_000;
+export const QUEUE_READ_GAP_MS = 2_500;
 
 /** `GET /exhibitions/{id}/summary`：本人、这个展会。`needs_action` 和 `/me/pending` 是服务器同一个函数。 */
 export type ExhibitionCounts = {
