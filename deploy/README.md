@@ -8,6 +8,17 @@
 
 Caddy 暴露 80/443，镜像固定为 `caddy:2.11.9`（升级时同步修改 `compose.yaml`、`compose.smoke.yaml`、`compose.lan.yaml`，并重新运行容器冒烟和 `scripts/test-lan-gateway.py`），`/api/v1/*` 保留原路径转发 FastAPI，其他请求转给 Next.js。API/web 不发布宿主机端口。生产 Compose 等待 API 数据库就绪、web 登录页健康后再启动网关；运行中的 unhealthy 不会自动重启，restart 策略处理的是进程退出，不代替监控。
 
+**网关的时间上限（EA-CLOUD-02）**：`deploy/Caddyfile` 的全局选项 `servers > timeouts` 设了读请求头 10 秒（`read_header`）、读请求体 150 秒（`read_body`）、空闲连接 120 秒（`idle`），不设写出上限（转写和跟进邮件的回应最长要等 85 秒）。选项名按 [Caddy 全局选项文档](https://caddyserver.com/docs/caddyfile/options)核对。
+
+- 读请求体的 150 秒是整个上传的总时长，不是“多久没动静”。到点网关切断上传，客户端看到的回答不固定：HTTP/1.1 上 499 和 504 都有；HTTP/2 上是 502 或流错误（QA EA-QA-42 在 150 秒的上限下重新实测，Caddy 2.11.9）。10 MB 的录音要求上行平均不低于约 70 KB/s（10 × 1024 × 1024 字节 ÷ 150 秒 ≈ 69,905 字节/秒），这只适用于别的客户端；网页的录音最长 3 分钟（约 2.5 MB），在网页自己的 120 秒时限内传完要求上行不低于约 21 KB/s，和加这组上限之前的 main 相同。
+- 看监控时注意：网关每切断一个慢速上传，API 日志里会记一条 500，原因是客户端断开（`ClientDisconnect`）；客户端在请求中途自己断开时，main 也记同样的一条（QA EA-QA-42）。
+- 150 秒有意比网页自己的转写请求时限长（120 秒，`apps/web/src/lib/local-queue/queue-api.ts` 的 `TRANSCRIBE_TIMEOUT_MS`）：平常是网页先放弃，录音留在手机的队列里自动重传。改网页的这个时限时，网关的上限要跟着保持明显更长。
+- 网页的计时晚到时（例如页面被系统挂起），仍可能是网关先切断。触发条件是三项同时成立：网页的计时晚了 30 秒以上，上传超过 150 秒，连接是 HTTP/1.1。这时网页如果收到 499，会把录音当成被拒绝：停在“转写失败”，不再自动重传，要用户自己点；已经到期的录音补传时收到 499 会被删除并记入清单，不能恢复（两种结果 QA EA-QA-42 都实测到，计时晚到是用脚本推迟的，没有在真手机上挂起页面）。收到 502 会按暂时失败自动重传（已实测）；504 也会自动重传这一点只读了代码，没有实测。
+- 把 408、499 当成暂时失败的修改是上云批次的 EA-CLOUD-06，任何云端部署之前必须完成（Product Owner 2026-12-31）。别家的代理切断慢速上传时常见的回答是 408。
+- 回应阶段不算在内：请求体读完以后持续 200 秒的流式回应没有被切断（上限 150 秒、Caddy 2.11.9、HTTP/1.1 实测）。
+- 这组上限只管 Caddyfile 里写出的站点。用域名部署时，自动 HTTPS 另建的 80 端口跳转服务器不受它管，仍是 Caddy 默认值（读请求头 1 分钟、空闲 5 分钟）。读请求头 60 秒已实测（QA EA-QA-42）；空闲 5 分钟来自 Caddy 文档，观察不到，因为跳转服务器回答后立刻断开连接。
+- HTTP/1.1 明文入口、HTTPS 上的 HTTP/1.1 和 HTTP/2 都测过（QA EA-QA-42，本机，HTTPS 用 Caddy 自签证书）；只有 HTTP/3 没有测。`Caddyfile.lan`（开发机）没有设这组上限。
+
 API 使用非 root 用户和只读根文件系统，/tmp 为临时盘；web 使用 node 用户。迁移使用单独 maintenance profile，管理数据库凭证不进入 API/web。镜像不复制 .env、开发凭证或测试数据。基础镜像目前固定大版本，正式发布前记录实际 digest 和应用 IMAGE_TAG，以便追溯，而非每次覆盖唯一镜像。
 
 在仓库根目录、三个目标文件尚不存在时复制模板：
@@ -96,7 +107,7 @@ uv run --project backend python scripts/check-data-api-off.py --url https://<项
 
 ### 对外 HTTP 请求和代理
 
-API 和 web 都不使用 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`。服务器访问外部模型必须经代理时，只设 `.env.api` 的 `PROVIDER_HTTP_PROXY`，再重建 API 容器。
+API、web 和网关转发都不使用 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`。服务器访问外部模型必须经代理时，只设 `.env.api` 的 `PROVIDER_HTTP_PROXY`，再重建 API 容器。
 
 | 客户端 | 携带的内容 | 代理 |
 |---|---|---|
@@ -105,6 +116,7 @@ API 和 web 都不使用 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`
 | 文字整理和摘要：DeepSeek、OpenRouter | 供应商密钥、客户原文 | 只看 `PROVIDER_HTTP_PROXY` |
 | 文字整理和摘要：Ollama（自己的服务器） | 客户原文 | 永远不走 |
 | Next.js 把 `/api/v1` 转发给 API | 用户令牌 | 永远不走 |
+| 网关（Caddy）把请求转发给 API 和 web；局域网配置还转发 `/auth/v1` | 用户令牌、记录内容、上传的录音；局域网配置还有登录邮箱和口令 | 永远不走 |
 
 **升级注意（EA-SEC-07 起）**：以前靠系统代理（`HTTP_PROXY` 等变量，或 Windows 的代理设置）访问模型服务的机器，升级后必须设置 `PROVIDER_HTTP_PROXY`：服务器写在 `deploy/.env.api`，开发机写在 `backend/.env`，然后重建或重启 API。
 
@@ -114,7 +126,23 @@ API 和 web 都不使用 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`
 - `deploy/compose.yaml` 用 `env_file` 把 `.env.api` 的全部变量传给 API。不要在 `environment:` 里再写一次 `PROVIDER_HTTP_PROXY`，那里的空值会盖住 `.env.api`。
 - 供应商都是 HTTPS，正常的代理只看到主机名，看不到密钥和内容。API 也不读 `SSL_CERT_FILE`、`SSL_CERT_DIR`，所以会解开 HTTPS、换用自签证书的代理不能用，请求会失败。
 - 启动日志每种用途一行，只写开或关：`outbound_http purpose=auth proxy=off`、`purpose=own_server`、`purpose=provider`。
-- web 容器不要设置 `NODE_USE_ENV_PROXY`，也不要用 `--use-env-proxy`：Node 会因此读代理变量，用户令牌可能经过代理。
+- web 容器不要设置 `NODE_USE_ENV_PROXY`，也不要用 `--use-env-proxy`，守卫测试会拦。QA 2026-12-31 在本机模拟环境实测（EA-CLOUD-04，Next 16.4.6、Node v24.24.0）：设了开关，`/api/v1` 的转发也不走代理，令牌没有经过代理。这靠的是 Next 这个版本的内部实现，不是它承诺的行为，所以规则和守卫保留，**升级 Next 或 Node 后要重测**。
+- 设了 `NODE_USE_ENV_PROXY` 而且容器里有 `HTTP_PROXY` 时，web 容器的健康检查会走代理，容器变成 unhealthy（请求不带令牌）。
+
+**网关（EA-CLOUD-04）**：Caddy 的 `reverse_proxy` 默认会读容器里的 `HTTP_PROXY`/`http_proxy`，把转发给 API 和 web 的每个请求明文交给那个代理。所以 `deploy/Caddyfile` 和 `Caddyfile.lan` 的每个 `reverse_proxy` 都写了 `transport http { network_proxy none }`（[Caddy reverse_proxy 文档](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)：`none` 忽略这些环境变量）。新加 `reverse_proxy` 时必须照写；`scripts/test-lan-gateway.py`（CI 的 lan-gateway 任务）和 `backend/tests/test_outbound_guard.py` 对两份文件运行 `caddy adapt`，逐个检查解析出的配置，漏写会失败。不要改用 Compose 里的 `NO_PROXY` 或空的 `HTTP_PROXY` 来解决。
+
+改完以后网关里还跟着代理变量走的（QA 实测，断网网络、域名站点、观察 100 秒）：只有申请证书的请求，`CONNECT` 到 Let's Encrypt 的两个主机名（`acme-v02.api.letsencrypt.org`、`acme-staging-v02.api.letsencrypt.org`），不带令牌。诱饵代理回 502，申请停在第一步，后面的步骤没有观察到。
+
+API 容器的健康检查（Compose 里的 `python -c`）也改成不读代理变量：以前它用 `urllib.request.urlopen`，容器里有 `HTTP_PROXY` 时会去找代理，容器变成 unhealthy，web 和网关不启动。
+
+**Docker 客户端的代理设置会进容器**：部署主机的 Docker 客户端配置（`~/.docker/config.json` 的 `proxies`）会把 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 和它们的小写共 6 个变量注入 api、web、gateway 和 maintenance 容器；`docker exec` 不注入。运行 `docker compose` 的 shell 里的变量和 Docker 守护进程的代理不进容器。（QA 2026-12-31 实测，Windows 上的 Docker Desktop 29.10.2；Linux Docker Engine 没有测。）在 EA-CLOUD-04 之前，这种主机原样部署的后果是：
+
+- `noProxy` 含 `localhost,127.0.0.1`：部署成功，api 和 web 都 healthy，但经网关的每个请求都交给了代理，带用户令牌、记录内容和上传的录音，用户得到 502。
+- `noProxy` 不含本机地址：API 的健康检查走代理，api 变成 unhealthy，web 和网关不启动，部署失败（没有泄露）。
+
+现在网关写了 `network_proxy none`，QA 在同样的注入下实测诱饵代理收到 0 个连接；API 健康检查改后的写法也用 Docker 客户端注入重测过，`noProxy` 含和不含本机地址各一次，api 都是 healthy，诱饵代理收到 0 个连接（QA EA-QA-42）。
+
+- [ ] **上线前在真实部署主机上核对**：部署完成后，给 gateway 和 api 容器设上指向一个自己能看日志的代理的 `HTTP_PROXY`、`http_proxy`（或配置 Docker 客户端的 `proxies`），发几个请求，确认代理没有收到任何请求、api 仍然 healthy；核对完去掉变量。以上实测都在本机模拟环境，没有在真实代理和 Linux 主机上做过。
 
 数据库连接不是 HTTP，不在此表内。
 
@@ -178,7 +206,12 @@ docker build -t exhibition-leads-web:local --build-arg NEXT_PUBLIC_SUPABASE_URL=
 python scripts/smoke-containers.py
 ```
 
-脚本用随机 Compose 项目和仅本机随机 HTTP 端口启动，检查登录页、同域 API、未登录拒绝、就绪 503、开发页 404 和 Linux PyAV 子进程解码；finally 只删除本次项目的容器、网络和临时卷，不触碰生产证书卷。进程被强制终止可能留下带 exhibition-smoke- 前缀的容器，应核对项目名后清理。该 web 镜像包含虚构公开配置，上线前必须用真实公开配置重新构建；HTTP 冒烟不能替代 HTTPS 手机麦克风测试。
+脚本用随机 Compose 项目和仅本机随机 HTTP 端口启动，检查登录页、同域 API、未登录拒绝、就绪 503、开发页 404 和 Linux PyAV 子进程解码；另有两组用真实 `deploy/Caddyfile` 的检查，全程约 3 分半钟：
+
+- 网关超时三格（EA-CLOUD-02）：每秒 1 KiB 的慢速上传在 150 秒被切断；约 1 MiB/s 的 10 MB 上传完整通过；被限流的上传收到 429、`Retry-After` 和 `RATE_LIMITED`，连接没有断。冒烟栈没有数据库，没用完次数时 API 不读请求体就回 503，所以三格都先把转写次数用完，走“读完请求体再回 429”这条路：“通过”指请求体完整到达 API、回答原样回来，不是转写成功。
+- 代理变量（EA-CLOUD-04）：`compose.smoke.yaml` 给 api 和 gateway 设了 `HTTP_PROXY`、`http_proxy`（没有 `NO_PROXY`），指向只记录、不转发的诱饵代理；诱饵必须收到 0 个请求，最后在两个容器里各用一个会读代理变量的客户端作对照。
+
+`compose.smoke.yaml` 里的 `decoy`（诱饵代理）和 `auth-stub`（登录服务替身，任何令牌都回答同一个虚构用户）不发布宿主机端口。finally 只删除本次项目的容器、网络和临时卷，不触碰生产证书卷。进程被强制终止可能留下带 exhibition-smoke- 前缀的容器，应核对项目名后清理。该 web 镜像包含虚构公开配置，上线前必须用真实公开配置重新构建；HTTP 冒烟不能替代 HTTPS 手机麦克风测试。
 
 生产依赖由 backend/uv.lock 导出 `requirements.lock`，不包含 pytest/Ruff 等开发依赖。依赖变化后同步执行（orjson 已在 pyproject `[tool.uv]` 中排除，导出结果不含它；Dockerfile 以 `--no-deps` 安装，防止 pip 补装）：
 

@@ -20,6 +20,7 @@ import { readFailureText } from "@/lib/request-failure";
 import { DeviceQueueProvider, forgetDeviceSession, type CaptureBase } from "../device/device-queue";
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
 import { takeFlashNotice } from "@/lib/flash-notice";
+import { forgetOnboardingSession } from "@/lib/onboarding";
 import { clearSignup } from "@/lib/pending-signup";
 import { loginReachable, shellSnapshotKey, signOutWithStatus } from "@/lib/sign-out";
 import { UnsavedCaptureHost } from "../record/unsaved-capture-host";
@@ -61,6 +62,8 @@ export type ShellState = {
   error: string;
   reload: () => void;
   me: Me | null;
+  /** 登录会话里的账号 id：`me` 还没读到时就有（按账号记在手机上的标记用它，EA-21）。 */
+  userId: string;
   email: string;
   /** 外壳已读取的展会（最多 100 个），用于顶部切换面板。 */
   exhibitions: Exhibition[];
@@ -76,6 +79,13 @@ export type ShellState = {
   pendingCount: number | null;
   /** 外壳数据来自手机上存的副本（离线打开）。 */
   offline: boolean;
+  /**
+   * 发件人英文姓名（EA-10），来自外壳本来就读的 `/profile`；首页提示卡“填写发件人资料”据此出现（EA-21），
+   * 不为它另发请求。null：还不知道（离线打开、接口没带这一项），这时不显示卡片。
+   */
+  senderName: string | null;
+  /** 发件人资料页读到或保存了英文姓名后告诉外壳：回到首页时卡片马上消失，不用重新读取。 */
+  noteSenderName: (name: string) => void;
   /** 切换/选择展会面板是否打开。放在外壳里：顶部条和页面正文的“选择展会”按钮打开的是同一个面板。 */
   switcherOpen: boolean;
   setSwitcherOpen: (open: boolean) => void;
@@ -124,6 +134,7 @@ function forgetAccountInMemory(): void {
   forgetJoins();
   takeFlashNotice();
   clearSignup();
+  forgetOnboardingSession();
   forgetDeviceSession();
   forgetUnsaved();
 }
@@ -327,6 +338,7 @@ function ShellStateProvider({
   }, [current]);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [senderName, setSenderName] = useState<string | null>(null);
   // 递增的“票号”：只接受最后一次读取或切换的结果，旧响应晚到时丢弃。
   const generation = useRef(0);
   // 切换展会单独计票：切换不能作废正在进行的首次读取，反之亦然。
@@ -341,7 +353,10 @@ function ShellStateProvider({
       try {
         const [meBody, profile, page] = await Promise.all([
           apiRequest("/me") as Promise<Me>,
-          apiRequest("/profile") as Promise<{ last_exhibition_id: string | null }>,
+          apiRequest("/profile") as Promise<{
+            last_exhibition_id: string | null;
+            sender_name?: string;
+          }>,
           apiRequest(`/exhibitions?limit=${SHELL_EXHIBITION_LIMIT}`) as Promise<ExhibitionPage>,
         ]);
         if (stale()) return;
@@ -379,6 +394,7 @@ function ShellStateProvider({
         setMe(meBody);
         setExhibitions(candidates);
         setCurrent(chosen);
+        setSenderName(typeof profile.sender_name === "string" ? profile.sender_name : null);
         setError("");
         setOffline(false);
         setStatus("ready");
@@ -529,6 +545,7 @@ function ShellStateProvider({
       error,
       reload,
       me,
+      userId,
       email,
       exhibitions,
       current,
@@ -536,6 +553,8 @@ function ShellStateProvider({
       upsertExhibition,
       pendingCount,
       offline,
+      senderName,
+      noteSenderName: setSenderName,
       switcherOpen,
       setSwitcherOpen,
       signOut,
@@ -545,6 +564,7 @@ function ShellStateProvider({
       error,
       reload,
       me,
+      userId,
       email,
       exhibitions,
       current,
@@ -552,6 +572,7 @@ function ShellStateProvider({
       upsertExhibition,
       pendingCount,
       offline,
+      senderName,
       switcherOpen,
       signOut,
     ],
