@@ -27,6 +27,7 @@
    等连接池的空位      连接池 ``pool_timeout``      SQLAlchemy 的 ``TimeoutError`` → ``PoolTimeout``
    一条语句（服务器）  ``statement_timeout``        SQLSTATE 57014 → ``QueryCanceledError``
    一条语句（客户端）  asyncpg ``command_timeout``  ``TimeoutError``
+   两条语句之间        ``idle_in_transaction_…``    服务器断开连接 → ``InterfaceError``、``Error``
    ==================  ==========================  =====================================
 
    语句为什么有两道：``statement_timeout`` 由 PostgreSQL 自己执行，到时间取消语句、事务回滚，连接
@@ -53,8 +54,9 @@ from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError, DisconnectionError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-# 08xxx：连接异常；57P01/57P02/57P03：管理员关闭、崩溃关闭、暂不接受连接；53300：连接数已满。
-_CONNECTION_STATES = frozenset({"57P01", "57P02", "57P03", "53300"})
+# 08xxx：连接异常；57P01/57P02/57P03：管理员关闭、崩溃关闭、暂不接受连接；53300：连接数已满；
+# 25P03：事务空闲超过 idle_in_transaction_session_timeout，服务器断开了连接。
+_CONNECTION_STATES = frozenset({"57P01", "57P02", "57P03", "53300", "25P03"})
 # 57014 query_canceled：语句超过 statement_timeout 被服务器取消（管理员手工取消也是这个码）。
 _STATEMENT_TIMEOUT_STATE = "57014"
 #: 等连接池空位超时在日志里的 exception_type。SQLAlchemy 的异常类也叫 TimeoutError，
@@ -72,7 +74,11 @@ class DatabaseTimeouts:
       导出的上限）时最慢的一条语句本机实测最长 522 ms，5 秒约是它的十倍。上限按语句算，不按请求算：
       那次导出整个请求 6.8 秒，大部分是 Python 校验和生成表格，不是数据库；
     - ``client_seconds``：客户端等一条语句（包括取连接时的探测）的上限，比服务器的多 3 秒，
-      正常情况下让服务器先取消。
+      正常情况下让服务器先取消；
+    - ``idle_transaction_seconds``：一个事务开着、却没有语句在执行的时间，由 PostgreSQL 执行。
+      到时间服务器断开这条连接、回滚事务、放开它拿着的锁。防的是客户端已经放弃（超时、断网），
+      而服务器不知道，锁一直留着挡住别人（QA EA-QA-43 2-D）。比语句上限宽，因为正常请求在两条
+      语句之间也要算东西：1 万位客户的导出整个请求约 7 秒，30 秒约是它的四倍。
 
     为什么是 8 而不是更宽：数据库不回应时，拿着池里旧连接的请求先等满 ``client_seconds``，再等
     ``connect_seconds`` 建新连接，8 + 5 = 13 秒，在“15 秒内得到 503”的验收之内。例外：登录能过、
@@ -88,6 +94,7 @@ class DatabaseTimeouts:
     pool_seconds: float = 5.0
     statement_seconds: float = 5.0
     client_seconds: float = 8.0
+    idle_transaction_seconds: float = 30.0
 
 
 def create_runtime_engine(url: str, timeouts: DatabaseTimeouts | None = None) -> AsyncEngine:
@@ -99,7 +106,8 @@ def create_runtime_engine(url: str, timeouts: DatabaseTimeouts | None = None) ->
     - ``timeout``：建立一条连接（含 TLS 和登录）的上限；
     - ``command_timeout``：客户端等一条语句的上限；
     - ``server_settings``：连接的启动参数，这里让 PostgreSQL 给这条连接设 ``statement_timeout``
-      （毫秒）。用启动参数而不是连上之后再执行 ``SET``，是因为少一次往返，也不会被事务回滚撤销。
+      和 ``idle_in_transaction_session_timeout``（都是毫秒）。
+      用启动参数而不是连上之后再执行 ``SET``，是因为少一次往返，也不会被事务回滚撤销。
       只对这个引擎的连接生效，不改角色或数据库的默认值。云端经连接池代理时这个参数可能被丢掉
       （未验证，deploy/README.md 的清单要求用 ``SHOW statement_timeout`` 核对）；丢掉时还有
       客户端的 ``command_timeout`` 限制请求。
@@ -119,7 +127,12 @@ def create_runtime_engine(url: str, timeouts: DatabaseTimeouts | None = None) ->
         connect_args={
             "timeout": timeouts.connect_seconds,
             "command_timeout": timeouts.client_seconds,
-            "server_settings": {"statement_timeout": str(round(timeouts.statement_seconds * 1000))},
+            "server_settings": {
+                "statement_timeout": str(round(timeouts.statement_seconds * 1000)),
+                "idle_in_transaction_session_timeout": str(
+                    round(timeouts.idle_transaction_seconds * 1000)
+                ),
+            },
         },
     )
     install_unreachable_guard(engine)

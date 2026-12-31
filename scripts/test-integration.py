@@ -112,9 +112,10 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 20 个并发和恢复、语句被服务器取消、语句发出后没有回应），tests/test_runtime_role_flags.py 5 个
 # （建出的运行角色是干净的 1 个，可建角色、可建库、可做复制、是某个角色的成员各 1 个），222 → 231；
 # QA EA-QA-43 之后 tests/test_db_timeouts.py 再加 5 个：/ready 反复遇到不回应的数据库时位置都还回连接池
-# 1 个，等数据库时被取消（探测、新连接、语句、COMMIT）4 个，231 → 236。
+# 1 个，等数据库时被取消（探测、新连接、语句、COMMIT）4 个，231 → 236；
+# 再加 1 个：事务空闲太久时服务器断开连接、放开锁，236 → 237。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 236
+MIN_DB_TESTS = 237
 
 
 # 测试栈在一个端口段里实际用到的端口（supabase/config.toml 里 543xx 的末两位）。

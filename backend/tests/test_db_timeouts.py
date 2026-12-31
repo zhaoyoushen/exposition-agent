@@ -29,11 +29,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from tcp_forwarder import Forwarder
-from team_support import as_admin, runtime_url
+from team_support import Api, as_admin, runtime_url
 from test_db_unavailable import Verifier, db_error, handler_app
 from test_workspace_integration import local_users  # noqa: F401
 
 from app.main import create_app
+from app.modules.exhibitions.infrastructure.repository import SqlWorkspaceRepository
 from app.shared.infrastructure.config import Settings
 from app.shared.infrastructure.db_availability import (
     DatabaseTimeouts,
@@ -71,9 +72,13 @@ def log_lines(caplog) -> list[str]:
 
 
 def test_default_timeouts_reach_the_driver_and_the_pool():
-    """生产的值（建连 5、等池 5、语句 5、客户端 8 秒）确实传到了驱动和连接池。不连数据库。"""
+    """生产的值（建连、等池、语句 5，客户端 8，事务空闲 30 秒）传到了驱动和连接池。不连数据库。"""
     assert DatabaseTimeouts() == DatabaseTimeouts(
-        connect_seconds=5, pool_seconds=5, statement_seconds=5, client_seconds=8
+        connect_seconds=5,
+        pool_seconds=5,
+        statement_seconds=5,
+        client_seconds=8,
+        idle_transaction_seconds=30,
     )
     seen = {}
     engine = create_runtime_engine("postgresql+asyncpg://app_runtime:x@127.0.0.1:1/postgres")
@@ -82,7 +87,10 @@ def test_default_timeouts_reach_the_driver_and_the_pool():
         engine.sync_engine.raw_connection()
     assert seen["timeout"] == 5
     assert seen["command_timeout"] == 8
-    assert seen["server_settings"] == {"statement_timeout": "5000"}
+    assert seen["server_settings"] == {
+        "statement_timeout": "5000",
+        "idle_in_transaction_session_timeout": "30000",
+    }
     assert engine.pool.timeout() == 5
 
 
@@ -185,33 +193,39 @@ def database_endpoint(settings: Settings) -> tuple[str, int]:
     return target["host"], int(target["port"])
 
 
-async def shown_statement_timeout(url: str) -> str:
-    """部署清单里的核对：在 API 的运行引擎建出的连接上执行 ``SHOW statement_timeout``。"""
+LIMITS = ("statement_timeout", "idle_in_transaction_session_timeout")
+
+
+async def shown_limits(url: str) -> list[str]:
+    """部署清单里的核对：在 API 的运行引擎建出的连接上 ``SHOW`` 两个服务器端的上限。"""
     engine = create_runtime_engine(url)
     try:
         async with engine.connect() as connection:
-            return (await connection.execute(text("SHOW statement_timeout"))).scalar_one()
+            return [
+                (await connection.execute(text(f"SHOW {name}"))).scalar_one() for name in LIMITS
+            ]
     finally:
         await engine.dispose()
 
 
 @needs_database
-def test_only_api_connections_carry_the_five_second_statement_limit(local_users):  # noqa: F811
-    """API 的连接上 statement_timeout 是 5s；迁移角色的连接、同一个运行角色的别的连接都不是。
+def test_only_api_connections_carry_the_statement_and_idle_transaction_limits(local_users):  # noqa: F811
+    """API 的连接上语句上限是 5s、事务空闲上限是 30s；迁移角色的连接、同一运行角色的别的连接都不是。
 
     上限是连接的启动参数，只跟着 API 的引擎走，没有改角色或数据库的默认值，所以迁移不受影响。
     """
     settings, _users = local_users
-    assert asyncio.run(shown_statement_timeout(settings.database_url.get_secret_value())) == "5s"
+    assert asyncio.run(shown_limits(settings.database_url.get_secret_value())) == ["5s", "30s"]
     with as_admin(settings) as admin:
-        migration = admin.execute("SHOW statement_timeout").fetchone()["statement_timeout"]
+        migration = [admin.execute(f"SHOW {name}").fetchone()[name] for name in LIMITS]
         role_default = admin.execute(
             "SELECT count(*) AS n FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole "
             "WHERE r.rolname = 'app_runtime'"
         ).fetchone()["n"]
     with connect_local(runtime_url(settings)) as other:
-        outside_the_api = other.execute("SHOW statement_timeout").fetchone()[0]
-    assert migration != "5s" and outside_the_api != "5s", (migration, outside_the_api)
+        outside_the_api = [other.execute(f"SHOW {name}").fetchone()[0] for name in LIMITS]
+    for statement, idle in (migration, outside_the_api):
+        assert statement != "5s" and idle != "30s", (migration, outside_the_api)
     assert role_default == 0
 
 
@@ -445,6 +459,74 @@ def test_statement_that_never_gets_an_answer_ends_after_one_client_timeout_not_t
     assert f"database_unreachable request_id={request_id} exception_type=TimeoutError" in lines
     assert not any("unhandled_error" in line for line in lines), lines
     assert after.status_code == 200
+
+
+@needs_database
+def test_idle_transaction_is_ended_by_the_server_and_its_row_lock_is_released(
+    local_users,  # noqa: F811
+    caplog,
+    monkeypatch,
+):
+    """事务锁住一行之后不再发语句：到上限服务器断开连接、放开锁，别人拿到锁（QA EA-QA-43 2-D）。
+
+    走真实的“修改展会”接口：它先给展会加行锁（``get_for_update``），再写回。在两步之间停住，
+    停的时间比上限（这里调成 1 秒）长；停的是协程，和真实情况一样，事件循环照常运行。
+    另一条连接这时要同一把行锁，约 1 秒后拿到，不用等接口结束；接口的下一条语句发现连接没了，
+    返回 503 而不是 500；事务已回滚，展会没有被改；连接池的位置还回来，下一次修改照常成功。
+    """
+    settings, (alice, _bob) = local_users
+    locked, resume = threading.Event(), threading.Event()
+    real = SqlWorkspaceRepository.get_for_update
+
+    async def lock_then_stay_idle(self, exhibition_id):
+        row = await real(self, exhibition_id)
+        locked.set()
+        await asyncio.to_thread(resume.wait, 20)
+        return row
+
+    timeouts = DatabaseTimeouts(idle_transaction_seconds=1)
+    with TestClient(create_app(settings, database_timeouts=timeouts)) as client:
+        call = Api(client)
+        exhibition = call.exhibition(alice, "空闲事务")
+        pool = client.app.state.session_factory.kw["bind"].pool
+        path, headers = f"/api/v1/exhibitions/{exhibition['id']}", alice["headers"]
+
+        def rename(name: str):
+            body = {"name": name, "request_id": str(uuid4())}
+            return client.patch(path, json=body, headers=headers)
+
+        monkeypatch.setattr(SqlWorkspaceRepository, "get_for_update", lock_then_stay_idle)
+        with ThreadPoolExecutor(1) as threads, caplog.at_level("INFO", logger="uvicorn.error"):
+            pending = threads.submit(rename, "不会保存")
+            try:
+                assert locked.wait(10)
+                with as_admin(settings) as admin:
+                    admin.execute("SET LOCAL lock_timeout = '10s'")
+                    started = time.perf_counter()
+                    name = admin.execute(
+                        "SELECT name FROM app.exhibitions WHERE id = %s FOR UPDATE",
+                        (exhibition["id"],),
+                    ).fetchone()["name"]
+                    waited = time.perf_counter() - started
+                    still_running = not pending.done()
+            finally:
+                resume.set()
+            ended = pending.result(20)
+        in_use = slots_in_use(pool)
+        monkeypatch.setattr(SqlWorkspaceRepository, "get_for_update", real)
+        after = rename("保存了")
+    print("idle transaction: lock released after", round(waited, 2))
+    assert still_running and name == "空闲事务"
+    assert 0.5 < waited < 5, waited
+    assert ended.status_code == 503, ended.text
+    assert ended.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+    assert in_use == 0
+    assert (after.status_code, after.json()["name"]) == (200, "保存了")
+    lines = log_lines(caplog)
+    request_id = ended.headers["X-Request-ID"]
+    print([line for line in lines if request_id in line])
+    assert any(line.startswith(f"database_unreachable request_id={request_id} ") for line in lines)
+    assert not any("unhandled_error" in line for line in lines), lines
 
 
 def test_unrelated_database_errors_are_still_500():

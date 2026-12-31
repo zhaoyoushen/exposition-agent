@@ -96,6 +96,7 @@ def db_error(sqlstate: str | None, *, invalidated: bool = False) -> DBAPIError:
         (db_error("57P01"), True),  # admin_shutdown
         (db_error("57P03"), True),  # cannot_connect_now
         (db_error("53300"), True),  # too_many_connections
+        (db_error("25P03"), True),  # idle_in_transaction_session_timeout
         (db_error("23505"), False),
         (db_error("XX000"), False),
         (db_error(None), False),

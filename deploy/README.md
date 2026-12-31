@@ -86,7 +86,7 @@ uv run --project backend python scripts/check-data-api-off.py --url https://<项
 
 **运行连接和运行角色的云端核对（EA-CLOUD-01，上线前逐项核对；都没有在云端验证过）**：
 
-- [ ] 在云端选定的连接方式（直连或会话连接池）上，API 的连接执行 `SHOW statement_timeout` 必须返回 `5s`。API 把这个上限作为连接的启动参数发给数据库（只对 API 的连接，不改角色和数据库的默认值）；连接池代理有可能丢掉启动参数。API 容器启动后在仓库根目录执行（PowerShell；本机测试栈上同样的代码返回 `5s`，这条命令本身没有在 Compose 或云端跑过）：
+- [ ] 在云端选定的连接方式（直连或会话连接池）上，API 的连接执行 `SHOW statement_timeout` 必须返回 `5s`，`SHOW idle_in_transaction_session_timeout` 必须返回 `30s`。API 把这两个上限作为连接的启动参数发给数据库（只对 API 的连接，不改角色和数据库的默认值）；连接池代理有可能丢掉启动参数。API 容器启动后在仓库根目录执行（PowerShell；本机测试栈上同样的代码返回 `5s` 和 `30s`，这条命令本身没有在 Compose 或云端跑过）：
 
   ```powershell
   @'
@@ -98,14 +98,15 @@ uv run --project backend python scripts/check-data-api-off.py --url https://<项
   async def main():
       engine = create_runtime_engine(Settings().database_url.get_secret_value())
       async with engine.connect() as connection:
-          print((await connection.execute(text("SHOW statement_timeout"))).scalar_one())
+          for name in ("statement_timeout", "idle_in_transaction_session_timeout"):
+              print(name, (await connection.execute(text(f"SHOW {name}"))).scalar_one())
       await engine.dispose()
 
   asyncio.run(main())
   '@ | docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T api python -
   ```
 
-  返回的不是 `5s`（例如 `0` 或 `2min`）说明这种连接方式丢掉了设置：把结果报给开发和架构师，不要自行改数据库的默认值。这时请求仍然有上限——API 自己等一条语句最多 8 秒就放弃——只是数据库不会主动取消超时的语句。
+  返回的不是 `5s` 和 `30s`（例如 `0` 或 `2min`）说明这种连接方式丢掉了设置：把结果报给开发和架构师，不要自行改数据库的默认值。这时请求仍然有上限——API 自己等一条语句最多 8 秒就放弃——只是数据库不会主动取消超时的语句，也不会主动断开空闲太久的事务（它拿着的锁会一直挡住别人）。
 - [ ] `app_runtime` 不是任何角色的成员，也没有“可建角色、可建库、可做复制”。用管理终端执行，两条都应当没有结果行：
 
   ```sql
@@ -263,6 +264,7 @@ API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检
 | 连不上数据库（数据库重启、网络断开、数据库那一侧的连接数已满、连接用到一半断开） | `database_unreachable request_id=… exception_type=…`（只有异常类型，不带主机、端口和密码） | 检查数据库和网络；恢复后 API 自己重连，不用重启 |
 | 数据库不回应（连接没有断，只是没有回音；云上经过负载均衡或防火墙时会出现） | 同一行，`exception_type=TimeoutError`：建连接 5 秒没连上，或一条语句（含取连接时的探测）等了 8 秒没有回应 | 同上。这样的请求最长约 18 秒后得到 503。完全没有回音时约 13 秒（等 8 秒、丢掉旧连接、再等 5 秒建不上新连接）；新连接能登录、登录之后才没有回音时最慢，实测 16–18 秒（EA-QA-43，20 个并发；Product Owner 接受） |
 | 一条语句超过 5 秒，被数据库取消 | 同一行，`exception_type=QueryCanceledError` | 偶尔一条：多半是等别的事务的锁，重试即可。持续出现：数据库慢或被锁住，查数据库；上限写在 `backend/src/app/shared/infrastructure/db_availability.py` 的 `DatabaseTimeouts`，要改先实测再找开发 |
+| 一个事务开着、超过 30 秒没有执行语句，被数据库断开连接（事务回滚，它拿着的锁放开） | 同一行，`exception_type=InterfaceError` 或 `Error`；数据库自己的日志里写着 `idle-in-transaction timeout` | 偶尔一条：重试即可，没有写进一半的数据。API 放弃了的请求留下的锁也靠它放开，这时 API 日志里没有新的行。持续出现：多半是 API 的机器太忙，例如几个人同时导出大展会，报给开发 |
 | API 自己的连接池排满（全部 15 条连接都被占着，请求等了 5 秒没等到空位） | 同一行，`exception_type=PoolTimeout` | 数据库这时可能是好的。看同一时间有没有上面两行：有，就是数据库慢或不回应把连接占住了，按那两行处理；没有，是同时进来的请求超过了一个进程的连接数，报给开发，不要靠多开 API 进程解决（见“进程和实例数量”） |
 | 运行角色不安全（能绕过 RLS，或带着不该有的属性、成员关系） | `database_not_servable request_id=… reason=unsafe_role flags=bypassrls role='…'`（`flags` 是 `superuser`、`bypassrls`、`table_owner`、`createrole`、`createdb`、`replication`、`role_member` 中命中的几项，用 `+` 连起来；`role_member` 表示它是某个角色的成员；`role` 是数据库报告的当前角色名） | 见下一段；后四项用 `ALTER ROLE app_runtime NOCREATEROLE`（`NOCREATEDB`、`NOREPLICATION`）或 `REVOKE <角色> FROM app_runtime` 收回 |
 | 库的迁移 revision 不是程序期望的 | `database_not_servable request_id=… reason=stale_schema detail='…'`；这一种响应里也写明原因：“数据库结构与程序版本不一致：数据库修订号为 X，程序需要 Y。” | 库比程序旧：先迁移再重启 API。库比程序新（退回了旧版本的程序）：见“更新与恢复” |
