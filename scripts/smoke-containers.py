@@ -8,12 +8,12 @@
 - 代理变量（EA-CLOUD-04）：api 和 gateway 容器里设了 HTTP_PROXY/http_proxy，指向只记录的诱饵代理。
   网关转发和 API 健康检查都不能走它：诱饵必须收到 0 个请求。最后在这两个容器里各用一个
   会读代理变量的客户端发一次请求作对照，证明变量确实在、诱饵确实记得下来。
-- 网关超时（EA-CLOUD-02）三格：慢速上传在 120 秒被切断；正常速度的 10 MB 上传完整通过；
+- 网关超时（EA-CLOUD-02）三格：慢速上传在 150 秒被切断；正常速度的 10 MB 上传完整通过；
   被限流的上传收到的是 429，不是网络错误。
 
 三格都发到转写接口并且先把这个账号的次数用完：冒烟栈没有数据库，没用完次数时 API 不读请求体就回 503，
 只有被限流这条路会把请求体读完再回答。所以“通过”指请求体完整到达 API、API 的回答原样回到客户端，
-不是转写成功。只测了 HTTP/1.1 明文入口；HTTPS、HTTP/2、HTTP/3 没有测。全程约 3 分钟。
+不是转写成功。只测了 HTTP/1.1 明文入口；HTTPS、HTTP/2、HTTP/3 没有测。全程约 3 分半钟。
 """
 
 import http.client
@@ -39,7 +39,7 @@ UPLOAD_PATH = f"/api/v1/conversations/{uuid4()}/transient-transcription"
 # 登录替身（compose.smoke.yaml 的 auth-stub）不核对令牌，这里的值只是占位。
 FAKE_TOKEN = "smoke-fictional-token"
 # deploy/Caddyfile 的 read_body。
-READ_BODY_SECONDS = 120
+READ_BODY_SECONDS = 150
 
 
 @dataclass
@@ -197,7 +197,7 @@ def check_gateway_timeouts(port: int) -> None:
         assert primed == [503] * TRANSCRIPTION_LIMIT, primed
         assert client.post(UPLOAD_PATH, headers=headers).status_code == 429
 
-    # 第 1 格放到线程里：它要等满 120 秒；是否限流在请求头到达时就定了，不受后面 60 秒窗口影响。
+    # 第 1 格放到线程里：它要等满 150 秒；是否限流在请求头到达时就定了，不受后面 60 秒窗口影响。
     slow: list[Upload] = []
     slow_thread = threading.Thread(
         target=lambda: slow.append(
@@ -242,7 +242,7 @@ def check_gateway_timeouts(port: int) -> None:
     assert json.loads(limited.body)["error"]["code"] == "RATE_LIMITED", limited.body
     assert limited.reuse_status == 200, limited
 
-    # 第 1 格：到 120 秒左右被网关切断。实测 Caddy 2.11.9 回一个 499 并关闭连接；直接断开也算切断。
+    # 第 1 格：到 150 秒左右被网关切断。实测 Caddy 2.11.9 回一个 499 并关闭连接；直接断开也算切断。
     slow_thread.join(READ_BODY_SECONDS + 80)
     assert slow, "slow upload did not finish"
     cut = slow[0]

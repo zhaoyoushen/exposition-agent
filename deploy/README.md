@@ -8,10 +8,13 @@
 
 Caddy 暴露 80/443，镜像固定为 `caddy:2.11.9`（升级时同步修改 `compose.yaml`、`compose.smoke.yaml`、`compose.lan.yaml`，并重新运行容器冒烟和 `scripts/test-lan-gateway.py`），`/api/v1/*` 保留原路径转发 FastAPI，其他请求转给 Next.js。API/web 不发布宿主机端口。生产 Compose 等待 API 数据库就绪、web 登录页健康后再启动网关；运行中的 unhealthy 不会自动重启，restart 策略处理的是进程退出，不代替监控。
 
-**网关的时间上限（EA-CLOUD-02）**：`deploy/Caddyfile` 的全局选项 `servers > timeouts` 设了读请求头 10 秒（`read_header`）、读请求体 120 秒（`read_body`）、空闲连接 120 秒（`idle`），不设写出上限（转写和跟进邮件的回应最长要等 85 秒）。选项名按 [Caddy 全局选项文档](https://caddyserver.com/docs/caddyfile/options)核对。
+**网关的时间上限（EA-CLOUD-02）**：`deploy/Caddyfile` 的全局选项 `servers > timeouts` 设了读请求头 10 秒（`read_header`）、读请求体 150 秒（`read_body`）、空闲连接 120 秒（`idle`），不设写出上限（转写和跟进邮件的回应最长要等 85 秒）。选项名按 [Caddy 全局选项文档](https://caddyserver.com/docs/caddyfile/options)核对。
 
-- 读请求体的 120 秒是整个上传的总时长，不是“多久没动静”：到点网关回 499 并断开连接（Caddy 2.11.9、HTTP/1.1 实测）。10 MB 的录音要求上行平均不低于约 87 KB/s，更慢的会传不完。网页自己的请求时限更严：`apps/web/src/lib/local-queue/queue-api.ts` 里转写整个请求（上传加等回答）最多 120 秒（`TRANSCRIBE_TIMEOUT_MS = 120_000`），名片识别最多 60 秒（`CARD_TIMEOUT_MS = 60_000`），所以网关这个上限只影响别的客户端；不管是哪一个先到，录音都还留在手机的队列里。
-- 回应阶段不算在内：请求体读完以后持续 150 秒的流式回应没有被切断（同上实测）。
+- 读请求体的 150 秒是整个上传的总时长，不是“多久没动静”。到点网关切断上传，客户端看到的回答不固定：HTTP/1.1 上多数是 499，也有 504；HTTP/2 上是 502 或流错误（QA EA-QA-42 实测，Caddy 2.11.9，当时上限是 120 秒）。10 MB 的录音要求上行平均不低于约 70 KB/s（10 × 1024 × 1024 字节 ÷ 150 秒 ≈ 69,905 字节/秒）。
+- 150 秒有意比网页自己的转写请求时限长（120 秒，`apps/web/src/lib/local-queue/queue-api.ts` 的 `TRANSCRIBE_TIMEOUT_MS`）：平常是网页先放弃，录音留在手机的队列里自动重传。改网页的这个时限时，网关的上限要跟着保持明显更长。
+- 网页的计时晚到时（例如页面被系统挂起），仍可能是网关先切断。这时网页如果收到 499，会把录音当成被拒绝：停在“转写失败”，不再自动重传，要用户自己点；已经到期的录音补传时收到 499 会被删除并记入清单（后一句读代码得出，没有实际执行）。收到 502、504 则按暂时失败自动重传。
+- 把 408、499 当成暂时失败的修改记在 M1 之后（Product Owner 2026-12-31）。云端入口前面加别家的代理之前必须先定下这一项：那类代理切断慢速上传时常见的回答是 408。
+- 回应阶段不算在内：请求体读完以后持续 200 秒的流式回应没有被切断（上限 150 秒、Caddy 2.11.9、HTTP/1.1 实测）。
 - 这组上限只管 Caddyfile 里写出的站点。用域名部署时，自动 HTTPS 另建的 80 端口跳转服务器不受它管，仍是 Caddy 默认值（读请求头 1 分钟、空闲 5 分钟）；这一条来自 Caddy 文档，没有实测。
 - 只在本机容器冒烟的 HTTP/1.1 明文入口验证过；HTTPS、HTTP/2、HTTP/3 下没有测。`Caddyfile.lan`（开发机）没有设这组上限。
 
@@ -197,9 +200,9 @@ docker build -t exhibition-leads-web:local --build-arg NEXT_PUBLIC_SUPABASE_URL=
 python scripts/smoke-containers.py
 ```
 
-脚本用随机 Compose 项目和仅本机随机 HTTP 端口启动，检查登录页、同域 API、未登录拒绝、就绪 503、开发页 404 和 Linux PyAV 子进程解码；另有两组用真实 `deploy/Caddyfile` 的检查，全程约 3 分钟：
+脚本用随机 Compose 项目和仅本机随机 HTTP 端口启动，检查登录页、同域 API、未登录拒绝、就绪 503、开发页 404 和 Linux PyAV 子进程解码；另有两组用真实 `deploy/Caddyfile` 的检查，全程约 3 分半钟：
 
-- 网关超时三格（EA-CLOUD-02）：每秒 1 KiB 的慢速上传在 120 秒被切断；约 1 MiB/s 的 10 MB 上传完整通过；被限流的上传收到 429、`Retry-After` 和 `RATE_LIMITED`，连接没有断。冒烟栈没有数据库，没用完次数时 API 不读请求体就回 503，所以三格都先把转写次数用完，走“读完请求体再回 429”这条路：“通过”指请求体完整到达 API、回答原样回来，不是转写成功。
+- 网关超时三格（EA-CLOUD-02）：每秒 1 KiB 的慢速上传在 150 秒被切断；约 1 MiB/s 的 10 MB 上传完整通过；被限流的上传收到 429、`Retry-After` 和 `RATE_LIMITED`，连接没有断。冒烟栈没有数据库，没用完次数时 API 不读请求体就回 503，所以三格都先把转写次数用完，走“读完请求体再回 429”这条路：“通过”指请求体完整到达 API、回答原样回来，不是转写成功。
 - 代理变量（EA-CLOUD-04）：`compose.smoke.yaml` 给 api 和 gateway 设了 `HTTP_PROXY`、`http_proxy`（没有 `NO_PROXY`），指向只记录、不转发的诱饵代理；诱饵必须收到 0 个请求，最后在两个容器里各用一个会读代理变量的客户端作对照。
 
 `compose.smoke.yaml` 里的 `decoy`（诱饵代理）和 `auth-stub`（登录服务替身，任何令牌都回答同一个虚构用户）不发布宿主机端口。finally 只删除本次项目的容器、网络和临时卷，不触碰生产证书卷。进程被强制终止可能留下带 exhibition-smoke- 前缀的容器，应核对项目名后清理。该 web 镜像包含虚构公开配置，上线前必须用真实公开配置重新构建；HTTP 冒烟不能替代 HTTPS 手机麦克风测试。
