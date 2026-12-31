@@ -28,6 +28,7 @@ import { Button } from "../ui/button";
 import { useOnForeground } from "@/lib/use-on-foreground";
 import { useAuth } from "../auth-provider";
 import { usePendingCount } from "./use-pending-count";
+import { useRetryRead } from "./use-retry-read";
 
 /** GET /api/v1/me 的响应（EA-02a）。外壳只用到身份和团队名，其余字段由各页面按需读取。 */
 export type Me = {
@@ -108,7 +109,8 @@ export function useShell(): ShellState {
  *
  * 失败语义：
  * - 没有会话 → 跳到 `/login?next=当前路径`，登录后回来；
- * - 读取 /me、/profile、/exhibitions 失败 → status=error，页面显示错误和“重新读取”，不显示“加载中”。
+ * - 读取 /me、/profile、/exhibitions 失败 → status=error，页面显示错误和“重新读取”，不显示“加载中”；
+ *   之后按退避、回到前台、恢复联网时自己再读，读到就照常显示（EA-M1A-01，`useRetryRead`）。
  *
  * 用户隔离：按用户 id 作为 key 重建状态，换账号时上一个账号的展会不会短暂显示给新账号。
  */
@@ -344,15 +346,29 @@ function ShellStateProvider({
   // 切换展会单独计票：切换不能作废正在进行的首次读取，反之亦然。
   const switchGeneration = useRef(0);
 
+  // 打开时没读到：自动再读，和回到前台一样是安静的，出错页不闪成“正在读取…”。
+  const retry = useRetryRead(
+    useCallback(() => {
+      silent.current = true;
+      setAttempt((value) => value + 1);
+    }, []),
+  );
+
   useEffect(() => {
     const ticket = ++generation.current;
     const stale = () => ticket !== generation.current;
     const quiet = silent.current;
     silent.current = false;
+    const recovering = quiet && retry.waiting();
     (async () => {
       try {
+        // 自动再读时先只读 `/me`：没恢复时每次只发一个请求。读到了就丢掉共用的那次成员身份读取，
+        // 它可能是断网时发出、还在等超时的（`api-client.ts`），下面两个请求会跟着它失败。
+        const probed = recovering ? ((await apiRequest("/me")) as Me) : null;
+        if (stale()) return;
+        if (probed) resetMembership();
         const [meBody, profile, page] = await Promise.all([
-          apiRequest("/me") as Promise<Me>,
+          probed ?? (apiRequest("/me") as Promise<Me>),
           apiRequest("/profile") as Promise<{
             last_exhibition_id: string | null;
             sender_name?: string;
@@ -398,13 +414,19 @@ function ShellStateProvider({
         setError("");
         setOffline(false);
         setStatus("ready");
+        retry.done();
         void setMeta<ShellSnapshot>(snapshotKey(userId), {
           me: meBody,
           exhibitions: candidates,
           currentId: chosen?.id ?? null,
         }).catch(() => undefined);
       } catch (err) {
-        if (stale() || quiet) return;
+        if (stale()) return;
+        if (quiet) {
+          // 打开以后读到过：页面上的数据可用，等下次回到前台。一直没读到：接着按退避再读。
+          if (recovering) retry.failed(err);
+          return;
+        }
         // 离线打开：用手机上存的外壳数据，记录照常可用；内容存在手机上，联网后上传（EA-08）。
         if (offlineFailure(err)) {
           const cached = await getMeta<ShellSnapshot>(snapshotKey(userId)).catch(() => null);
@@ -416,17 +438,19 @@ function ShellStateProvider({
             setError("");
             setOffline(true);
             setStatus("ready");
+            retry.failed(err);
             return;
           }
         }
         setError(readFailureText(err));
         setStatus("error");
+        retry.failed(err);
       }
     })();
     return () => {
       generation.current += 1;
     };
-  }, [userId, attempt]);
+  }, [userId, attempt, retry]);
 
   /**
    * 同步引擎读 `/me` 时读到的数据去向（EA-17 验收 8）。外壳自己只在加载和回到前台时读 `/me`；应用一直
@@ -455,18 +479,20 @@ function ShellStateProvider({
   );
 
   const reload = useCallback(() => {
+    retry.done(); // 用户自己点了：取消排着的自动再读，这次又失败时重新从 5 秒数起
+    silent.current = false;
     setStatus("loading");
     setAttempt((value) => value + 1);
-  }, []);
+  }, [retry]);
 
   // 页面回到前台时重新读取当前展会（EA-20 第 6 条）：别的设备可能切换了展会、改了日期或删除了展会。
-  // 走和首次读取同一套选择规则；首次读取还没完成或失败时不插手（失败页有自己的“重新读取”）。
+  // 走和首次读取同一套选择规则；首次读取还没完成时不插手，没读到时由 `useRetryRead` 负责。
   const statusRef = useRef(status);
   useEffect(() => {
     statusRef.current = status;
   }, [status]);
   useOnForeground(() => {
-    if (statusRef.current !== "ready") return;
+    if (statusRef.current !== "ready" || retry.waiting()) return;
     silent.current = true;
     setAttempt((value) => value + 1);
   });
@@ -583,6 +609,7 @@ function ShellStateProvider({
         base={base}
         ownerId={userId}
         reloadAccount={status === "error" ? reload : undefined}
+        fromSnapshot={offline}
         onDataFlow={learnDataFlow}
       >
         {children}

@@ -48,7 +48,8 @@ function isVerdict(error: Record<string, unknown> | null): boolean {
 }
 
 /**
- * 没有我们的错误格式也算明确拒绝的状态码（PO 2026-12-31，待架构师确认）：网关自己回的 413 正文太大、
+ * 没有我们的错误格式也算明确拒绝的状态码（PO 2026-12-31，架构师同日书面通过：
+ * https://github.com/zhaoyoushen/exposition-agent/pull/81#issuecomment-8259062136）：网关自己回的 413 正文太大、
  * 431 请求头太大。原样再传结果一样，不能反复试到第 30 天。只看状态码，不看 `Server` 头：前面再有一层
  * 代理时那个头会被换掉。
  */

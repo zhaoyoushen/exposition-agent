@@ -137,9 +137,16 @@ const BACKOFF_MS = [5_000, 30_000, 120_000, 600_000];
 const LIMIT_WAIT_MIN_MS = 1_000;
 const LIMIT_WAIT_MAX_MS = 600_000;
 
-/** 第 `failures` 次（从 1 数）连续失败后等多久。 */
-function backoff(failures: number): number {
+/** 第 `failures` 次（从 1 数）连续失败后等多久。外壳打开时读不到 `/me` 也用这一张表（EA-M1A-01）。 */
+export function backoff(failures: number): number {
   return BACKOFF_MS[Math.min(failures, BACKOFF_MS.length) - 1];
+}
+
+/** 收到 429 后等多久：按 `Retry-After`（限制在上下限之间），没有给时按退避表。 */
+export function limitWait(seconds: number | undefined, failures: number): number {
+  return seconds === undefined
+    ? backoff(failures)
+    : Math.min(Math.max(seconds * 1000, LIMIT_WAIT_MIN_MS), LIMIT_WAIT_MAX_MS);
 }
 
 type Classified = "unclear" | "limited" | "auth" | "blocked" | "not_found" | "rejected";
@@ -155,7 +162,8 @@ const CUT_BY_PROXY = new Set([408, 499]);
 export const AUDIO_MAX_BYTES = 10 * 1024 * 1024;
 
 /**
- * 录音或照片超过服务器的上限，传多少次都会被拒绝，所以不传（PO 2026-12-31，待架构师确认）。只等 413 不够：
+ * 录音或照片超过服务器的上限，传多少次都会被拒绝，所以不传（PO 2026-12-31，架构师同日书面通过：
+ * https://github.com/zhaoyoushen/exposition-agent/pull/81#issuecomment-8259062136）。只等 413 不够：
  * HTTP/1.1 上网关常常直接断开，浏览器看不到状态码。正常内容到不了：3 分钟录音约 2.5 MB，照片存下前已压缩。
  */
 function overUploadLimit(item: LocalItem, binary: Blob): boolean {
@@ -292,10 +300,7 @@ export class SyncEngine {
     const seconds = (error as SyncError).retryAfter;
     const previous = this.limits.get(owner)?.withoutHeader ?? 0;
     const withoutHeader = seconds === undefined ? previous + 1 : previous;
-    const wait =
-      seconds === undefined
-        ? backoff(withoutHeader)
-        : Math.min(Math.max(seconds * 1000, LIMIT_WAIT_MIN_MS), LIMIT_WAIT_MAX_MS);
+    const wait = limitWait(seconds, withoutHeader);
     this.limits.set(owner, { until: this.now() + wait, withoutHeader });
     await restoreFailedRetries(owner);
     notifyChanged(); // 等待不写进内容，页面靠这一次通知知道
@@ -341,6 +346,11 @@ export class SyncEngine {
     // （`cancelledFor`），否则什么都不发就结束。
     // 线上还有请求（发出时令牌还能用，回答还没到）：照旧等，不能按“发不出去”处理。
     if (options.wait === false && this.onWire === 0) return;
+    await this.current?.catch(() => undefined);
+  }
+
+  /** 等正在进行的一轮结束（没有就立即返回）；不停止同步。 */
+  async idle(): Promise<void> {
     await this.current?.catch(() => undefined);
   }
 
