@@ -121,4 +121,4 @@ def test_tb0013_downgrade_drops_and_upgrade_restores(local_users):  # noqa: F811
     assert delete_path_indexes(settings) == EXPECTED_INDEXES
     with as_admin(settings) as conn:
         revision = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()
-    assert revision["version_num"] == "tb0013" == EXPECTED_SCHEMA_REVISION
+    assert revision["version_num"] == EXPECTED_SCHEMA_REVISION

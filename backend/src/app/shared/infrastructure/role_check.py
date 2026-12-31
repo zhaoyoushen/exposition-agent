@@ -54,7 +54,7 @@ ROLE_FLAGS = (
     "role member",
 )
 
-EXPECTED_SCHEMA_REVISION = "tb0013"
+EXPECTED_SCHEMA_REVISION = "tb0014"
 # 先判断版本表存在且可读，再读取：直接 SELECT 不存在或无权限的表会让整个连接报错。
 REVISION_READABLE_QUERY = """
     SELECT CASE WHEN to_regclass('public.alembic_version') IS NULL THEN false
