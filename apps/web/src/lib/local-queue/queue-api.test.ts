@@ -407,7 +407,10 @@ describe("只有我们服务器的明确拒绝才算拒绝", () => {
   });
 });
 
-/** 网关的 413、431 没有我们的格式，也算明确拒绝（PO 2026-12-31，待架构师确认）；传之前先核对大小。 */
+/**
+ * 网关的 413、431 没有我们的格式，也算明确拒绝（PO 2026-12-31，架构师同日书面通过：
+ * https://github.com/zhaoyoushen/exposition-agent/pull/81#issuecomment-8259062136）；传之前先核对大小。
+ */
 describe("太大、永远传不上去的内容：明确拒绝，不反复上传", () => {
   const BINARY: [Step, () => Promise<LocalItem>][] = [
     ["transcribe", saveVoice],

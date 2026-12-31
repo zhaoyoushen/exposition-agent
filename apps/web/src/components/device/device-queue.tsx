@@ -19,6 +19,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -205,6 +206,7 @@ export function DeviceQueueProvider({
   base,
   ownerId = base?.userId ?? null,
   reloadAccount,
+  fromSnapshot = false,
   onDataFlow,
   children,
 }: {
@@ -217,6 +219,8 @@ export function DeviceQueueProvider({
   ownerId?: string | null;
   /** `/me` 读取失败时重新读取：没有它就不能上传，“立即同步”先做这一步，读到后自动开始上传。 */
   reloadAccount?: () => void;
+  /** `base` 来自手机上存的副本（打开时没读到 `/me`）。变回 false 就是读到了，立即同步一次（EA-M1A-01）。 */
+  fromSnapshot?: boolean;
   /**
    * 同步读 `/me` 时读到的数据去向（只在读到了、且是当前账号时调用）。内容没变也会调用，
    * 由外壳比较后决定要不要更新。
@@ -339,6 +343,15 @@ export function DeviceQueueProvider({
       window.removeEventListener("online", onOnline);
     };
   }, [userId, engine, runAll]);
+
+  // 副本换成了真的 `/me`：账号没有变，上面的 effect 不会再跑，在这里立即同步。先等进行中的一轮结束：
+  // 它可能是断网时开始的，正等着超时，`run()` 只会把它原样还回来。
+  const wasSnapshot = useRef(fromSnapshot);
+  useEffect(() => {
+    const recovered = wasSnapshot.current && !fromSnapshot;
+    wasSnapshot.current = fromSnapshot;
+    if (recovered && userId) void engine.idle().then(() => runAll());
+  }, [fromSnapshot, userId, engine, runAll]);
 
   // 有没有网络和 `/me` 无关：读取失败的页面上胶囊也要照常显示“离线”。
   useEffect(() => {
