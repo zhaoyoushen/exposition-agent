@@ -24,6 +24,9 @@
   指向只记录、不转发的诱饵代理。API、页面和一个放行的 /auth/v1 请求都必须由真正的上游回答，
   诱饵必须收到 0 个请求；最后在网关容器里用会读代理变量的 wget 作对照，证明诱饵记得下来。
 
+再检查主机名（``run_host_cases``，EA-CLOUD-06）：两份 Caddyfile 对自己的主机名照常转发，对别的主机名
+回 421。Caddy 默认回 200 和空的正文，手机网页曾把它当作“传成功”。HTTP/1.1 和 HTTP/2 都查。
+
     python scripts/test-lan-gateway.py          # 失败时退出码 1
 
 副作用：启动一个随机名称的 Compose 项目（只绑定 127.0.0.1 随机端口），结束时删除。
@@ -138,6 +141,12 @@ COMPOSE = """services:
     volumes: ["{prod_caddyfile}:/etc/caddy/Caddyfile:ro"]
     ports: ["127.0.0.1::80"]
     depends_on: [stub, decoy]
+  prod-https:
+    image: {prod_image}
+    environment:
+      SITE_ADDRESS: "https://localhost"
+    volumes: ["{prod_caddyfile}:/etc/caddy/Caddyfile:ro"]
+    depends_on: [stub]
 """
 
 # 守卫要检查的文件：Caddyfile → (镜像标签, caddy adapt 需要的环境变量, reverse_proxy 处理器至少几个)。
@@ -398,12 +407,46 @@ def main() -> int:
                 time.sleep(1)
             allow_list = run_cases(https_port, http_port)
             proxy = run_proxy_cases(project, work)
-            return 1 if allow_list or proxy or guard_failures else 0
+            hosts = run_host_cases()
+            return 1 if allow_list or proxy or hosts or guard_failures else 0
         finally:
             subprocess.run(
                 ["docker", "compose", "-p", project, "-f", str(work / "compose.yaml"), "down", "-v"],
                 capture_output=True,
             )
+
+
+def run_host_cases() -> int:
+    """自己的主机名照常转发，别的主机名回 421。返回失败数。
+
+    用容器里的 curl 直连网关：TLS 按自己的主机名握手，只换 Host（HTTP/2 是 :authority），
+    才能走到 Caddy 的路由。``localhost`` 让 Caddy 用自己的本地 CA 签证书，不需要真的域名。
+    """
+    entries = [("prod-https", "localhost", "443"), ("gateway", "127.0.0.1", "8443")]
+    failures, count = [], 0
+    for service, name, port in entries:
+        for version in ("1.1", "2"):
+            for host, path, status, stub in (
+                (None, "/api/v1/health", "200", "api"),
+                (None, "/login", "200", "web"),
+                ("other.test", "/api/v1/health", "421", ""),
+                ("other.test", "/login", "421", ""),
+            ):
+                count += 1
+                command = ["docker", "run", "--rm", "--network", PROJECT["network"], CURL_IMAGE, "-sk",
+                           f"--http{version}", "--retry", "10", "--retry-connrefused", "-o", "/dev/null",
+                           "--connect-to", f"{name}:{port}:{service}:{port}",
+                           "-w", "%{http_version} %{http_code} %header{x-stub}", f"https://{name}:{port}{path}"]
+                if host:
+                    command += ["-H", f"Host: {host}"]
+                got = subprocess.run(command, capture_output=True, text=True, check=False).stdout.strip()
+                expected = f"{version} {status} {stub}".strip()
+                if got != expected:
+                    failures.append(f"{service} HTTP/{version} host={host or name} {path}: got {got!r}, expected {expected!r}")
+    print(f"host cases: {count} requests, {len(failures)} failures")
+    for failure in failures:
+        print(f"  {failure}")
+    return len(failures)
 
 
 def decoy_requests(project: str, work: Path) -> list[str]:

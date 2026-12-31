@@ -2,6 +2,9 @@
  * 同步引擎用到的真实网络操作（`SyncApi` 的实现）。都走 `apiRequest`：登录令牌、超时、
  * 错误信封和读取类失败的通用原因句都在那里统一处理。
  *
+ * 成功的回答也要认得出是我们服务器给的（EA-CLOUD-06）：酒店、展馆的登录页和改写回答的代理会给 200，
+ * 正文却不是我们的。认不出就抛 `UNRECOGNISED`（没有明确结果），内容留在手机上，提交再按编号查回执。
+ *
  * 上传时 `X-Membership-Epoch` 用内容**存下那一刻**的 epoch（`membershipEpoch` 参数），不取当前值。
  */
 import type { DataFlow } from "@/content/data-use-notice";
@@ -20,6 +23,15 @@ export const NO_SPEECH = "TRANSCRIPTION_INVALID_TEXT";
 
 /** 这张照片再试也没有用的结果：没认出文字、服务器没有配置识别。其余按暂时失败重试。 */
 const CARD_FINAL = new Set(["CARD_NO_TEXT", "CARD_RECOGNITION_NOT_CONFIGURED"]);
+
+/** 回答是 2xx，但认不出是这个请求的结果：和没有回应一样处理。 */
+const UNRECOGNISED = { status: 0, code: "UNRECOGNISED_RESPONSE" } as const;
+
+function field(body: unknown, name: string): unknown {
+  return typeof body === "object" && body !== null
+    ? (body as Record<string, unknown>)[name]
+    : undefined;
+}
 
 type MeBody = {
   user_id: string;
@@ -40,12 +52,17 @@ export const queueApi: SyncApi = {
     };
   },
   async notesConversation(exhibitionId: string, owner: string, guard?: SendGuard): Promise<string> {
-    const body = (await apiRequest(
-      `/exhibitions/${exhibitionId}/conversation`,
-      {},
-      { expectedUser: owner, beforeSend: guard },
-    )) as { id: string };
-    return body.id;
+    const id = field(
+      await apiRequest(
+        `/exhibitions/${exhibitionId}/conversation`,
+        {},
+        { expectedUser: owner, beforeSend: guard },
+      ),
+      "id",
+    );
+    // 不核对的话会去请求 /conversations/undefined，服务器的 422 会被当成拒绝了这条内容。
+    if (typeof id !== "string" || !id) throw UNRECOGNISED;
+    return id;
   },
   async transcribe(
     conversationId: string,
@@ -84,7 +101,7 @@ export const queueApi: SyncApi = {
     return body.original_text ?? "";
   },
   async submit(conversationId, body, epoch, owner, guard) {
-    return apiRequest(
+    const saved = await apiRequest(
       `/conversations/${conversationId}/messages`,
       { method: "POST", body: JSON.stringify(body) },
       {
@@ -94,13 +111,21 @@ export const queueApi: SyncApi = {
         beforeSend: guard,
       },
     );
+    // 服务器返回存下的记录，带着这条内容的编号；第一次提交和重复提交都一样。只有它对得上才能删手机上的副本。
+    if (field(saved, "client_message_id") !== body.client_message_id) throw UNRECOGNISED;
+    return saved;
   },
   async receipts(ids: string[], owner: string): Promise<string[]> {
-    const body = (await apiRequest(
-      "/sync/receipts",
-      { method: "POST", body: JSON.stringify({ client_ids: ids }) },
-      { expectedUser: owner },
-    )) as { accepted: string[] };
-    return body.accepted;
+    const accepted = field(
+      await apiRequest(
+        "/sync/receipts",
+        { method: "POST", body: JSON.stringify({ client_ids: ids }) },
+        { expectedUser: owner },
+      ),
+      "accepted",
+    );
+    // 认不出的回答不能当成“都没入库”。
+    if (!Array.isArray(accepted)) throw UNRECOGNISED;
+    return accepted as string[];
   },
 };

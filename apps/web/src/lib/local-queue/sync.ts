@@ -40,6 +40,7 @@ import {
   storeTranscript,
 } from "./store";
 import type { DataFlow } from "@/content/data-use-notice";
+import { CARD_MAX_BYTES } from "../card-photo";
 import { deleteAt, hardLimitAt, isUnuploadable, NEW_OPEN_AFTER_HIDDEN_MS } from "./time";
 import type { LocalItem, RejectReason, TranscribeFailure } from "./types";
 
@@ -50,6 +51,8 @@ export type SyncError = {
   message?: string;
   /** 429 时服务器要求等待的秒数（`Retry-After`）；没有时不给。 */
   retryAfter?: number;
+  /** 不是我们服务器对这条内容的明确拒绝（见 `ApiError.noVerdict`）；4xx 带着它时按没有明确结果处理。 */
+  noVerdict?: boolean;
 };
 
 export type MeInfo = {
@@ -148,10 +151,23 @@ type Classified = "unclear" | "limited" | "auth" | "blocked" | "not_found" | "re
  */
 const CUT_BY_PROXY = new Set([408, 499]);
 
+/** 和服务器的上限相同（后端 `MAX_AUDIO_BYTES`；照片见 `CARD_MAX_BYTES`）。 */
+export const AUDIO_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * 录音或照片超过服务器的上限，传多少次都会被拒绝，所以不传（PO 2026-12-31，待架构师确认）。只等 413 不够：
+ * HTTP/1.1 上网关常常直接断开，浏览器看不到状态码。正常内容到不了：3 分钟录音约 2.5 MB，照片存下前已压缩。
+ */
+function overUploadLimit(item: LocalItem, binary: Blob): boolean {
+  return binary.size > (item.captureKind === "card" ? CARD_MAX_BYTES : AUDIO_MAX_BYTES);
+}
+
 /**
  * 把一次失败归类，调用方按类别决定“再试、等一会儿、结束这一轮、标无法上传、明确拒绝”。
  * 输入是 `SyncError` 形状的错误（其他东西按没有回应算）；没有副作用。
  * `unclear` = 没有明确结果：没有回应、超时、5xx，以及被网关或代理掐断的 408、499。
+ * 不是我们服务器明确拒绝的 4xx 也是 `unclear`（`noVerdict`，PO 2026-12-31）：代理或防火墙的 403、404、407、
+ * 425 网页说明不了服务器要不要这条内容；我们服务器的 `retryable` 4xx（409 RETRY）是请我们再试。
  * 其余 4xx（包括 413、422）仍是 `rejected`：服务器明确不要这条内容，再试也没有用。
  * 导出只为单元测试。
  */
@@ -160,9 +176,11 @@ export function classify(error: unknown): Classified {
   // 账号换了、请求没发出：和 401 一样结束这一轮，内容原样不动（D1）。
   if (e?.code === "ACCOUNT_CHANGED" || e?.code === "CANCELLED") return "auth";
   const status = typeof e?.status === "number" ? e.status : 0;
-  if (status === 0 || status >= 500 || CUT_BY_PROXY.has(status)) return "unclear";
+  // 小于 400：2xx 却没认出回答（例如自动读 /me 得到登录页），也不是拒绝。
+  if (status < 400 || status >= 500 || CUT_BY_PROXY.has(status)) return "unclear";
   if (status === 429) return "limited";
   if (status === 401) return "auth";
+  if (e?.noVerdict) return "unclear";
   if (
     (status === 409 && e?.code === "MEMBERSHIP_EPOCH_MISMATCH") ||
     (status === 403 && e?.code === "TEAM_MEMBERSHIP_REVOKED")
@@ -610,6 +628,11 @@ export class SyncEngine {
       if (!binary) {
         await deleteToList(item.id, "storage_lost", this.now());
         return "lost";
+      }
+      if (overUploadLimit(item, binary)) {
+        // 和服务器回 413 一样处理，只是不用真的传：没到期标“转写失败”“识别失败”，到期由调用方删除并记清单。
+        if (!expired) await markTranscribeFailed(item.id, "failed");
+        return "transcribe_failed";
       }
       if (await this.cancelledFor(item)) return "auth";
       try {

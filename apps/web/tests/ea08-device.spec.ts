@@ -212,7 +212,11 @@ async function stub(page: Page, state: Backend) {
       state.submits.push({ body, epoch, user });
       // 和服务器一样：别的账号的令牌带着这个团队的 epoch → 409。
       if (user !== USER_ID)
-        return json(route, { error: { code: "MEMBERSHIP_EPOCH_MISMATCH", message: "x" } }, 409);
+        return json(
+          route,
+          { error: { code: "MEMBERSHIP_EPOCH_MISMATCH", message: "x", retryable: false } },
+          409,
+        );
       if (state.submitStatus !== 201)
         return json(
           route,
@@ -220,6 +224,7 @@ async function stub(page: Page, state: Backend) {
             error: {
               code: state.submitStatus === 409 ? "MEMBERSHIP_EPOCH_MISMATCH" : "X",
               message: "x",
+              retryable: false,
             },
           },
           state.submitStatus,

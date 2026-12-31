@@ -242,8 +242,13 @@ function server(bodies: Record<string, unknown> = {}) {
       if (conversation[2] === "transient-transcription")
         return json(route, { status: "succeeded", original_text: "Casa Brisa 的 Marco" });
       if (conversation[2] === "messages") {
-        sent.push({ conversation: conversation[1], body: route.request().postDataJSON() });
-        return json(route, { id: `m${sent.length}` }, 201);
+        const body = route.request().postDataJSON();
+        sent.push({ conversation: conversation[1], body });
+        return json(
+          route,
+          { id: `m${sent.length}`, client_message_id: body.client_message_id },
+          201,
+        );
       }
     }
     const body = known[`${method} ${p}`] ?? known[p];

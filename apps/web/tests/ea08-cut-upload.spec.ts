@@ -7,6 +7,7 @@ import { NOW } from "./support/shell-stub";
  * 上传被网关或代理掐断（EA-CLOUD-06；QA EA-QA-42 实测：慢的上传被网关掐断，浏览器在 HTTP/1.1 上看到 499）。
  * 录音留在手机上、显示“上传失败”、按退避自己再试；到期补传时被掐断也不删除、不进“已删除”清单。
  * 已到期的内容读 /me 被掐断，或转写成功以后提交被掐断，同样不删（PO 2026-12-31）。
+ * 回答不是我们服务器给的（登录页、代理的拒绝页）时也不算传成功、不算拒绝（QA EA-QA-46）。
  * 用 playwright.ea08.config.ts 运行。后端是替身：转写接口先回 499（没有正文，和网关给的一样），之后放行；
  * 录音、IndexedDB 是浏览器真实的。替身立刻回答，不是真的慢上传——真实的掐断见 QA 的证据。
  */
@@ -23,6 +24,9 @@ type Gateway = {
   /** 读 /me、提交文字时替身回的状态码；null 或不给 = 放行。 */
   me?: number | null;
   meCuts?: number;
+  /** 读 /me 一直不回答；`meHung` 是这样挂着的请求数。 */
+  meHangs?: boolean;
+  meHung?: number;
   submit?: number | null;
   submitCuts?: number;
   /** 真的断网时设为 true：`setOffline` 拦不住替身，替身自己把每个请求断开。 */
@@ -44,6 +48,10 @@ async function prepareCut(page: Page, gateway: Gateway) {
       if (p === "/me" && gateway.me) {
         gateway.meCuts = (gateway.meCuts ?? 0) + 1;
         return route.fulfill({ status: gateway.me, body: "" });
+      }
+      if (p === "/me" && gateway.meHangs) {
+        gateway.meHung = (gateway.meHung ?? 0) + 1;
+        return new Promise<void>(() => {});
       }
       if (p === `/conversations/${NOTES}/messages` && method === "POST" && gateway.submit) {
         gateway.submitCuts = (gateway.submitCuts ?? 0) + 1;
@@ -164,6 +172,103 @@ test("已到期的录音补传被掐断（499）：不删除、不进“已删�
   await expect.poll(async () => (await storedItems(page)).length).toBe(0);
   expect(uploads.submits[0].client_message_id).toBe(saved.id);
   expect(uploads.audio).toHaveLength(1);
+  expect(await deletedCount(page)).toBe(0);
+});
+
+test("重新打开时 /me 一直不回答：8 秒后放弃，内容留着，“立即同步”可以点；恢复后传上去只有一条", async ({
+  page,
+}) => {
+  const gateway: Gateway = { cut: 499, transcribes: 0 };
+  const uploads = await prepareCut(page, gateway);
+  await recordAndGetCut(page, gateway);
+  const [saved] = await storedItems(page);
+
+  gateway.cut = null;
+  gateway.meHangs = true;
+  gateway.meHung = 0;
+  await page.reload();
+  // 刷新之后才数：网页自己掐断的请求，浏览器报 requestfailed。
+  let gaveUp = 0;
+  page.on("requestfailed", (request) => {
+    if (request.url().endsWith("/api/v1/me")) gaveUp += 1;
+  });
+  // 引擎读一次，业务请求之前自动读一次（结果由后面的请求共用）。
+  await expect.poll(() => gateway.meHung ?? 0).toBeGreaterThan(1);
+  // 服务器从不回答，只能等网页自己放弃；没有时限的那一个会一直挂着。
+  await expect
+    .poll(() => gaveUp === gateway.meHung, { timeout: 30_000, intervals: [100] })
+    .toBe(true);
+  gateway.meHangs = false;
+  await page.getByRole("button", { name: /1 条未上传/ }).click();
+  const syncNow = syncPanel(page).getByRole("button", { name: "立即同步" });
+  await expect(syncNow).toBeEnabled();
+  expect((await storedItems(page)).map((item) => item.id)).toEqual([saved.id]);
+  expect(uploads.submits).toHaveLength(0);
+
+  await syncNow.click();
+  await expect.poll(() => uploads.submits.length, { timeout: 15_000 }).toBe(1);
+  await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+  expect(uploads.submits[0].client_message_id).toBe(saved.id);
+  expect(await deletedCount(page)).toBe(0);
+});
+
+const PORTAL = "<html><body>Sign in to Wi-Fi</body></html>";
+const page200 = { status: 200, contentType: "text/html", body: PORTAL };
+
+test("提交得到 200 的登录页：不算传成功，内容留在手机上，胶囊不说“已全部上传”；之后同一条自己传上去", async ({
+  page,
+}) => {
+  const portal = { on: true, submits: 0, receipts: 0 };
+  const uploads = await prepare(page, {
+    extra: (route, method, p) => {
+      if (p === "/sync/receipts") portal.receipts += 1;
+      if (!portal.on || method !== "POST" || !p.endsWith("/messages")) return false;
+      portal.submits += 1;
+      return route.fulfill(page200);
+    },
+  });
+  await page.goto("/record");
+  await page.getByRole("button", { name: /打字记录/ }).click();
+  await page.getByLabel("记录内容").fill("Casa Brisa 的 Marco");
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect.poll(() => portal.receipts).toBe(1);
+  await expect
+    .poll(async () => (await storedItems(page)).map((item) => [item.state, item.attempts]))
+    .toEqual([["saved", 1]]);
+  const [saved] = await storedItems(page);
+  await expect(page.getByRole("button", { name: /1 条未上传/ })).toBeVisible();
+  await expect(page.getByText("已全部上传")).toHaveCount(0);
+
+  portal.on = false;
+  await page.clock.setFixedTime(NOW.getTime() + 6_000);
+  await expect.poll(() => uploads.submits.length, { timeout: 15_000 }).toBe(1);
+  await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+  expect(uploads.submits[0].client_message_id).toBe(saved.id);
+  expect(portal.submits).toBe(1);
+  expect(await deletedCount(page)).toBe(0);
+});
+
+test("到期的录音补传得到代理的 403 网页：不删除，“已到期，等待上传”；“立即同步”传上去只有一条", async ({
+  page,
+}) => {
+  const gateway: Gateway = { cut: 499, transcribes: 0 };
+  const uploads = await prepareCut(page, gateway);
+  await recordAndGetCut(page, gateway);
+  const [saved] = await storedItems(page);
+
+  gateway.cut = 403;
+  await page.clock.setFixedTime(NOW.getTime() + 8 * DAY_MS);
+  await page.reload();
+  await expect.poll(() => gateway.transcribes).toBe(2);
+  await expect(page.getByText("已到期，等待上传").first()).toBeVisible();
+  expect(await deletedCount(page)).toBe(0);
+
+  gateway.cut = null;
+  await page.getByRole("button", { name: /1 条未上传/ }).click();
+  await syncPanel(page).getByRole("button", { name: "立即同步" }).click();
+  await expect.poll(() => uploads.submits.length).toBe(1);
+  await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+  expect(uploads.submits[0].client_message_id).toBe(saved.id);
   expect(await deletedCount(page)).toBe(0);
 });
 
