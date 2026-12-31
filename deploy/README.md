@@ -97,6 +97,12 @@ uv run --project backend python scripts/check-data-api-off.py --url https://<项
   - 试了多少次出现 429（同时记下控制台里“Rate Limits”的设置值；Supabase 各页文档写的默认值不一致，以控制台和实测为准）。
   - 429 持续多久：过多长时间才能再提交。
 - [ ] 用真实邮箱各走一遍注册和找回密码，确认收到的邮件里没有链接。
+- [ ] **改密码要求最近登录过（EA-CLOUD-03）**：打开“改密码时要求重新验证”（Supabase 文档 [Require reauthentication when changing password](https://supabase.com/docs/guides/auth/password-security#require-reauthentication-when-changing-password)），和本机的 `supabase/config.toml` 一致：`[auth.email]` 下 `secure_password_change = true`（[CLI 配置文档](https://supabase.com/docs/guides/local-development/cli/config)的 `auth.email.secure_password_change`）。
+  - 作用：会话建立超过 24 小时后改密码，认证服务回 400 `reauthentication_needed`，要先重新验证。页面只在刚输对找回密码验证码之后改密码，那时的会话是新的，所以注册、登录、找回密码的页面流程都不变。
+  - 控制台里这个开关叫什么、在哪一页，没有核对过（文档只说在项目的 Auth 设置里）；设好以后把位置补到这里。
+  - 云端没法把会话拨到 24 小时以前，所以这一项在云端只能核对开关本身；行为由 `backend/tests/test_password_reset_sessions.py` 在本机栈上守住。
+- 重设密码后，这个账号在别的设备上的会话立刻失效（下一个请求 401，刷新失败），那些设备要重新登录。这是认证服务自己做的，不需要配置；同一个测试文件守住（本机栈 GoTrue v2.196.0 实测，云端版本可能不同，没有验证）。
+- 本机栈：合并 EA-CLOUD-03（`supabase/config.toml` 的 `secure_password_change = true`）之后，正在运行的本地服务必须先停止再启动，新的认证设置才会生效（不停止、只再启动一次不够），数据不会丢：在项目根目录执行 `npm.cmd run infra:stop` 再运行 `scripts/start-infra.ps1`，或者直接运行 `scripts/start-infra.ps1 -Restart`。
 
 **删除用户**（EA-CLOUD-05，[ADR 0014](../docs/adr/0014-团队数据空间与成员权限.md)“删除用户”）：有人要求删除账号时用 `scripts/delete-user.py`。**不要**在 Supabase 管理后台删除用户，不要改外键，也不要在生产库上手工执行 SQL。曾经加入过团队的用户在管理后台直接删除会报外键错误（`team_members_user_id_fkey`），这是有意的：外键阻止绕过删除流程。脚本只在本机测试栈上验证过（认证服务 gotrue v2.196.0），还没有在云端项目上运行过；第一次在云端运行之前，先用一个测试账号完整走一遍（预览、执行、核对），把输出发回开发和架构师；没问题再处理真实用户。
 
