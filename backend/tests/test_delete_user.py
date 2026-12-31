@@ -186,6 +186,17 @@ def test_unsafe_configuration_is_refused_without_showing_values(changes):
     assert FAKE_KEY not in message and "p%40ss" not in message and "pw@" not in message
 
 
+@pytest.mark.parametrize("value", [f"reference={OTHER_REF}", "-c session_replication_role=replica"])
+def test_pgoptions_is_refused_like_options_in_the_connection_string(value, monkeypatch, capsys):
+    """libpq 把 PGOPTIONS 原样发给服务器；它和 ``?options=`` 一样要在连接之前拒绝。"""
+    for name, setting in environment(PGOPTIONS=value).items():
+        monkeypatch.setenv(name, setting)
+    argv = ["--user-id", USER, "--email", "a@b.c"]
+    assert delete_user.main(argv) == delete_user.EXIT_USAGE
+    output = capsys.readouterr()
+    assert "PGOPTIONS" in output.err and value not in output.out + output.err
+
+
 @pytest.mark.parametrize("url", ["http://127.0.0.1:55821", "http://[::1]:55821"])
 def test_plain_http_is_allowed_for_loopback_only(url):
     config = environment(SUPABASE_URL=url, MIGRATION_DATABASE_URL=LOOPBACK_DSN)

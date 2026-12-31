@@ -100,8 +100,9 @@ from app.shared.infrastructure.role_check import EXPECTED_SCHEMA_REVISION  # noq
 ENV_DATABASE = "MIGRATION_DATABASE_URL"
 ENV_SUPABASE_URL = "SUPABASE_URL"
 ENV_KEY = "SUPABASE_SERVICE_ROLE_KEY"
-#: libpq 会用这些变量改写或补充连接串里已经写明的目标；设置了就拒绝运行。
-PG_REFUSED_ENV = ("PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE")
+#: libpq 会用这些变量改写或补充连接串里已经写明的目标；设置了就拒绝运行。``PGOPTIONS`` 等于连接串里
+#: 的 ``?options=``，原样发给服务器：能带 ``reference=<另一个项目>`` 或 ``session_replication_role``。
+PG_REFUSED_ENV = ("PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS")
 #: 只认字面的回环地址；``localhost`` 要经过名称解析，不算（和 ``scripts/local_stack.py`` 相同）。
 LOOPBACK_HOSTS = ("127.0.0.1", "::1")
 #: 连接串里允许的查询参数。别的一律拒绝：``host``、``service``、``options`` 等能把连接带到
@@ -152,7 +153,9 @@ def read_config(environ: dict[str, str]) -> Config:
     """
     for name in PG_REFUSED_ENV:
         if environ.get(name):
-            raise UsageError(f"环境变量 {name} 已设置，它会改变数据库连接的目标；先取消它再运行。")
+            raise UsageError(
+                f"环境变量 {name} 已设置，它会改变数据库连接的目标或会话设置；先取消它再运行。"
+            )
     values = {
         name: environ.get(name, "").strip() for name in (ENV_DATABASE, ENV_SUPABASE_URL, ENV_KEY)
     }
