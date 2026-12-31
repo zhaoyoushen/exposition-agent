@@ -161,7 +161,7 @@ export function SyncPanel() {
         title={rows.length ? `还有 ${rows.length} 条在这台手机上` : "这台手机上的内容都已上传"}
         description={
           rows.length
-            ? "上传成功后会自动从手机删除。没上传的最多保留 7 天，到期自动删除。"
+            ? "上传成功后会自动从手机删除。没上传的最多保留 30 天，到期自动删除。"
             : undefined
         }
       >

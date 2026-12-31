@@ -2,7 +2,7 @@
  * 同步和到期（技术提案 §4、§5；ea08c、ea08d、ea08e；架构师 Q12、Q16）。
  *
  * `SyncEngine.run()` 一轮做这些事，前提是有登录会话，且只处理**当前账号**的内容：
- * 1. 读 `/me`（拿当前 epoch 和团队；读到的数据去向交给 `onAccount`）。失败 → 这轮不上传；被掐断或暂时失败时到期内容原样留着；
+ * 1. 读 `/me`（拿当前 epoch 和团队；读到的数据去向交给 `onAccount`）。失败 → 这轮不上传，到期内容原样留着；
  * 2. 补查“可能已发出”的：`maybe_sent` 的内容每 200 个一批查回执，查到已入库就按成功删除；
  * 3. 比较 epoch：存下时的 epoch 和现在不同 → 标“无法上传”，不发上传请求；
  * 4. 到期的内容（满 7×24 小时）：本次打开每条只试一次补传（ea08d 第 7 点 + ea08e 更正）；
@@ -170,18 +170,6 @@ export function classify(error: unknown): Classified {
     return "blocked";
   if (status === 404) return "not_found";
   return "rejected";
-}
-
-/**
- * 读 `/me` 失败时，是不是“这台手机没网，或者登录过期”：浏览器明说离线（`navigator.onLine` 为 false）又没有
- * 回应，或者 401。只有这时到期内容按提案 5.2 第 2 步删除（ea08d 验收 9、R1）。
- * 有网而没有回应、超时、408、499、5xx 都不算：请求被掐断不是删除内容的理由（PO 2026-12-31）。
- */
-function offlineOrSignedOut(error: unknown): boolean {
-  const kind = classify(error);
-  if (kind === "auth") return true;
-  const status = (error as Partial<SyncError> | null)?.status ?? 0;
-  return status === 0 && typeof navigator !== "undefined" && navigator.onLine === false;
 }
 
 function errorCode(error: unknown): string {
@@ -388,18 +376,16 @@ export class SyncEngine {
     // 还在等 429 的时间：什么都不发（到期的内容也不动，最多晚 10 分钟处理）。
     if (this.isLimited(owner)) return restoreFailedRetries(owner);
     let me: MeInfo | null = null;
-    let offline = false;
     try {
       me = await this.api.me(owner);
     } catch (error) {
       // 账号换了（别的标签页换成别人登录，ACCOUNT_CHANGED）：这一轮结束，什么都不删、不标；
       // 到期内容按提案 5.1 第 2 行由到期检查（`runExpiry`，在 B 的页面上）处理。
-      // 其他失败 me = null，这一轮不上传。没网或令牌过期读不到会话：到期内容按提案 5.2 第 2 步删除
-      // （R1，架构师 2026-12-23）；被掐断或暂时失败：到期内容原样留着，下一轮再定（EA-CLOUD-06）。
+      // 其他失败（没网、令牌过期读不到会话、被掐断、5xx）me = null：这一轮不上传，到期内容也不删——
+      // 读不到 `/me` 说明不了服务器收不收它（PO 2026-12-31，取代 R1；提案 5.2 第 2 步）。
       if ((error as Partial<SyncError> | null)?.code === "ACCOUNT_CHANGED") return;
-      // 429 不是“没网”：不能走下面的到期处理，否则到期的内容会被直接删除。
+      // 429：记下这个账号要等多久，这一轮结束。
       if (classify(error) === "limited") return this.limit(owner, error);
-      offline = offlineOrSignedOut(error);
     }
     if (me && me.userId !== owner) return; // 账号刚换过：这一轮作废。
     if (me) {
@@ -408,7 +394,7 @@ export class SyncEngine {
       if (!(await this.reconcileReceipts(owner))) return;
       await this.compareEpochs(owner, me);
     }
-    await this.handleExpired(owner, me, manual, offline);
+    await this.handleExpired(owner, me, manual);
     if (!me || this.isLimited(owner)) return;
     const items = await listItems(owner);
     for (const item of items) {
@@ -463,18 +449,12 @@ export class SyncEngine {
   /**
    * 第 4 步：本账号到期（满 7 天、未满 30 天）的内容（ea08d 第 7 点、ea08e 更正）：
    * - 无法上传的：不补传，直接删除并记清单；
-   * - 没网，或登录过期读不到会话（`offline`）：直接删除并记清单；
-   * - `/me` 被掐断或暂时失败：这一轮跳过，不删，也不算试过——还没有轮到它上传，下一轮再定；
+   * - `/me` 读不到（没网、登录过期、被掐断、暂时失败）：这一轮跳过，不删，也不算试过，下一轮再定；
    * - 否则本次打开只试一次补传：成功按成功；明确被拒删除；没有明确结果查回执，查到按成功，
    *   其余（没入库，或查询本身没结果）→ 这次不删，标“已到期，等待上传”，下次打开重走。
-   * 掐断和暂时失败永远不是删除的理由（PO 2026-12-31，EA-CLOUD-06）；30 天硬上限在 `runExpiry`，照旧。
+   * 没网、掐断和暂时失败永远不是删除的理由（PO 2026-12-31，EA-CLOUD-06）；30 天硬上限在 `runExpiry`，照旧。
    */
-  private async handleExpired(
-    owner: string,
-    me: MeInfo | null,
-    manual: boolean,
-    offline: boolean,
-  ): Promise<void> {
+  private async handleExpired(owner: string, me: MeInfo | null, manual: boolean): Promise<void> {
     const now = this.now();
     const expired = (await listItems(owner)).filter(
       (item) => now >= deleteAt(item) && now < hardLimitAt(item) && item.state !== "recording",
@@ -485,10 +465,7 @@ export class SyncEngine {
         await deleteToList(item.id, "unuploadable_expired", this.now());
         continue;
       }
-      if (!me) {
-        if (offline) await deleteToList(item.id, "expired", this.now());
-        continue;
-      }
+      if (!me) continue;
       const again = manual && item.expiry === "waiting";
       if (this.triedThisOpen.has(item.id) && !again) continue;
       this.triedThisOpen.add(item.id);

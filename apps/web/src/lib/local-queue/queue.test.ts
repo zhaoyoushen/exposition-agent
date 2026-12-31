@@ -459,14 +459,22 @@ describe("到期（ea08d 验收 7–15，ea08e，30 天）", () => {
     expect(await listDeleted(ALICE, T0 + 8 * DAY_MS)).toEqual([]);
   });
 
-  it("到期没网：直接删除并记清单", async () => {
-    await saveText(context(), "x", T0);
+  it("到期没网：不删，不进清单；连上以后补传", async () => {
+    const item = await saveText(context(), "x", T0);
     const api = new FakeApi();
+    const ok = api.meInfo;
     goOffline();
     api.meInfo = { status: 0 };
-    await engine(api, { now: T0 + 7 * DAY_MS }).run();
+    const sync = engine(api, { now: T0 + 7 * DAY_MS });
+    await sync.run();
+    expect(await getItem(item.id)).toEqual(item);
+    expect(await listDeleted(ALICE, T0 + 7 * DAY_MS)).toEqual([]);
+    vi.unstubAllGlobals();
+    api.meInfo = ok;
+    await sync.run();
+    expect([...api.stored.keys()]).toEqual([item.id]);
     expect(await listItems(ALICE)).toEqual([]);
-    expect((await listDeleted(ALICE, T0 + 7 * DAY_MS)).map((e) => e.reason)).toEqual(["expired"]);
+    expect(await listDeleted(ALICE, T0 + 7 * DAY_MS)).toEqual([]);
   });
 
   it("到期补传没有明确结果、回执查到：按成功，不进清单", async () => {
@@ -845,35 +853,54 @@ describe("两个标签页换账号（D1）", () => {
     expect(await listDeleted(ALICE, later)).toEqual([]);
   });
 
-  it("真的没网（/me 读不到、会话还是 A）：到期内容照旧删除并记清单", async () => {
+  it("真的没网（/me 读不到、会话还是 A）：到期内容不删，满 30 天才删除并记清单", async () => {
     const item = await saveText(context(), "A 的到期内容", T0);
     const api = new TwoTabApi();
     goOffline();
     api.meInfo = { status: 0, code: "NETWORK" };
-    const later = T0 + 7 * DAY_MS + 3600_000;
-    await new SyncEngine({
+    const clock = { now: T0 + 7 * DAY_MS + 3600_000 };
+    const sync = new SyncEngine({
       api,
       sessionUser: () => ALICE,
       currentAccount: async () => api.account,
-      now: () => later,
-    }).run();
+      now: () => clock.now,
+    });
+    await sync.run();
+    clock.now = T0 + 30 * DAY_MS - 1;
+    await sync.runExpiry();
+    await sync.run();
+    expect(await getItem(item.id)).toEqual(item);
+    expect(await listDeleted(ALICE, clock.now)).toEqual([]);
+    clock.now = T0 + 30 * DAY_MS;
+    await sync.runExpiry();
     expect(await getItem(item.id)).toBeNull();
-    expect((await listDeleted(ALICE, later)).map((entry) => entry.reason)).toEqual(["expired"]);
+    expect((await listDeleted(ALICE, clock.now)).map((entry) => entry.reason)).toEqual([
+      "hard_limit",
+    ]);
   });
 
-  it("R1：离线满 7 天、令牌也过期（读不到会话，/me 401）：到期内容照提案 5.2 第 2 步删除并记 expired", async () => {
+  it("离线满 7 天、令牌也过期（读不到会话，/me 401）：到期内容不删，重新登录后补传（取代 R1）", async () => {
     const item = await saveText(context(), "A 的到期内容", T0);
     const api = new FakeApi();
+    const ok = api.meInfo;
     api.meInfo = { status: 401 };
     const later = T0 + 7 * DAY_MS + 3600_000;
-    await new SyncEngine({
+    let account: string | null = null;
+    const sync = new SyncEngine({
       api,
       sessionUser: () => ALICE,
-      currentAccount: async () => null,
+      currentAccount: async () => account,
       now: () => later,
-    }).run();
-    expect(await getItem(item.id)).toBeNull();
-    expect((await listDeleted(ALICE, later)).map((entry) => entry.reason)).toEqual(["expired"]);
+    });
+    await sync.run();
+    expect(await getItem(item.id)).toEqual(item);
+    expect(await listDeleted(ALICE, later)).toEqual([]);
+    account = ALICE;
+    api.meInfo = ok;
+    await sync.run();
+    expect([...api.stored.keys()]).toEqual([item.id]);
+    expect(await listItems(ALICE)).toEqual([]);
+    expect(await listDeleted(ALICE, later)).toEqual([]);
   });
 
   it("随手记会话 id 的回答到达时账号已经换了：不缓存、不上传，内容原样", async () => {

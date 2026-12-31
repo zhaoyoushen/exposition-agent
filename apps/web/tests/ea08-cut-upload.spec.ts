@@ -1,3 +1,4 @@
+import path from "node:path";
 import { expect, test, type Page } from "./support/test";
 import { prepare, RECORDED_MS, startRecording, storedItems } from "./support/write-failed";
 import { NOW } from "./support/shell-stub";
@@ -24,12 +25,22 @@ type Gateway = {
   meCuts?: number;
   submit?: number | null;
   submitCuts?: number;
+  /** 真的断网时设为 true：`setOffline` 拦不住替身，替身自己把每个请求断开。 */
+  offline?: boolean;
+  /** 断网期间断开了几次读 /me。 */
+  offlineMe?: number;
+  /** 转写请求先不回答，等它完成（截补传横幅用）。 */
+  hold?: Promise<void>;
 };
 
 /** 替身后端；`gateway.cut` 是状态码时，转写请求得到这个状态、没有正文。 */
 async function prepareCut(page: Page, gateway: Gateway) {
   return prepare(page, {
     extra: (route, method, p) => {
+      if (gateway.offline) {
+        if (p === "/me") gateway.offlineMe = (gateway.offlineMe ?? 0) + 1;
+        return route.abort("internetdisconnected");
+      }
       if (p === "/me" && gateway.me) {
         gateway.meCuts = (gateway.meCuts ?? 0) + 1;
         return route.fulfill({ status: gateway.me, body: "" });
@@ -40,6 +51,7 @@ async function prepareCut(page: Page, gateway: Gateway) {
       }
       if (p !== `/conversations/${NOTES}/transient-transcription`) return false;
       gateway.transcribes += 1;
+      if (gateway.hold) return gateway.hold.then(() => route.fulfill({ status: 499, body: "" }));
       if (gateway.cut === null) return false;
       return route.fulfill({ status: gateway.cut, body: "" });
     },
@@ -223,3 +235,74 @@ for (const status of [499, 503]) {
     expect(await deletedCount(page)).toBe(0);
   });
 }
+
+test("真的断网满 7 天：不删除，“已到期，等待上传”；连上以后自己传上去，只有一条", async ({
+  page,
+}) => {
+  const gateway: Gateway = { cut: 499, transcribes: 0 };
+  const uploads = await prepareCut(page, gateway);
+  await recordAndGetCut(page, gateway);
+  const [saved] = await storedItems(page);
+
+  gateway.cut = null;
+  gateway.offline = true;
+  await page.context().setOffline(true);
+  expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+  await page.clock.setFixedTime(NOW.getTime() + 8 * DAY_MS);
+  // 回到前台会跑一轮；读 /me 发不出去。
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => gateway.offlineMe ?? 0).toBeGreaterThan(0);
+  await page.waitForTimeout(1_000);
+  expect(await deletedCount(page)).toBe(0);
+  await expect(page.getByText("已到期，等待上传").first()).toBeVisible({ timeout: 35_000 });
+  expect((await storedItems(page)).map((item) => item.id)).toEqual([saved.id]);
+  expect(await deletedCount(page)).toBe(0);
+
+  gateway.offline = false;
+  await page.context().setOffline(false); // 浏览器自己发出 online 事件
+  await expect.poll(() => uploads.submits.length).toBe(1);
+  await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+  expect(uploads.submits[0].client_message_id).toBe(saved.id);
+  expect(await deletedCount(page)).toBe(0);
+});
+
+const SHOT_DIR = path.resolve(__dirname, "../../../docs/ux/screenshots/ea-cloud-06");
+
+/** 设 SHELL_SCREENSHOTS=1 时写截图；平时什么都不做。 */
+async function shoot(page: Page, name: string) {
+  if (!process.env.SHELL_SCREENSHOTS) return;
+  for (const viewport of [
+    { width: 360, height: 640 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.waitForTimeout(300);
+    await page.screenshot({
+      path: path.join(SHOT_DIR, `${name}-${viewport.width}x${viewport.height}.png`),
+    });
+  }
+}
+
+test("补传横幅和同步面板的说明按新规则写（Designer 定稿）", async ({ page }) => {
+  const gateway: Gateway = { cut: 499, transcribes: 0 };
+  await prepareCut(page, gateway);
+  await recordAndGetCut(page, gateway);
+
+  let release = () => {};
+  gateway.hold = new Promise((resolve) => (release = resolve));
+  await page.clock.setFixedTime(NOW.getTime() + 8 * DAY_MS);
+  await page.reload();
+  await expect(page.getByText("1 条内容已到期，正在试着上传")).toBeVisible();
+  await expect(
+    page.getByText("没传上的先留着，稍后再试；服务器明确不收的会被删除。"),
+  ).toBeVisible();
+  await shoot(page, "01-catch-up-banner");
+
+  release();
+  await expect(page.getByText("已到期，等待上传").first()).toBeVisible();
+  await page.getByRole("button", { name: /1 条未上传/ }).click();
+  await expect(
+    syncPanel(page).getByText("上传成功后会自动从手机删除。没上传的最多保留 30 天，到期自动删除。"),
+  ).toBeVisible();
+  await shoot(page, "02-sync-panel");
+});
