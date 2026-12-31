@@ -114,8 +114,11 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # QA EA-QA-43 之后 tests/test_db_timeouts.py 再加 5 个：/ready 反复遇到不回应的数据库时位置都还回连接池
 # 1 个，等数据库时被取消（探测、新连接、语句、COMMIT）4 个，231 → 236；
 # 再加 1 个：事务空闲太久时服务器断开连接、放开锁，236 → 237。
+# EA-CLOUD-07 删除用户脚本的上限再加 7 个 tests/test_delete_user.py：等别人的锁、删团队删到一半、
+# 数据库不回应、提交没有回音（原有用例多一种情况）、删完之后核对时超时、Ctrl+C、每个事务的服务器上限，
+# 237 → 244。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 237
+MIN_DB_TESTS = 244
 
 
 # 测试栈在一个端口段里实际用到的端口（supabase/config.toml 里 543xx 的末两位）。

@@ -40,6 +40,10 @@ FACTORY = SOURCE / "app/shared/infrastructure/outbound.py"
 #: 不在 backend/src 里、但会带着密钥对外发请求的运维脚本；和 backend/src 用同一套检查。
 OPS_SCRIPTS = (ROOT / "scripts/delete-user.py",)
 
+#: 只有运维脚本能多导入的包。psycopg 只连数据库，不发 HTTP 请求，也不读代理变量；
+#: 删除脚本直接用它给每次等待加上限（EA-CLOUD-07），应用代码仍然只经过 SQLAlchemy。
+OPS_ONLY_IMPORTS = {"psycopg"}
+
 HTTPX_BUILDERS = {
     *("Client", "AsyncClient", "HTTPTransport", "AsyncHTTPTransport"),
     *("get", "post", "put", "patch", "delete", "head", "options", "request", "stream"),
@@ -187,7 +191,8 @@ def test_ops_scripts_use_the_factory_and_reviewed_packages(path):
     source = path.read_text(encoding="utf-8")
     relative = path.relative_to(ROOT).as_posix()
     assert problems(source) == []
-    assert import_problems(source, relative) == []
+    ops_only = [line for line, name in third_party_imports(source) if name in OPS_ONLY_IMPORTS]
+    assert [p for p in import_problems(source, relative) if p[0] not in ops_only] == []
     imported = {
         (node.module, alias.name)
         for node in ast.walk(ast.parse(source))

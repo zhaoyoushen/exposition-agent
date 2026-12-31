@@ -23,6 +23,7 @@ import importlib.util
 import json
 import os
 import select
+import signal
 import socket
 import socketserver
 import subprocess
@@ -43,6 +44,7 @@ from fastapi.testclient import TestClient
 from local_stack import connect_local, local_http_client, require_local_dsn, require_local_url
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
+from tcp_forwarder import Forwarder
 from team_support import Api, World, admin_url, as_admin, runtime_url, stack_status
 from test_lead_contracts import sample_fields
 from test_team_structure import alembic_upgrade, load_migration, stamp
@@ -189,7 +191,11 @@ def test_unsafe_configuration_is_refused_without_showing_values(changes):
 @pytest.mark.parametrize("value", [f"reference={OTHER_REF}", "-c session_replication_role=replica"])
 def test_pgoptions_is_refused_like_options_in_the_connection_string(value, monkeypatch, capsys):
     """libpq 把 PGOPTIONS 原样发给服务器；它和 ``?options=`` 一样要在连接之前拒绝。"""
-    for name, setting in environment(PGOPTIONS=value).items():
+    # 地址都是本机的关闭端口：就算这道检查被拿掉，脚本也不会去查或连接外面的主机。
+    local = environment(
+        MIGRATION_DATABASE_URL=dsn_with(port="1"), SUPABASE_URL="http://127.0.0.1:1"
+    )
+    for name, setting in {**local, "PGOPTIONS": value}.items():
         monkeypatch.setenv(name, setting)
     argv = ["--user-id", USER, "--email", "a@b.c"]
     assert delete_user.main(argv) == delete_user.EXIT_USAGE
@@ -361,6 +367,60 @@ def test_unexpected_errors_show_only_their_type(monkeypatch, capsys):
     assert output.err == "出错（RuntimeError）。什么都没改。\n" and output.out == ""
 
 
+@pytest.mark.parametrize(
+    ("query", "seconds"),
+    [("", 5), ("?connect_timeout=12", 12), ("?connect_timeout=0", 5), ("?connect_timeout=900", 60)],
+)
+def test_connecting_always_has_a_limit(query, seconds):
+    """连接串可以把建连上限调大（最多 60 秒），但不能取消它（libpq 里 0 是一直等）。"""
+    assert delete_user.connect_limit(make_url(dsn_with(query=query))) == seconds
+
+
+def test_database_that_never_answers_the_connection_is_reported(monkeypatch, capsys):
+    """端口接受连接但不说话：到上限就停，说明是哪一步、什么都没改、可以重跑。不需要真实数据库。"""
+    monkeypatch.setattr(delete_user, "CONNECT_SECONDS", 0.5)
+    with Forwarder(mode="blackhole") as silent, silent.cut_after(10):
+        local = environment(
+            MIGRATION_DATABASE_URL=dsn_with(port=silent.port), SUPABASE_URL="http://127.0.0.1:1"
+        )
+        for name, setting in local.items():
+            monkeypatch.setenv(name, setting)
+        started = time.monotonic()
+        code = delete_user.main(["--user-id", USER, "--email", "a@b.c"])
+        waited = time.monotonic() - started
+    assert code == delete_user.EXIT_INCOMPLETE and waited < 5
+    output = capsys.readouterr()
+    assert "超时" in output.err and "连接数据库" in output.err
+    assert "什么都没改" in output.err and "原样再运行一次" in output.err
+    assert not [mark for mark in LEAK_MARKS if mark in output.err] and output.out == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows 不能只给一个子进程发 Ctrl+C")
+def test_ctrl_c_at_the_prompt_stops_at_once():
+    """停在确认提示时按 Ctrl+C：不用再按回车就结束。
+
+    asyncio 接管了 SIGINT（只取消任务，等下一个 await），而读标准输入是同步的，所以要单独处理。
+    """
+    code = (
+        "import asyncio, runpy, sys\n"
+        "script = runpy.run_path(sys.argv[1])\n"
+        "async def ask(): script['confirm']('prompt:')\n"
+        "try: asyncio.run(ask())\n"
+        "except KeyboardInterrupt: sys.exit(7)\n"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", code, str(SCRIPT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    )
+    try:
+        assert process.stdout.read(7) == b"prompt:"
+        time.sleep(0.2)
+        process.send_signal(signal.SIGINT)
+        assert process.wait(10) == 7
+    finally:
+        process.kill()
+        process.communicate()
+
+
 def test_names_are_shown_on_one_line_and_the_escape_is_reversible():
     assert delete_user.visible("法兰克福 团队 (A-1)") == "法兰克福 团队 (A-1)"
     assert delete_user.visible("甲\n会删团队：否") == "甲\\n会删团队：否"
@@ -470,6 +530,36 @@ def serving(server):
         server.server_close()
 
 
+#: 在子进程里加载脚本、改短上限再运行；``stop`` 文件出现时给自己发 Ctrl+C。
+#: Windows 不能只给一个子进程发 Ctrl+C，所以由子进程自己模拟：Python 的 SIGINT 处理程序是同一个。
+DRIVER = """
+import _thread, importlib.util, json, logging, os, pathlib, signal, sys, threading, time
+script, limits, stop, *argv = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("delete_user", script)
+module = importlib.util.module_from_spec(spec)
+sys.modules["delete_user"] = module
+spec.loader.exec_module(module)
+for name, value in json.loads(limits).items():
+    assert hasattr(module, name), name
+    setattr(module, name, value)
+def interrupt():
+    while not pathlib.Path(stop).exists():
+        time.sleep(0.05)
+    if os.name == "nt":
+        _thread.interrupt_main()
+    else:
+        os.kill(os.getpid(), signal.SIGINT)
+if stop:
+    threading.Thread(target=interrupt, daemon=True).start()
+logging.disable()
+sys.exit(module.main(argv))
+"""
+
+
+def driver(stop: Path | str = "", **limits) -> tuple[str, ...]:
+    return ("-c", DRIVER, str(SCRIPT), json.dumps(limits), str(stop))
+
+
 class Env:
     """一个测试用的全部东西：团队数据、接口客户端、假代理，以及运行脚本的方法。"""
 
@@ -504,8 +594,17 @@ class Env:
             seen += char
         return seen
 
-    def start(self, user: dict, *flags: str, email: str | None = None, **env):
+    def start(
+        self,
+        user: dict,
+        *flags: str,
+        email: str | None = None,
+        program: tuple[str, ...] = (str(SCRIPT),),
+        **env,
+    ):
         """启动脚本，不等它结束；``env`` 里值为 None 的变量从环境里去掉。
+
+        ``program`` 平常就是脚本本身；要改短上限或模拟 Ctrl+C 时用 ``driver(...)``。
 
         启动之前核对数据库和 Auth 地址都是本机回环地址：这个测试会真的删除账号。
         """
@@ -526,7 +625,7 @@ class Env:
         return subprocess.Popen(
             [
                 sys.executable,
-                str(SCRIPT),
+                *program,
                 "--user-id",
                 user["id"],
                 "--email",
@@ -927,6 +1026,31 @@ def test_sole_member_team_is_deleted_only_after_typing_the_team_name(env):
     # 核对确实在看：拿一个还在的团队去问，会说没通过。
     wrong = env.run(b1, "--verify", "--deleted-team-id", a1["team_id"])
     assert wrong.returncode == delete_user.EXIT_INCOMPLETE and "未通过" in wrong.stdout
+
+
+@contextmanager
+def holding(env: Env, sql: str, *params):
+    """另一条连接执行 ``sql`` 后不提交，一直拿着锁；离开代码块或 ``rollback()`` 时放开。"""
+    holder = connect_local(admin_url(env.settings))
+    try:
+        holder.execute(sql, list(params))
+        yield holder
+    finally:
+        holder.close()
+
+
+def wait_for_lock(env: Env, process, query: str) -> None:
+    """等到脚本里 ``query`` 这样的语句停在锁上；脚本先结束了就失败。"""
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline and process.poll() is None:
+        if env.one(
+            "SELECT count(*) AS n FROM pg_stat_activity "
+            "WHERE wait_event_type = 'Lock' AND query LIKE %s",
+            query,
+        )["n"]:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"脚本没有停在锁上：{query}")
 
 
 def wait_for_team_lock(env: Env, running) -> None:
@@ -1356,17 +1480,24 @@ class LostCommitReply(socketserver.BaseRequestHandler):
                     if b"COMMIT" in data:
                         database.recv(65536)  # 数据库的回复：提交已经完成
                         self.server.lost += 1
+                        if self.server.silent:
+                            self.request.recv(65536)  # 不断开、不回应，等到脚本自己放弃
                         return
 
 
 @integration
-def test_lost_commit_reply_is_reported_as_uncertain_and_rerun_completes(env):
-    """提交成功但回复丢了：不能说“已回滚”，要说结果不确定；原样重跑补完账号那一步。"""
+@pytest.mark.parametrize("silent", [False, True], ids=["closed", "silent"])
+def test_lost_commit_reply_is_reported_as_uncertain_and_rerun_completes(env, silent):
+    """提交成功但回复丢了：不能说“已回滚”，要说结果不确定；原样重跑补完账号那一步。
+
+    两种丢法：连接断开；连接还在但一直没有回音（要靠客户端的上限结束，EA-CLOUD-07）。
+    """
     a1, a3 = env.world.a1, env.world.a3
     data = seed_member_data(env, a3, a1)
     url = make_url(env.settings.migration_database_url.get_secret_value())
     proxy = socketserver.ThreadingTCPServer(("127.0.0.1", 0), LostCommitReply)
     proxy.daemon_threads, proxy.upstream, proxy.lost = True, (url.host, url.port), 0
+    proxy.silent = silent
     through = url.set(port=proxy.server_address[1]).render_as_string(hide_password=False)
     with serving(proxy):
         lost = env.run(a3, "--execute", stdin=a3["email"] + "\n", MIGRATION_DATABASE_URL=through)
@@ -1438,3 +1569,225 @@ def test_invite_link_survives_its_creator_being_removed_or_deleted(env):
     works(by_deleted)
     api("POST", "/team/invite", a1, status=201)
     works(by_deleted, 404)
+
+
+# ---------------------------------------------------------------- 集成测试：数据库不回应
+
+
+def assert_timed_out(result, step: str) -> None:
+    """超时的输出：退出码 1，写明哪一步、什么都没改、可以重跑，没有说已经提交。"""
+    output = result.stdout + result.stderr
+    assert result.returncode == delete_user.EXIT_INCOMPLETE, output
+    assert result.stderr.startswith("超时：") and step in result.stderr, output
+    assert "什么都没改" in result.stderr and "原样再运行一次" in result.stderr, output
+    assert "数据库部分已提交" not in output and "Traceback" not in output, output
+
+
+@integration
+def test_lock_held_by_someone_else_stops_the_script_and_rerun_succeeds(env):
+    """别的连接一直拿着锁，用脚本真正的上限：预览 5 秒、等团队的锁 15 秒后停下，什么都没改。"""
+    a1, a3 = env.world.a1, env.world.a3
+    seed_member_data(env, a3, a1)
+    before = env.snapshot()
+    typed = a3["email"] + "\n"
+    with holding(env, "LOCK TABLE app.profiles IN ACCESS EXCLUSIVE MODE"):
+        started = time.monotonic()
+        preview = env.run(a3)
+        waited = time.monotonic() - started
+    assert_timed_out(preview, "读取预览")
+    assert "SQLSTATE 57014" in preview.stderr and 5 <= waited < 12
+    with holding(env, "SELECT 1 FROM app.teams WHERE id = %s FOR UPDATE", a1["team_id"]):
+        started = time.monotonic()
+        result = env.run(a3, "--execute", stdin=typed)
+        waited = time.monotonic() - started
+        assert env.snapshot() == before
+    assert_timed_out(result, "锁住团队和成员")
+    assert "SQLSTATE 55P03" in result.stderr and 15 <= waited < 22
+    assert env.snapshot() == before
+    again = env.run(a3, "--execute", stdin=typed)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert_deleted(env, a3)
+
+
+@integration
+def test_timeout_while_deleting_a_team_rolls_everything_back(env):
+    """删团队删到一半等在一个客户的锁上：到上限停下，整个团队一行不少；重跑成功。"""
+    b1 = env.world.b1
+    lead = seed_member_data(env, b1, b1)["lead"]
+    before = env.snapshot()
+    typed = f"{b1['email']}\n{env.api('GET', '/me', b1)['team']['name']}\n"
+    short = driver(LOCK_SECONDS=1)
+    with holding(env, "SELECT 1 FROM app.leads WHERE id = %s FOR UPDATE", lead["id"]):
+        process = env.start(b1, "--execute", program=short)
+        result = env.finish(process, typed)
+    assert_timed_out(result, "删除整个团队")
+    assert env.snapshot() == before
+    again = env.run(b1, "--execute", stdin=typed)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert_deleted(env, b1)
+
+
+@integration
+def test_database_that_goes_silent_stops_the_script_and_changes_nothing(env):
+    """连接没断但再也没有回音，服务器的上限传不过来：靠客户端的上限停下（QA EA-QA-48 F1）。
+
+    两个时刻：能登录、第一条语句就没有回音；事务已经开始、等到锁之后没有回音。
+    """
+    a1, a3 = env.world.a1, env.world.a3
+    seed_member_data(env, a3, a1)
+    before = env.snapshot()
+    url = make_url(env.settings.migration_database_url.get_secret_value())
+    short = driver(STATEMENT_SECONDS=1, LOCK_SECONDS=2, CLIENT_MARGIN_SECONDS=1)
+
+    def through(forwarder: Forwarder) -> dict:
+        address = url.set(port=forwarder.port).render_as_string(hide_password=False)
+        return {"program": short, "MIGRATION_DATABASE_URL": address}
+
+    with Forwarder((url.host, url.port), "login_silent") as silent, silent.cut_after(20):
+        started = time.monotonic()
+        result = env.finish(env.start(a3, **through(silent)))
+        assert time.monotonic() - started < 12
+    assert_timed_out(result, "连接数据库")
+
+    with (
+        Forwarder((url.host, url.port)) as forwarder,
+        forwarder.cut_after(40),
+        holding(env, "SELECT 1 FROM app.teams WHERE id = %s FOR UPDATE", a1["team_id"]) as holder,
+    ):
+        process = env.start(a3, "--execute", **through(forwarder))
+        process.stdin.write(a3["email"] + "\n")
+        process.stdin.flush()
+        wait_for_lock(env, process, "%FROM app.teams WHERE id =%FOR NO KEY UPDATE%")
+        forwarder.mode = "freeze"
+        holder.rollback()  # 脚本拿到了锁，但收不到回音
+        started = time.monotonic()
+        result = env.finish(process)
+        assert time.monotonic() - started < 12
+    assert_timed_out(result, "锁住团队和成员")
+    assert env.snapshot() == before
+    again = env.run(a3, "--execute", stdin=a3["email"] + "\n")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert_deleted(env, a3)
+
+
+class SilenceAfterDelete(FailingAuth):
+    """账号照常软删除，然后让数据库不再回应：造出“删完了，核对时超时”。"""
+
+    def do_DELETE(self):  # noqa: N802
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        names = ("apikey", "Authorization", "Content-Type")
+        with local_http_client(self.server.upstream) as client:
+            answer = client.request(
+                "DELETE", self.path, headers={k: self.headers[k] for k in names}, content=body
+            )
+        self.server.forwarder.mode = "blackhole"
+        self.send_response(answer.status_code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+@integration
+def test_timeout_after_the_deletion_does_not_claim_nothing_changed(env):
+    """全部删完之后核对时数据库不回应：要说已经删完、只差核对，不能说什么都没改。"""
+    a1, a3 = env.world.a1, env.world.a3
+    seed_member_data(env, a3, a1)
+    url = make_url(env.settings.migration_database_url.get_secret_value())
+    auth = ThreadingHTTPServer(("127.0.0.1", 0), SilenceAfterDelete)
+    auth.upstream, auth.created_at = env.settings.supabase_url, ""
+    with Forwarder((url.host, url.port)) as forwarder, forwarder.cut_after(30), serving(auth):
+        auth.forwarder = forwarder
+        process = env.start(
+            a3,
+            "--execute",
+            program=driver(CONNECT_SECONDS=1),
+            MIGRATION_DATABASE_URL=url.set(port=forwarder.port).render_as_string(
+                hide_password=False
+            ),
+            SUPABASE_URL=f"http://127.0.0.1:{auth.server_port}",
+        )
+        result = env.finish(process, a3["email"] + "\n")
+    assert result.returncode == delete_user.EXIT_INCOMPLETE, result.stdout + result.stderr
+    assert result.stderr.startswith("超时：") and "核对" in result.stderr
+    assert "删除已经做完" in result.stderr and "什么都没改" not in result.stderr
+    assert_deleted(env, a3)
+    assert env.run(a3, "--verify").returncode == 0
+
+
+@integration
+def test_ctrl_c_during_the_transaction_changes_nothing(env, tmp_path):
+    """事务里按 Ctrl+C：马上停、说明什么都没改、放开锁；数据库不回应时也一样。重跑成功。"""
+    a1, a3 = env.world.a1, env.world.a3
+    seed_member_data(env, a3, a1)
+    before = env.snapshot()
+    url = make_url(env.settings.migration_database_url.get_secret_value())
+    for frozen in (False, True):
+        stop = tmp_path / f"stop-{frozen}"
+        with (
+            Forwarder((url.host, url.port)) as forwarder,
+            forwarder.cut_after(30),
+            # 锁住他的资料行：脚本这时已经移除成员、转交了随手记，还没提交。
+            holding(
+                env, "SELECT 1 FROM app.profiles WHERE user_id = %s FOR UPDATE", a3["id"]
+            ) as holder,
+        ):
+            process = env.start(
+                a3,
+                "--execute",
+                program=driver(stop, STATEMENT_SECONDS=20),
+                MIGRATION_DATABASE_URL=url.set(port=forwarder.port).render_as_string(
+                    hide_password=False
+                ),
+            )
+            process.stdin.write(a3["email"] + "\n")
+            process.stdin.flush()
+            wait_for_lock(env, process, "DELETE FROM app.profiles%")
+            if frozen:
+                forwarder.mode = "freeze"
+            stop.touch()
+            started = time.monotonic()
+            result = env.finish(process)
+            assert time.monotonic() - started < 6
+            output = result.stdout + result.stderr
+            assert result.returncode == delete_user.EXIT_INCOMPLETE, output
+            assert result.stderr.startswith("已中断") and "什么都没改" in result.stderr, output
+            assert "Traceback" not in output and "数据库部分已提交" not in output
+            if not frozen:  # 服务器上的语句也被取消了：团队的锁已经放开
+                holder.execute(
+                    "SELECT 1 FROM app.teams WHERE id = %s FOR UPDATE NOWAIT", [a1["team_id"]]
+                )
+        assert env.snapshot() == before
+    again = env.run(a3, "--execute", stdin=a3["email"] + "\n")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert_deleted(env, a3)
+
+
+@integration
+def test_every_transaction_carries_the_server_side_limits(env):
+    """每个事务都给服务器设三个上限，只在本事务内有效；客户端的上限比服务器的多几秒。
+
+    “事务空闲”防的是：客户端放弃了而服务器不知道，团队的锁一直留着，重跑也拿不到。
+    """
+    config = delete_user.Config(
+        make_url(env.settings.migration_database_url.get_secret_value()), "", ""
+    )
+
+    async def read_settings():
+        engine = delete_user.engine_for(config)
+        query = delete_user.text(
+            "SELECT current_setting('statement_timeout'), current_setting('lock_timeout'),"
+            " current_setting('idle_in_transaction_session_timeout')"
+        )
+        async with delete_user.AsyncSession(engine) as session:
+            await delete_user.begin_step(session, delete_user.Progress(), "一步", 7)
+            inside = tuple((await session.execute(query)).one())
+            raw = await (await session.connection()).get_raw_connection()
+            client = raw.driver_connection.answer_seconds
+            await session.rollback()
+            outside = tuple((await session.execute(query)).one())
+        return inside, client, outside
+
+    with delete_user.asyncio.Runner(loop_factory=delete_user.asyncio.SelectorEventLoop) as runner:
+        inside, client, outside = runner.run(read_settings())
+    assert inside == ("7s", "15s", "30s")
+    assert client == 7 + delete_user.CLIENT_MARGIN_SECONDS
+    assert outside != inside
