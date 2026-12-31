@@ -16,10 +16,14 @@
 		max_size 11MB
 	}
 	# 与 deploy/Caddyfile 相同：保留 /api/v1 前缀直接转给 FastAPI。
+	# 每个 reverse_proxy 都必须写 network_proxy none（EA-CLOUD-04）：不写的话 Caddy 会读容器里的
+	# HTTP_PROXY/http_proxy，把请求明文交给那个代理（这里还包括登录邮箱和口令）。
+	# scripts/test-lan-gateway.py 按 caddy adapt 的结果逐个检查，新加的 reverse_proxy 漏写会失败。
 	handle /api/v1/* {
 		reverse_proxy api:8000 {
 			transport http {
 				response_header_timeout 85s
+				network_proxy none
 			}
 		}
 	}
@@ -39,7 +43,11 @@
 	# 同时限制方法（只允许前端实际使用的）：token/signup/logout/recover/verify/resend 只 POST，user 只 GET（读会话用户）和 PUT（updateUser）。
 	@auth_allowed expression `({http.request.orig_uri}.matches("^/auth/v1/(token|signup|logout|recover|verify|resend)([?].*)?$") && {http.request.method} == "POST") || ({http.request.orig_uri}.matches("^/auth/v1/user([?].*)?$") && {http.request.method} in ["GET", "PUT"])`
 	handle @auth_allowed {
-		reverse_proxy {$SUPABASE_UPSTREAM}
+		reverse_proxy {$SUPABASE_UPSTREAM} {
+			transport http {
+				network_proxy none
+			}
+		}
 	}
 	# 其余认证请求一律 404：既按规范化路径（/auth/v1/*），也按原始 URI 前缀（不分大小写，
 	# 覆盖 /auth/v1/%2e%2e/...、/AUTH/v1/... 这类规范化后不再落在 /auth/v1/ 下的写法）。
@@ -52,7 +60,11 @@
 		respond 404
 	}
 	handle {
-		reverse_proxy web:3000
+		reverse_proxy web:3000 {
+			transport http {
+				network_proxy none
+			}
+		}
 	}
 }
 

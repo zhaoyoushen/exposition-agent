@@ -101,8 +101,10 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 第 67 项：实际加载集合的主用例在 APP_ENV=production 下再跑一遍，201 → 202；
 # 第 36 项再加 1 个 tests/test_runtime_role_change.py：运行中误授 BYPASSRLS 时已建立的连接、
 # /ready 和新连接各自的结果，202 → 203。合计：tb0013 +2、第 67 项 +1、第 36 项 +1）。
+# EA-CLOUD-03 再加 2 个 tests/test_password_reset_sessions.py：重设密码后别的设备的会话失效、
+# 会话超过 24 小时改密码要重新验证，203 → 205。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 203
+MIN_DB_TESTS = 205
 
 
 # 测试栈在一个端口段里实际用到的端口（supabase/config.toml 里 543xx 的末两位）。
