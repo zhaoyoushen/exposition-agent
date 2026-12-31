@@ -2,7 +2,7 @@
  * 同步和到期（技术提案 §4、§5；ea08c、ea08d、ea08e；架构师 Q12、Q16）。
  *
  * `SyncEngine.run()` 一轮做这些事，前提是有登录会话，且只处理**当前账号**的内容：
- * 1. 读 `/me`（拿当前 epoch 和团队；读到的数据去向交给 `onAccount`）。失败 → 这轮不上传，到期内容按“没网”处理；
+ * 1. 读 `/me`（拿当前 epoch 和团队；读到的数据去向交给 `onAccount`）。失败 → 这轮不上传，到期内容原样留着；
  * 2. 补查“可能已发出”的：`maybe_sent` 的内容每 200 个一批查回执，查到已入库就按成功删除；
  * 3. 比较 epoch：存下时的 epoch 和现在不同 → 标“无法上传”，不发上传请求；
  * 4. 到期的内容（满 7×24 小时）：本次打开每条只试一次补传（ea08d 第 7 点 + ea08e 更正）；
@@ -13,7 +13,7 @@
  * 别的账号登录时到期的内容直接删除。
  *
  * 一次提交、一个编号、一张回执（EA-22）：内容的 id 就是 `client_message_id`；重试、补传、“立即同步”
- * 都用它。没有回应、超时、5xx 时按这个编号查回执，查到就是成功，绝不“猜”。
+ * 都用它。没有回应、超时、5xx，或被网关、代理掐断（408、499）时按这个编号查回执，查到就是成功，绝不“猜”。
  *
  * 429（请求太频繁）只表示“等一会儿”：内容原样留在队列里，这一轮结束，这个账号等 `Retry-After` 秒后
  * 再试；不算失败次数，不标“无法上传”，不删除。
@@ -40,6 +40,7 @@ import {
   storeTranscript,
 } from "./store";
 import type { DataFlow } from "@/content/data-use-notice";
+import { CARD_MAX_BYTES } from "../card-photo";
 import { deleteAt, hardLimitAt, isUnuploadable, NEW_OPEN_AFTER_HIDDEN_MS } from "./time";
 import type { LocalItem, RejectReason, TranscribeFailure } from "./types";
 
@@ -50,6 +51,8 @@ export type SyncError = {
   message?: string;
   /** 429 时服务器要求等待的秒数（`Retry-After`）；没有时不给。 */
   retryAfter?: number;
+  /** 不是我们服务器对这条内容的明确拒绝（见 `ApiError.noVerdict`）；4xx 带着它时按没有明确结果处理。 */
+  noVerdict?: boolean;
 };
 
 export type MeInfo = {
@@ -141,14 +144,43 @@ function backoff(failures: number): number {
 
 type Classified = "unclear" | "limited" | "auth" | "blocked" | "not_found" | "rejected";
 
-function classify(error: unknown): Classified {
+/**
+ * 网关或它前面的代理把请求掐断时给的状态码（EA-CLOUD-06，QA EA-QA-42 实测）：慢的上传被网关掐断，
+ * 浏览器在 HTTP/1.1 上看到 499（或 504），第三方代理常回 408。它们不是服务器对这条内容的判断，
+ * 只说明“这一次没传完”，所以和没有回应、5xx 归为一类：留在手机上，按退避自动再试。
+ */
+const CUT_BY_PROXY = new Set([408, 499]);
+
+/** 和服务器的上限相同（后端 `MAX_AUDIO_BYTES`；照片见 `CARD_MAX_BYTES`）。 */
+export const AUDIO_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * 录音或照片超过服务器的上限，传多少次都会被拒绝，所以不传（PO 2026-12-31，待架构师确认）。只等 413 不够：
+ * HTTP/1.1 上网关常常直接断开，浏览器看不到状态码。正常内容到不了：3 分钟录音约 2.5 MB，照片存下前已压缩。
+ */
+function overUploadLimit(item: LocalItem, binary: Blob): boolean {
+  return binary.size > (item.captureKind === "card" ? CARD_MAX_BYTES : AUDIO_MAX_BYTES);
+}
+
+/**
+ * 把一次失败归类，调用方按类别决定“再试、等一会儿、结束这一轮、标无法上传、明确拒绝”。
+ * 输入是 `SyncError` 形状的错误（其他东西按没有回应算）；没有副作用。
+ * `unclear` = 没有明确结果：没有回应、超时、5xx，以及被网关或代理掐断的 408、499。
+ * 不是我们服务器明确拒绝的 4xx 也是 `unclear`（`noVerdict`，PO 2026-12-31）：代理或防火墙的 403、404、407、
+ * 425 网页说明不了服务器要不要这条内容；我们服务器的 `retryable` 4xx（409 RETRY）是请我们再试。
+ * 其余 4xx（包括 413、422）仍是 `rejected`：服务器明确不要这条内容，再试也没有用。
+ * 导出只为单元测试。
+ */
+export function classify(error: unknown): Classified {
   const e = error as Partial<SyncError> | null;
   // 账号换了、请求没发出：和 401 一样结束这一轮，内容原样不动（D1）。
   if (e?.code === "ACCOUNT_CHANGED" || e?.code === "CANCELLED") return "auth";
   const status = typeof e?.status === "number" ? e.status : 0;
-  if (status === 0 || status >= 500) return "unclear";
+  // 小于 400：2xx 却没认出回答（例如自动读 /me 得到登录页），也不是拒绝。
+  if (status < 400 || status >= 500 || CUT_BY_PROXY.has(status)) return "unclear";
   if (status === 429) return "limited";
   if (status === 401) return "auth";
+  if (e?.noVerdict) return "unclear";
   if (
     (status === 409 && e?.code === "MEMBERSHIP_EPOCH_MISMATCH") ||
     (status === 403 && e?.code === "TEAM_MEMBERSHIP_REVOKED")
@@ -367,12 +399,11 @@ export class SyncEngine {
     } catch (error) {
       // 账号换了（别的标签页换成别人登录，ACCOUNT_CHANGED）：这一轮结束，什么都不删、不标；
       // 到期内容按提案 5.1 第 2 行由到期检查（`runExpiry`，在 B 的页面上）处理。
-      // 其他失败（没网、令牌过期读不到会话、5xx）照旧 me = null，走到期处理：离线满 7 天、令牌也过期
-      // 是正常情况，提案 5.2 第 2 步要在这里执行（R1，架构师 2026-12-23）。
+      // 其他失败（没网、令牌过期读不到会话、被掐断、5xx）me = null：这一轮不上传，到期内容也不删——
+      // 读不到 `/me` 说明不了服务器收不收它（PO 2026-12-31，取代 R1；提案 5.2 第 2 步）。
       if ((error as Partial<SyncError> | null)?.code === "ACCOUNT_CHANGED") return;
-      // 429 不是“没网”：不能走下面的到期处理，否则到期的内容会被直接删除。
+      // 429：记下这个账号要等多久，这一轮结束。
       if (classify(error) === "limited") return this.limit(owner, error);
-      me = null;
     }
     if (me && me.userId !== owner) return; // 账号刚换过：这一轮作废。
     if (me) {
@@ -436,9 +467,10 @@ export class SyncEngine {
   /**
    * 第 4 步：本账号到期（满 7 天、未满 30 天）的内容（ea08d 第 7 点、ea08e 更正）：
    * - 无法上传的：不补传，直接删除并记清单；
-   * - 没网或 `/me` 失败：直接删除并记清单；
+   * - `/me` 读不到（没网、登录过期、被掐断、暂时失败）：这一轮跳过，不删，也不算试过，下一轮再定；
    * - 否则本次打开只试一次补传：成功按成功；明确被拒删除；没有明确结果查回执，查到按成功，
-   *   明确没入库删除，查询本身没结果 → 这次不删，标“已到期，等待上传”，下次打开重走。
+   *   其余（没入库，或查询本身没结果）→ 这次不删，标“已到期，等待上传”，下次打开重走。
+   * 没网、掐断和暂时失败永远不是删除的理由（PO 2026-12-31，EA-CLOUD-06）；30 天硬上限在 `runExpiry`，照旧。
    */
   private async handleExpired(owner: string, me: MeInfo | null, manual: boolean): Promise<void> {
     const now = this.now();
@@ -447,17 +479,14 @@ export class SyncEngine {
     );
     for (const item of expired) {
       if (this.cancelled() || this.sessionUser() !== owner) return;
-      const again = manual && item.expiry === "waiting";
-      if (this.triedThisOpen.has(item.id) && !again) continue;
-      this.triedThisOpen.add(item.id);
       if (isUnuploadable(item)) {
         await deleteToList(item.id, "unuploadable_expired", this.now());
         continue;
       }
-      if (!me) {
-        await deleteToList(item.id, "expired", this.now());
-        continue;
-      }
+      if (!me) continue;
+      const again = manual && item.expiry === "waiting";
+      if (this.triedThisOpen.has(item.id) && !again) continue;
+      this.triedThisOpen.add(item.id);
       const latest = (await listItems(owner)).find((row) => row.id === item.id);
       if (!latest) continue;
       if (latest.blocked) {
@@ -600,6 +629,11 @@ export class SyncEngine {
         await deleteToList(item.id, "storage_lost", this.now());
         return "lost";
       }
+      if (overUploadLimit(item, binary)) {
+        // 和服务器回 413 一样处理，只是不用真的传：没到期标“转写失败”“识别失败”，到期由调用方删除并记清单。
+        if (!expired) await markTranscribeFailed(item.id, "failed");
+        return "transcribe_failed";
+      }
       if (await this.cancelledFor(item)) return "auth";
       try {
         text = await this.guarded(item, (guard) =>
@@ -616,8 +650,14 @@ export class SyncEngine {
           return expired ? "unclear" : this.temporaryFailure(item, errorCode(error));
         }
         if (kind === "rejected") {
-          if (!expired)
-            await markTranscribeFailed(item.id, transcribeFailure((error as SyncError).code));
+          const failure = transcribeFailure((error as SyncError).code);
+          if (expired && failure === "not_configured") {
+            // 服务器没有配置名片识别：是服务器那边的问题，不是对这张照片的判断，不能因此删除
+            // （PO 2026-12-31）。照片留着，下次打开再试，最晚到 30 天。
+            await setExpiryWaiting(item.id);
+            return "unclear";
+          }
+          if (!expired) await markTranscribeFailed(item.id, failure);
           return "transcribe_failed";
         }
         return this.refused(item, error, expired);
@@ -695,7 +735,12 @@ export class SyncEngine {
       return "uploaded";
     }
     await setMaybeSent(item.id, false);
-    if (expired) return "rejected"; // 明确没入库：到期补传按“删除并记清单”
+    if (expired) {
+      // “没入库”只说明这一次没传到，不是服务器不要它（PO 2026-12-31）：文字已经存下，不删，
+      // 下次打开或“立即同步”时用同一个编号再提交，不用重新转写。
+      await setExpiryWaiting(item.id);
+      return "unclear";
+    }
     return this.temporaryFailure(item, errorCode(error));
   }
 

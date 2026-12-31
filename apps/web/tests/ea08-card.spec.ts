@@ -143,8 +143,9 @@ async function open(page: Page, state: Backend, url = "/record") {
       );
     }
     if (p === `/conversations/${NOTES}/messages`) {
-      state.submits.push(request.postDataJSON() as Record<string, unknown>);
-      return json(route, { id: "m1" }, 201);
+      const body = request.postDataJSON() as Record<string, unknown>;
+      state.submits.push(body);
+      return json(route, { id: "m1", client_message_id: body.client_message_id }, 201);
     }
     if (state.lead && p === `/leads/${state.lead.id}`) return json(route, state.lead);
     if (p === "/sync/receipts") return json(route, { accepted: [] });

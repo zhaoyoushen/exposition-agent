@@ -67,8 +67,10 @@ export async function prepare(
       return json(route, { status: "succeeded", original_text: "Casa Brisa 的 Marco" });
     }
     if (p === `/conversations/${NOTES}/messages` && method === "POST") {
-      state.submits.push(route.request().postDataJSON());
-      return json(route, { id: "m1" }, 201);
+      // 和服务器一样带回这条内容的编号：手机只认得出它才算传成功（EA-CLOUD-06）。
+      const body = route.request().postDataJSON();
+      state.submits.push(body);
+      return json(route, { id: "m1", client_message_id: body.client_message_id }, 201);
     }
     if (p === "/sync/receipts") return json(route, { accepted: [] });
     return false;

@@ -68,7 +68,7 @@ export function HomeBannerView({
   if (banner.kind === "expired_uploading")
     return (
       <Banner tone="alert" title={`${banner.count} 条内容已到期，正在试着上传`}>
-        传上去就不会删除；传不上的会被删除。
+        没传上的先留着，稍后再试；服务器明确不收的会被删除。
       </Banner>
     );
   if (banner.kind === "warning") {

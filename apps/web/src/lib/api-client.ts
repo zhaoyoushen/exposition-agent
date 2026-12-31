@@ -13,6 +13,11 @@ export class ApiError extends Error {
     public readonly details?: Record<string, unknown>,
     /** 429 时服务器要求等待的秒数（`Retry-After` 的整数写法）；没有或读不懂时为 undefined。 */
     public readonly retryAfter?: number,
+    /**
+     * true：这个失败不是我们服务器对这次请求内容的明确拒绝——回答不是本应用的错误格式（代理的拒绝页、
+     * 登录页、网关自己的回答），或者服务器自己说可以重试（`retryable`）。本机队列据此保留内容（EA-CLOUD-06）。
+     */
+    public readonly noVerdict: boolean = false,
   ) {
     super(message);
     this.name = "ApiError";
@@ -28,6 +33,26 @@ function retryAfterSeconds(response: Response): number | undefined {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
+
+/**
+ * 是不是我们服务器给的明确拒绝：错误信封（后端 `presentation/errors.py`）的 `code`、`message` 是文字，
+ * `retryable` 是 false。别家网关的 JSON 也常有 `code` 和 `message`，所以 `retryable` 必须在；
+ * `retryable` 为 true（例如 409 RETRY：两个请求撞在一起，已回滚）是服务器请我们再试，不是拒绝。
+ */
+function isVerdict(error: Record<string, unknown> | null): boolean {
+  return (
+    typeof error?.code === "string" &&
+    typeof error.message === "string" &&
+    error.retryable === false
+  );
+}
+
+/**
+ * 没有我们的错误格式也算明确拒绝的状态码（PO 2026-12-31，待架构师确认）：网关自己回的 413 正文太大、
+ * 431 请求头太大。原样再传结果一样，不能反复试到第 30 天。只看状态码，不看 `Server` 头：前面再有一层
+ * 代理时那个头会被换掉。
+ */
+const GATEWAY_REFUSALS = new Set([413, 431]);
 
 /**
  * 团队成员身份（ADR 0014）：首次请求前调用 GET /me，后端在没有团队时自动建个人团队，
@@ -50,9 +75,43 @@ function needsEpoch(path: string, init: RequestInit): boolean {
   return (init.method ?? "GET").toUpperCase() === "POST" && EPOCH_PATHS.some((re) => re.test(path));
 }
 
+/** 读取类请求最长等多久（调用方没有另外指定时）。 */
+const DEFAULT_TIMEOUT_MS = 8000;
+
+/**
+ * 自己计时（EA-CLOUD-06，QA EA-QA-46）：结果由好几个请求共用，调用方的时限只掐断调用方自己的请求。
+ * 不计时的话，`/me` 一直没有回应时后面的请求都跟着等，本机队列停在“正在上传”，重新打开才恢复。
+ * 时限和直接读 `/me` 相同；到时按原有的超时失败处理，缓存清掉，下一次请求重新读。
+ */
 async function loadMembership(token: string, userId: string): Promise<Membership> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  try {
+    return await readMembership(token, userId, controller.signal);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+    throw new ApiError(
+      FAILURE_TEXT.timeout,
+      0,
+      undefined,
+      "TIMEOUT",
+      undefined,
+      undefined,
+      true, // 和下面一样，说明不了接下来那个请求的内容
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readMembership(
+  token: string,
+  userId: string,
+  signal: AbortSignal,
+): Promise<Membership> {
   const response = await fetch("/api/v1/me", {
     cache: "no-store",
+    signal,
     headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
   });
   const body: unknown = await response.json().catch(() => null);
@@ -65,6 +124,7 @@ async function loadMembership(token: string, userId: string): Promise<Membership
       undefined,
       undefined,
       retryAfterSeconds(response),
+      true, // 读不到 /me 说明不了接下来那个请求的内容（包括 200 的登录页）
     );
   }
   return { userId, epoch: body.membership_epoch };
@@ -131,7 +191,7 @@ export async function apiRequest(
   } = {},
 ): Promise<unknown> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   try {
     const headers = new Headers(init.headers);
     headers.set("Accept", "application/json");
@@ -183,6 +243,7 @@ export async function apiRequest(
         typeof error?.code === "string" ? error.code : undefined,
         isRecord(error?.details) ? error.details : undefined,
         retryAfterSeconds(response),
+        !isVerdict(error) && !GATEWAY_REFUSALS.has(response.status),
       );
     }
     return body;

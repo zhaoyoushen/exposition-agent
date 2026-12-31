@@ -74,6 +74,12 @@ https://{$LAN_IP}:8443 {
 	import app
 }
 
+# 用别的主机名访问：明确回 421，不回 Caddy 默认的 200 和空的正文（EA-CLOUD-06，和 deploy/Caddyfile 一样）。
+https://:8443 {
+	tls internal
+	respond 421
+}
+
 # 仅供可选的 Cloudflare 临时隧道容器在 Compose 内网访问；不发布到宿主机。
 http://:8080 {
 	import app

@@ -208,7 +208,14 @@ async function openWithQueuedItemAndMeFailing(page: Page, failure = 503, reopenA
     if (p === "/conversations/c0000000-0000-4000-8000-0000000000aa/messages" && method === "POST") {
       state.submits += 1;
       return state.submitStatus === 201
-        ? json(route, { id: "m1" }, 201)
+        ? json(
+            route,
+            {
+              id: "m1",
+              client_message_id: route.request().postDataJSON().client_message_id,
+            },
+            201,
+          )
         : refuse(route, state.submitStatus);
     }
     if (p === "/sync/receipts") return json(route, { accepted: [] });
