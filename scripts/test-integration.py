@@ -108,8 +108,14 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 旧令牌和重新注册、不能绕过 RLS 的角色和旧 revision 被拒绝、tb0014 的显示名，205 → 215；
 # QA EA-QA-45 之后再加 7 个：两个项目有同一个人、连接失败不带原文、确认之后情况变了、等锁时团队变了、
 # 提交的回复丢了、名字里的隐藏字符、他建的邀请链接，215 → 222。
+# EA-CLOUD-01 再加 9 个：tests/test_db_timeouts.py 4 个（API 连接的 statement_timeout、数据库不回应时
+# 20 个并发和恢复、语句被服务器取消、语句发出后没有回应），tests/test_runtime_role_flags.py 5 个
+# （建出的运行角色是干净的 1 个，可建角色、可建库、可做复制、是某个角色的成员各 1 个），222 → 231；
+# QA EA-QA-43 之后 tests/test_db_timeouts.py 再加 5 个：/ready 反复遇到不回应的数据库时位置都还回连接池
+# 1 个，等数据库时被取消（探测、新连接、语句、COMMIT）4 个，231 → 236；
+# 再加 1 个：事务空闲太久时服务器断开连接、放开锁，236 → 237。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 222
+MIN_DB_TESTS = 237
 
 
 # 测试栈在一个端口段里实际用到的端口（supabase/config.toml 里 543xx 的末两位）。

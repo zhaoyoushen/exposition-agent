@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException
 
 from app.modules.capture.application.card_recognition import MAX_CARD_IMAGE_BYTES, CardImageTooLarge
@@ -19,7 +20,12 @@ from app.shared.domain.errors import (
     NotFound,
     Unavailable,
 )
-from app.shared.infrastructure.db_availability import DatabaseUnreachable, lost_connection
+from app.shared.infrastructure.db_availability import (
+    POOL_TIMEOUT_LOG_NAME,
+    DatabaseUnreachable,
+    lost_connection,
+    statement_timed_out,
+)
 from app.shared.infrastructure.db_errors import translate_db_error
 from app.shared.infrastructure.role_check import DatabaseNotServable, describe_for_log
 
@@ -57,6 +63,28 @@ def invalid_text(request: Request) -> JSONResponse:
         status_code=422,
         code="INVALID_TEXT",
         message="内容里有无法保存的特殊字符，请删掉后再试。",
+    )
+
+
+def not_servable_response(request: Request, exc: DatabaseNotServable) -> JSONResponse:
+    """数据库连得上但不能提供服务时的 503；业务接口和 ``/ready`` 共用，两处的说法一致。
+
+    - 结构版本不对：说明具体原因，例如“数据库修订号为 tb0012，程序需要 tb0013”（只有修订号，
+      不含连接信息）。部署的人靠它判断是“还没迁移”还是“程序版本旧了”，所以 ``/ready`` 也带；
+    - 运行角色不安全：只有通用的那一句。命中的属性和角色名只写进日志，不告诉浏览器。
+
+    只构造响应，不写日志：两处的日志行不同（``database_not_servable`` 带 request_id，
+    ``readiness_failed`` 不带），由调用方各自写。
+    """
+    reason = getattr(exc, "reason_zh", None)
+    return error_response(
+        request,
+        status_code=503,
+        code="SERVICE_UNAVAILABLE",
+        message=f"数据库结构与程序版本不一致：{reason}。"
+        if reason
+        else "认证或数据库服务尚未就绪，请稍后重试。",
+        retryable=True,
     )
 
 
@@ -127,27 +155,21 @@ def register_error_handlers(app: FastAPI) -> None:
             request.state.request_id,
             describe_for_log(exc),
         )
-        reason = getattr(exc, "reason_zh", None)
-        return error_response(
-            request,
-            status_code=503,
-            code="SERVICE_UNAVAILABLE",
-            message=f"数据库结构与程序版本不一致：{reason}。"
-            if reason
-            else "认证或数据库服务尚未就绪，请稍后重试。",
-            retryable=True,
-        )
+        return not_servable_response(request, exc)
 
-    def database_unreachable(request: Request, exc: BaseException) -> JSONResponse:
-        """连不上数据库：503、可重试，和“尚未就绪”同一个错误码。
+    def database_unreachable(
+        request: Request, exc: BaseException, *, log_name: str | None = None
+    ) -> JSONResponse:
+        """连不上数据库或等它超时：503、可重试，和“尚未就绪”同一个错误码。
 
-        建连失败时什么都没写。连接断在事务中间时 PostgreSQL 回滚没提交的事务；恰好断在提交那一刻
-        则结果不确定，客户端带原来的操作标识重试，由幂等保证不重复（ADR 0002）。
+        建连失败、等连接池超时都是什么都没写。连接断在事务中间、语句超时时 PostgreSQL 回滚没提交的
+        事务；恰好断在（或卡在）提交那一刻则结果不确定，客户端带原来的操作标识重试，由幂等保证
+        不重复（ADR 0002）。
         """
         logger.error(
             "database_unreachable request_id=%s exception_type=%s",
             request.state.request_id,
-            type(getattr(exc, "orig", None) or exc.__cause__ or exc).__name__,
+            log_name or type(getattr(exc, "orig", None) or exc.__cause__ or exc).__name__,
         )
         return error_response(
             request,
@@ -160,6 +182,13 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(DatabaseUnreachable)
     async def handle_unreachable(request: Request, exc: DatabaseUnreachable) -> JSONResponse:
         return database_unreachable(request, exc)
+
+    @app.exception_handler(PoolTimeoutError)
+    async def handle_pool_timeout(request: Request, exc: PoolTimeoutError) -> JSONResponse:
+        # API 自己的连接池排满：全部连接都被占着，这个请求等了 pool_timeout 也没等到空位。
+        # 只可能来自连接池（sqlalchemy.exc.TimeoutError 不是内置的 TimeoutError）；
+        # 这时请求还没碰数据库。
+        return database_unreachable(request, exc, log_name=POOL_TIMEOUT_LOG_NAME)
 
     @app.exception_handler(Forbidden)
     async def handle_forbidden(request: Request, exc: Forbidden) -> JSONResponse:
@@ -203,12 +232,18 @@ def register_error_handlers(app: FastAPI) -> None:
     async def handle_database_error(request: Request, exc: DBAPIError) -> JSONResponse:
         # 安全网：没经过 translate_db_error 的数据库错误。
         # 无法保存的字符（22021、22P05）→ 422、不可重试；
-        # 连接断了或数据库不接受连接 → 503（见 db_availability.lost_connection）；
+        # 连接断了或数据库不接受连接、语句超过 statement_timeout 被取消 → 503
+        # （见 db_availability.lost_connection、statement_timed_out）；
         # 其他（服务器内部错误等）仍按 500、可重试处理（日志只记异常类型）。
         if isinstance(translate_db_error(exc), InvalidText):
             return invalid_text(request)
         if lost_connection(exc):
             return database_unreachable(request, exc)
+        if statement_timed_out(exc):
+            # SQLAlchemy 的 asyncpg 适配器把这个错误包成通用的 ``Error``；驱动自己的异常
+            # （QueryCanceledError）在 __cause__ 里，日志写它，值班的人才看得出是语句超时。
+            driver_error = exc.orig.__cause__ or exc.orig
+            return database_unreachable(request, exc, log_name=type(driver_error).__name__)
         logger.error("database_error exception_type=%s", type(exc).__name__)
         return error_response(
             request,
