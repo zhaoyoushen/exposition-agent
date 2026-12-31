@@ -13,10 +13,18 @@
 ``importlib``、``subprocess`` 调 curl，以及名单里的包自己又导入了什么，都不追。
 另外检查 Compose 文件没有让 Next.js 读代理变量；apps/web 的同类检查在
 ``apps/web/src/lib/proxy-env.test.ts``，这样只改前端时也会运行。
+
+网关（Caddy）也在这里守（EA-CLOUD-04）：它把带用户令牌的请求转给 api 和 web，默认会读
+``HTTP_PROXY``。检查的实现在 ``scripts/test-lan-gateway.py``（CI 的 lan-gateway 任务也运行它），
+这里按路径加载同一份代码：对两份 Caddyfile 运行 ``caddy adapt``，每个 ``reverse_proxy`` 都必须是
+``network_proxy none``。需要 Docker；本机没有 Docker 时跳过，CI 里没有则失败。
 """
 
 import ast
+import importlib.util
+import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -312,3 +320,64 @@ def test_compose_passes_the_provider_proxy_through_env_file():
     assert "env_file: .env.api" in api and "PROVIDER_HTTP_PROXY" not in compose
     example = (ROOT / "deploy/.env.api.example").read_text(encoding="utf-8")
     assert "\nPROVIDER_HTTP_PROXY=\n" in example
+
+
+def gateway_checks():
+    """``scripts/test-lan-gateway.py`` 文件名带连字符，不能 import，按路径加载。
+
+    .NET 类比：像用 ``Assembly.LoadFrom`` 按文件加载，而不是项目引用；这里只取其中的纯函数和常量。
+    """
+    spec = importlib.util.spec_from_file_location(
+        "lan_gateway_test", ROOT / "scripts/test-lan-gateway.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def gateway_config(*transports):
+    """造一份 adapt 结果：每个参数是一个 reverse_proxy 的 transport，嵌在两层 subroute 里。"""
+    handlers = [
+        {"handler": "reverse_proxy", "transport": transport, "upstreams": [{"dial": "api:8000"}]}
+        for transport in transports
+    ]
+    routes = [{"handle": [{"handler": "subroute", "routes": [{"handle": [h]}]}]} for h in handlers]
+    return {"apps": {"http": {"servers": {"srv0": {"routes": routes}}}}}
+
+
+NO_PROXY_TRANSPORT = {"protocol": "http", "network_proxy": {"from": "none"}}
+
+
+@pytest.mark.parametrize(
+    "transport",
+    [
+        None,  # reverse_proxy web:3000，没有 transport 块
+        {"protocol": "http", "response_header_timeout": 85000000000},
+        {"protocol": "http", "network_proxy": {"from": "url", "url": "http://proxy.test:8888"}},
+        {"protocol": "http", "network_proxy": None},
+    ],
+)
+def test_gateway_guard_detects_a_reverse_proxy_that_may_use_a_proxy(transport):
+    """以后新加的 reverse_proxy 漏写 network_proxy none：其他处理器都合格也要失败。"""
+    problems = gateway_checks().proxy_problems
+    assert len(problems(gateway_config(NO_PROXY_TRANSPORT, transport), 2)) == 1
+    assert problems(gateway_config(NO_PROXY_TRANSPORT, NO_PROXY_TRANSPORT), 2) == []
+
+
+def test_gateway_guard_fails_when_it_finds_too_few_handlers():
+    """JSON 结构变了、一个处理器都找不到时不能算通过。"""
+    problems = gateway_checks().proxy_problems
+    assert problems({"apps": {}}, 2) and problems(gateway_config(NO_PROXY_TRANSPORT), 2)
+
+
+def test_gateway_never_uses_a_proxy():
+    """对真实的 deploy/Caddyfile 和 Caddyfile.lan 运行守卫，镜像标签取自 Compose 文件。"""
+    if shutil.which("docker") is None:
+        assert not os.environ.get("CI"), "CI 里必须有 Docker，这个检查不能被跳过"
+        pytest.skip("需要 Docker 运行 caddy adapt")
+    checks = gateway_checks()
+    assert sorted(path.name for path in checks.GUARDED) == ["Caddyfile", "Caddyfile.lan"]
+    # 三个 Compose 文件用同一个 Caddy 版本，守卫查的就是部署的那个版本。
+    images = {checks.gateway_image(f"compose{name}.yaml") for name in ("", ".smoke", ".lan")}
+    assert images == {checks.PROD_CADDY_IMAGE}
+    assert checks.proxy_guard() == []

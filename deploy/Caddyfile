@@ -1,17 +1,42 @@
+{
+    # 网关对客户端连接的时间上限（EA-CLOUD-02）。选项名按 Caddy 官方文档的全局选项
+    # servers > timeouts 核对：https://caddyserver.com/docs/caddyfile/options
+    servers {
+        timeouts {
+            # 读完请求头最多 10 秒（Caddy 默认 1 分钟）。
+            read_header 10s
+            # 读完整个请求体最多 120 秒（默认不限）。这是总时长，不是“多久没动静”：
+            # 上传再慢也不能占着连接超过 120 秒。
+            read_body 120s
+            # 保持连接上等下一个请求最多 120 秒（默认 5 分钟）。
+            idle 120s
+            # 不设 write：转写和跟进邮件的回应最长要等 85 秒，写出不能有短于 120 秒的总上限。
+        }
+    }
+}
+
 {$SITE_ADDRESS} {
     encode zstd gzip
     request_body {
         max_size 11MB
     }
     # 后端保留 /api/v1 路径；不使用会剥掉前缀的 handle_path。
+    # 每个 reverse_proxy 都必须写 network_proxy none（EA-CLOUD-04）：不写的话 Caddy 会读容器里的
+    # HTTP_PROXY/http_proxy，把带用户令牌、客户内容和录音的请求明文交给那个代理。
+    # scripts/test-lan-gateway.py 按 caddy adapt 的结果逐个检查，新加的 reverse_proxy 漏写会失败。
     handle /api/v1/* {
         reverse_proxy api:8000 {
             transport http {
                 response_header_timeout 85s
+                network_proxy none
             }
         }
     }
     handle {
-        reverse_proxy web:3000
+        reverse_proxy web:3000 {
+            transport http {
+                network_proxy none
+            }
+        }
     }
 }

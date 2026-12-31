@@ -14,6 +14,16 @@
 由网关自己返回 404（不经过任何上游）。
 只依赖 Python 标准库和 Docker；不连接真实 Supabase，不需要凭证。
 
+另外两项检查网关不使用正向代理（EA-CLOUD-04），公网的 deploy/Caddyfile 和局域网的 Caddyfile.lan 都查，
+因为 CI 只有这个脚本会启动网关：
+
+- 守卫（``proxy_guard``）：用 Compose 文件里的镜像标签对两份 Caddyfile 运行 ``caddy adapt``，
+  在结果 JSON 里找出每个 ``reverse_proxy`` 处理器，缺 ``transport.network_proxy.from == "none"`` 就失败。
+  查的是 Caddy 实际解析出的配置，不是文件里的字样；以后新加的 reverse_proxy 漏写也会失败。
+- 行为（``run_proxy_cases``）：两个网关容器带着 HTTP_PROXY 和 http_proxy（没有 NO_PROXY）启动，
+  指向只记录、不转发的诱饵代理。API、页面和一个放行的 /auth/v1 请求都必须由真正的上游回答，
+  诱饵必须收到 0 个请求；最后在网关容器里用会读代理变量的 wget 作对照，证明诱饵记得下来。
+
     python scripts/test-lan-gateway.py          # 失败时退出码 1
 
 副作用：启动一个随机名称的 Compose 项目（只绑定 127.0.0.1 随机端口），结束时删除。
@@ -22,6 +32,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import socket
 import ssl
@@ -33,7 +44,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CADDYFILE = ROOT / "deploy" / "Caddyfile.lan"
-CADDY_IMAGE = "caddy:2.11.9"  # 与 deploy/compose.lan.yaml 一致；升级 Caddy 时重新运行本测试
+PROD_CADDYFILE = ROOT / "deploy" / "Caddyfile"
+
+
+def gateway_image(compose_file: str) -> str:
+    """deploy/ 下某个 Compose 文件里 gateway 服务使用的 Caddy 镜像标签。
+
+    从文件里读，不在这里再写一遍：升级 Caddy 时测试用的就是将要部署的那个版本。
+    """
+    text = (ROOT / "deploy" / compose_file).read_text(encoding="utf-8")
+    match = re.search(r"^  gateway:\n(?:    .*\n)*?    image: (caddy:[\w.-]+)", text, re.MULTILINE)
+    if not match:
+        raise RuntimeError(f"no caddy image for the gateway service in deploy/{compose_file}")
+    return match.group(1)
+
+
+CADDY_IMAGE = gateway_image("compose.lan.yaml")
+PROD_CADDY_IMAGE = gateway_image("compose.yaml")
 CURL_IMAGE = "curlimages/curl:8.17.0"
 
 # 与 deploy/Caddyfile.lan 的允许清单一致：路径 → 允许的方法（前端实际使用的）。
@@ -89,7 +116,89 @@ COMPOSE = """services:
     volumes: ["{caddyfile}:/etc/caddy/Caddyfile:ro"]
     ports: ["127.0.0.1::8443", "127.0.0.1::8080"]
     depends_on: [stub]
+  decoy:
+    image: {image}
+    command: ["caddy", "respond", "--listen", ":8888", "--status", "502", "--header", "X-Decoy: 1", "--access-log"]
+  lan-proxied:
+    image: {image}
+    environment:
+      LAN_IP: 127.0.0.1
+      SUPABASE_UPSTREAM: http://supabase-stub:9999
+      HTTP_PROXY: http://decoy:8888
+      http_proxy: http://decoy:8888
+    volumes: ["{caddyfile}:/etc/caddy/Caddyfile:ro"]
+    ports: ["127.0.0.1::8443", "127.0.0.1::8080"]
+    depends_on: [stub, decoy]
+  prod-proxied:
+    image: {prod_image}
+    environment:
+      SITE_ADDRESS: ":80"
+      HTTP_PROXY: http://decoy:8888
+      http_proxy: http://decoy:8888
+    volumes: ["{prod_caddyfile}:/etc/caddy/Caddyfile:ro"]
+    ports: ["127.0.0.1::80"]
+    depends_on: [stub, decoy]
 """
+
+# 守卫要检查的文件：Caddyfile → (镜像标签, caddy adapt 需要的环境变量, reverse_proxy 处理器至少几个)。
+# “至少几个”防的是 JSON 结构变了、一个处理器都找不到却算通过。Caddyfile.lan 文本里 3 处，
+# 被两个站点各 import 一次，adapt 之后是 6 个。
+GUARDED: dict[Path, tuple[str, dict[str, str], int]] = {
+    PROD_CADDYFILE: (PROD_CADDY_IMAGE, {"SITE_ADDRESS": "gateway.test"}, 2),
+    CADDYFILE: (CADDY_IMAGE, {"LAN_IP": "127.0.0.1", "SUPABASE_UPSTREAM": "http://supabase-stub:9999"}, 6),
+}
+
+
+def reverse_proxy_handlers(node: object) -> list[dict]:
+    """adapt 后的 JSON 里所有 ``"handler": "reverse_proxy"`` 的对象，不管嵌在第几层 subroute 里。"""
+    if isinstance(node, dict):
+        found = [node] if node.get("handler") == "reverse_proxy" else []
+        return found + [h for value in node.values() for h in reverse_proxy_handlers(value)]
+    if isinstance(node, list):
+        return [h for value in node for h in reverse_proxy_handlers(value)]
+    return []
+
+
+def proxy_problems(config: dict, minimum: int) -> list[str]:
+    """返回不合格的地方；空列表表示每个 reverse_proxy 都明确不用代理。
+
+    Caddy 的上游传输层默认用 ``http.ProxyFromEnvironment``，只有写了 ``network_proxy`` 才换掉；
+    ``none`` 这个模块不返回任何代理。所以判断条件是 ``transport.network_proxy.from == "none"``。
+    """
+    handlers = reverse_proxy_handlers(config)
+    problems = []
+    if len(handlers) < minimum:
+        problems.append(f"found {len(handlers)} reverse_proxy handlers, expected at least {minimum}")
+    for handler in handlers:
+        transport = handler.get("transport")
+        proxy = transport.get("network_proxy") if isinstance(transport, dict) else None
+        if not isinstance(proxy, dict) or proxy.get("from") != "none":
+            upstreams = [u.get("dial") for u in handler.get("upstreams", []) if isinstance(u, dict)]
+            problems.append(f"reverse_proxy to {upstreams} lacks transport.network_proxy.from == \"none\"")
+    return problems
+
+
+def adapt(caddyfile: Path, image: str, env: dict[str, str]) -> dict:
+    """在指定镜像里运行 ``caddy adapt``，返回 Caddy 实际会加载的 JSON 配置。"""
+    variables = [part for name, value in env.items() for part in ("-e", f"{name}={value}")]
+    out = subprocess.run(
+        ["docker", "run", "--rm", *variables, "-v", f"{caddyfile.as_posix()}:/etc/caddy/Caddyfile:ro",
+         image, "caddy", "adapt", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"],
+        check=True, capture_output=True,
+    ).stdout
+    return json.loads(out)
+
+
+def proxy_guard() -> list[str]:
+    """对 GUARDED 里的每份 Caddyfile 运行守卫，返回 “文件: 问题” 列表，并打印每份的结果。"""
+    failures = []
+    for caddyfile, (image, env, minimum) in GUARDED.items():
+        config = adapt(caddyfile, image, env)
+        problems = proxy_problems(config, minimum)
+        total = len(reverse_proxy_handlers(config))
+        print(f"proxy guard {caddyfile.name} ({image}): {total} reverse_proxy handlers, {len(problems)} problems")
+        failures += [f"{caddyfile.name}: {problem}" for problem in problems]
+    return failures
 
 # QA 列出的 admin/敏感目标（相对 /auth/v1/）。
 TARGETS = [
@@ -266,9 +375,14 @@ def main() -> int:
                 image=CADDY_IMAGE,
                 stub=(work / "Caddyfile.stub").as_posix(),
                 caddyfile=CADDYFILE.as_posix(),
+                prod_image=PROD_CADDY_IMAGE,
+                prod_caddyfile=PROD_CADDYFILE.as_posix(),
             ),
             encoding="utf-8",
         )
+        guard_failures = proxy_guard()
+        for failure in guard_failures:
+            print(f"  proxy guard: {failure}")
         try:
             compose(project, work, "up", "-d")
             PROJECT["network"] = f"{project}_default"
@@ -282,12 +396,78 @@ def main() -> int:
                 except OSError:
                     pass
                 time.sleep(1)
-            return run_cases(https_port, http_port)
+            allow_list = run_cases(https_port, http_port)
+            proxy = run_proxy_cases(project, work)
+            return 1 if allow_list or proxy or guard_failures else 0
         finally:
             subprocess.run(
                 ["docker", "compose", "-p", project, "-f", str(work / "compose.yaml"), "down", "-v"],
                 capture_output=True,
             )
+
+
+def decoy_requests(project: str, work: Path) -> list[str]:
+    """诱饵代理访问日志里的请求，每个一行“方法 地址”。"""
+    time.sleep(1)  # 日志由 Docker 异步收集
+    found = []
+    for line in compose(project, work, "logs", "--no-log-prefix", "decoy").splitlines():
+        if '"http.log.access' in line:
+            request = json.loads(line)["request"]
+            found.append(f"{request['method']} {request['uri']}")
+    return found
+
+
+def run_proxy_cases(project: str, work: Path) -> int:
+    """带代理变量的两个网关：请求由真正的上游回答，诱饵收到 0 个请求。返回失败数。"""
+    def port(service: str, internal: str) -> int:
+        return int(compose(project, work, "port", service, internal).strip().rsplit(":", 1)[1])
+
+    prod, lan_https, lan_http = port("prod-proxied", "80"), port("lan-proxied", "8443"), port("lan-proxied", "8080")
+    for _ in range(60):  # 等两个网关监听就绪（局域网那个要先签本地证书）
+        try:
+            raw_request(prod, False, "/login")
+            raw_request(lan_https, True, "/login")
+            break
+        except OSError:
+            time.sleep(1)
+    failures = []
+    for service in ("prod-proxied", "lan-proxied"):
+        names = compose(project, work, "exec", "-T", service, "env")
+        if ("HTTP_PROXY=http://decoy:8888" not in names or "http_proxy=http://decoy:8888" not in names
+                or "NO_PROXY" in names.upper()):
+            failures.append(f"{service}: proxy variables are not set as the test requires")
+    cases = [("prod-proxied http-80", prod, False, "GET", "/api/v1/health", "api"),
+             ("prod-proxied http-80", prod, False, "GET", "/login", "web")]
+    for name, entry_port, tls in (("lan-proxied https-8443", lan_https, True), ("lan-proxied http-8080", lan_http, False)):
+        cases += [(name, entry_port, tls, "GET", "/api/v1/health", "api"),
+                  (name, entry_port, tls, "GET", "/login", "web"),
+                  (name, entry_port, tls, "POST", "/auth/v1/token?grant_type=password", "supabase")]
+    for name, entry_port, tls, method, path, stub in cases:
+        try:
+            r = raw_request(entry_port, tls, path, method)
+        except OSError as exc:
+            r = {"status": f"conn-error {exc}"}
+        if r.get("status") != "200" or r.get("x-stub") != stub or r.get("x-received-uri") != path:
+            failures.append(f"{name}: {method} {path} was not answered by the {stub} upstream: "
+                            f"status={r.get('status')} x-stub={r.get('x-stub')} x-decoy={r.get('x-decoy')}")
+    seen = decoy_requests(project, work)
+    if seen:
+        failures.append(f"decoy proxy received {len(seen)} requests: {seen}")
+    # 对照：同一个容器、同样的变量，busybox wget 会读 http_proxy，请求应当到诱饵。
+    controls = {"prod-proxied": "http://api:8000/decoy-self-check",
+                "lan-proxied": "http://supabase-stub:9999/decoy-self-check"}
+    for service, url in controls.items():
+        subprocess.run(["docker", "compose", "-p", project, "-f", str(work / "compose.yaml"),
+                        "exec", "-T", service, "wget", "-q", "-O", "/dev/null", url],
+                       capture_output=True, check=False)  # 诱饵回 502，wget 以非零退出，这是预期
+    after = decoy_requests(project, work)
+    if after[len(seen):] != [f"GET {url}" for url in controls.values()]:
+        failures.append(f"decoy self-check failed, decoy log: {after}")
+    print(f"proxy cases: {len(cases)} requests through 2 gateways with HTTP_PROXY/http_proxy set, "
+          f"decoy received {len(seen)}, self-check {len(after) - len(seen)}/2, {len(failures)} failures")
+    for failure in failures:
+        print(f"  {failure}")
+    return len(failures)
 
 
 def check_rejected(entry: str, path: str, r: dict[str, str], method: str = "") -> list[dict[str, str]]:
