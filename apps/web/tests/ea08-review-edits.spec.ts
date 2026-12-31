@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./support/test";
 import path from "node:path";
 import { apiError, json, shoot, stub, USER_ID } from "./support/shell-stub";
 

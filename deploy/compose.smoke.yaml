@@ -1,4 +1,7 @@
 # 仅本地无凭证冒烟；不读生产 env 文件、不连数据库、不申请证书。
+# api 和 gateway 上故意设了 HTTP_PROXY/http_proxy（没有 NO_PROXY），指向只记录、不转发的诱饵代理 decoy：
+# 网关转发和 API 健康检查都不能读这两个变量（EA-CLOUD-04），scripts/smoke-containers.py 断言诱饵收到 0 个请求。
+# decoy 和 auth-stub 都不发布宿主机端口。
 services:
   api:
     image: exhibition-leads-api:local
@@ -6,12 +9,17 @@ services:
       APP_ENV: production
       DATABASE_URL: ""
       MIGRATION_DATABASE_URL: ""
+      # 登录核对指向下面的替身，让冒烟能走到“按账号限次数”这一步；key 是占位值。
+      SUPABASE_URL: http://auth-stub:9999
+      SUPABASE_PUBLISHABLE_KEY: smoke-placeholder
+      HTTP_PROXY: http://decoy:8888
+      http_proxy: http://decoy:8888
     read_only: true
     tmpfs: ["/tmp:size=64m,mode=1777"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health').close()"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8000/api/v1/health').close()"]
       interval: 2s
       timeout: 5s
       retries: 20
@@ -30,9 +38,19 @@ services:
     tmpfs: ["/data:size=16m,mode=1777", "/config:size=16m,mode=1777"]
     environment:
       SITE_ADDRESS: ":80"
+      HTTP_PROXY: http://decoy:8888
+      http_proxy: http://decoy:8888
     ports: ["127.0.0.1::80"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     depends_on:
       web:
         condition: service_healthy
+  # 诱饵代理：对任何请求（包括 CONNECT）回 502 并写一行访问日志，不转发。
+  decoy:
+    image: caddy:2.11.9
+    command: ["caddy", "respond", "--listen", ":8888", "--status", "502", "--header", "X-Decoy: 1", "--access-log"]
+  # Supabase Auth 的替身：任何令牌都回答同一个虚构用户。只在这个冒烟项目的内部网络里。
+  auth-stub:
+    image: caddy:2.11.9
+    command: ["caddy", "respond", "--listen", ":9999", "--status", "200", "--header", "Content-Type: application/json", "--body", '{"id":"00000000-0000-4000-8000-0000000c1002"}']

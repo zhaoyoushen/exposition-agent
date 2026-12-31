@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./support/test";
 import { json, NOW } from "./support/shell-stub";
 import {
   LEAD,

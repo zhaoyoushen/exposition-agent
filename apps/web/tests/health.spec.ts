@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/test";
 
 test("浏览器收到真实 Python 响应，重复检查产生新请求", async ({ page }) => {
   await page.goto("/dev/health");

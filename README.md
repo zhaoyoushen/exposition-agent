@@ -107,7 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-infra.ps1 -P
 
 脚本启动本地数据库、Auth、网关、邮件与 Storage，生成被 Git 忽略的环境文件，执行 Alembic 迁移。服务端不保存录音，不再创建音频 bucket。重复运行保留业务数据和已有本地运行密码；不会覆盖云端数据库配置。默认不启动 Studio 等未用服务。启动后再打开两个 PowerShell 终端运行前后端，用 `Ctrl+C` 停止。
 
-需要重启本地服务时，在项目根目录执行 `npm.cmd run infra:stop` 再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。Data API 已关闭（`supabase/config.toml` 的 `[api] enabled = false`，EA-SEC-03）：不启动 PostgREST，`/rest/v1`、`/graphql/v1` 返回 503 `name resolution failed` 是正常的；这项改动之前启动的旧实例要重启一次才会生效。其他路径返回 `name resolution failed` 时，检查旧实例是否停用了启动列表中的服务。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
+需要重启本地服务时，在项目根目录执行 `npm.cmd run infra:stop` 再执行上述启动脚本（也可给启动脚本添加 `-Restart`）。普通 stop 保留数据，不要使用 reset 或删除卷。Data API 已关闭（`supabase/config.toml` 的 `[api] enabled = false`，EA-SEC-03）：不启动 PostgREST，`/rest/v1`、`/graphql/v1` 返回 503 `name resolution failed` 是正常的；这项改动之前启动的旧实例要重启一次才会生效。其他路径返回 `name resolution failed` 时，检查旧实例是否停用了启动列表中的服务。合并 EA-CLOUD-03（`supabase/config.toml` 的 `secure_password_change = true`）之后，正在运行的本地服务必须先停止再启动，新的认证设置才会生效（不停止、只再启动一次不够），数据不会丢：在项目根目录执行 `npm.cmd run infra:stop` 再运行 `scripts/start-infra.ps1`，或者直接运行 `scripts/start-infra.ps1 -Restart`。不要把 `.tools/infra-start.log` 或 Supabase status 完整输出发到聊天，它们可能包含本地凭证。
 
 终端一：
 
@@ -283,6 +283,8 @@ npm.cmd run test:e2e
 已登录外壳（EA-16）的布局、导航、当前展会规则和跳转用 `npx.cmd playwright test -c playwright.shell.config.ts` 检查：只启动 Next.js 开发服务器（3101 端口），`/api/v1` 和 `/auth/v1` 都在浏览器里用替身数据拦截，不需要后端和 Supabase，也就不验证真实接口。加 `$env:SHELL_SCREENSHOTS='1'` 时在 `docs/ux/screenshots/ea-16/` 生成 360×640、390×844 截图供视觉验收。
 
 手机本地队列、待处理和记录首页（EA-08、EA-07、EA-17）用 `npx.cmd playwright test -c playwright.ea08.config.ts --project=android-pixel`（或 `--project=webkit-iphone`）检查：同样只启动 Next.js 开发服务器、`/api/v1` 是替身，IndexedDB 是浏览器真实的。本机下载不了 Playwright 自带的 Chromium 时加 `$env:E2E_CHROMIUM_CHANNEL='msedge'` 用已安装的 Edge；加 `$env:SHELL_SCREENSHOTS='1'` 时截图写到 `docs/ux/screenshots/ea-08-review/`。这些是浏览器模拟，不等于真机（技术提案 §12.2）。离线时：已经打开的页面里能录、能打字，内容存在手机上，联网后自动上传；没有 Service Worker，断网时不能重新打开或刷新页面。
+
+上手引导（EA-21）用 `npx.cmd playwright test -c playwright.onboarding.config.ts` 检查：同样只启动 Next.js 开发服务器、`/api/v1` 是替身，IndexedDB 是浏览器真实的。四个项目：`android-pixel`（Chromium 的假麦克风里放一段持续的音，试录“能用”走真的 `getUserMedia`）、`chromium-short-sound`（假麦克风里只有一声 0.1 秒的短音，落在两次读数之间也要判成“能用”）、`chromium-mic-denied`（浏览器真的拒绝麦克风）、`webkit-iphone`（Playwright 的 WebKit 没有假麦克风，Windows 上也没有 Web Audio，要量音量的用例在这里跳过）。加 `$env:SCREENSHOTS='1'` 时截图写到 `docs/ux/screenshots/ea-21-onboarding/`。加 `$env:E2E_PROD='1'` 时在生产构建（`next build` 加 `next start`）上跑同一组，默认是开发服务器。假麦克风的声音是配置文件生成到系统临时目录的 wav 文件，不打开电脑的真实麦克风。其它浏览器测试从 `tests/support/test.ts` 取 `test`：它让页面读到“这台手机上已经做过引导”，否则每个测试都会先停在引导上；新写的测试文件也从那里取。iOS Safari 的麦克风权限框和音量表只能在真机上核对。
 
 M2 页面全流程测试另外执行 `npx.cmd playwright test --config=playwright.workflow.config.ts`（同样要求 `TEST_LOCAL_SUPABASE=1`）。这组测试只能用隔离测试栈：`TEST_SUPABASE_WORKDIR` 指向它（例如 `scripts/test-integration.py --keep` 留下的 `.tools/supabase-test`），后端的 `DATABASE_URL`、`SUPABASE_URL` 也要用环境变量指向同一个栈；缺任何一个、或指向 54321/54322（开发者自己的栈），配置在启动后端之前就报错退出（`apps/web/tests/support/isolated-stack.ts`）。它在独立测试进程中替换 AI 端口，账号、数据库、确认和 Excel 仍使用实际实现；正式 `app.main` 不包含测试 AI 开关。两个浏览器测试命令默认使用相同的独立端口，不要同时运行；需要同时跑两套（例如两个 worktree）时，给其中一套设置 `E2E_BACKEND_PORT`、`E2E_WEB_PORT`、`E2E_SHELL_PORT`（默认 8100、3100、3101，见 [playwright.config.ts](apps/web/playwright.config.ts)）。
 
