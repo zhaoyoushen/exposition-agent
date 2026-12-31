@@ -5,7 +5,8 @@
  *
  * - 一条横幅（按优先级，同一屏只一条）；
  * - 三个数字：今天已记、等你处理、已确认（`GET /exhibitions/{id}/summary`，本人、当前展会，PO D9）。
- *   “等你处理”加上本机的转写失败（它属于“需要重试”，Designer 界面 6）。回到前台和每 60 秒刷新，不做推送；
+ *   “等你处理”加上本机的转写失败（它属于“需要重试”，Designer 界面 6）。由外壳读取，和角标同一份
+ *   （`useHomeNumbers`；什么时候重新读取见 `use-exhibition-counts.ts`）；
  * - “说一位客户”大按钮（全屏录音）、“打字记录”、“拍名片”。服务器没有配置名片识别时不显示“拍名片”，
  *   “打字记录”占满一行（PO Q5，EA-09）；
  * - 拍完名片换成 06-02（`CardSavedPage`）：只有从那里的两个按钮说的或打的，才和名片算同一位客户；
@@ -18,13 +19,13 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Exhibition } from "@/lib/exhibition-context";
-import { apiRequest } from "@/lib/api-client";
+import { countsChanged } from "@/lib/counts-changed";
 import { itemMeta, itemTitle, listChip } from "@/lib/local-queue/labels";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
 import { durationLabel, phoneDay } from "@/lib/local-queue/time";
 import { useDeviceQueue } from "../device/device-queue";
 import { useMinuteClock } from "../device/sync-panel";
-import { usePendingCount } from "../shell/use-pending-count";
+import { useHomeNumbers } from "../shell/use-home-numbers";
 import { MicIcon } from "../shell/nav-icons";
 import { WithCurrentExhibition } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
@@ -46,8 +47,6 @@ const TONE: Record<string, StatusTone> = {
   due: "due",
   fail: "failed",
 };
-
-type Summary = { recorded_today: number; needs_action: number; confirmed: number };
 
 function reminderKey(userId: string): string {
   return `reminder_day:${userId}`;
@@ -140,11 +139,9 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
   const recentTitle = useRef<HTMLHeadingElement>(null);
   const focusRecent = useCallback(() => recentTitle.current?.focus(), []);
 
-  const loadSummary = useCallback(async () => {
-    const body = (await apiRequest(`/exhibitions/${exhibition.id}/summary`)) as Summary;
-    return body;
-  }, [exhibition.id]);
-  const summary = usePendingCount<Summary>(loadSummary);
+  const numbers = useHomeNumbers();
+  // 从别的页面回到首页时重新读取；第一次打开时外壳自己会读，这时还没有人听，不会读两次。
+  useEffect(() => countsChanged("opened"), []);
 
   useEffect(() => {
     let active = true;
@@ -209,7 +206,6 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
     }
   }, []);
 
-  const localRetry = mine.filter((item) => item.state === "transcribe_failed").length;
   const cardFlow = me?.data_flow?.card ?? null;
   const micBanner = micError ? (
     <Banner
@@ -279,9 +275,9 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
       <dl className="m-0 grid grid-cols-3 gap-2" aria-label="今天的数字">
         {(
           [
-            ["今天已记", summary?.recorded_today],
-            ["等你处理", summary ? summary.needs_action + localRetry : localRetry || undefined],
-            ["已确认", summary?.confirmed],
+            ["今天已记", numbers?.recordedToday],
+            ["等你处理", numbers?.needsAction],
+            ["已确认", numbers?.confirmed],
           ] as const
         ).map(([label, value]) => (
           <div
@@ -347,7 +343,7 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
             {mine.length ? `还在手机上 ${mine.length} 条` : "刚刚记的"}
           </h2>
           <Link href="/inbox" className="text-meta font-semibold text-booth-deep">
-            全部待处理{summary ? ` ${summary.needs_action + localRetry}` : ""}
+            全部待处理{numbers ? ` ${numbers.needsAction}` : ""}
           </Link>
         </div>
         {mine.length ? (

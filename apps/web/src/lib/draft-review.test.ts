@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { onCountsChanged } from "./counts-changed";
 import { ApiError } from "./api-client";
 import {
   FIELD_LIMIT,
@@ -330,6 +331,25 @@ describe("两步确认", () => {
       onChecking: (step) => steps.push(step),
     });
     expect(steps).toEqual([]);
+  });
+
+  it("确认成功（包括查回执才知道的）通知重新读取首页数字；存草稿不通知（EA-FIX-01）", async () => {
+    const heard = vi.fn();
+    const stop = onCountsChanged(heard);
+    const common = { draft, fields: draft.candidate_data, dirty: false };
+    await submitReview({ ...common, mode: "save", api: api({}), submissions: submissions() });
+    expect(heard).not.toHaveBeenCalled();
+    await submitReview({ ...common, mode: "confirm", api: api({}), submissions: submissions() });
+    expect(heard.mock.calls).toEqual([["now"]]);
+    const unclear = api({
+      confirm: vi.fn(async () => {
+        throw new ApiError("连接不上", 0);
+      }),
+      query: vi.fn(async (ids: string[]) => ({ accepted: ids })),
+    });
+    await submitReview({ ...common, mode: "confirm", api: unclear, submissions: submissions() });
+    expect(heard).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   it("结果不依赖之后的重新读取：已确认不读取；没处理、存成功时读取失败只标 readFailed", async () => {

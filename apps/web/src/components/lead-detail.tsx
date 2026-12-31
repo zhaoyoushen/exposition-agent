@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { withoutRefresh } from "@/lib/failure-text";
 import { apiRequest } from "@/lib/api-client";
+import { countsChanged } from "@/lib/counts-changed";
 import {
   leadFields,
   type Draft,
@@ -326,6 +327,7 @@ function Editor({ leadId }: { leadId: string }) {
   }
 
   function finishDelete(target: LeadMessage) {
+    countsChanged("now");
     setDeleteTarget(null);
     setDeleteFailure(null);
     setToast(`已删除第 ${target.sequence} 条记录`);

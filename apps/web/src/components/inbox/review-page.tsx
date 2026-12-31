@@ -54,6 +54,7 @@ import {
   type SuggestedCustomer,
 } from "@/lib/pending-api";
 import { readFailureText } from "@/lib/request-failure";
+import { countsChanged } from "@/lib/counts-changed";
 import { checkReceipt, createSubmission, submitWithReceipt } from "@/lib/submission";
 import { RECHECK_TEXT } from "@/lib/team-api";
 import { checkRecordText, overLimitMessage, textLength } from "@/lib/text-limit";
@@ -352,6 +353,7 @@ function ReviewForm({
   }, [edited]);
 
   function done() {
+    countsChanged("now");
     setFlashNotice("已开始整理");
     leave(doneHref);
   }

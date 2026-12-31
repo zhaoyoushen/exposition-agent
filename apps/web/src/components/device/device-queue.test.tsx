@@ -2,7 +2,15 @@ import "fake-indexeddb/auto";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { deleteItems, markRejected, saveText } from "@/lib/local-queue/store";
+import { onCountsChanged } from "@/lib/counts-changed";
+import {
+  deleteItems,
+  markRejected,
+  markTranscribeFailed,
+  removeUploaded,
+  retryTranscription,
+  saveText,
+} from "@/lib/local-queue/store";
 import type { CaptureContext } from "@/lib/local-queue/types";
 
 /*
@@ -12,11 +20,12 @@ import type { CaptureContext } from "@/lib/local-queue/types";
 vi.mock("./sync-panel", () => ({ SyncPanel: () => null }));
 // 同步引擎的网络操作换成替身（只有给了 `base` 的用例才会同步）；登录会话固定是 USER。
 const me = vi.fn();
+const submit = vi.fn(async () => ({}));
 vi.mock("@/lib/local-queue/queue-api", () => ({
   queueApi: {
     me: (owner: string) => me(owner),
     notesConversation: async () => "notes-1",
-    submit: async () => ({}),
+    submit: () => submit(),
     receipts: async () => [],
   },
 }));
@@ -171,5 +180,65 @@ describe("没有 /me 时的同步状态", () => {
     await shows('读完 {"kind":"pending","count":1}');
     await userEvent.click(screen.getByRole("button"));
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("手机上的内容变了，通知重新读取首页数字和角标（EA-FIX-01）", () => {
+  const base = {
+    userId: USER,
+    teamId: "team-1",
+    teamName: "展位团队",
+    epoch: "epoch-1",
+    exhibition: { id: "fair-1", timezone: "Europe/Berlin" },
+  };
+  const heard = vi.fn();
+  let stop = () => {};
+  beforeEach(() => {
+    heard.mockClear();
+    stop = onCountsChanged(heard);
+  });
+  afterEach(() => {
+    stop();
+    submit.mockReset();
+    submit.mockImplementation(async () => ({}));
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
+
+  it("一轮里传上去 3 条：全部传完后通知一次，不是每条一次，传完以前不通知", async () => {
+    me.mockResolvedValue({ userId: USER, epoch: "epoch-1", teamId: "team-1" });
+    for (const text of ["一", "二", "三"]) await saveText(context(USER), text);
+    let finishLast = () => {};
+    submit
+      .mockImplementationOnce(async () => ({}))
+      .mockImplementationOnce(async () => ({}))
+      .mockImplementationOnce(() => new Promise((resolve) => (finishLast = () => resolve({}))));
+    render(
+      <DeviceQueueProvider base={base}>
+        <Probe />
+      </DeviceQueueProvider>,
+    );
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
+    await settle();
+    expect(heard).not.toHaveBeenCalled();
+    finishLast();
+    await shows('读完 {"kind":"synced"}');
+    await settle();
+    expect(heard.mock.calls).toEqual([["queue"]]);
+  });
+
+  it("变成需要重试、不再是需要重试、别的标签页传完：各通知一次；刚存下不通知", async () => {
+    open();
+    await shows('读完 {"kind":"synced"}');
+    const item = await saveText(context(USER), "第一条");
+    await settle();
+    expect(heard).toHaveBeenCalledTimes(0);
+    await markTranscribeFailed(item.id, "failed");
+    await waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+    await retryTranscription(item.id);
+    await waitFor(() => expect(heard).toHaveBeenCalledTimes(2));
+    await removeUploaded(item.id);
+    await waitFor(() => expect(heard).toHaveBeenCalledTimes(3));
+    await settle();
+    expect(heard).toHaveBeenCalledTimes(3);
   });
 });
