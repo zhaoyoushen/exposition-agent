@@ -86,6 +86,11 @@ uv run --project backend python scripts/check-data-api-off.py --url https://<项
   - 试了多少次出现 429（同时记下控制台里“Rate Limits”的设置值；Supabase 各页文档写的默认值不一致，以控制台和实测为准）。
   - 429 持续多久：过多长时间才能再提交。
 - [ ] 用真实邮箱各走一遍注册和找回密码，确认收到的邮件里没有链接。
+- [ ] **改密码要求最近登录过（EA-CLOUD-03）**：打开“改密码时要求重新验证”（Supabase 文档 [Require reauthentication when changing password](https://supabase.com/docs/guides/auth/password-security#require-reauthentication-when-changing-password)），和本机的 `supabase/config.toml` 一致：`[auth.email]` 下 `secure_password_change = true`（[CLI 配置文档](https://supabase.com/docs/guides/local-development/cli/config)的 `auth.email.secure_password_change`）。
+  - 作用：会话建立超过 24 小时后改密码，认证服务回 400 `reauthentication_needed`，要先重新验证。页面只在刚输对找回密码验证码之后改密码，那时的会话是新的，所以注册、登录、找回密码的页面流程都不变。
+  - 控制台里这个开关叫什么、在哪一页，没有核对过（文档只说在项目的 Auth 设置里）；设好以后把位置补到这里。
+  - 云端没法把会话拨到 24 小时以前，所以这一项在云端只能核对开关本身；行为由 `backend/tests/test_password_reset_sessions.py` 在本机栈上守住。
+- 重设密码后，这个账号在别的设备上的会话立刻失效（下一个请求 401，刷新失败），那些设备要重新登录。这是认证服务自己做的，不需要配置；同一个测试文件守住（本机栈 GoTrue v2.196.0 实测，云端版本可能不同，没有验证）。
 
 **删除用户**：曾经加入过团队的用户，在 Supabase 管理后台直接删除会报外键错误（`team_members_user_id_fkey`）。这是预期行为（ADR 0014“删除用户：已定方案，未实现”）：外键有意阻止绕过删除流程。需要删除这类用户时使用删除脚本（脚本还没有实现，见该 ADR 节），**不要**在管理后台删除，也不要改外键。
 
