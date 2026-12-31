@@ -9,6 +9,9 @@
   ``client=``：缺了 SDK 会自己建一个读代理变量的客户端；
 - 导入 ``ALLOWED_IMPORTS`` 之外的第三方包，或在 ``ALLOWED_ONLY_IN`` 之外的文件导入会自己联网的包。
 
+``backend/src`` 之外还检查带着管理密钥联网的运维脚本（``OPS_SCRIPTS``，目前是
+``scripts/delete-user.py``，EA-CLOUD-05）：同样的规则，并且必须用工厂构造客户端。
+
 它挡的是无意中写回老写法，不是安全边界：``socket``、``asyncio.open_connection``、``getattr``、
 ``importlib``、``subprocess`` 调 curl，以及名单里的包自己又导入了什么，都不追。
 另外检查 Compose 文件没有让 Next.js 读代理变量；apps/web 的同类检查在
@@ -25,6 +28,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "backend/src"
 FACTORY = SOURCE / "app/shared/infrastructure/outbound.py"
+
+#: 不在 backend/src 里、但会带着密钥对外发请求的运维脚本；和 backend/src 用同一套检查。
+OPS_SCRIPTS = (ROOT / "scripts/delete-user.py",)
 
 HTTPX_BUILDERS = {
     *("Client", "AsyncClient", "HTTPTransport", "AsyncHTTPTransport"),
@@ -161,6 +167,34 @@ def test_only_the_factory_builds_http_clients():
     assert found == [], "HTTP 客户端必须由 app.shared.infrastructure.outbound 构造：\n" + "\n".join(
         found
     )
+
+
+@pytest.mark.parametrize("path", OPS_SCRIPTS, ids=lambda path: path.name)
+def test_ops_scripts_use_the_factory_and_reviewed_packages(path):
+    """运维脚本不能自己构造 HTTP 客户端，也不能导入名单外的包；必须从工厂拿客户端。
+
+    工厂的客户端一律 ``trust_env=False``（上面的测试），所以脚本的请求不读代理变量。
+    脚本真的不走代理由 ``test_delete_user.py`` 的假代理计数证明。
+    """
+    source = path.read_text(encoding="utf-8")
+    relative = path.relative_to(ROOT).as_posix()
+    assert problems(source) == []
+    assert import_problems(source, relative) == []
+    imported = {
+        (node.module, alias.name)
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    assert ("app.shared.infrastructure.outbound", "OutboundHttp") in imported
+    builds = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"async_client", "sync_client"}
+    ]
+    assert len(builds) == 1
 
 
 def test_only_reviewed_packages_are_imported():

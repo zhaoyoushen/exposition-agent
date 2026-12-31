@@ -100,9 +100,12 @@ OPT_IN_SKIP_MARKERS = ("opt-in", "Local opt-in")
 # 外键那种查找用得上、降级再升级，199 → 201；
 # 第 67 项：实际加载集合的主用例在 APP_ENV=production 下再跑一遍，201 → 202；
 # 第 36 项再加 1 个 tests/test_runtime_role_change.py：运行中误授 BYPASSRLS 时已建立的连接、
-# /ready 和新连接各自的结果，202 → 203。合计：tb0013 +2、第 67 项 +1、第 36 项 +1）。
+# /ready 和新连接各自的结果，202 → 203。合计：tb0013 +2、第 67 项 +1、第 36 项 +1；
+# EA-CLOUD-05 删除用户脚本再加 10 个 tests/test_delete_user.py：预览和认错人不改数据、普通成员、
+# 有另一位管理员的管理员、唯一管理员被拒绝、唯一成员删团队、先锁再判断、账号那一步失败后重跑、
+# 旧令牌和重新注册、不能绕过 RLS 的角色和旧 revision 被拒绝、tb0014 的显示名，203 → 213）。
 # 删除或新增 DB 测试时同步调整。
-MIN_DB_TESTS = 203
+MIN_DB_TESTS = 213
 
 
 # 测试栈在一个端口段里实际用到的端口（supabase/config.toml 里 543xx 的末两位）。

@@ -304,6 +304,7 @@ npx.cmd playwright test -c playwright.invites.config.ts --project=android-pixel 
 - 非默认的 Supabase 栈用 `TEST_SUPABASE_WORKDIR` 指定 `--workdir`（测试和账号清理都读它），`SUPABASE_CLI` 可指定 CLI 可执行文件；后端和前端仍读 `backend/.env`、`apps/web/.env.local`。换 `E2E_WEB_PORT` 不需要改这个栈的配置：邮件里只有验证码，不再跳转。
 - 测试账号的邮箱是 `e2e-<本次运行编号>-…@example.test`；跑完由 `tests/support/invites-teardown.ts` 按运行编号删除（先删团队再删账号，与其他 e2e 共用 `backend/tests/cleanup_test_users.py`）。
 - 账号清理、后端集成测试和本机脚本（`configure-local.py`、`reset-app-schema.py`、`test-integration.py`）的数据库连接、Auth/REST 请求和迁移，经 `scripts/local_stack.py` 只连本机栈（EA-SEC-05）：数据库和 Auth 地址必须是字面的 `127.0.0.1` 或 `[::1]`，并与 `supabase status` 的 `DB_URL`、`API_URL` 一致（`localhost`、Unix 套接字、多个 host 都会被拒绝）。`PGHOST`、`PGHOSTADDR`、`PGPORT` 不起作用（stderr 提示一行已忽略）；设置了 `PGSERVICE` 或 `PGSERVICEFILE` 时拒绝运行，先在当前终端清掉它们。迁移的 alembic 子进程去掉所有以 `PG` 开头的环境变量，迁移连接串显式传入，也必须是字面回环地址。HTTP 不使用代理环境变量和系统代理，Auth 返回重定向视为失败；Supabase CLI 运行时去掉代理变量并关闭遥测（`SUPABASE_TELEMETRY_DISABLED=1`、`DO_NOT_TRACK=1`）。被测应用自己的连接和 HTTP 不经这个模块（其 httpx 客户端读代理变量，见 backlog EA-SEC-07）。
+- 删除一个真实用户用 `scripts/delete-user.py`（EA-CLOUD-05）：它和上面的测试账号清理工具是两套代码，在维护环境里用迁移连接和 Supabase 管理密钥运行，默认只预览。用法、会删什么留什么见 [deploy/README.md](deploy/README.md) 的“删除用户”。
 - CI 的 `e2e-invites` 任务在 `apps/web/**`、`backend/**`、`supabase/**`、`scripts/configure-local.py`、`scripts/local_supabase.py` 或工作流变化时，用一次性的本地 Supabase 并行跑 `webkit-iphone`、`android-pixel` 两个项目；它不是必需检查。
 
 `npm run build` 构建生产版本；随后 `npm run start` 启动。生产首页不显示联调入口，`/dev/health` 返回 404。这些是本地生产构建验证，尚未部署公网服务。
