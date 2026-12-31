@@ -227,7 +227,9 @@ double_confirm_changes = true
 # If enabled, users need to confirm their email address before signing in.
 enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
-secure_password_change = false
+# 开启（EA-CLOUD-03）：会话建立超过 24 小时后改密码，必须先重新验证（认证服务回 reauthentication_needed）。
+# 页面只在刚输对找回密码验证码之后改密码，那时的会话是新的，不受影响。云端项目要设成同样的值，见 deploy/README.md。
+secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 max_frequency = "1s"
 # Number of characters used in the email OTP.
