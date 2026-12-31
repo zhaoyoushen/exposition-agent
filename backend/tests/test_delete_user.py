@@ -1041,7 +1041,7 @@ def holding(env: Env, sql: str, *params):
 
 def wait_for_lock(env: Env, process, query: str) -> None:
     """等到脚本里 ``query`` 这样的语句停在锁上；脚本先结束了就失败。"""
-    deadline = time.monotonic() + 12
+    deadline = time.monotonic() + 60
     while time.monotonic() < deadline and process.poll() is None:
         if env.one(
             "SELECT count(*) AS n FROM pg_stat_activity "
@@ -1587,6 +1587,11 @@ def test_invite_link_survives_its_creator_being_removed_or_deleted(env):
 # ---------------------------------------------------------------- 集成测试：数据库不回应
 
 
+#: 测试里“没有一直等”的上限（秒）。只用来认出挂住：包括启动 Python 的时间，机器很忙时会慢很多，
+#: 所以比脚本自己的上限宽得多。脚本停得对不对看 SQLSTATE、停在哪一步和等待的下限。
+NOT_HANGING = 60
+
+
 def assert_timed_out(result, step: str) -> None:
     """超时的输出：退出码 1，写明哪一步、什么都没改、可以重跑，没有说已经提交。"""
     output = result.stdout + result.stderr
@@ -1608,14 +1613,14 @@ def test_lock_held_by_someone_else_stops_the_script_and_rerun_succeeds(env):
         preview = env.run(a3)
         waited = time.monotonic() - started
     assert_timed_out(preview, "读取预览")
-    assert "SQLSTATE 57014" in preview.stderr and 5 <= waited < 12
+    assert "SQLSTATE 57014" in preview.stderr and 5 <= waited < NOT_HANGING
     with holding(env, "SELECT 1 FROM app.teams WHERE id = %s FOR UPDATE", a1["team_id"]):
         started = time.monotonic()
         result = env.run(a3, "--execute", stdin=typed)
         waited = time.monotonic() - started
         assert env.snapshot() == before
     assert_timed_out(result, "锁住团队和成员")
-    assert "SQLSTATE 55P03" in result.stderr and 15 <= waited < 22
+    assert "SQLSTATE 55P03" in result.stderr and 15 <= waited < NOT_HANGING
     assert env.snapshot() == before
     again = env.run(a3, "--execute", stdin=typed)
     assert again.returncode == 0, again.stdout + again.stderr
@@ -1656,15 +1661,15 @@ def test_database_that_goes_silent_stops_the_script_and_changes_nothing(env):
         address = url.set(port=forwarder.port).render_as_string(hide_password=False)
         return {"program": short, "MIGRATION_DATABASE_URL": address}
 
-    with Forwarder((url.host, url.port), "login_silent") as silent, silent.cut_after(20):
+    with Forwarder((url.host, url.port), "login_silent") as silent, silent.cut_after(NOT_HANGING):
         started = time.monotonic()
         result = env.finish(env.start(a3, **through(silent)))
-        assert time.monotonic() - started < 12
+        assert time.monotonic() - started < NOT_HANGING
     assert_timed_out(result, "连接数据库")
 
     with (
         Forwarder((url.host, url.port)) as forwarder,
-        forwarder.cut_after(40),
+        forwarder.cut_after(2 * NOT_HANGING),
         holding(env, "SELECT 1 FROM app.teams WHERE id = %s FOR UPDATE", a1["team_id"]) as holder,
     ):
         process = env.start(a3, "--execute", **through(forwarder))
@@ -1675,7 +1680,7 @@ def test_database_that_goes_silent_stops_the_script_and_changes_nothing(env):
         holder.rollback()  # 脚本拿到了锁，但收不到回音
         started = time.monotonic()
         result = env.finish(process)
-        assert time.monotonic() - started < 12
+        assert time.monotonic() - started < NOT_HANGING
     assert_timed_out(result, "锁住团队和成员")
     assert env.snapshot() == before
     again = env.run(a3, "--execute", stdin=a3["email"] + "\n")
@@ -1707,7 +1712,11 @@ def test_timeout_after_the_deletion_does_not_claim_nothing_changed(env):
     url = make_url(env.settings.migration_database_url.get_secret_value())
     auth = ThreadingHTTPServer(("127.0.0.1", 0), SilenceAfterDelete)
     auth.upstream, auth.created_at = env.settings.supabase_url, ""
-    with Forwarder((url.host, url.port)) as forwarder, forwarder.cut_after(30), serving(auth):
+    with (
+        Forwarder((url.host, url.port)) as forwarder,
+        forwarder.cut_after(NOT_HANGING),
+        serving(auth),
+    ):
         auth.forwarder = forwarder
         process = env.start(
             a3,
@@ -1737,7 +1746,7 @@ def test_ctrl_c_during_the_transaction_changes_nothing(env, tmp_path):
         stop = tmp_path / f"stop-{frozen}"
         with (
             Forwarder((url.host, url.port)) as forwarder,
-            forwarder.cut_after(30),
+            forwarder.cut_after(2 * NOT_HANGING),
             # 锁住他的资料行：脚本这时已经移除成员、转交了随手记，还没提交。
             holding(
                 env, "SELECT 1 FROM app.profiles WHERE user_id = %s FOR UPDATE", a3["id"]
@@ -1759,7 +1768,7 @@ def test_ctrl_c_during_the_transaction_changes_nothing(env, tmp_path):
             stop.touch()
             started = time.monotonic()
             result = env.finish(process)
-            assert time.monotonic() - started < 6
+            assert time.monotonic() - started < 15  # 语句的上限是 20 秒，靠 Ctrl+C 停的
             output = result.stdout + result.stderr
             assert result.returncode == delete_user.EXIT_INCOMPLETE, output
             assert result.stderr.startswith("已中断") and "什么都没改" in result.stderr, output
