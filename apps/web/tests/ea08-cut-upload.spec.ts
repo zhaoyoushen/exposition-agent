@@ -5,6 +5,7 @@ import { NOW } from "./support/shell-stub";
 /*
  * 上传被网关或代理掐断（EA-CLOUD-06；QA EA-QA-42 实测：慢的上传被网关掐断，浏览器在 HTTP/1.1 上看到 499）。
  * 录音留在手机上、显示“上传失败”、按退避自己再试；到期补传时被掐断也不删除、不进“已删除”清单。
+ * 已到期的内容读 /me 被掐断，或转写成功以后提交被掐断，同样不删（PO 2026-12-31）。
  * 用 playwright.ea08.config.ts 运行。后端是替身：转写接口先回 499（没有正文，和网关给的一样），之后放行；
  * 录音、IndexedDB 是浏览器真实的。替身立刻回答，不是真的慢上传——真实的掐断见 QA 的证据。
  */
@@ -15,12 +16,28 @@ test.beforeEach(({}, testInfo) => {
   test.skip(testInfo.project.name !== "android-pixel", "要假的麦克风，只在 Chromium 上");
 });
 
-type Gateway = { cut: number | null; transcribes: number };
+type Gateway = {
+  cut: number | null;
+  transcribes: number;
+  /** 读 /me、提交文字时替身回的状态码；null 或不给 = 放行。 */
+  me?: number | null;
+  meCuts?: number;
+  submit?: number | null;
+  submitCuts?: number;
+};
 
 /** 替身后端；`gateway.cut` 是状态码时，转写请求得到这个状态、没有正文。 */
 async function prepareCut(page: Page, gateway: Gateway) {
   return prepare(page, {
-    extra: (route, _method, p) => {
+    extra: (route, method, p) => {
+      if (p === "/me" && gateway.me) {
+        gateway.meCuts = (gateway.meCuts ?? 0) + 1;
+        return route.fulfill({ status: gateway.me, body: "" });
+      }
+      if (p === `/conversations/${NOTES}/messages` && method === "POST" && gateway.submit) {
+        gateway.submitCuts = (gateway.submitCuts ?? 0) + 1;
+        return route.fulfill({ status: gateway.submit, body: "" });
+      }
       if (p !== `/conversations/${NOTES}/transient-transcription`) return false;
       gateway.transcribes += 1;
       if (gateway.cut === null) return false;
@@ -137,3 +154,72 @@ test("已到期的录音补传被掐断（499）：不删除、不进“已删�
   expect(uploads.audio).toHaveLength(1);
   expect(await deletedCount(page)).toBe(0);
 });
+
+/** 触发一轮同步，和手机重新连上网时一样（不重新加载页面）。 */
+const reconnect = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("online")));
+
+for (const status of [499, 503]) {
+  test(`到期时读 /me 被掐断（${status}）：不删除，“已到期，等待上传”；下一轮读到了就自己传上去，只有一条`, async ({
+    page,
+  }) => {
+    const gateway: Gateway = { cut: 499, transcribes: 0 };
+    const uploads = await prepareCut(page, gateway);
+    await recordAndGetCut(page, gateway);
+    const [saved] = await storedItems(page);
+
+    // 应用一直开着，过了 7 天；这一轮的 /me 被掐断。
+    gateway.me = status;
+    gateway.cut = null;
+    await page.clock.setFixedTime(NOW.getTime() + 8 * DAY_MS);
+    await reconnect(page);
+    await expect.poll(() => gateway.meCuts ?? 0).toBeGreaterThan(0);
+    await page.waitForTimeout(1_000);
+    expect((await storedItems(page)).map((item) => item.id)).toEqual([saved.id]);
+    expect(await deletedCount(page)).toBe(0);
+    expect(gateway.transcribes).toBe(1); // 读不到 /me 就不上传
+    // 这一轮什么都没改，标签要等页面自己每 30 秒一次的刷新才换成现在的说法。
+    await expect(page.getByText("已到期，等待上传").first()).toBeVisible({ timeout: 35_000 });
+    await expect(page.getByText(/已到期删除/).filter({ visible: true })).toHaveCount(0);
+
+    // 同一次打开，不点“立即同步”：下一轮读到了，自己传上去。
+    gateway.me = null;
+    await reconnect(page);
+    await expect.poll(() => uploads.submits.length).toBe(1);
+    await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+    expect(uploads.submits[0].client_message_id).toBe(saved.id);
+    expect(await deletedCount(page)).toBe(0);
+  });
+
+  test(`到期的录音转写成功、提交被掐断（${status}）、回执说没入库：文字留在手机上，不删除；“立即同步”用同一个编号再提交，不重新转写`, async ({
+    page,
+  }) => {
+    const gateway: Gateway = { cut: 499, transcribes: 0 };
+    const uploads = await prepareCut(page, gateway);
+    await recordAndGetCut(page, gateway);
+    const [saved] = await storedItems(page);
+
+    gateway.cut = null;
+    gateway.submit = status;
+    await page.clock.setFixedTime(NOW.getTime() + 8 * DAY_MS);
+    await page.reload();
+    await expect.poll(() => gateway.submitCuts ?? 0).toBe(1);
+    await expect
+      .poll(async () => (await storedItems(page)).map((item) => item.expiry))
+      .toEqual(["waiting"]);
+    const [waiting] = await storedItems(page);
+    expect(waiting).toMatchObject({ id: saved.id, state: "saved", maybeSent: false });
+    expect(waiting.text).toBe("Casa Brisa 的 Marco");
+    expect(await deletedCount(page)).toBe(0);
+    await expect(page.getByText("已到期，等待上传").first()).toBeVisible();
+    await expect(page.getByText(/已到期删除/).filter({ visible: true })).toHaveCount(0);
+
+    gateway.submit = null;
+    await page.getByRole("button", { name: /1 条未上传/ }).click();
+    await syncPanel(page).getByRole("button", { name: "立即同步" }).click();
+    await expect.poll(() => uploads.submits.length).toBe(1);
+    await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+    expect(uploads.submits[0].client_message_id).toBe(saved.id);
+    expect(gateway.transcribes).toBe(2); // 第一次被掐断，第二次成功；之后没有再转写
+    expect(await deletedCount(page)).toBe(0);
+  });
+}
