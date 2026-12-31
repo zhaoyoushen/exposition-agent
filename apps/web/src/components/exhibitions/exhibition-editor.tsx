@@ -15,23 +15,26 @@ import { Button } from "../ui/button";
 import { SaveProblemBanner } from "../ui/save-problem-banner";
 import { ExhibitionForm, saveExhibition, type ExhibitionValues } from "./exhibition-form";
 
-const FORM_ID = "exhibition-form";
+export const FORM_ID = "exhibition-form";
 
 /**
- * 新建展会。成功后把它设为当前展会并进入“记录”——新建展会通常就是要开始记录。
+ * 新建展会的提交过程，“我的 › 新建展会”和上手引导第 1 步（EA-21）共用，界面各画各的。
+ *
+ * 成功后把新展会设为当前展会，再调用 `after`（新建展会页去“记录”，引导进第 2 步）。
  *
  * 保存失败（states.md §7“新建展会和展会设置的保存失败”）：新建不能简单重试，第一次请求可能已经
  * 建好、只是回应没传回来。展会 id 就是提交编号（EA-22）：没有回应、超时或 5xx 时按它查询；
  * 已处理 → 按创建成功处理（读取这个 id 的展会）；没有处理 → “没建成功，请再试一次。”；
  * 查询也失败 → “没能确认是否建成功”，主按钮“重新确认”，表单只读。填的内容一直保留。
+ *
+ * `label(idle)`：主按钮上的字；平时是 `idle`（“创建展会”或“下一步：试录 10 秒”），保存中、确认中、
+ * 结果不明确时两处写法相同。
  */
-export function NewExhibition() {
-  const router = useRouter();
+export function useCreateExhibition(after: () => void) {
   const { upsertExhibition, switchExhibition } = useShell();
   const receipt = useReceiptSave<Exhibition>();
   // 最近一次提交用的编号（= 新展会的 id）：查询确认“已处理”时按它读取建好的展会。
   const lastId = useRef<string | null>(null);
-  useDocumentTitle("新建展会");
 
   async function finish(row: Exhibition | undefined) {
     const id = row?.id ?? lastId.current;
@@ -44,7 +47,7 @@ export function NewExhibition() {
       if (fetched) upsertExhibition(fetched);
     }
     await switchExhibition(id);
-    router.push("/record");
+    after();
   }
 
   async function submit(values: ExhibitionValues) {
@@ -61,14 +64,29 @@ export function NewExhibition() {
     if (outcome.done) await finish(undefined);
   }
 
-  const label =
+  const label = (idle: string) =>
     receipt.phase === "saving"
       ? "正在创建"
       : receipt.phase === "checking"
         ? "正在确认…"
         : receipt.unknown
           ? "重新确认"
-          : "创建展会";
+          : idle;
+  return { receipt, submit, recheck, label };
+}
+
+/** 新建展会页。成功后进入“记录”——新建展会通常就是要开始记录。 */
+export function NewExhibition() {
+  const router = useRouter();
+  const {
+    receipt,
+    submit,
+    recheck,
+    label: labelFor,
+  } = useCreateExhibition(() => router.push("/record"));
+  useDocumentTitle("新建展会");
+
+  const label = labelFor("创建展会");
   return (
     <AppPage
       header={<BackBar href="/me/exhibitions" label="我的展会" />}
