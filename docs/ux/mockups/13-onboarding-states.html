@@ -441,7 +441,7 @@ body {
       </div>
       <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先跳过，用打字记录</button></div>
     </div>
-    <p class="frame-caption">13-04 第 2 步 · 没听到声音：麦克风允许了，但 10 秒里音量一直是零，10 秒结束才知道。说法沿用录音屏（08-03），去掉“还在录。”。</p>
+    <p class="frame-caption">13-04 第 2 步 · 没听到声音：麦克风允许了，但 10 秒里一直没收到声音（约 0.1 秒的短声也算收到），10 秒结束才知道。说法沿用录音屏（08-03），去掉“还在录。”。</p>
   </div>
 
   <div class="frame-wrap">
@@ -525,7 +525,7 @@ body {
       </div>
       <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先跳过，用打字记录</button></div>
     </div>
-    <p class="frame-caption">13-08 第 2 步 · 拒绝了麦克风：点“开始试录”马上就知道，不用等 10 秒。浏览器不会再问第二次，所以文字指向浏览器的网站设置。说法逐字沿用首页（record-home.tsx 第 56 行）。</p>
+    <p class="frame-caption">13-08 第 2 步 · 拒绝了麦克风：点“开始试录”马上就知道，不用等 10 秒。浏览器不会再问第二次，所以文字指向浏览器的网站设置。说法逐字沿用首页（record-home.tsx 第 58 行）。</p>
   </div>
 
   <div class="frame-wrap">
@@ -545,7 +545,7 @@ body {
       </div>
       <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先跳过，用打字记录</button></div>
     </div>
-    <p class="frame-caption">13-09 第 2 步 · 没有麦克风：马上就知道。说法逐字沿用首页（record-home.tsx 第 57 行）。</p>
+    <p class="frame-caption">13-09 第 2 步 · 没有麦克风：马上就知道。说法逐字沿用首页（record-home.tsx 第 59 行）。</p>
   </div>
 
   <div class="frame-wrap">
@@ -565,7 +565,7 @@ body {
       </div>
       <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先跳过，用打字记录</button></div>
     </div>
-    <p class="frame-caption">13-10 第 2 步 · 麦克风被别的应用占着：马上就知道。说法逐字沿用首页（record-home.tsx 第 58 行）。</p>
+    <p class="frame-caption">13-10 第 2 步 · 麦克风被别的应用占着：马上就知道。说法逐字沿用首页（record-home.tsx 第 60 行）。</p>
   </div>
 
   <div class="frame-wrap">
@@ -585,7 +585,7 @@ body {
       </div>
       <div class="actionbar"><button class="btn primary block" type="button">再试一次</button><button class="btn ghost block" type="button">先跳过，用打字记录</button></div>
     </div>
-    <p class="frame-caption">13-11 第 2 步 · 其它原因打不开（包括浏览器不支持录音）：马上就知道。说法逐字沿用首页（record-home.tsx 第 59 行）。</p>
+    <p class="frame-caption">13-11 第 2 步 · 其它原因打不开（包括浏览器不支持录音）：马上就知道。说法逐字沿用首页（record-home.tsx 第 61 行）。</p>
   </div>
 
   <div class="frame-wrap">
@@ -625,7 +625,7 @@ body {
       </div>
       <div class="actionbar"><button class="btn primary block" type="button">完成</button><button class="btn ghost block" type="button">再试一次</button></div>
     </div>
-    <p class="frame-caption">13-13 第 2 步 · 能用（离开引导时没有当前展会）：主按钮写“完成”，不写“开始记录客户”，因为出去以后是空状态，还不能记录。两种情况：团队里还没有展会（跳过了第 1 步），出去是“先建一个展会”（08-01）；有展会但没选出当前展会（例如被邀请的成员），出去是“先选一个展会”（08-07）。同样的情况下，“量不了音量”的主按钮也写“完成”，不能用的几格里文字按钮写“先跳过”，不写“先跳过，用打字记录”。其它格不各画一遍。</p>
+    <p class="frame-caption">13-13 第 2 步 · 能用（离开引导时没有当前展会）：主按钮写“完成”，不写“开始记录客户”，因为出去以后是空状态，还不能记录。两种情况：团队里还没有展会（跳过了第 1 步），出去是“先建一个展会”（08-01）；有展会但没选出当前展会（例如被邀请的成员），出去是“先选一个展会”（08-07）。同样的情况下，“量不了音量”的主按钮也写“完成”、正文只留第一句，不能用的几格里文字按钮写“先跳过”，不写“先跳过，用打字记录”。其它格不各画一遍。</p>
   </div>
 
   <div class="frame-wrap">
@@ -641,7 +641,7 @@ body {
       </div>
       <div class="actionbar"><button class="btn primary block" type="button">开始试录</button><button class="btn ghost block" type="button">先跳过</button></div>
     </div>
-    <p class="frame-caption">13-14 只有试录这一步 · 开始前：团队里已经有展会（加入已有展会团队的人、上线前已经在用的账号、上次建好展会但没做试录的人）。不显示“1 / 2”，不出现建展会；其余各格和第 2 步相同，只是没有进度那一行。</p>
+    <p class="frame-caption">13-14 只有试录这一步 · 开始前：团队里已经有展会（加入已有展会团队的人、上线前已经在用的账号、上次建好展会但没做试录的人）。不显示“1 / 2”，不出现建展会；其余各格和第 2 步相同，只是没有进度那一行；没有当前展会时（例如被邀请的成员），按钮同样按 13-13 换说法。</p>
   </div>
 
   <div class="frame-wrap">
