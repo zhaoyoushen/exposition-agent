@@ -13,7 +13,7 @@
  * 别的账号登录时到期的内容直接删除。
  *
  * 一次提交、一个编号、一张回执（EA-22）：内容的 id 就是 `client_message_id`；重试、补传、“立即同步”
- * 都用它。没有回应、超时、5xx 时按这个编号查回执，查到就是成功，绝不“猜”。
+ * 都用它。没有回应、超时、5xx，或被网关、代理掐断（408、499）时按这个编号查回执，查到就是成功，绝不“猜”。
  *
  * 429（请求太频繁）只表示“等一会儿”：内容原样留在队列里，这一轮结束，这个账号等 `Retry-After` 秒后
  * 再试；不算失败次数，不标“无法上传”，不删除。
@@ -141,12 +141,26 @@ function backoff(failures: number): number {
 
 type Classified = "unclear" | "limited" | "auth" | "blocked" | "not_found" | "rejected";
 
-function classify(error: unknown): Classified {
+/**
+ * 网关或它前面的代理把请求掐断时给的状态码（EA-CLOUD-06，QA EA-QA-42 实测）：慢的上传被网关掐断，
+ * 浏览器在 HTTP/1.1 上看到 499（或 504），第三方代理常回 408。它们不是服务器对这条内容的判断，
+ * 只说明“这一次没传完”，所以和没有回应、5xx 归为一类：留在手机上，按退避自动再试。
+ */
+const CUT_BY_PROXY = new Set([408, 499]);
+
+/**
+ * 把一次失败归类，调用方按类别决定“再试、等一会儿、结束这一轮、标无法上传、明确拒绝”。
+ * 输入是 `SyncError` 形状的错误（其他东西按没有回应算）；没有副作用。
+ * `unclear` = 没有明确结果：没有回应、超时、5xx，以及被网关或代理掐断的 408、499。
+ * 其余 4xx（包括 413、422）仍是 `rejected`：服务器明确不要这条内容，再试也没有用。
+ * 导出只为单元测试。
+ */
+export function classify(error: unknown): Classified {
   const e = error as Partial<SyncError> | null;
   // 账号换了、请求没发出：和 401 一样结束这一轮，内容原样不动（D1）。
   if (e?.code === "ACCOUNT_CHANGED" || e?.code === "CANCELLED") return "auth";
   const status = typeof e?.status === "number" ? e.status : 0;
-  if (status === 0 || status >= 500) return "unclear";
+  if (status === 0 || status >= 500 || CUT_BY_PROXY.has(status)) return "unclear";
   if (status === 429) return "limited";
   if (status === 401) return "auth";
   if (
