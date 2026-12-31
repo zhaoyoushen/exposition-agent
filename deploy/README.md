@@ -73,6 +73,29 @@ uv run --project backend python scripts/check-data-api-off.py --url https://<项
 
 连接分别用 `postgresql+asyncpg://app_runtime:...@host:port/postgres` 和 `postgresql+psycopg://admin:...@host:port/postgres`，密码中的特殊字符必须 URL 编码。按供应商连接指引启用 TLS；asyncpg 使用 `?ssl=require`，psycopg 使用 `?sslmode=require`。优先选择可提供所需角色和完整会话语义的直接/会话连接，实际连通性与 RLS 必须复测；未验证事务池模式和生产 IPv6/IPv4 网络。
 
+**运行连接和运行角色的云端核对（EA-CLOUD-01，上线前逐项核对；都没有在云端验证过）**：
+
+- [ ] 在云端选定的连接方式（直连或会话连接池）上，API 的连接执行 `SHOW statement_timeout` 必须返回 `5s`。API 把这个上限作为连接的启动参数发给数据库（只对 API 的连接，不改角色和数据库的默认值）；连接池代理有可能丢掉启动参数。API 容器启动后在仓库根目录执行（PowerShell；本机测试栈上同样的代码返回 `5s`，这条命令本身没有在 Compose 或云端跑过）：
+
+  ```powershell
+  @'
+  import asyncio
+  from sqlalchemy import text
+  from app.shared.infrastructure.config import Settings
+  from app.shared.infrastructure.db_availability import create_runtime_engine
+
+  async def main():
+      engine = create_runtime_engine(Settings().database_url.get_secret_value())
+      async with engine.connect() as connection:
+          print((await connection.execute(text("SHOW statement_timeout"))).scalar_one())
+      await engine.dispose()
+
+  asyncio.run(main())
+  '@ | docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T api python -
+  ```
+
+  返回的不是 `5s`（例如 `0` 或 `2min`）说明这种连接方式丢掉了设置：把结果报给开发和架构师，不要自行改数据库的默认值。这时请求仍然有上限——API 自己等一条语句最多 8 秒就放弃——只是数据库不会主动取消超时的语句。
+
 录音只走一次性转写，服务端不保存音频（产品规则 R5），不需要音频 bucket，也没有录音清理定时任务。旧部署如曾创建私有 `exhibition-audio` bucket，应先在 Supabase 管理端确认对象已清空再删除 bucket；旧清理/清除脚本已移除，需要时从 Git 历史（提交 `5d21680` 及更早）取回。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址；生产项目的跳转白名单只含精确 URL（不用 `*`/`**` 通配主机），在控制台单独维护，绝不从仓库的 `supabase/config.toml`（仅本地开发用）推送到云端项目。配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
 
 **认证邮件和验证码（EA-SEC-06，上线前逐项核对）**：注册确认和找回密码只用邮件里的 6 位验证码。`supabase/config.toml` 只管本机栈，云端项目要在 Supabase 控制台设成同样的值：
@@ -134,15 +157,18 @@ API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检
 
 ### 数据库不可用和运行角色不安全时的表现与日志
 
-业务接口在下面三种情况都返回 503 `SERVICE_UNAVAILABLE`（可重试），不是 500；原因只写在 API 日志里，用响应里的 `request_id` 找到对应的行。例外：登录服务也连不上时（例如登录服务和业务库是同一个库、整个停掉），503 是核对登录令牌那一步返回的，请求还没用到数据库，API 日志里没有下面这些原因行，只有那一次请求的 `status=503`：
+业务接口在下面几种情况都返回 503 `SERVICE_UNAVAILABLE`（可重试），不是 500；原因只写在 API 日志里，用响应里的 `request_id` 找到对应的行。例外：登录服务也连不上时（例如登录服务和业务库是同一个库、整个停掉），503 是核对登录令牌那一步返回的，请求还没用到数据库，API 日志里没有下面这些原因行，只有那一次请求的 `status=503`：
 
 | 情况 | 日志行 | 处理 |
 | --- | --- | --- |
-| 连不上数据库（数据库重启、网络断开、连接数已满、连接用到一半断开） | `database_unreachable request_id=… exception_type=…`（只有异常类型，不带主机、端口和密码） | 检查数据库和网络；恢复后 API 自己重连，不用重启 |
+| 连不上数据库（数据库重启、网络断开、数据库那一侧的连接数已满、连接用到一半断开） | `database_unreachable request_id=… exception_type=…`（只有异常类型，不带主机、端口和密码） | 检查数据库和网络；恢复后 API 自己重连，不用重启 |
+| 数据库不回应（连接没有断，只是没有回音；云上经过负载均衡或防火墙时会出现） | 同一行，`exception_type=TimeoutError`：建连接 5 秒没连上，或一条语句（含取连接时的探测）等了 8 秒没有回应 | 同上。这样的请求最长约 13 秒后得到 503（等 8 秒、丢掉旧连接、再等 5 秒建不上新连接） |
+| 一条语句超过 5 秒，被数据库取消 | 同一行，`exception_type=QueryCanceledError` | 偶尔一条：多半是等别的事务的锁，重试即可。持续出现：数据库慢或被锁住，查数据库；上限写在 `backend/src/app/shared/infrastructure/db_availability.py` 的 `DatabaseTimeouts`，要改先实测再找开发 |
+| API 自己的连接池排满（全部 15 条连接都被占着，请求等了 5 秒没等到空位） | 同一行，`exception_type=PoolTimeout` | 数据库这时可能是好的。看同一时间有没有上面两行：有，就是数据库慢或不回应把连接占住了，按那两行处理；没有，是同时进来的请求超过了一个进程的连接数，报给开发，不要靠多开 API 进程解决（见“进程和实例数量”） |
 | 运行角色能绕过 RLS | `database_not_servable request_id=… reason=unsafe_role flags=bypassrls role='…'`（`flags` 是 `superuser`、`bypassrls`、`table_owner` 中命中的几项，`role` 是数据库报告的当前角色名） | 见下一段 |
 | 库的迁移 revision 不是程序期望的 | `database_not_servable request_id=… reason=stale_schema detail='…'` | 先迁移再重启 API |
 
-`/ready` 因为运行角色不安全或库的迁移 revision 不对而失败时，对应的日志是 `readiness_failed reason=…`，内容相同；连不上数据库时 `/ready` 只返回 503，不写这一行，也不写别的原因行。响应里不带角色名。
+`/ready` 因为运行角色不安全或库的迁移 revision 不对而失败时，对应的日志是 `readiness_failed reason=…`，内容相同；连不上数据库、数据库不回应或语句超时时 `/ready` 只返回 503（它自己最多等 3 秒），不写这一行，也不写别的原因行。响应里不带角色名。
 
 **运行期间运行角色被误授 BYPASSRLS（或变成超级用户、表 owner）时，被拒绝的只有新建立的连接。** 角色只在 API 启动、`/ready` 和连接池建立新连接时检查；已经在连接池里的连接不会再查，而 PostgreSQL 对这些属性是每条语句按当时的角色判断的，所以这些连接会继续提供服务，并且团队隔离（RLS）在它们上面已经失效（应用自己的查询仍按团队筛选，但数据库这道防线没有了）。`/ready` 每次都重新检查，会立刻变成 503。所以：把 `/ready` 接到监控上；一旦看到 `reason=unsafe_role`，先收回属性（`ALTER ROLE app_runtime NOBYPASSRLS` 等），再**重启 API**（丢掉旧连接），然后按日志时间核对这段时间的访问。理由和测试见 [ADR 0014](../docs/adr/0014-团队数据空间与成员权限.md) 的“运行角色自检绑定到建连”。
 

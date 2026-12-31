@@ -15,6 +15,25 @@
    ``connection_invalidated`` 为 True，或 SQLSTATE 属于连接类。由 presentation/errors.py 的
    ``DBAPIError`` 安全网判断。
 
+3. **数据库不回应**（EA-CLOUD-01，QA EA-QA-39 F1）。连接没有断，对端只是不说话（云上经过负载均衡
+   或防火墙时的“半开连接”）。没有上限时请求会一直等，等的人把连接池占满，后来的请求再等 30 秒
+   后变成 500。所以每一步都有上限（``DatabaseTimeouts``），超过上限同样是 503：
+
+   ==================  ==========================  =====================================
+   哪一步              上限由谁执行                 抛出的异常 → 日志里的 exception_type
+   ==================  ==========================  =====================================
+   建立连接            asyncpg ``timeout``          ``TimeoutError`` → 第 1 条的入口
+   取出池里的连接      ``install_liveness_ping``    探测没有回应就丢掉这条连接、另建一条
+   等连接池的空位      连接池 ``pool_timeout``      SQLAlchemy 的 ``TimeoutError`` → ``PoolTimeout``
+   一条语句（服务器）  ``statement_timeout``        SQLSTATE 57014 → ``QueryCanceledError``
+   一条语句（客户端）  asyncpg ``command_timeout``  ``TimeoutError``
+   ==================  ==========================  =====================================
+
+   语句为什么有两道：``statement_timeout`` 由 PostgreSQL 自己执行，到时间取消语句、事务回滚，连接
+   还能接着用，这是正常情况下生效的那一道。但数据库不回应时取消的消息也到不了，所以客户端等到
+   ``client_seconds`` 就自己放弃，并把这条连接直接丢掉（它的状态已经不可知）：不在上面
+   ``ROLLBACK``（那要再等一次超时），也不放回连接池。
+
 不在这里处理的：运行角色不安全、库结构版本不对（``role_check.DatabaseNotServable``，同样是 503）。
 它们发生在连接建立之后的 ``connect`` 事件里，不经过这里的 ``do_connect``。
 
@@ -24,12 +43,82 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from sqlalchemy import event
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.exc import DBAPIError, DisconnectionError
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 # 08xxx：连接异常；57P01/57P02/57P03：管理员关闭、崩溃关闭、暂不接受连接；53300：连接数已满。
 _CONNECTION_STATES = frozenset({"57P01", "57P02", "57P03", "53300"})
+# 57014 query_canceled：语句超过 statement_timeout 被服务器取消（管理员手工取消也是这个码）。
+_STATEMENT_TIMEOUT_STATE = "57014"
+#: 等连接池空位超时在日志里的 exception_type。SQLAlchemy 的异常类也叫 TimeoutError，
+#: 和语句超时、建连超时的内置 TimeoutError 同名，原样写进日志就分不清是哪一种。
+POOL_TIMEOUT_LOG_NAME = "PoolTimeout"
+
+
+@dataclass(frozen=True)
+class DatabaseTimeouts:
+    """运行连接各处等待的上限（秒）。默认值就是生产用的值，架构师 2026-12-31 定（EA-CLOUD-01）。
+
+    - ``connect_seconds``：建立一条连接；
+    - ``pool_seconds``：等连接池的空位；
+    - ``statement_seconds``：一条语句，由 PostgreSQL 执行。依据：3 万客户的团队导出 1 万位（单次
+      导出的上限）时最慢的一条语句本机实测最长 522 ms，5 秒约是它的十倍。上限按语句算，不按请求算：
+      那次导出整个请求 6.8 秒，大部分是 Python 校验和生成表格，不是数据库；
+    - ``client_seconds``：客户端等一条语句（包括取连接时的探测）的上限，比服务器的多 3 秒，
+      正常情况下让服务器先取消。
+
+    为什么是 8 而不是更宽：数据库不回应时，拿着池里旧连接的请求先等满 ``client_seconds``，再等
+    ``connect_seconds`` 建新连接，8 + 5 = 13 秒，在“15 秒内得到 503”的验收之内。
+
+    这些值不是环境变量：只在这里一处，云端数据库更慢时实测后改这里。测试用 ``create_app`` 的
+    ``database_timeouts`` 参数换成更短的值。只用于 API 的运行连接；迁移（alembic，
+    ``MIGRATION_DATABASE_URL``）自己建连接，不经过这里，长时间的迁移语句不会被取消。
+    """
+
+    connect_seconds: float = 5.0
+    pool_seconds: float = 5.0
+    statement_seconds: float = 5.0
+    client_seconds: float = 8.0
+
+
+def create_runtime_engine(url: str, timeouts: DatabaseTimeouts | None = None) -> AsyncEngine:
+    """创建 API 的运行引擎：带各处超时、连不上时的异常转换和取连接时的探测。
+
+    输入：``DATABASE_URL`` 的原文（asyncpg）和超时。返回的引擎还没有连接数据库（连接池是懒的）。
+    ``connect_args`` 原样传给 ``asyncpg.connect``：
+
+    - ``timeout``：建立一条连接（含 TLS 和登录）的上限；
+    - ``command_timeout``：客户端等一条语句的上限；
+    - ``server_settings``：连接的启动参数，这里让 PostgreSQL 给这条连接设 ``statement_timeout``
+      （毫秒）。用启动参数而不是连上之后再执行 ``SET``，是因为少一次往返，也不会被事务回滚撤销。
+      只对这个引擎的连接生效，不改角色或数据库的默认值。云端经连接池代理时这个参数可能被丢掉
+      （未验证，deploy/README.md 的清单要求用 ``SHOW statement_timeout`` 核对）；丢掉时还有
+      客户端的 ``command_timeout`` 限制请求。
+
+    ``pool_timeout`` 是等连接池空位的上限（SQLAlchemy 默认 30 秒）。连接池大小沿用默认
+    （5 条常驻 + 10 条临时）。
+    ``pool_pre_ping`` 换成了 ``install_liveness_ping``：自带的探测没有超时。
+
+    .NET 类比：相当于连接字符串里的 ``Connect Timeout``、``Command Timeout`` 和连接池的等待上限；
+    区别是 Npgsql 的 ``Command Timeout`` 只在客户端，这里服务器和客户端各有一道。
+    """
+    timeouts = timeouts or DatabaseTimeouts()
+    engine = create_async_engine(
+        url,
+        hide_parameters=True,
+        pool_timeout=timeouts.pool_seconds,
+        connect_args={
+            "timeout": timeouts.connect_seconds,
+            "command_timeout": timeouts.client_seconds,
+            "server_settings": {"statement_timeout": str(round(timeouts.statement_seconds * 1000))},
+        },
+    )
+    install_unreachable_guard(engine)
+    install_liveness_ping(engine, timeouts.client_seconds)
+    return engine
 
 
 class DatabaseUnreachable(RuntimeError):
@@ -55,6 +144,65 @@ def install_unreachable_guard(engine: AsyncEngine) -> None:
         except Exception as exc:
             raise DatabaseUnreachable(type(exc).__name__) from exc
 
+    @event.listens_for(engine.sync_engine, "handle_error")
+    def client_timeout_is_unreachable(context):
+        """客户端等语句超时（asyncpg ``command_timeout``）：作废连接，换成 ``DatabaseUnreachable``。
+
+        asyncpg 超时抛的是内置 ``TimeoutError``，不是驱动的异常类型，SQLAlchemy 不包装、也不认为
+        连接坏了。不处理的话：(1) 它冒到最外层是 500；(2) 会话收尾时还要在这条没人回应的连接上
+        ``ROLLBACK``，再等一次超时；(3) 后台整理把它误认成“模型超时”（service.execute 里
+        ``except TimeoutError``）。``is_disconnect = True`` 让 SQLAlchemy 作废这条连接、跳过
+        ROLLBACK、不放回连接池；返回值替换掉原来的异常。先 ``abort_connection``：SQLAlchemy
+        作废连接时会先礼貌地关闭（等对端确认，最多 2 秒），对一条没有回应的连接这 2 秒是白等。
+
+        外层的 ``asyncio.timeout``（例如 /ready 的 3 秒）不会走到这个分支：它在语句里注入的是
+        ``CancelledError``，到 ``async with`` 的边界才变成 ``TimeoutError``。
+        """
+        if isinstance(context.original_exception, TimeoutError):
+            context.is_disconnect = True
+            if context.connection is not None and not context.connection.closed:
+                abort_connection(context.connection.connection.dbapi_connection)
+            return DatabaseUnreachable("TimeoutError")
+        return None
+
+
+def install_liveness_ping(engine: AsyncEngine, seconds: float) -> None:
+    """每次从连接池取出连接时先发一条空语句，``seconds`` 秒内没有回应就丢掉它、另建一条。
+
+    作用和 ``pool_pre_ping=True`` 相同（数据库重启后池里的旧连接不会让下一个请求失败），区别是
+    带上限：SQLAlchemy 自带的探测只受 ``command_timeout`` 限制，而那个值是按最慢的正常语句定的，
+    对“连接还在不在”来说太长——数据库不回应时每个请求都要等满它。
+
+    ``checkout`` 事件里抛 ``DisconnectionError`` 是 SQLAlchemy 约定的写法：连接池作废这条连接并
+    重新建连；重建失败时抛的是 ``do_connect`` 那里的 ``DatabaseUnreachable``。所以数据库不回应时
+    一个请求最多等：探测 ``seconds`` + 建连超时。
+    """
+
+    async def ping(connection) -> None:
+        await connection.fetchrow(";", timeout=seconds)
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def ping_or_replace(dbapi_connection, _record, _proxy) -> None:
+        try:
+            dbapi_connection.run_async(ping)
+        except Exception as exc:
+            abort_connection(dbapi_connection)
+            raise DisconnectionError() from exc
+
+
+async def _terminate(driver_connection) -> None:
+    driver_connection.terminate()
+
+
+def abort_connection(dbapi_connection) -> None:
+    """立刻关掉一条没有回应的连接，不等对端确认。
+
+    ``dbapi_connection`` 是 SQLAlchemy 给 asyncpg 连接套的适配器；``run_async`` 把 asyncpg 自己的
+    连接交给 ``_terminate``。asyncpg 的 ``terminate()`` 直接关套接字，并取消它为“请服务器取消
+    这条语句”而另开的后台连接（否则数据库不回应期间每次超时都会留下一个）。
+    """
+    dbapi_connection.run_async(_terminate)
+
 
 def lost_connection(error: DBAPIError) -> bool:
     """已经拿到的连接在执行语句时断了，或数据库在关闭、不接受连接。"""
@@ -63,3 +211,10 @@ def lost_connection(error: DBAPIError) -> bool:
     orig = error.orig
     state = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None) or ""
     return state.startswith("08") or state in _CONNECTION_STATES
+
+
+def statement_timed_out(error: DBAPIError) -> bool:
+    """语句被服务器取消（超过 ``statement_timeout``）。事务已回滚，连接还能用，可以重试。"""
+    orig = error.orig
+    state = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return state == _STATEMENT_TIMEOUT_STATE

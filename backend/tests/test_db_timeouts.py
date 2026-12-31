@@ -1,0 +1,343 @@
+"""数据库不回应时的上限和 503（EA-CLOUD-01 1a，QA EA-QA-39 F1）。
+
+要证明的：数据库“不回应也不断开”时，请求不会一直等，也不会变成 500——
+
+- 建连接、取出池里的连接、等连接池空位、单条语句，每一步都有上限；
+- 超过上限都是 503 ``SERVICE_UNAVAILABLE``（可重试），日志是
+  ``database_unreachable … exception_type=…``；
+- 数据库恢复后同一个进程继续服务，不用重启。
+
+前几条不需要真实数据库（转发器自己就能不回应）；后面的经 ``tcp_forwarder`` 连真实的测试栈。
+并发的两条用的是生产的默认值（建连 5、等池 5、语句 5、客户端 8 秒），所以这个文件要跑一分钟
+左右：验收条件“20 个并发请求 15 秒内全部得到 503”说的就是默认值下的表现。每条都把各个请求的
+耗时打印出来（``pytest -s`` 或失败时可见）。
+"""
+
+import asyncio
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from local_stack import connect_local, require_local_dsn
+from pydantic import SecretStr
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+from tcp_forwarder import Forwarder
+from team_support import as_admin, runtime_url
+from test_db_unavailable import Verifier, db_error, handler_app
+from test_workspace_integration import local_users  # noqa: F401
+
+from app.main import create_app
+from app.shared.infrastructure.config import Settings
+from app.shared.infrastructure.db_availability import (
+    DatabaseTimeouts,
+    DatabaseUnreachable,
+    create_runtime_engine,
+    statement_timed_out,
+)
+from app.shared.infrastructure.role_check import check_new_connection
+
+needs_database = pytest.mark.skipif(
+    os.getenv("TEST_LOCAL_SUPABASE") != "1", reason="Local integration opt-in"
+)
+CONCURRENT = 20
+DEADLINE_SECONDS = 15
+
+
+def burst(client: TestClient, headers: dict, count: int = CONCURRENT) -> list[tuple[int, float]]:
+    """同时发 ``count`` 个读列表请求；返回每个请求的 (状态码, 耗时秒)。"""
+
+    def call(_index: int) -> tuple[int, float]:
+        started = time.perf_counter()
+        response = client.get("/api/v1/exhibitions", headers=headers)
+        return response.status_code, time.perf_counter() - started
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        results = list(pool.map(call, range(count)))
+    print("burst (status, seconds):", sorted((s, round(t, 1)) for s, t in results))
+    return results
+
+
+def log_lines(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records]
+
+
+def test_default_timeouts_reach_the_driver_and_the_pool():
+    """生产的值（建连 5、等池 5、语句 5、客户端 8 秒）确实传到了驱动和连接池。不连数据库。"""
+    assert DatabaseTimeouts() == DatabaseTimeouts(
+        connect_seconds=5, pool_seconds=5, statement_seconds=5, client_seconds=8
+    )
+    seen = {}
+    engine = create_runtime_engine("postgresql+asyncpg://app_runtime:x@127.0.0.1:1/postgres")
+    engine.sync_engine.dialect.connect = lambda *args, **kwargs: seen.update(kwargs)
+    with pytest.raises(Exception):  # noqa: B017, PT011 - 假的 connect 不返回连接，后面必然失败
+        engine.sync_engine.raw_connection()
+    assert seen["timeout"] == 5
+    assert seen["command_timeout"] == 8
+    assert seen["server_settings"] == {"statement_timeout": "5000"}
+    assert engine.pool.timeout() == 5
+
+
+def test_blackhole_database_gives_503_to_every_concurrent_request_within_15_seconds(caplog):
+    """从没连上过：转发器接受连接但不回应。20 个并发请求全部 503，没有 500，没有一直等的。
+
+    15 个请求各自建连、5 秒后超时；另外 5 个先等连接池的空位，等到空位（前面的建连失败后让出）
+    再建连，或者等满 5 秒得到“连接池排满”。两种都是 503。
+    """
+    with Forwarder(mode="blackhole") as forwarder:
+        url = f"postgresql+asyncpg://app_runtime:not-a-real-password@127.0.0.1:{forwarder.port}/x"
+        with caplog.at_level("INFO", logger="uvicorn.error"):
+            with TestClient(create_app(Settings(app_env="test", database_url=url))) as client:
+                client.app.state.verifier = Verifier()
+                results = burst(client, {"Authorization": f"Bearer {uuid4()}"})
+                ready = client.get("/api/v1/ready")
+    assert [status for status, _ in results] == [503] * CONCURRENT, results
+    assert max(seconds for _, seconds in results) < DEADLINE_SECONDS, results
+    assert ready.status_code == 503
+    lines = log_lines(caplog)
+    unreachable = [line for line in lines if line.startswith("database_unreachable request_id=")]
+    assert len(unreachable) == CONCURRENT, lines
+    assert {line.rsplit("=", 1)[1] for line in unreachable} <= {"TimeoutError", "PoolTimeout"}
+    assert not any("unhandled_error" in line or "status=500" in line for line in lines), lines
+    assert not any("not-a-real-password" in line for line in lines)
+
+
+def test_pool_wait_timeout_is_503_with_its_own_log_name(caplog):
+    """API 自己的连接池排满：SQLAlchemy 抛的 TimeoutError 不是内置的那个，单独映射。"""
+    error = PoolTimeoutError("QueuePool limit of size 5 overflow 10 reached")
+    with caplog.at_level("INFO", logger="uvicorn.error"):
+        response = handler_app(error).get("/boom")
+    assert response.status_code == 503
+    assert response.json()["error"] == {
+        "code": "SERVICE_UNAVAILABLE",
+        "message": "认证或数据库服务尚未就绪，请稍后重试。",
+        "retryable": True,
+    }
+    assert log_lines(caplog) == ["database_unreachable request_id=req-1 exception_type=PoolTimeout"]
+    assert "QueuePool" not in response.text
+
+
+def test_statement_cancelled_by_the_server_is_503_and_other_states_are_not(caplog):
+    assert statement_timed_out(db_error("57014")) is True
+    assert statement_timed_out(db_error("55P03")) is False  # lock_timeout：没有配置，保持 500
+    assert statement_timed_out(db_error(None)) is False
+    with caplog.at_level("INFO", logger="uvicorn.error"):
+        response = handler_app(db_error("57014")).get("/boom")
+    assert (response.status_code, response.json()["error"]["code"]) == (503, "SERVICE_UNAVAILABLE")
+    assert log_lines(caplog) == [
+        "database_unreachable request_id=req-1 exception_type=FakeDriverError"
+    ]
+
+
+class SilentConnection:
+    """连接建好了，但角色检查的查询没有回应（驱动抛内置 TimeoutError）。"""
+
+    terminated = False
+
+    def run_async(self, _probe):
+        if _probe.__name__ == "_terminate":
+            self.terminated = True
+            return
+        raise TimeoutError
+
+
+def test_role_probe_that_gets_no_answer_is_database_unreachable_not_500():
+    """新连接上的角色检查超时：换成 DatabaseUnreachable（503），并且不再等这条连接。"""
+    connection = SilentConnection()
+    with pytest.raises(DatabaseUnreachable, match="^TimeoutError$"):
+        check_new_connection(connection)
+    assert connection.terminated is True
+
+
+# ---------------------------------------------------------------- 真实数据库，经转发器
+
+
+def through(forwarder: Forwarder, settings: Settings) -> Settings:
+    """同一份配置，只把运行连接改成经过转发器。"""
+    url = settings.database_url.get_secret_value()
+    target = require_local_dsn(runtime_url(settings))
+    endpoint = f"@{target['host']}:{target['port']}/"
+    assert url.count(endpoint) == 1, "unexpected DATABASE_URL shape"
+    moved = url.replace(endpoint, f"@127.0.0.1:{forwarder.port}/")
+    return settings.model_copy(update={"database_url": SecretStr(moved)})
+
+
+def database_endpoint(settings: Settings) -> tuple[str, int]:
+    target = require_local_dsn(runtime_url(settings))
+    return target["host"], int(target["port"])
+
+
+async def shown_statement_timeout(url: str) -> str:
+    """部署清单里的核对：在 API 的运行引擎建出的连接上执行 ``SHOW statement_timeout``。"""
+    engine = create_runtime_engine(url)
+    try:
+        async with engine.connect() as connection:
+            return (await connection.execute(text("SHOW statement_timeout"))).scalar_one()
+    finally:
+        await engine.dispose()
+
+
+@needs_database
+def test_only_api_connections_carry_the_five_second_statement_limit(local_users):  # noqa: F811
+    """API 的连接上 statement_timeout 是 5s；迁移角色的连接、同一个运行角色的别的连接都不是。
+
+    上限是连接的启动参数，只跟着 API 的引擎走，没有改角色或数据库的默认值，所以迁移不受影响。
+    """
+    settings, _users = local_users
+    assert asyncio.run(shown_statement_timeout(settings.database_url.get_secret_value())) == "5s"
+    with as_admin(settings) as admin:
+        migration = admin.execute("SHOW statement_timeout").fetchone()["statement_timeout"]
+        role_default = admin.execute(
+            "SELECT count(*) AS n FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole "
+            "WHERE r.rolname = 'app_runtime'"
+        ).fetchone()["n"]
+    with connect_local(runtime_url(settings)) as other:
+        outside_the_api = other.execute("SHOW statement_timeout").fetchone()[0]
+    assert migration != "5s" and outside_the_api != "5s", (migration, outside_the_api)
+    assert role_default == 0
+
+
+@needs_database
+def test_frozen_database_gives_503_within_15_seconds_and_recovers_without_restart(
+    local_users,  # noqa: F811
+    caplog,
+):
+    """运行中数据库不再回应（连接池里已经有连接）：20 个并发请求 15 秒内全部 503；恢复后照常。
+
+    最慢的是拿到池里旧连接的请求：探测等满客户端上限 8 秒，丢掉它，再等 5 秒建不上新连接，
+    共 13 秒。其余的要么直接建连（5 秒），要么先等连接池的空位。
+    被冻住的连接永远不会再有回应，也不会断开。恢复靠的是探测把它们丢掉了，之后的新连接是通的。
+    """
+    settings, (alice, _bob) = local_users
+    with Forwarder(database_endpoint(settings)) as forwarder:
+        with TestClient(create_app(through(forwarder, settings))) as client:
+            # 先并发几次，让连接池里有不止一条已建立的连接。
+            assert {status for status, _ in burst(client, alice["headers"], 5)} == {200}
+            forwarder.mode = "freeze"
+            with caplog.at_level("INFO", logger="uvicorn.error"):
+                frozen = burst(client, alice["headers"])
+                ready = client.get("/api/v1/ready")
+            forwarder.mode = "pass"
+            recovered = burst(client, alice["headers"])
+            ready_again = client.get("/api/v1/ready")
+    assert [status for status, _ in frozen] == [503] * CONCURRENT, frozen
+    assert max(seconds for _, seconds in frozen) < DEADLINE_SECONDS, frozen
+    assert ready.status_code == 503
+    lines = log_lines(caplog)
+    assert sum(line.startswith("database_unreachable request_id=") for line in lines) == CONCURRENT
+    assert not any("unhandled_error" in line or "status=500" in line for line in lines), lines
+    assert [status for status, _ in recovered] == [200] * CONCURRENT, recovered
+    assert ready_again.status_code == 200
+
+
+def hold_table_lock(settings: Settings, locked: threading.Event, release: threading.Event) -> None:
+    """迁移角色锁住展会表和回执表，直到 ``release``：读列表和 /ready 的语句会一直等这把锁。"""
+    with as_admin(settings) as admin:
+        admin.execute("LOCK TABLE app.exhibitions, app.sync_receipts IN ACCESS EXCLUSIVE MODE")
+        locked.set()
+        release.wait(60)
+
+
+@needs_database
+def test_statement_over_the_limit_is_cancelled_by_the_server_and_the_connection_survives(
+    local_users,  # noqa: F811
+    caplog,
+):
+    """语句超过 statement_timeout：服务器取消它（SQLSTATE 57014），业务接口和 /ready 都是 503。
+
+    连接没有坏，锁放开后同一个进程照常服务。语句上限调成 1 秒，客户端上限仍是 8 秒、没有用到。
+    /ready 自己还有 3 秒的总上限；这里 1 秒多就返回，说明起作用的是语句上限（QA EA-QA-39 F7：
+    语句超时在 /ready 上曾经是 500）。
+    """
+    settings, (alice, _bob) = local_users
+    locked, release = threading.Event(), threading.Event()
+    holder = threading.Thread(target=hold_table_lock, args=(settings, locked, release))
+    timeouts = DatabaseTimeouts(statement_seconds=1)
+    with TestClient(create_app(settings, database_timeouts=timeouts)) as client:
+        assert client.get("/api/v1/exhibitions", headers=alice["headers"]).status_code == 200
+        holder.start()
+        try:
+            assert locked.wait(30)
+            started = time.perf_counter()
+            with caplog.at_level("INFO", logger="uvicorn.error"):
+                blocked = client.get("/api/v1/exhibitions", headers=alice["headers"])
+                waited = time.perf_counter() - started
+                ready = client.get("/api/v1/ready")
+                ready_waited = time.perf_counter() - started - waited
+        finally:
+            release.set()
+            holder.join(30)
+        after = client.get("/api/v1/exhibitions", headers=alice["headers"])
+        ready_after = client.get("/api/v1/ready")
+    print("statement timeout: business", round(waited, 1), "ready", round(ready_waited, 1))
+    assert blocked.status_code == 503, blocked.text
+    assert blocked.json()["error"] == {
+        "code": "SERVICE_UNAVAILABLE",
+        "message": "认证或数据库服务尚未就绪，请稍后重试。",
+        "retryable": True,
+    }
+    assert 1 <= waited < 4, waited
+    assert ready.status_code == 503, ready.text
+    assert ready.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+    assert 1 <= ready_waited < 2.5, ready_waited
+    assert not any("unhandled_error" in line for line in log_lines(caplog))
+    request_id = blocked.headers["X-Request-ID"]
+    assert (
+        f"database_unreachable request_id={request_id} exception_type=QueryCanceledError"
+        in log_lines(caplog)
+    )
+    assert (after.status_code, ready_after.status_code) == (200, 200)
+
+
+@needs_database
+def test_statement_that_never_gets_an_answer_ends_after_one_client_timeout_not_two(
+    local_users,  # noqa: F811
+    caplog,
+):
+    """语句发出去之后数据库不再回应：客户端等满 8 秒放弃，连接直接丢掉，不在上面 ROLLBACK。
+
+    用生产的值。造法：语句先被一把表锁挡住（保证它还在执行），这时冻住转发器；服务器 5 秒时的
+    取消也传不回来。请求在 8 秒多结束——如果超时之后还在这条连接上 ROLLBACK（或礼貌地关闭它），
+    就要再等一轮，是 16 秒（或 10 秒）。之后放开锁、恢复转发，同一个进程用新连接继续服务，
+    连接池里没有留下那条坏连接。
+    """
+    settings, (alice, _bob) = local_users
+    locked, release = threading.Event(), threading.Event()
+    holder = threading.Thread(target=hold_table_lock, args=(settings, locked, release))
+    with Forwarder(database_endpoint(settings)) as forwarder:
+        with TestClient(create_app(through(forwarder, settings))) as client:
+            assert client.get("/api/v1/exhibitions", headers=alice["headers"]).status_code == 200
+            holder.start()
+            try:
+                assert locked.wait(30)
+                threading.Timer(0.4, setattr, (forwarder, "mode", "freeze")).start()
+                started = time.perf_counter()
+                with caplog.at_level("INFO", logger="uvicorn.error"):
+                    silent = client.get("/api/v1/exhibitions", headers=alice["headers"])
+                waited = time.perf_counter() - started
+            finally:
+                release.set()
+                holder.join(30)
+            forwarder.mode = "pass"
+            started = time.perf_counter()
+            after = client.get("/api/v1/exhibitions", headers=alice["headers"])
+            after_waited = time.perf_counter() - started
+    print("never answered: request", round(waited, 1), "next request", round(after_waited, 1))
+    assert silent.status_code == 503, silent.text
+    assert 8 <= waited < 9.5, waited
+    assert after_waited < 2, after_waited  # 没有再碰那条坏连接
+    request_id = silent.headers["X-Request-ID"]
+    lines = log_lines(caplog)
+    assert f"database_unreachable request_id={request_id} exception_type=TimeoutError" in lines
+    assert not any("unhandled_error" in line for line in lines), lines
+    assert after.status_code == 200
+
+
+def test_unrelated_database_errors_are_still_500():
+    assert handler_app(db_error("XX000")).get("/boom").status_code == 500
+    assert isinstance(db_error("XX000"), DBAPIError)

@@ -18,6 +18,8 @@ from __future__ import annotations
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
+from app.shared.infrastructure.db_availability import DatabaseUnreachable, abort_connection
+
 ROLE_CHECK_QUERY = """
     SELECT r.rolsuper, r.rolbypassrls,
            EXISTS (
@@ -144,20 +146,35 @@ def install_role_guard(engine: AsyncEngine) -> None:
     ``run_async`` 在同一个连接上执行查询（asyncpg 的 ``fetchrow``）。
     失败时先关闭这个原始连接（事件里抛错时连接池不会替我们关闭），再抛 UnsafeDatabaseRole
     或 StaleSchema（库 revision 不是期望的 head），presentation/errors.py 把它们映射为 503。
+
+    检查用的查询本身失败（超时、连接刚建好就断了）时抛 ``DatabaseUnreachable``，同样是 503：
+    这里拿到的是驱动的原始连接，异常不经过 SQLAlchemy 的包装，不换掉就会原样冒到最外层变成 500
+    （QA EA-QA-39 F7）。这时用 ``abort_connection`` 直接关掉：连接可能已经没有回应，不再等它。
     """
 
-    async def probe(conn) -> tuple[tuple, list[str] | None]:
-        flags = tuple(await conn.fetchrow(ROLE_CHECK_QUERY))
-        readable = await conn.fetchval(REVISION_READABLE_QUERY)
-        rows = await conn.fetch(REVISION_QUERY) if readable else None
-        return flags, ([row[0] for row in rows] if rows is not None else None)
-
     @event.listens_for(engine.sync_engine, "connect")
-    def check_new_connection(dbapi_connection, _record) -> None:
-        flags, revisions = dbapi_connection.run_async(probe)
-        try:
-            _raise_if_unsafe(flags)
-            _raise_if_stale(revisions)
-        except DatabaseNotServable:
-            dbapi_connection.close()
-            raise
+    def on_connect(dbapi_connection, _record) -> None:
+        check_new_connection(dbapi_connection)
+
+
+async def _probe(conn) -> tuple[tuple, list[str] | None]:
+    """在 asyncpg 的原始连接上取角色属性和库的 revision。"""
+    flags = tuple(await conn.fetchrow(ROLE_CHECK_QUERY))
+    readable = await conn.fetchval(REVISION_READABLE_QUERY)
+    rows = await conn.fetch(REVISION_QUERY) if readable else None
+    return flags, ([row[0] for row in rows] if rows is not None else None)
+
+
+def check_new_connection(dbapi_connection) -> None:
+    """``install_role_guard`` 的事件体；单独成函数是为了不连数据库也能测失败的分支。"""
+    try:
+        flags, revisions = dbapi_connection.run_async(_probe)
+    except Exception as exc:
+        abort_connection(dbapi_connection)
+        raise DatabaseUnreachable(type(exc).__name__) from exc
+    try:
+        _raise_if_unsafe(flags)
+        _raise_if_stale(revisions)
+    except DatabaseNotServable:
+        dbapi_connection.close()
+        raise
