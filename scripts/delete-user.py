@@ -123,16 +123,19 @@ POOLER_USER = re.compile(r"[^.]+\.([a-z0-9]+)")
 EMAIL_PATTERN = re.compile(r"^[^\s@,;*%?]+@[^\s@,;*%?]+$")
 HTTP_TIMEOUT_SECONDS = 30.0
 
-#: 数据库每一步的上限（秒）。前两个和 API 的运行连接相同（``db_availability.DatabaseTimeouts``）。
-CONNECT_SECONDS = 5  #: 建立一条连接；连接串里的 ``connect_timeout`` 可以调大，见 ``connect_limit``
-STATEMENT_SECONDS = 5  #: 一条普通语句，由 PostgreSQL 取消（``statement_timeout``）
+#: 数据库每一步的上限（秒）。没有总时长的上限：每次回应都晚 2 秒、但能用的连接，删完一个人要两分多钟。
+#: 建立一条连接；连接串里的 ``connect_timeout`` 可以改，见 ``connect_limit``。比 API 的 5 秒宽：
+#: 建连要来回好几次（TLS 协商、登录），每次回应都晚 2 秒时 5 秒不够。
+CONNECT_SECONDS = 15
+#: 一条普通语句，由 PostgreSQL 取消（``statement_timeout``）；和 API 的运行连接相同。
+STATEMENT_SECONDS = 5
 LOCK_SECONDS = 15  #: 等一个锁。别人的事务（例如上传）可能正常地占着几秒，所以比普通语句宽
 #: 删除整个团队是一条语句，外键级联删掉团队的全部数据，时间比客户数增长得更快（三个外键没有索引），
 #: 所以单独给上限。本机实测 1 万客户 21 秒、3 万客户 240 秒；600 秒约是后者的 2.5 倍。
 TEAM_DELETE_SECONDS = 600
 #: 事务开着却没有语句在执行：到时间由服务器断开、回滚、放开锁。防的是脚本已经放弃（或断网）而
-#: 服务器不知道，团队一直锁着，重跑也拿不到锁。
-IDLE_TRANSACTION_SECONDS = 30
+#: 服务器不知道，团队一直锁着。必须比 LOCK_SECONDS 短，这样马上重跑也能等到锁。
+IDLE_TRANSACTION_SECONDS = 10
 #: 客户端比服务器多等的时间。正常情况下让服务器先取消；数据库不回应时靠客户端自己放弃。
 CLIENT_MARGIN_SECONDS = 3
 #: 按 Ctrl+C 时，请服务器取消正在执行的语句最多花多久。

@@ -369,7 +369,7 @@ def test_unexpected_errors_show_only_their_type(monkeypatch, capsys):
 
 @pytest.mark.parametrize(
     ("query", "seconds"),
-    [("", 5), ("?connect_timeout=12", 12), ("?connect_timeout=0", 5), ("?connect_timeout=900", 60)],
+    [("", 15), ("?connect_timeout=5", 5), ("?connect_timeout=0", 15), ("?connect_timeout=900", 60)],
 )
 def test_connecting_always_has_a_limit(query, seconds):
     """连接串可以把建连上限调大（最多 60 秒），但不能取消它（libpq 里 0 是一直等）。"""
@@ -1463,7 +1463,11 @@ def test_team_change_while_waiting_for_the_lock_is_refused(env):
 
 
 class LostCommitReply(socketserver.BaseRequestHandler):
-    """站在脚本和数据库之间：把 COMMIT 转给数据库、等它做完，然后断开，不把回复交给脚本。"""
+    """站在脚本和数据库之间，在 COMMIT 这一刻出事；``server.how`` 是哪一种。
+
+    ``closed``：数据库做完了，回复没交给脚本就断开；``silent``：同样做完了，但不断开也不回应；
+    ``unsent``：COMMIT 没有送到数据库就断开，事务回滚。
+    """
 
     def handle(self):
         with socket.create_connection(self.server.upstream) as database:
@@ -1476,28 +1480,33 @@ class LostCommitReply(socketserver.BaseRequestHandler):
                     if source is database:
                         self.request.sendall(data)
                         continue
+                    if b"COMMIT" in data and self.server.how == "unsent":
+                        self.server.lost += 1
+                        return
                     database.sendall(data)
                     if b"COMMIT" in data:
                         database.recv(65536)  # 数据库的回复：提交已经完成
                         self.server.lost += 1
-                        if self.server.silent:
+                        if self.server.how == "silent":
                             self.request.recv(65536)  # 不断开、不回应，等到脚本自己放弃
                         return
 
 
 @integration
-@pytest.mark.parametrize("silent", [False, True], ids=["closed", "silent"])
-def test_lost_commit_reply_is_reported_as_uncertain_and_rerun_completes(env, silent):
-    """提交成功但回复丢了：不能说“已回滚”，要说结果不确定；原样重跑补完账号那一步。
+@pytest.mark.parametrize("how", ["closed", "silent", "unsent"])
+def test_lost_commit_reply_is_reported_as_uncertain_and_rerun_completes(env, how):
+    """没收到提交的回复：不能说“已回滚”，要说结果不确定；``--verify`` 分得出做没做；重跑补完。
 
-    两种丢法：连接断开；连接还在但一直没有回音（要靠客户端的上限结束，EA-CLOUD-07）。
+    脚本这一侧看到的都一样，实际结果不同（见 ``LostCommitReply``）。``silent`` 要靠客户端的
+    上限结束（EA-CLOUD-07）。
     """
+    committed = how != "unsent"
     a1, a3 = env.world.a1, env.world.a3
     data = seed_member_data(env, a3, a1)
     url = make_url(env.settings.migration_database_url.get_secret_value())
     proxy = socketserver.ThreadingTCPServer(("127.0.0.1", 0), LostCommitReply)
     proxy.daemon_threads, proxy.upstream, proxy.lost = True, (url.host, url.port), 0
-    proxy.silent = silent
+    proxy.how = how
     through = url.set(port=proxy.server_address[1]).render_as_string(hide_password=False)
     with serving(proxy):
         lost = env.run(a3, "--execute", stdin=a3["email"] + "\n", MIGRATION_DATABASE_URL=through)
@@ -1505,14 +1514,18 @@ def test_lost_commit_reply_is_reported_as_uncertain_and_rerun_completes(env, sil
     assert lost.returncode == delete_user.EXIT_INCOMPLETE, lost.stdout + lost.stderr
     assert "不确定数据库部分做没做" in lost.stderr and "原样再运行一次" in lost.stderr
     assert "回滚" not in lost.stderr and "什么都没改" not in lost.stderr
-    # 实际上已经提交了；账号还没删。
-    assert env.one("SELECT removed_at FROM app.team_members WHERE user_id = %s", a3["id"])[
-        "removed_at"
-    ]
+    # 账号还没删；数据库部分做没做，核对的输出写得出来。
+    member = env.one("SELECT removed_at FROM app.team_members WHERE user_id = %s", a3["id"])
+    assert (member["removed_at"] is not None) == committed
+    verify = env.run(a3, "--verify")
+    assert verify.returncode == delete_user.EXIT_INCOMPLETE
+    active = "在职成员行：0（应为 0）通过" if committed else "在职成员行：1（应为 0）未通过"
+    assert active in verify.stdout and "账号有删除时间：0（应为 1）未通过" in verify.stdout
     assert not env.one("SELECT deleted_at FROM auth.users WHERE id = %s", a3["id"])["deleted_at"]
     again = env.run(a3, "--execute", stdin=a3["email"] + "\n")
     assert again.returncode == 0, again.stdout + again.stderr
-    assert "转交的随手记：0" in again.stdout and "软删除的账号：1" in again.stdout
+    moved = "转交的随手记：0" if committed else "转交的随手记：3"
+    assert moved in again.stdout and "软删除的账号：1" in again.stdout
     assert_deleted(env, a3)
     path = f"/exhibitions/{data['fair']['id']}/conversation"
     notes = env.api("GET", path, a1)["messages"]
@@ -1788,6 +1801,102 @@ def test_every_transaction_carries_the_server_side_limits(env):
 
     with delete_user.asyncio.Runner(loop_factory=delete_user.asyncio.SelectorEventLoop) as runner:
         inside, client, outside = runner.run(read_settings())
-    assert inside == ("7s", "15s", "30s")
+    assert inside == ("7s", "15s", "10s")
     assert client == 7 + delete_user.CLIENT_MARGIN_SECONDS
     assert outside != inside
+
+
+class Relay(socketserver.BaseRequestHandler):
+    """脚本和数据库之间的转发器，造出 ``Forwarder`` 没有的两种情况。
+
+    ``server.delay``：数据库的每次回应晚几秒才交给脚本。``server.frozen``：从此不再转发，而且脚本
+    断开之后仍然不告诉数据库（真正的半开连接），直到 ``server.released``。
+    """
+
+    def handle(self):
+        with socket.create_connection(self.server.upstream) as database:
+            while not self.server.frozen.is_set():
+                ready, _, _ = select.select([self.request, database], [], [], 0.05)
+                for source in ready:
+                    try:
+                        data = source.recv(65536)
+                    except OSError:  # 脚本被强行结束
+                        data = b""
+                    if self.server.frozen.is_set():
+                        break
+                    if not data:
+                        return
+                    if source is database:
+                        time.sleep(self.server.delay)
+                        self.request.sendall(data)
+                    else:
+                        database.sendall(data)
+            self.server.released.wait(60)
+
+
+@contextmanager
+def relay(env: Env, delay: float = 0):
+    """返回转发器和经过它的连接串。"""
+    url = make_url(env.settings.migration_database_url.get_secret_value())
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Relay)
+    server.daemon_threads, server.upstream, server.delay = True, (url.host, url.port), delay
+    server.frozen, server.released = threading.Event(), threading.Event()
+    address = url.set(port=server.server_address[1]).render_as_string(hide_password=False)
+    with serving(server):
+        try:
+            yield server, address
+        finally:
+            server.frozen.set()
+            server.released.set()
+
+
+@integration
+def test_rerun_succeeds_at_once_although_the_old_session_still_holds_the_locks(env):
+    """删到一半网络断了、脚本被强行结束，数据库不知道：旧会话还拿着锁，马上重跑也要成功。
+
+    用真正的上限：旧会话空闲 10 秒后由数据库断开，比重跑时等锁的 15 秒短。
+    """
+    a1, a3 = env.world.a1, env.world.a3
+    seed_member_data(env, a3, a1)
+    before = env.snapshot()
+    typed = a3["email"] + "\n"
+    row = "SELECT 1 FROM app.profiles WHERE user_id = %s FOR UPDATE"
+    with relay(env) as (server, address):
+        with holding(env, row, a3["id"]):
+            process = env.start(a3, "--execute", MIGRATION_DATABASE_URL=address)
+            process.stdin.write(typed)
+            process.stdin.flush()
+            wait_for_lock(env, process, "DELETE FROM app.profiles%")
+            server.frozen.set()
+            process.kill()
+            process.communicate()
+        time.sleep(0.5)
+        old = env.one(
+            "SELECT count(*) AS n FROM pg_stat_activity "
+            "WHERE state = 'idle in transaction' AND query LIKE 'DELETE FROM app.profiles%%'"
+        )
+        assert old["n"] == 1, "没有造出留着锁的旧会话"
+        assert env.snapshot() == before
+        started = time.monotonic()
+        again = env.run(a3, "--execute", stdin=typed)
+        waited = time.monotonic() - started
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert waited > 5, "重跑没有等过旧会话的锁"
+    assert_deleted(env, a3)
+
+
+@integration
+def test_connection_that_answers_two_seconds_late_is_not_cut_off(env):
+    """每次回应都晚 2 秒、但能用的连接（QA EA-QA-50）：建连和语句都不能被上限切断。"""
+
+    async def connect_and_ask(address: str) -> int:
+        engine = delete_user.engine_for(delete_user.Config(make_url(address), "", ""))
+        async with delete_user.AsyncSession(engine) as session:
+            await delete_user.begin_step(session, delete_user.Progress(), "一步")
+            return await delete_user.scalar(session, "SELECT 42")
+
+    with (
+        relay(env, delay=2) as (_, address),
+        delete_user.asyncio.Runner(loop_factory=delete_user.asyncio.SelectorEventLoop) as runner,
+    ):
+        assert runner.run(connect_and_ask(address)) == 42
