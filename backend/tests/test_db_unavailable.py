@@ -3,6 +3,8 @@
 - 连不上数据库：业务接口返回 503 ``SERVICE_UNAVAILABLE``、可重试，不是 500；
 - 运行角色不安全：503，日志里有原因和角色名，响应里没有角色名；
 - 连接用到一半断了：503；其他数据库错误仍是 500。
+
+超时（建连、等连接池、语句）的 503 在 ``test_db_timeouts.py``。
 """
 
 import socket
@@ -19,6 +21,7 @@ from app.presentation.errors import register_error_handlers
 from app.shared.infrastructure.config import Settings
 from app.shared.infrastructure.db_availability import lost_connection
 from app.shared.infrastructure.role_check import (
+    ROLE_FLAGS,
     StaleSchema,
     UnsafeDatabaseRole,
     _raise_if_stale,
@@ -116,10 +119,38 @@ def handler_app(error: Exception) -> TestClient:
     return TestClient(application, raise_server_exceptions=False)
 
 
+def role_row(role: str, *hit: str) -> tuple:
+    """ROLE_CHECK_QUERY 的一行：``hit`` 里的属性为真，其余为假，最后是角色名。"""
+    assert set(hit) <= set(ROLE_FLAGS)
+    return (*(name in hit for name in ROLE_FLAGS), role)
+
+
+@pytest.mark.parametrize("flag", ROLE_FLAGS)
+def test_every_role_flag_alone_is_refused_and_named_in_the_log(flag):
+    """七项里任何一项单独命中都拒绝；日志的 flags 写的就是这一项（空格换成下划线）。"""
+    with pytest.raises(UnsafeDatabaseRole) as raised:
+        _raise_if_unsafe(role_row("app_runtime", flag))
+    assert raised.value.problems == [flag]
+    expected = f"reason=unsafe_role flags={flag.replace(' ', '_')} role='app_runtime'"
+    assert describe_for_log(raised.value) == expected
+
+
+def test_role_flags_are_the_seven_agreed_ones_in_query_order():
+    assert ROLE_FLAGS == (
+        "superuser",
+        "bypassrls",
+        "table owner",
+        "createrole",
+        "createdb",
+        "replication",
+        "role member",
+    )
+
+
 def test_unsafe_role_503_logs_the_reason_and_role_but_does_not_return_them(caplog):
     with pytest.raises(UnsafeDatabaseRole) as raised:
-        _raise_if_unsafe((False, True, True, "postgres"))
-    _raise_if_unsafe((False, False, False, "app_runtime"))
+        _raise_if_unsafe(role_row("postgres", "bypassrls", "table owner"))
+    _raise_if_unsafe(role_row("app_runtime"))
     with caplog.at_level("INFO", logger="uvicorn.error"):
         response = handler_app(raised.value).get("/boom")
     assert response.status_code == 503

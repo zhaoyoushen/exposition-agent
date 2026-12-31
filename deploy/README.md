@@ -95,6 +95,16 @@ uv run --project backend python scripts/check-data-api-off.py --url https://<项
   ```
 
   返回的不是 `5s`（例如 `0` 或 `2min`）说明这种连接方式丢掉了设置：把结果报给开发和架构师，不要自行改数据库的默认值。这时请求仍然有上限——API 自己等一条语句最多 8 秒就放弃——只是数据库不会主动取消超时的语句。
+- [ ] `app_runtime` 不是任何角色的成员，也没有“可建角色、可建库、可做复制”。用管理终端执行，两条都应当没有结果行：
+
+  ```sql
+  SELECT g.rolname FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+  WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = 'app_runtime');
+  SELECT rolname FROM pg_roles WHERE rolname = 'app_runtime'
+    AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication);
+  ```
+
+  本机测试栈（PostgreSQL 17）按上面的建角色语句建出来是这样；云端的管理角色建出来是否一样没有验证。有结果行时 API 会拒绝启动（见“数据库不可用和运行角色不安全时的表现与日志”），先收回再启动。
 
 录音只走一次性转写，服务端不保存音频（产品规则 R5），不需要音频 bucket，也没有录音清理定时任务。旧部署如曾创建私有 `exhibition-audio` bucket，应先在 Supabase 管理端确认对象已清空再删除 bucket；旧清理/清除脚本已移除，需要时从 Git 历史（提交 `5d21680` 及更早）取回。Auth 设置生产 Site URL 和允许的 `/auth/callback` 跳转地址；生产项目的跳转白名单只含精确 URL（不用 `*`/`**` 通配主机），在控制台单独维护，绝不从仓库的 `supabase/config.toml`（仅本地开发用）推送到云端项目。配置真实邮件服务，完成注册和找回密码投递实测。当前文档不代替实际云端配置验收。
 
@@ -165,12 +175,12 @@ API 的 `/api/v1/health` 只证明进程存活；`/api/v1/ready` 在三秒内检
 | 数据库不回应（连接没有断，只是没有回音；云上经过负载均衡或防火墙时会出现） | 同一行，`exception_type=TimeoutError`：建连接 5 秒没连上，或一条语句（含取连接时的探测）等了 8 秒没有回应 | 同上。这样的请求最长约 13 秒后得到 503（等 8 秒、丢掉旧连接、再等 5 秒建不上新连接） |
 | 一条语句超过 5 秒，被数据库取消 | 同一行，`exception_type=QueryCanceledError` | 偶尔一条：多半是等别的事务的锁，重试即可。持续出现：数据库慢或被锁住，查数据库；上限写在 `backend/src/app/shared/infrastructure/db_availability.py` 的 `DatabaseTimeouts`，要改先实测再找开发 |
 | API 自己的连接池排满（全部 15 条连接都被占着，请求等了 5 秒没等到空位） | 同一行，`exception_type=PoolTimeout` | 数据库这时可能是好的。看同一时间有没有上面两行：有，就是数据库慢或不回应把连接占住了，按那两行处理；没有，是同时进来的请求超过了一个进程的连接数，报给开发，不要靠多开 API 进程解决（见“进程和实例数量”） |
-| 运行角色能绕过 RLS | `database_not_servable request_id=… reason=unsafe_role flags=bypassrls role='…'`（`flags` 是 `superuser`、`bypassrls`、`table_owner` 中命中的几项，`role` 是数据库报告的当前角色名） | 见下一段 |
+| 运行角色不安全（能绕过 RLS，或带着不该有的属性、成员关系） | `database_not_servable request_id=… reason=unsafe_role flags=bypassrls role='…'`（`flags` 是 `superuser`、`bypassrls`、`table_owner`、`createrole`、`createdb`、`replication`、`role_member` 中命中的几项，用 `+` 连起来；`role_member` 表示它是某个角色的成员；`role` 是数据库报告的当前角色名） | 见下一段；后四项用 `ALTER ROLE app_runtime NOCREATEROLE`（`NOCREATEDB`、`NOREPLICATION`）或 `REVOKE <角色> FROM app_runtime` 收回 |
 | 库的迁移 revision 不是程序期望的 | `database_not_servable request_id=… reason=stale_schema detail='…'` | 先迁移再重启 API |
 
 `/ready` 因为运行角色不安全或库的迁移 revision 不对而失败时，对应的日志是 `readiness_failed reason=…`，内容相同；连不上数据库、数据库不回应或语句超时时 `/ready` 只返回 503（它自己最多等 3 秒），不写这一行，也不写别的原因行。响应里不带角色名。
 
-**运行期间运行角色被误授 BYPASSRLS（或变成超级用户、表 owner）时，被拒绝的只有新建立的连接。** 角色只在 API 启动、`/ready` 和连接池建立新连接时检查；已经在连接池里的连接不会再查，而 PostgreSQL 对这些属性是每条语句按当时的角色判断的，所以这些连接会继续提供服务，并且团队隔离（RLS）在它们上面已经失效（应用自己的查询仍按团队筛选，但数据库这道防线没有了）。`/ready` 每次都重新检查，会立刻变成 503。所以：把 `/ready` 接到监控上；一旦看到 `reason=unsafe_role`，先收回属性（`ALTER ROLE app_runtime NOBYPASSRLS` 等），再**重启 API**（丢掉旧连接），然后按日志时间核对这段时间的访问。理由和测试见 [ADR 0014](../docs/adr/0014-团队数据空间与成员权限.md) 的“运行角色自检绑定到建连”。
+**运行期间运行角色被误授 BYPASSRLS（或变成超级用户、表 owner，或得到上表 `flags` 里的其他任何一项）时，被拒绝的只有新建立的连接。** 角色只在 API 启动、`/ready` 和连接池建立新连接时检查；已经在连接池里的连接不会再查，而 PostgreSQL 对这些属性是每条语句按当时的角色判断的，所以这些连接会继续提供服务，并且团队隔离（RLS）在它们上面已经失效（应用自己的查询仍按团队筛选，但数据库这道防线没有了）。`/ready` 每次都重新检查，会立刻变成 503。所以：把 `/ready` 接到监控上；一旦看到 `reason=unsafe_role`，先收回属性（`ALTER ROLE app_runtime NOBYPASSRLS` 等），再**重启 API**（丢掉旧连接），然后按日志时间核对这段时间的访问。理由和测试见 [ADR 0014](../docs/adr/0014-团队数据空间与成员权限.md) 的“运行角色自检绑定到建连”。
 
 ### 资料格式损坏的客户
 

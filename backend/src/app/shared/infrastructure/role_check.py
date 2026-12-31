@@ -4,6 +4,16 @@ RLS 对超级用户、带 BYPASSRLS 的角色和（未 FORCE 的）表 owner 不
 API 只要用了这样的角色，所有团队隔离都会静默失效，所以启动时和 ``/ready`` 都要检查，
 不满足就拒绝提供服务。
 
+另外四项不直接绕过 RLS，但运行角色不该有（EA-CLOUD-01，QA EA-QA-39 F6），同样拒绝：
+
+- ``CREATEROLE``：能新建角色、改别的角色的属性和成员关系，等于能给自己找到一条提权的路；
+- ``CREATEDB``：能建库，在里面随意建对象；
+- ``REPLICATION``：能发起流复制，绕开表上的一切权限把整个库读走；
+- 是任何角色的成员：成员关系会带来那个角色的权限（``SET ROLE`` 或继承），而上面几项只看
+  当前角色自己的属性，查不到通过成员关系得到的东西。部署说明建出的 ``app_runtime`` 不是
+  任何角色的成员，所以这里不分是哪个角色，一律拒绝。只查直接成员关系就够了：间接成员必然
+  先是某个角色的直接成员。
+
 同一处还核对数据库的迁移 revision 等于代码期望的 ``EXPECTED_SCHEMA_REVISION``：
 用更早的基线建过的库（PR #9 审查期间的 t0001–t0003，或团队化之前的 0001–0009）结构不同，
 不能让它看起来健康（QA EA-QA-06 复核）。新增迁移时必须同步修改这个常量，
@@ -27,11 +37,22 @@ ROLE_CHECK_QUERY = """
                WHERE n.nspname = 'app' AND c.relkind = 'r'
                  AND pg_has_role(current_user, c.relowner, 'MEMBER')
            ) AS owns_app_tables,
+           r.rolcreaterole, r.rolcreatedb, r.rolreplication,
+           EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid) AS member_of_a_role,
            r.rolname
     FROM pg_roles r WHERE r.rolname = current_user
 """
 ROLE_CHECK_SQL = text(ROLE_CHECK_QUERY)
-ROLE_FLAGS = ("superuser", "bypassrls", "table owner")
+# 顺序和 ROLE_CHECK_QUERY 的列一一对应；日志的 flags 用这些名字（空格换成下划线）。
+ROLE_FLAGS = (
+    "superuser",
+    "bypassrls",
+    "table owner",
+    "createrole",
+    "createdb",
+    "replication",
+    "role member",
+)
 
 EXPECTED_SCHEMA_REVISION = "tb0013"
 # 先判断版本表存在且可读，再读取：直接 SELECT 不存在或无权限的表会让整个连接报错。
@@ -48,7 +69,7 @@ class DatabaseNotServable(RuntimeError):
 
 
 class UnsafeDatabaseRole(DatabaseNotServable):
-    """运行账号能绕过 RLS；消息只含属性名，不含连接串或密码。
+    """运行账号能绕过 RLS，或带着不该有的属性、成员关系；消息只含属性名，不含连接串或密码。
 
     ``problems`` 是命中的属性（``ROLE_FLAGS`` 里的名字），``role`` 是数据库报告的当前角色名。
     两者只写进服务日志（``describe_for_log``），不进 HTTP 响应：角色名不是秘密，
@@ -56,7 +77,10 @@ class UnsafeDatabaseRole(DatabaseNotServable):
     """
 
     def __init__(self, problems: list[str], role: str):
-        super().__init__("DATABASE_URL role bypasses row level security: " + ", ".join(problems))
+        super().__init__(
+            "DATABASE_URL role is not safe to serve with (it bypasses row level security "
+            "or carries privileges the runtime role must not have): " + ", ".join(problems)
+        )
         self.problems, self.role = problems, role
 
 
@@ -72,7 +96,7 @@ class StaleSchema(DatabaseNotServable):
 
 
 async def assert_runtime_role(connection: AsyncConnection | AsyncSession) -> None:
-    """角色能绕过 RLS（超级用户、BYPASSRLS、app 表 owner）或库 revision 不是期望值时抛出。"""
+    """角色不安全（``ROLE_FLAGS`` 里任何一项命中）或库 revision 不是期望值时抛出。"""
     row = (await connection.execute(ROLE_CHECK_SQL)).one()
     _raise_if_unsafe(tuple(row))
     readable = (await connection.execute(text(REVISION_READABLE_QUERY))).scalar_one()
@@ -108,7 +132,7 @@ def _raise_if_stale(revisions: list[str] | None) -> None:
 
 
 def _raise_if_unsafe(row: tuple) -> None:
-    """``row`` 是 ROLE_CHECK_QUERY 的一行：三个属性，最后一列是角色名。"""
+    """``row`` 是 ROLE_CHECK_QUERY 的一行：``ROLE_FLAGS`` 对应的各项，最后一列是角色名。"""
     *flags, role = row
     problems = [name for name, flag in zip(ROLE_FLAGS, flags, strict=True) if flag]
     if problems:
