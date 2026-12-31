@@ -106,6 +106,37 @@ describe("同步读到的数据去向交给外壳（EA-17 验收 8）", () => {
   });
 });
 
+describe("用手机上的副本打开，之后读到了 /me（EA-M1A-01）", () => {
+  const base = {
+    userId: USER,
+    teamId: "team-1",
+    teamName: "展位团队",
+    epoch: "epoch-1",
+    exhibition: { id: "fair-1", timezone: "Europe/Berlin" },
+  };
+  const tree = (fromSnapshot: boolean) => (
+    <DeviceQueueProvider base={base} fromSnapshot={fromSnapshot}>
+      <Probe />
+    </DeviceQueueProvider>
+  );
+
+  it("断网时开始的那一轮还在等超时：等它结束，马上再同步一轮，不等 60 秒", async () => {
+    let timeout = () => {};
+    me.mockReset();
+    me.mockImplementationOnce(
+      () => new Promise((_, reject) => (timeout = () => reject({ status: 0, code: "TIMEOUT" }))),
+    );
+    me.mockResolvedValue({ userId: USER, epoch: "epoch-1", teamId: "team-1" });
+    await saveText(context(USER), "第一条");
+    const view = render(tree(true));
+    await waitFor(() => expect(me).toHaveBeenCalledTimes(1));
+    view.rerender(tree(false));
+    timeout();
+    await shows('读完 {"kind":"synced"}');
+    expect(me).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("没有 /me 时的同步状态", () => {
   it("手机上有没上传的内容 → N 条未上传；读完之前不说“已全部上传”", async () => {
     await saveText(context(USER), "第一条");
