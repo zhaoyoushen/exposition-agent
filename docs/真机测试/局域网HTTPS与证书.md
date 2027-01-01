@@ -5,7 +5,7 @@
 - **主方案**：开发机上的 Caddy 用自带本地 CA（`tls internal`）为局域网 IP 签发证书，手机安装一次根证书后访问 `https://<局域网IP>:8443`。
 - **后备方案**：Cloudflare 临时隧道（无需账号/域名），用于不方便安装证书的设备，只能用虚构数据。
 
-真机探测步骤和结果表见 [EA-04 真机探测清单](./EA-04真机探测清单.md)。
+真机日从头到尾的步骤（单独的目录和数据库、账号、造故障、重置）见[真机日操作手册](./真机日操作手册.md)；检查项和结果表见 [EA-04 真机检查清单](./EA-04真机探测清单.md)。
 
 > **⚠ 只在可信 Wi-Fi 上使用局域网模式（自家/办公室、知道有哪些设备）。绝不在展会现场、酒店、咖啡店或任何公共/访客网络上使用。**
 > 本地开发栈使用 Supabase CLI 公开的默认数据库密码和密钥。只要同一 Wi-Fi 上能连到开发机，别人就可能读数据库、看测试邮件并接管账号。启动脚本会做端口自检（第 2.1 节），但自检和网关限制都不能替代“只在可信网络使用”。真机日开始前必须通过[探测清单](./EA-04真机探测清单.md)的三条进入条件。
@@ -23,10 +23,10 @@
 
 - 独立 Compose 项目 `exhibition-leads-lan`（[deploy/compose.lan.yaml](../../deploy/compose.lan.yaml)、[deploy/Caddyfile.lan](../../deploy/Caddyfile.lan)），不替换 `http://127.0.0.1:3000` 的开发栈，两者共用同一本地 Supabase 和数据库。API 不发布宿主机端口。
 - web 镜像用 `NEXT_PUBLIC_SUPABASE_URL=same-origin` 单独构建（`exhibition-leads-web:lan`）：浏览器把当前页面地址当作 Supabase 地址，认证请求走同域 `/auth/v1`，由网关转发（见 `apps/web/src/lib/supabase.ts` 的 `resolveSupabaseUrl`）。原因：手机访问不到开发机的 `127.0.0.1:54321`，而 `NEXT_PUBLIC_*` 在构建时固定，局域网 IP 和隧道域名却每次可能不同。
-- **认证路径允许清单**：网关只转发前端 supabase-js 实际使用的认证路径（见上图，按 `apps/web` 中的 `signInWithPassword`、`signUp`、`resetPasswordForEmail`、`updateUser`、`signOut`、`getSession`、`verifyOtp`、`resend` 推出），其他 `/auth/v1/*`（包括 `/auth/v1/admin/*`）一律 404。7 个路径及用途：token（密码登录、refresh_token 刷新）、signup（注册）、user（设置新密码 `updateUser`、读取会话用户）、recover（找回密码）、logout（退出）、verify（提交邮件验证码，只放行 POST；GET 是邮件链接的入口，会把登录凭证放进跳转地址，不转发）、resend（重新发送注册验证码，只放行 POST）；settings、health 前端从不调用。原因：本地 Supabase 的 secret/service_role key 是 CLI 公开的默认值，若网关转发全部 `/auth/v1/*`，任何能访问 8443 或隧道的人都能用它列出用户、改密码、生成登录链接。判定依据是**原始请求 URI**（`{http.request.orig_uri}`，未解码、未清理）：问号前的部分必须逐字等于 5 个路径之一，查询串不限制（`redirect_to` 本来就含 `%2F`）；原始 URI 以 `/auth/v1` 开头（不分大小写）的其他请求由网关直接 404。不能用 Caddy 的 `path` 匹配器——它按解码、清理后的路径判断，转发的却是原始路径，QA 实测 `/auth/v1/admin/users/..%2f..%2ftoken` 曾被当作 `/auth/v1/token` 放行，而 GoTrue 把它解析成 admin 路由。回归测试 `python scripts/test-lan-gateway.py`（只需 Docker）用真实 `Caddyfile.lan` 和记录原始路径的上游桩，对 HTTP/1.1、HTTP/2、局域网与隧道入口发送约 1,400 个未规范化请求，断言认证服务只收到这 5 个逐字路径；CI 在 `deploy/**` 变化时运行。前端新增认证功能（OTP、MFA 等）或升级 Caddy 镜像（固定为 `caddy:2.11.9`）时，必须先更新清单并重新运行该测试。**允许清单生效前不得开启隧道。**
+- **认证路径允许清单**：网关只转发前端 supabase-js 实际使用的认证路径（见上图，按 `apps/web` 中的 `signInWithPassword`、`signUp`、`resetPasswordForEmail`、`updateUser`、`signOut`、`getSession`、`verifyOtp`、`resend` 推出），其他 `/auth/v1/*`（包括 `/auth/v1/admin/*`）一律 404。7 个路径及用途：token（密码登录、refresh_token 刷新）、signup（注册）、user（设置新密码 `updateUser`、读取会话用户）、recover（找回密码）、logout（退出）、verify（提交邮件验证码，只放行 POST；GET 是邮件链接的入口，会把登录凭证放进跳转地址，不转发）、resend（重新发送注册验证码，只放行 POST）；settings、health 前端从不调用。原因：本地 Supabase 的 secret/service_role key 是 CLI 公开的默认值，若网关转发全部 `/auth/v1/*`，任何能访问 8443 或隧道的人都能用它列出用户、改密码、生成登录链接。判定依据是**原始请求 URI**（`{http.request.orig_uri}`，未解码、未清理）：问号前的部分必须逐字等于 7 个路径之一，查询串不限制（`redirect_to` 本来就含 `%2F`）；原始 URI 以 `/auth/v1` 开头（不分大小写）的其他请求由网关直接 404。不能用 Caddy 的 `path` 匹配器——它按解码、清理后的路径判断，转发的却是原始路径，QA 实测 `/auth/v1/admin/users/..%2f..%2ftoken` 曾被当作 `/auth/v1/token` 放行，而 GoTrue 把它解析成 admin 路由。回归测试 `python scripts/test-lan-gateway.py`（只需 Docker）用真实 `Caddyfile.lan` 和记录原始路径的上游桩，对 HTTP/1.1、HTTP/2、局域网与隧道入口发送约 1,400 个未规范化请求，断言认证服务只收到这 7 个逐字路径；CI 在 `deploy/**` 变化时运行。前端新增认证功能（OTP、MFA 等）或升级 Caddy 镜像（固定为 `caddy:2.11.9`）时，必须先更新清单并重新运行该测试。**允许清单生效前不得开启隧道。**
 - **CORS**：页面、API、Auth 全部同源，不需要额外 CORS 配置。
 - **Cookie**：当前前端把 Supabase 会话存在 `localStorage`，不使用 Cookie，因此没有 Secure/SameSite 设置需要调整；API 用 `Authorization: Bearer` 头。以后若改用 Cookie 会话，HTTPS 入口已满足 `Secure` 要求。
-- **Auth 跳转白名单不变**：手机上用邮箱+密码登录，密码登录不经过跳转白名单。`supabase/config.toml` 刻意**不**加入通配主机（如 `https://**:8443`、`https://*.trycloudflare.com`）：通配会让攻击者可控的主机进入跳转白名单，若该配置被推到云端项目就是开放跳转/令牌泄露风险。邮件链接流程（注册确认、重置密码）在手机上走不通，做法见第 2 节“注册、确认和找回密码”。
+- **Auth 跳转白名单不变**：手机上用邮箱+密码登录，密码登录不经过跳转白名单。`supabase/config.toml` 刻意**不**加入通配主机（如 `https://**:8443`、`https://*.trycloudflare.com`）：通配会让攻击者可控的主机进入跳转白名单，若该配置被推到云端项目就是开放跳转/令牌泄露风险。注册确认和找回密码用邮件里的 6 位验证码，也不经过跳转白名单，在手机上能走完；本地的验证码要在电脑上看，做法见第 2 节“注册、确认和找回密码”。
 
 ## 2. 一条命令启动
 
