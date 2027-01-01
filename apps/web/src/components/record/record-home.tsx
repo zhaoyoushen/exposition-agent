@@ -22,6 +22,7 @@ import type { Exhibition } from "@/lib/exhibition-context";
 import { countsChanged } from "@/lib/counts-changed";
 import { itemMeta, itemTitle, listChip } from "@/lib/local-queue/labels";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
+import { useCustomerOpen } from "@/lib/local-queue/unsaved-capture";
 import { durationLabel, phoneDay } from "@/lib/local-queue/time";
 import { useDeviceQueue } from "../device/device-queue";
 import { useMinuteClock } from "../device/sync-panel";
@@ -130,6 +131,7 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
   const [mode, setMode] = useState<CaptureMode | null>(null);
   const [cardSheet, setCardSheet] = useState(false);
   const [card, setCard] = useState<SavedCard | null>(null);
+  useCustomerOpen(card !== null);
   const [toast, setToast] = useState<string | null>(null);
   const [interrupted, setInterrupted] = useState<string | null>(null);
   const [micError, setMicError] = useState<MicError | null>(null);
