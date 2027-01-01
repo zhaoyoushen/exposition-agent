@@ -10,7 +10,7 @@ import {
 
 /*
  * 新内容先传（EA-M1A-02）：上一条一结束，途中新存的就接着传，不等前台每 60 秒的检查；
- * 手机上有到期的内容时，新的只等正在传的那一条，到期的随后都轮到。
+ * 手机上有到期的内容时，新的只等正在传的那一条，到期的随后都轮到；旧内容的回执一直查不到时，新的也照样传。
  * 用 playwright.ea08.config.ts 运行。后端是替身，识别、转写和提交按给定的时间回答；
  * 页面里的 `Date` 是冻结的，但定时器和这里量的时间都是真实的。
  */
@@ -21,12 +21,14 @@ const TEAM = "7ea70000-0000-4000-8000-000000000001";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** “几秒内”：每分钟的检查远在这之后。 */
 const SOON_MS = 4_000;
+/** 查回执最多等多久（`api-client.ts` 的默认超时）。 */
+const RECEIPTS_TIMEOUT_MS = 8_000;
 
 test.beforeEach(({}, testInfo) => {
   test.skip(testInfo.project.name !== "android-pixel", "要假的麦克风，只在 Chromium 上");
 });
 
-type Slow = { transcribe?: number; submit?: number };
+type Slow = { transcribe?: number; submit?: number; receiptsHang?: boolean };
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 替身后端；`arrived`：每条提交到达的真实时刻，按文字记。 */
@@ -41,6 +43,7 @@ async function open(page: Page, slow: Slow) {
         arrived.set(text, Date.now());
         await wait(slow.submit ?? 0);
       }
+      if (p === "/sync/receipts" && slow.receiptsHang) await new Promise(() => {}); // 永远不回答
       if (p === "/sync/receipts") return json(route, { accepted: [] });
       return false;
     },
@@ -49,8 +52,12 @@ async function open(page: Page, slow: Slow) {
   return { arrived, uploads };
 }
 
-/** 在手机上放 `count` 条 8 天前存下的文字，再重新打开。 */
-async function reopenWithExpired(page: Page, count: number) {
+/** 在手机上放 `count` 条以前存下的文字（默认 8 天前，已到期），再重新打开。 */
+async function reopenWithOld(
+  page: Page,
+  count: number,
+  { label = "到期", age = 8 * DAY_MS, maybeSent = false } = {},
+) {
   await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
   const items = Array.from({ length: count }, (_, n) => ({
     id: `e0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
@@ -63,8 +70,8 @@ async function reopenWithExpired(page: Page, count: number) {
     target: { kind: "inbox" },
     captureKind: "text",
     captureGroupId: null,
-    firstSavedAt: new Date(NOW.getTime() - 8 * DAY_MS + n * 1000).toISOString(),
-    text: `到期 ${n + 1}`,
+    firstSavedAt: new Date(NOW.getTime() - age + n * 1000).toISOString(),
+    text: `${label} ${n + 1}`,
     durationMs: null,
     mime: null,
     chunkCount: 0,
@@ -72,7 +79,7 @@ async function reopenWithExpired(page: Page, count: number) {
     transcribeFailure: null,
     blocked: null,
     rejectReason: null,
-    maybeSent: false,
+    maybeSent,
     attempts: 0,
     lastFailure: null,
     expiry: null,
@@ -126,7 +133,7 @@ for (const count of [1, 5, 20]) {
   }) => {
     const submit = 1_000;
     const { arrived } = await open(page, { submit });
-    await reopenWithExpired(page, count);
+    await reopenWithOld(page, count);
     await expect.poll(() => arrived.size).toBeGreaterThan(0);
     const saved = await type(page, "新的");
     await expect.poll(() => arrived.has("新的"), { timeout: 30_000 }).toBe(true);
@@ -141,3 +148,17 @@ for (const count of [1, 5, 20]) {
     await expect.poll(async () => (await storedItems(page)).length).toBe(0);
   });
 }
+
+test("5 条旧内容“可能已发出”、查回执一直没有回应：新的最多等这一次查询，旧的不重发", async ({
+  page,
+}) => {
+  const { arrived } = await open(page, { receiptsHang: true });
+  const asked = page.waitForRequest((request) => request.url().endsWith("/sync/receipts"));
+  await reopenWithOld(page, 5, { label: "旧的", age: 60 * 60 * 1000, maybeSent: true });
+  await asked;
+  const saved = await type(page, "新的");
+  await expect.poll(() => arrived.has("新的"), { timeout: 30_000 }).toBe(true);
+  expect(arrived.get("新的")! - saved).toBeLessThan(RECEIPTS_TIMEOUT_MS + SOON_MS);
+  await expect.poll(async () => (await storedItems(page)).length).toBe(5);
+  expect([...arrived.keys()]).toEqual(["新的"]);
+});

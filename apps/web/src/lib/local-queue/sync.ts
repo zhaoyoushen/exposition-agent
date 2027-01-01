@@ -3,8 +3,9 @@
  *
  * `SyncEngine.run()` 一轮做这些事，前提是有登录会话，且只处理**当前账号**的内容：
  * 1. 读 `/me`（拿当前 epoch 和团队；读到的数据去向交给 `onAccount`）。失败 → 这轮不上传，到期内容原样留着；
- * 2. 补查“可能已发出”的：`maybe_sent` 的内容每 200 个一批查回执，查到已入库就按成功删除；
- * 3. 比较 epoch：存下时的 epoch 和现在不同 → 标“无法上传”，不发上传请求；
+ * 2. 补查“可能已发出”的：`maybe_sent` 的内容每 200 个一批查回执，查到已入库就按成功删除。一轮只查一次；
+ *    没有结果时只有这些内容这轮不动，其他的照常上传；
+ * 3. 比较 epoch：存下时的 epoch 和现在不同 → 标“无法上传”，不发上传请求（还不知道入没入库的先不比较）；
  * 4. 没到期的内容按首次保存时间从早到晚、一次一条上传：录音先转写、名片先识别（成功就删录音或照片），
  *    再提交 `POST /conversations/{会话}/messages`，头里带**存下时**的 epoch；
  * 5. 没到期的都轮过了，才补传到期的内容（满 7×24 小时）：本次打开每条只试一次（ea08d 第 7 点 + ea08e 更正）。
@@ -232,10 +233,12 @@ function keepsOrder(a: LocalItem, b: LocalItem): boolean {
   );
 }
 
-/** 一轮里谁已经轮过（`round()` 开始时新建，重新走一遍时接着用）。 */
+/** 一轮里做过什么、谁已经轮过（`round()` 开始时新建，重新走一遍时接着用）。 */
 type Turns = {
   /** 用户点了“立即同步”。 */
   manual: boolean;
+  /** 这一轮已经查过回执。重新走一遍时不再查：查询没有回应时每次要等 8 秒，新内容会一直轮不到。 */
+  receiptsAsked: boolean;
   /** 没到期、这一轮已经试过的；每补传一条到期的就清空一次。 */
   attempted: Set<string>;
   /** 到期、这一轮已经补传过的。 */
@@ -436,19 +439,25 @@ export class SyncEngine {
     this.roundGeneration = this.generation;
     const owner = this.sessionUser();
     if (!owner) return;
-    const turns: Turns = { manual, attempted: new Set(), retried: new Set() };
+    const turns: Turns = {
+      manual,
+      receiptsAsked: false,
+      attempted: new Set(),
+      retried: new Set(),
+    };
     while (await this.pass(owner, turns));
   }
 
   /**
-   * 第 1 到 5 步走一遍。返回 true：接下来该传的一条是开始之后才存下的，要从读 `/me` 重新走一遍——
+   * 第 1 到 5 步走一遍。返回 true：接下来该传的一条不在读 `/me` 之前的那份清单里，要从读 `/me` 重新走一遍——
    * 它的 epoch 可能比这次读到的新（刚被移除又重新加入），拿旧的比较会错标“无法上传”；页面也要按现在的
    * 配置更新数据去向（EA-17）。和单独为它跑一轮一样，只是不用等。
    */
   private async pass(owner: string, turns: Turns): Promise<boolean> {
     // 这台手机上没有这个账号的内容：什么都不做，也不读 /me（/me 会给还没有团队的人建个人团队，
     // 邀请页不能因为同步而多出一个团队，EA-03b 第 30 条）。
-    if ((await listItems(owner)).length === 0) return false;
+    const before = new Set((await listItems(owner)).map((item) => item.id));
+    if (before.size === 0) return false;
     // 还在等 429 的时间：什么都不发（到期的内容也不动，最多晚 10 分钟处理）。
     if (this.isLimited(owner)) {
       await restoreFailedRetries(owner);
@@ -477,8 +486,11 @@ export class SyncEngine {
     }
     // 先告诉页面再上传：接下来的转写和提交用的就是这份配置。
     this.onAccount?.(me);
-    if (!(await this.reconcileReceipts(owner))) return false;
-    const compared = await this.compareEpochs(owner, me);
+    if (!turns.receiptsAsked) {
+      turns.receiptsAsked = true;
+      if (!(await this.reconcileReceipts(owner))) return false;
+    }
+    const compared = await this.compareEpochs(owner, me, before);
     for (;;) {
       // 这一轮已经作废：不清 `again`，叫停以后（或换账号以后）再来的要求留给下一轮。
       if (this.cancelled() || this.sessionUser() !== owner) return false;
@@ -533,7 +545,11 @@ export class SyncEngine {
     return outcome;
   }
 
-  /** 第 2 步：按编号补查“可能已发出”的内容。查询失败返回 false：这轮不再上传。 */
+  /**
+   * 第 2 步：按编号补查“可能已发出”的内容。返回 false：429、401 或账号换了，这一轮结束。
+   * 其他失败（没有回应、超时、5xx……）返回 true：没查到的保持“可能已发出”，这一轮不重发也不比较 epoch，
+   * 剩下的批次也不查了（最多等一次超时），其他内容照常上传；下一轮再查。
+   */
   private async reconcileReceipts(owner: string): Promise<boolean> {
     const pending = (await listItems(owner)).filter((item) => item.maybeSent);
     for (let start = 0; start < pending.length; start += RECEIPT_BATCH) {
@@ -547,8 +563,9 @@ export class SyncEngine {
           ),
         );
       } catch (error) {
-        if (classify(error) === "limited") await this.limit(owner, error);
-        return false;
+        const kind = classify(error);
+        if (kind === "limited") await this.limit(owner, error);
+        return kind !== "limited" && kind !== "auth";
       }
       for (const item of batch) {
         // 查到就是已经进了当时的团队（回执和业务行同一事务写入）——即使现在是“无法上传”也算成功。
@@ -559,9 +576,17 @@ export class SyncEngine {
     return true;
   }
 
-  /** 第 3 步：存下时的 epoch 和现在不同 → 无法上传（被移除，或被移除后又重新加入）。返回比较过的编号。 */
-  private async compareEpochs(owner: string, me: MeInfo): Promise<Set<string>> {
-    const items = await listItems(owner);
+  /**
+   * 第 3 步：存下时的 epoch 和现在不同 → 无法上传（被移除，或被移除后又重新加入）。返回比较过的编号。
+   * 只比较读 `/me` 之前就在清单里的（`before`）：读 `/me` 或等回执途中存下的，epoch 可能比 `me` 新。
+   * “可能已发出”的不比较：它可能已经入库，标成“无法上传”会丢掉这个标记，到期时被当作没传上删除。
+   */
+  private async compareEpochs(
+    owner: string,
+    me: MeInfo,
+    before: ReadonlySet<string>,
+  ): Promise<Set<string>> {
+    const items = (await listItems(owner)).filter((item) => before.has(item.id) && !item.maybeSent);
     for (const item of items) {
       if (item.blocked || item.membershipEpoch === me.epoch) continue;
       await markBlocked(item.id, { reason: "epoch_mismatch", rejoined: item.teamId === me.teamId });

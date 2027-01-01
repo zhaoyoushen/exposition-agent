@@ -44,6 +44,9 @@ class Server implements SyncApi {
   stored = new Map<string, string>();
   onSubmit: (text: string) => Promise<void> | void = () => {};
   onTranscribe: () => Promise<string> | string = () => "转写文字";
+  receiptCalls = 0;
+  /** 查回执途中执行，抛出的就是这次的失败。 */
+  onReceipts: () => Promise<void> | void = () => {};
   async me(owner: string): Promise<MeInfo> {
     this.meCalls += 1;
     if (this.meError) throw this.meError;
@@ -65,6 +68,8 @@ class Server implements SyncApi {
     this.stored.set(body.client_message_id, body.content);
   }
   async receipts(ids: string[]) {
+    this.receiptCalls += 1;
+    await this.onReceipts();
     return ids.filter((id) => this.stored.has(id));
   }
 }
@@ -417,5 +422,207 @@ describe("同一位客户、同一组名片保持先后（EA-M1A-02）", () => {
     await sync.run();
     expect(api.sent).toEqual(["晚的"]);
     expect(await listItems(ALICE)).toHaveLength(3);
+  });
+});
+
+describe("查回执没有结果时，新内容照样传（EA-M1A-02）", () => {
+  const SUBMIT_MS = 15_000;
+  const RECEIPTS_MS = 8_000;
+  const oldTexts = ["旧 1", "旧 2", "旧 3", "旧 4", "旧 5"];
+  const texts = async () => (await listItems(ALICE)).map((item) => item.text);
+
+  /** 5 条旧内容，每次提交都等到超时；查回执等 8 秒没有回应（`hang`），或马上回 503。 */
+  async function fiveStuck(expired: boolean, receipts: "hang" | "503") {
+    const made = setup();
+    const { api, clock, sync } = made;
+    const start = expired ? NOW - 8 * DAY_MS : NOW - 60_000;
+    for (const [n, text] of oldTexts.entries()) await saveText(context(), text, start + n * 1000);
+    const at = { saved: 0, sent: 0 };
+    const saveNew = async () => {
+      at.saved = clock.now;
+      await saveText(context(), "新的", clock.now);
+      void sync.run();
+    };
+    api.onSubmit = (text) => {
+      if (text === "新的") {
+        at.sent = clock.now;
+        return;
+      }
+      clock.now += SUBMIT_MS;
+      throw NO_ANSWER;
+    };
+    api.onReceipts = () => {
+      if (receipts === "503") throw { status: 503 } satisfies SyncError;
+      clock.now += RECEIPTS_MS;
+      throw NO_ANSWER;
+    };
+    return { ...made, at, saveNew };
+  }
+
+  describe.each([
+    ["没到期", false],
+    ["到期", true],
+  ])("5 条旧内容（%s）", (_, expired) => {
+    it.each(["hang", "503"] as const)("传第一条时存下新的（回执 %s）", async (receipts) => {
+      const { api, sync, at, saveNew } = await fiveStuck(expired, receipts);
+      const submit = api.onSubmit;
+      api.onSubmit = async (text) => {
+        if (text === "旧 1") await saveNew();
+        return submit(text);
+      };
+      await sync.run();
+      // 到期的：只等正在传的那一条。没到期的：仍按存下的先后，每条旧的各等一次。
+      expect(api.sent).toEqual(
+        expired ? ["旧 1", "新的", ...oldTexts.slice(1)] : [...oldTexts, "新的"],
+      );
+      const each = SUBMIT_MS + (receipts === "hang" ? RECEIPTS_MS : 0);
+      expect(at.sent - at.saved).toBe(each * (expired ? 1 : 5));
+      expect(await texts()).toEqual(oldTexts);
+    });
+
+    it.each(["hang", "503"] as const)("旧的都试过以后存下新的（回执 %s）", async (receipts) => {
+      const { api, clock, sync, at, saveNew } = await fiveStuck(expired, receipts);
+      await sync.run();
+      expect(api.sent).toEqual(oldTexts);
+      clock.now += 60_000;
+      await saveNew();
+      await sync.run();
+      expect(api.sent).toEqual([...oldTexts, "新的"]); // 旧的没有重发
+      expect(at.sent - at.saved).toBe(receipts === "hang" ? RECEIPTS_MS : 0);
+      expect(await texts()).toEqual(oldTexts);
+    });
+  });
+
+  /** 一条“可能已发出”的（`stored`：其实已经入库，只是没收到回答）；之后的提交都正常。 */
+  async function oneMaybeSent(stored: boolean, target = context()) {
+    const made = setup();
+    const old = await saveText(target, "旧的", NOW);
+    made.api.onSubmit = () => {
+      throw NO_ANSWER;
+    };
+    made.api.onReceipts = () => {
+      throw NO_ANSWER;
+    };
+    await made.sync.run();
+    expect((await getItem(old.id))?.maybeSent).toBe(true);
+    if (stored) made.api.stored.set(old.id, "旧的");
+    made.api.onSubmit = () => {};
+    made.api.receiptCalls = 0;
+    return { ...made, old };
+  }
+
+  it("“可能已发出”的，epoch 变了也先不标“无法上传”；查到已入库就按成功删除", async () => {
+    const { api, sync, old } = await oneMaybeSent(true);
+    api.epoch = "e2";
+    await sync.run();
+    expect(await getItem(old.id)).toMatchObject({ maybeSent: true, blocked: null });
+    api.onReceipts = () => {};
+    await sync.run();
+    expect(await getItem(old.id)).toBeNull();
+    expect(api.sent).toEqual(["旧的"]);
+  });
+
+  it("“可能已发出”的，epoch 变了；之后查到没入库：这时才标“无法上传”，不重发", async () => {
+    const { api, sync, old } = await oneMaybeSent(false);
+    api.epoch = "e2";
+    api.onReceipts = () => {};
+    await sync.run();
+    expect((await getItem(old.id))?.blocked).toMatchObject({ reason: "epoch_mismatch" });
+    expect(api.sent).toEqual(["旧的"]);
+  });
+
+  it.each([
+    ["最后没有回应", true],
+    ["慢，但是成功", false],
+  ])("等回执途中（%s）重新加入并存下的：传上去，不错标“无法上传”", async (_, fails) => {
+    const { api, sync } = await oneMaybeSent(true);
+    api.onReceipts = async () => {
+      api.epoch = "e2";
+      await saveText(context(ALICE, "e2"), "新身份", NOW + 1);
+      if (fails) throw NO_ANSWER;
+    };
+    await sync.run();
+    expect(api.sent).toEqual(["旧的", "新身份"]);
+    expect(await texts()).toEqual(fails ? ["旧的"] : []);
+  });
+
+  it("读 /me 途中重新加入并存下的：也一样", async () => {
+    const { api, sync } = setup();
+    await saveText(context(), "旧身份", NOW);
+    const me = api.me.bind(api);
+    api.me = async (owner) => {
+      const answer = await me(owner);
+      if (api.meCalls === 1) {
+        api.epoch = "e2";
+        await saveText(context(ALICE, "e2"), "新身份", NOW + 1);
+      }
+      return answer;
+    };
+    await sync.run();
+    expect(api.sent).toEqual(["旧身份", "新身份"]);
+    expect(await listItems(ALICE)).toEqual([]);
+  });
+
+  it.each<[string, SyncError]>([
+    ["401", { status: 401 }],
+    ["429", { status: 429, retryAfter: 40 }],
+    ["换了账号", { status: 0, code: "ACCOUNT_CHANGED" }],
+  ])("查回执收到 %s：这一轮照旧结束，什么都不传", async (_, error) => {
+    const { api, sync } = await oneMaybeSent(false);
+    await saveText(context(), "新的", NOW + 1);
+    api.onReceipts = () => {
+      throw error;
+    };
+    await sync.run();
+    expect(api.receiptCalls).toBe(1);
+    expect(api.sent).toEqual(["旧的"]);
+    expect(await texts()).toEqual(["旧的", "新的"]);
+  });
+
+  it("等回执途中叫停：什么都不传，恢复以后才传", async () => {
+    const { api, sync } = await oneMaybeSent(false);
+    await saveText(context(), "新的", NOW + 1);
+    let stopping: Promise<void> | null = null;
+    api.onReceipts = () => {
+      stopping ??= sync.stop();
+      throw NO_ANSWER;
+    };
+    await sync.run();
+    await stopping;
+    expect(stopping).not.toBeNull();
+    expect(api.sent).toEqual(["旧的"]);
+    sync.resume();
+    await sync.run();
+    expect(api.sent).toEqual(["旧的", "新的"]);
+  });
+
+  it("这一轮重新走一遍时不重发“可能已发出”的，也不再查；下一轮再查一次", async () => {
+    const { api, sync, old } = await oneMaybeSent(true);
+    await saveText(context(), "新的 1", NOW + 1);
+    api.onSubmit = async (text) => {
+      if (text === "新的 1") await saveText(context(), "新的 2", NOW + 2);
+    };
+    api.meCalls = 0;
+    await sync.run();
+    expect(api.sent).toEqual(["旧的", "新的 1", "新的 2"]);
+    expect(api.meCalls).toBe(2); // 确实重新走了一遍
+    expect(api.receiptCalls).toBe(1);
+    api.onReceipts = () => {};
+    await sync.run();
+    expect(api.receiptCalls).toBe(2);
+    expect(await getItem(old.id)).toBeNull();
+    expect(api.sent).toHaveLength(3);
+  });
+
+  it("同一位客户更早的一条“可能已发出”、回执没有回应：后面的可以先传", async () => {
+    const lead: CaptureContext = {
+      ...context(),
+      target: { kind: "lead", leadId: "a", conversationId: "talk-a", leadName: null },
+    };
+    const { api, sync } = await oneMaybeSent(false, lead);
+    await saveText(lead, "晚的", NOW + 1);
+    await sync.run();
+    expect(api.sent).toEqual(["旧的", "晚的"]);
+    expect(await texts()).toEqual(["旧的"]);
   });
 });

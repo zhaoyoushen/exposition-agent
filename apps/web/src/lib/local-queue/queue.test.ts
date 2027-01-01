@@ -1493,7 +1493,7 @@ describe("被网关或代理掐断（408、499）：没有明确结果，自动�
       const sync = engine(api, { now: T0 });
       await sync.run();
       expect(await getItem(item.id)).toMatchObject({ state: "saved", maybeSent: true });
-      // 查回执本身又被掐断：这一轮不上传，仍然不重发。
+      // 查回执本身又被掐断：这一条这一轮不动，仍然不重发。
       await sync.run({ manual: true });
       expect(await getItem(item.id)).toMatchObject({ state: "saved", maybeSent: true });
       api.receiptsError = null;
