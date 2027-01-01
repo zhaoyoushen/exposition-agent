@@ -13,6 +13,11 @@
   组策略规定不合并本地防火墙规则（规则存在但不生效）时同样拒绝——
   同一 Wi-Fi 上的人可以用 CLI 公开的默认密码/密钥读库、看邮件接管账号。
   -SkipExposureCheck 跳过自检（默认关闭，只在确知网络可信时使用）。
+  -DeviceTest 换成真机测试启动方式（EA-DEVICE-01）：转写和 AI 返回固定的虚构结果、不联网，
+  收到的录音原样写进环境变量 DEVICE_TEST_AUDIO_DIR 指定的目录（仓库之外）。只能录虚构内容。
+  数据库用单独的项目名和端口（scripts/device_stack.py），不碰日常开发的那一套；-Down 时一起停止，数据保留。
+  只有这种方式允许 -LanIp 127.0.0.1，用来在电脑上彩排。
+  不写 -Python 时，有 backend/.venv 就用它，没有才用 PATH 里的 python。
   只能在可信 Wi-Fi 上使用，不能在展会现场或公共网络上使用。
   详见 docs/真机测试/局域网HTTPS与证书.md。
 #>
@@ -23,11 +28,26 @@ param(
     [switch]$Tunnel,
     [switch]$SkipInfra,
     [switch]$Down,
-    [switch]$SkipExposureCheck
+    [switch]$SkipExposureCheck,
+    [switch]$DeviceTest
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+$venvPython = Join-Path $root 'backend/.venv/Scripts/python.exe'
+if (-not $PSBoundParameters.ContainsKey('Python') -and (Test-Path -LiteralPath $venvPython)) { $Python = $venvPython }
 $composeArgs = @('compose', '--env-file', '.tools/compose.env', '-f', 'deploy/compose.lan.yaml')
+
+function Resolve-DeviceTestAudioDir {
+    # 录音留底目录：必须是仓库之外的绝对路径；不存在就创建。返回规范化后的路径。
+    $value = $env:DEVICE_TEST_AUDIO_DIR
+    if ([string]::IsNullOrWhiteSpace($value)) { throw 'Set $env:DEVICE_TEST_AUDIO_DIR to a directory outside the repository before using -DeviceTest.' }
+    if ($value -notmatch '^[A-Za-z]:[\\/]') { throw "DEVICE_TEST_AUDIO_DIR must be an absolute path such as C:\ea-device-audio: $value" }
+    $path = [System.IO.Path]::GetFullPath($value).TrimEnd('\')
+    $repo = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
+    if ("$path\".StartsWith("$repo\", [System.StringComparison]::OrdinalIgnoreCase)) { throw "DEVICE_TEST_AUDIO_DIR must be outside the repository: $path" }
+    New-Item -ItemType Directory -Force -Path $path | Out-Null
+    return $path
+}
 
 function Test-PrivateIPv4([string]$Address) {
     $ip = $null
@@ -198,9 +218,11 @@ Only if you are certain the network is trusted and isolated, re-run with -SkipEx
 }
 
 Push-Location $root
+$previousProject, $previousWorkdir = $env:SUPABASE_PROJECT_ID, $env:SUPABASE_WORKDIR
 try {
     if (-not $LanIp) { $LanIp = Find-LanIp }
-    if (-not (Test-PrivateIPv4 $LanIp)) { throw "LAN IP must be a private IPv4 address: $LanIp" }
+    $rehearsal = $DeviceTest -and $LanIp -eq '127.0.0.1'
+    if (-not $rehearsal -and -not (Test-PrivateIPv4 $LanIp)) { throw "LAN IP must be a private IPv4 address: $LanIp" }
     $localIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddress })
     if ($localIps -notcontains $LanIp) { throw "LAN IP $LanIp is not assigned to this PC (local: $($localIps -join ', '))." }
     # Compose 读取进程环境变量做插值（优先于 env 文件）。
@@ -208,13 +230,45 @@ try {
 
     if ($Down) {
         # 不传 -v：保留 caddy_lan_data，手机已安装的根证书继续有效。
-        & docker @composeArgs --profile tunnel down
-        if ($LASTEXITCODE -ne 0) { throw 'Compose down failed.' }
+        $composeDown = $true
+        if ($DeviceTest -and -not (Test-Path -LiteralPath '.tools/compose.env')) {
+            # 第一次启动在写 compose.env 之前就失败：这个目录还没有启动过容器，只剩数据库要停。
+            Write-Host 'No app containers were started from this directory; stopping only the database.'
+        } else {
+            & docker @composeArgs --profile tunnel down
+            $composeDown = $LASTEXITCODE -eq 0
+        }
+        if ($DeviceTest) {
+            # 容器没停成也要停数据库，最后再报错。
+            . (Join-Path $PSScriptRoot 'use-local-node.ps1')
+            & $Python scripts/device_stack.py stop
+            if ($LASTEXITCODE -ne 0) { throw 'Stopping the device-test database failed. Run: npx supabase stop --project-id exhibition-leads-phone' }
+        }
+        if (-not $composeDown) { throw 'Compose down failed.' }
         return
+    }
+
+    if ($DeviceTest) {
+        # 叠加文件只换 api 的启动命令和挂载；-Down 不需要它。
+        $env:DEVICE_TEST_AUDIO_DIR = Resolve-DeviceTestAudioDir
+        $composeArgs += @('-f', 'deploy/compose.device-test.yaml')
+    } else {
+        # 真机测试的目录漏写 -DeviceTest 时，会改到日常开发的数据库：在启动任何东西之前拒绝。
+        & $Python scripts/device_stack.py refuse-default
+        if ($LASTEXITCODE -ne 0) { throw 'Refusing to use the default local stack from this directory (reason above).' }
     }
 
     & docker info --format '{{.ServerVersion}}' *> $null
     if ($LASTEXITCODE -ne 0) { throw 'Docker is not running. Start Docker Desktop first.' }
+
+    if ($DeviceTest) {
+        # 在启动或改动任何东西之前检查。后面的脚本和 Supabase CLI 都从这两个环境变量知道用哪一套。
+        $prepared = & $Python scripts/device_stack.py prepare
+        if ($LASTEXITCODE -ne 0) { throw 'The device-test database cannot be used (reason above). Nothing was started or changed.' }
+        $deviceStack = $prepared | ConvertFrom-Json
+        $env:SUPABASE_PROJECT_ID = $deviceStack.project
+        $env:SUPABASE_WORKDIR = $deviceStack.workdir
+    }
 
     if (-not $SkipInfra) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'start-infra.ps1') -Python $Python
@@ -232,7 +286,7 @@ try {
     if ($Tunnel) { $profileArgs = @('--profile', 'tunnel') }
     & docker @composeArgs @profileArgs up -d --build --wait
     if ($LASTEXITCODE -ne 0) {
-        throw "LAN compose startup failed. Check container logs and that ${LanIp}:8443/8081 are free. Partly started containers may remain: run this script with -Down first, then retry."
+        throw "LAN compose startup failed. Check container logs and that ${LanIp}:8443/8081 are free. Partly started containers may remain: run this script with $(if ($DeviceTest) { '-DeviceTest ' })-Down first, then retry."
     }
 
     # 导出公开根证书（不导出私钥），并打印 SHA-256 指纹供手机上核对。
@@ -259,6 +313,18 @@ try {
     Write-Host 'Verify the fingerprint on the phone BEFORE trusting the certificate.'
     Write-Host 'Trusted Wi-Fi only - never at a trade show or on a public network. See docs/真机测试/局域网HTTPS与证书.md'
 
+    if ($DeviceTest) {
+        Write-Warning "DEVICE TEST MODE: every recording is SAVED to $env:DEVICE_TEST_AUDIO_DIR, although the app says recordings are not kept. Tell the testers; fictional speech only."
+        Write-Warning 'Transcription and AI results are fixed fictional text. Delete the directory when QA is done.'
+        Write-Host ''
+        Write-Host '=== Device test ==='
+        Write-Host "App:                https://${LanIp}:8443"
+        Write-Host "Verification codes: $($deviceStack.mail)  (open on this PC)"
+        Write-Host "Recordings:         $env:DEVICE_TEST_AUDIO_DIR"
+        Write-Host "Database project:   $($deviceStack.project)"
+        Write-Host "Stop (data kept):   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -DeviceTest -Down -LanIp $LanIp"
+    }
+
     if ($Tunnel) {
         # 临时隧道地址只出现在 cloudflared 日志里，每次启动都不同。
         $url = $null
@@ -271,7 +337,11 @@ try {
         if ($url) {
             Write-Host "Quick tunnel (FICTIONAL DATA ONLY): $url"
         } else {
-            Write-Warning "Tunnel URL not found yet; run: docker compose --env-file .tools/compose.env -f deploy/compose.lan.yaml logs tunnel"
+            Write-Warning "Tunnel URL not found yet; run: docker logs exhibition-leads-lan-tunnel-1"
         }
     }
-} finally { Pop-Location }
+} finally {
+    # 在同一个窗口里直接运行脚本时，不把真机测试的项目留给后面的命令。
+    $env:SUPABASE_PROJECT_ID, $env:SUPABASE_WORKDIR = $previousProject, $previousWorkdir
+    Pop-Location
+}
