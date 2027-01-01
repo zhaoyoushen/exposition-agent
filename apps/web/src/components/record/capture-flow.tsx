@@ -266,6 +266,8 @@ function RecordingScreen({
       });
       onDone({ kind: "cancelled" });
     },
+    // 没录成（页面在后台、麦克风断了、一点声音都没录到）：关掉录音屏，用户回来时在点录音的地方。
+    onCancelled: () => onDone({ kind: "cancelled" }),
   });
   const { start, phase, error } = recorder;
 

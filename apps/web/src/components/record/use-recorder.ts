@@ -9,7 +9,9 @@
  *   2 秒内 `unmute` 就继续录；单段满 3 分钟自动停；
  * - “说完了”到写入完成目标 ≤ 3 秒；写入失败（配额、无痕模式）时把录音整段交给
  *   `onWriteFailed`，这里就不再管它：由外壳里的 `UnsavedCaptureHost` 显示 08-05 阻断面板、“再存一次”；
- * - 录音期间请求屏幕常亮（Screen Wake Lock），不支持时不处理。
+ * - 录音期间请求屏幕常亮（Screen Wake Lock），不支持时不处理；
+ * - 页面在后台、这次已经放弃或录音屏已经离开时**不开始录音**（EA-DEVICE-05）：麦克风可能在用户走开以后
+ *   才打开，那时立刻关掉它，不然会在用户不知道的情况下一直录。
  *
  * .NET 类比：MediaRecorder 像一个会按时间片触发 `DataAvailable` 事件的录音器；`stop()` 之后最后一段
  * 数据还会再来一次 `dataavailable`，所以“停止”和“写完”是两件事，要等 `stop` 事件之后才算录完。
@@ -51,16 +53,25 @@ export type FailedRecording = {
 
 type WakeLockLike = { release: () => Promise<void> };
 
+/** 每次都重新读：等麦克风的前后可能不一样（写成函数，TypeScript 也不会以为它没变过）。 */
+const pageHidden = () => document.visibilityState === "hidden";
+
 export function useRecorder({
   getContext,
   onSaved,
   onWriteFailed,
+  onCancelled,
 }: {
   /** 存下时的上下文（所属账号、epoch、展会、目标）；没有当前展会时返回 null。 */
   getContext: () => CaptureContext | null;
   onSaved: (result: RecorderResult) => void;
   /** 写入手机失败。页面在保存途中已经离开时也会调用，录音不能因此丢掉。 */
   onWriteFailed: (failed: FailedRecording) => void;
+  /**
+   * 没录成：要开始时页面在后台、麦克风已经断了，或刚开始就被打断、一点声音都没录到。麦克风已关，什么都
+   * 没存。用户自己放弃、或已经离开录音屏时不调用。
+   */
+  onCancelled: () => void;
 }) {
   const [phase, setPhase] = useState<RecorderPhase>("idle");
   const [elapsed, setElapsed] = useState(0);
@@ -84,12 +95,17 @@ export function useRecorder({
   const wake = useRef<WakeLockLike | null>(null);
   const muteTimer = useRef<number | null>(null);
   const tick = useRef<number | null>(null);
+  // 第几次开始。放弃时加一：等麦克风回来后号码对不上，就知道这一次已经作废。
+  const attempt = useRef(0);
+  const mounted = useRef(false);
   const onSavedRef = useRef(onSaved);
   const onWriteFailedRef = useRef(onWriteFailed);
+  const onCancelledRef = useRef(onCancelled);
   useEffect(() => {
     onSavedRef.current = onSaved;
     onWriteFailedRef.current = onWriteFailed;
-  }, [onSaved, onWriteFailed]);
+    onCancelledRef.current = onCancelled;
+  }, [onSaved, onWriteFailed, onCancelled]);
 
   const release = useCallback(() => {
     if (tick.current !== null) window.clearInterval(tick.current);
@@ -113,18 +129,50 @@ export function useRecorder({
     current.stop();
   }, []);
 
+  /** 屏幕常亮。批下来时这一段已经停了就马上放掉；不支持或被拒绝时不处理，录音照常。 */
+  const keepAwake = useCallback(async (rec: MediaRecorder, media: MediaStream) => {
+    try {
+      const lock = await (
+        navigator as unknown as { wakeLock?: { request: (t: "screen") => Promise<WakeLockLike> } }
+      ).wakeLock?.request("screen");
+      // 看的是这一段的录音器和麦克风，不是“现在有没有在录”：那可能已经是下一段了。
+      if (rec.state !== "inactive" && stream.current === media) wake.current = lock ?? null;
+      else await lock?.release();
+    } catch {
+      // 见上：录音不受影响。
+    }
+  }, []);
+
   const start = useCallback(async () => {
     if (phase !== "idle") return;
     const ctx = getContext();
     if (!ctx) return;
     setError(null);
+    if (pageHidden()) {
+      onCancelledRef.current();
+      return;
+    }
+    const id = ++attempt.current;
+    const abandoned = () => id !== attempt.current || !mounted.current;
     setPhase("requesting");
     let media: MediaStream;
     try {
       media = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
+      if (abandoned()) return;
       setError(micError(err));
       setPhase("idle");
+      return;
+    }
+    // 等权限时用户可能已经走开。从这里到 `rec.start()` 之间不能有 await：中间一停下来，
+    // 切到后台的事件就会落在“查过了、还没开始录”的空档里（EA-DEVICE-05 的起因）。
+    // 轨道已经结束（切走再回来时会有）也不能开始：`rec.start()` 会抛错，界面停在“请稍候”。
+    const ended = media.getTracks().some((track) => track.readyState === "ended");
+    if (abandoned() || ended || pageHidden()) {
+      media.getTracks().forEach((track) => track.stop());
+      if (abandoned()) return;
+      setPhase("idle");
+      onCancelledRef.current();
       return;
     }
     stream.current = media;
@@ -177,6 +225,12 @@ export function useRecorder({
         const partial = draft.current.item;
         const draftId = partial?.id ?? null;
         const firstSavedAt = partial ? Date.parse(partial.firstSavedAt) : startedAt.current;
+        // 刚开始就被打断，一个字节都没有：不存一条空录音，当作没录成。有一点数据就照常存。
+        if (reason.current === "interrupted" && blob.size === 0 && !draftId) {
+          setPhase("idle");
+          if (mounted.current) onCancelledRef.current();
+          return;
+        }
         try {
           let item: LocalItem | null = null;
           if (mode === "chunked" && !draft.current.failed && draftId) {
@@ -215,15 +269,6 @@ export function useRecorder({
       };
     }
 
-    try {
-      const lock = await (
-        navigator as unknown as { wakeLock?: { request: (t: "screen") => Promise<WakeLockLike> } }
-      ).wakeLock?.request("screen");
-      wake.current = lock ?? null;
-    } catch {
-      wake.current = null;
-    }
-
     if (mode === "chunked") rec.start(CHUNK_MS);
     else rec.start();
     setPhase("recording");
@@ -235,10 +280,13 @@ export function useRecorder({
       setSilentFor((old) => (value < SILENCE_LEVEL ? old + 250 : 0));
       if (ms >= MAX_RECORDING_MS) stop("limit");
     }, 250);
-  }, [phase, getContext, release, stop]);
+    // 开始录音之后才申请，也不等它。
+    void keepAwake(rec, media);
+  }, [phase, getContext, keepAwake, release, stop]);
 
   /** 放弃这段录音（二次确认后）：停止，不写入；已经写进去的草稿块删掉。 */
   const discard = useCallback(async () => {
+    attempt.current += 1;
     const current = recorder.current;
     if (current && current.state !== "inactive") {
       current.ondataavailable = null;
@@ -253,11 +301,11 @@ export function useRecorder({
     return id ?? null;
   }, [release]);
 
-  // 切到后台、页面关闭：立即停止并存下（两种写入方式都一样）。
+  // 切到后台、页面关闭：立即停止并存下（两种写入方式都一样）。从挂载起就监听，不等 `phase` 变成
+  // recording：那要等 React 重画，刚开始录就切走会漏掉。没在录时 `stop` 什么都不做。
   useEffect(() => {
-    if (phase !== "recording") return;
     const onHidden = () => {
-      if (document.visibilityState === "hidden") stop("interrupted");
+      if (pageHidden()) stop("interrupted");
     };
     const onPageHide = () => stop("interrupted");
     document.addEventListener("visibilitychange", onHidden);
@@ -266,9 +314,16 @@ export function useRecorder({
       document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("pagehide", onPageHide);
     };
-  }, [phase, stop]);
+  }, [stop]);
 
-  useEffect(() => release, [release]);
+  // 挂载时要重新设成 true：开发模式（StrictMode）会先清理一遍再挂载。
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      release();
+    };
+  }, [release]);
 
   return {
     phase,
