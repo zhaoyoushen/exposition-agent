@@ -13,6 +13,7 @@
  * - 提示卡“填写发件人资料”“邀请同事一起记”（EA-21，`HomeTips`）：在两个入口下面，展会举办期间不显示；
  * - “刚刚记的”：这台手机上还没上传的内容（当前展会），每条带状态标签；
  * - 存下后提示“已存到手机”；录音被打断时提示“录音被打断，已存下 42 秒。”（不自动消失，“知道了”）。
+ *   两条都在 `RecordHome` 里，没有当前展会时也显示（`useHomeNotices`）。
  *
  * 没有当前展会时不能录（EA-17 验收 4）：交给 `WithCurrentExhibition` 显示 08-01 / 08-07。
  */
@@ -22,7 +23,7 @@ import type { Exhibition } from "@/lib/exhibition-context";
 import { countsChanged } from "@/lib/counts-changed";
 import { itemMeta, itemTitle, listChip } from "@/lib/local-queue/labels";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
-import { useCustomerOpen } from "@/lib/local-queue/unsaved-capture";
+import { useAnyCustomerOpen, useCustomerOpen } from "@/lib/local-queue/unsaved-capture";
 import { durationLabel, phoneDay } from "@/lib/local-queue/time";
 import { useDeviceQueue } from "../device/device-queue";
 import { useMinuteClock } from "../device/sync-panel";
@@ -33,7 +34,7 @@ import { useShell } from "../shell/shell-provider";
 import { Banner, BannerAction } from "../ui/banner";
 import { cx, focusRing } from "../ui/cx";
 import { Button } from "../ui/button";
-import { FloatingToast } from "../ui/floating-toast";
+import { FloatingToast, TOAST_MS } from "../ui/floating-toast";
 import { KeepTogether } from "../ui/keep-together";
 import { StatusChip, type StatusTone } from "../ui/status-chip";
 import { CardCapture, CardSavedPage, type SavedCard } from "./card-capture";
@@ -61,13 +62,60 @@ const MIC_TEXT: Record<MicError, string> = {
   other: "没能开始录音。请再试一次，也可以先打字。",
 };
 
+/**
+ * 底部的两条提示。存下之后外壳可能马上把首页换成“先选一个展会”（登录恢复后请用户选），`Home` 会卸载，
+ * 所以状态和计时放在 `RecordHome`；离开记录首页时一起消失。
+ */
+function useHomeNotices() {
+  const { recovered, clearRecovered } = useDeviceQueue();
+  // 存下的次数，0 是不显示。从存下那一刻数 4 秒，和提示这时看不看得见无关；又存一条就重新数。
+  const [saved, setSaved] = useState(0);
+  const [interrupted, setInterrupted] = useState<string | null>(null);
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(0), TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
+
+  const onSaved = useCallback((cut: string | null) => {
+    if (cut) setInterrupted(cut);
+    else setSaved((count) => count + 1);
+  }, []);
+  const dismissInterrupted = () => {
+    setInterrupted(null);
+    clearRecovered();
+  };
+  // 上次没来得及转正的录音（页面加载时发现）：同一个提示条，“上次的录音被打断”。
+  const shownInterrupted =
+    interrupted ??
+    (recovered !== null ? `上次的录音被打断，已存下 ${durationLabel(recovered)}。` : null);
+  return { saved: saved > 0, interrupted: shownInterrupted, onSaved, dismissInterrupted };
+}
+
 export function RecordHome() {
+  const notices = useHomeNotices();
+  const cardOpen = useAnyCustomerOpen(); // “名片已存到手机”那一屏不显示这两条
   return (
     <>
       <h1 className="sr-only">记录</h1>
       <WithCurrentExhibition notice={<NoExhibitionNotice />}>
-        {(exhibition) => <Home exhibition={exhibition} />}
+        {(exhibition) => (
+          <Home
+            exhibition={exhibition}
+            onSaved={notices.onSaved}
+            dismissInterrupted={notices.dismissInterrupted}
+          />
+        )}
       </WithCurrentExhibition>
+      {cardOpen ? null : notices.interrupted ? (
+        <FloatingToast
+          text={notices.interrupted}
+          stays
+          action={{ label: "知道了", onClick: notices.dismissInterrupted }}
+        />
+      ) : (
+        <FloatingToast text={notices.saved ? SAVED_TEXT : null} />
+      )}
     </>
   );
 }
@@ -123,7 +171,16 @@ function SecondaryEntry({
   );
 }
 
-function Home({ exhibition }: { exhibition: Exhibition }) {
+function Home({
+  exhibition,
+  onSaved,
+  dismissInterrupted,
+}: {
+  exhibition: Exhibition;
+  /** 存下了。录音被打断时给那一句，平时给 null。 */
+  onSaved: (interrupted: string | null) => void;
+  dismissInterrupted: () => void;
+}) {
   const { me, offline } = useShell();
   const queue = useDeviceQueue();
   const now = useMinuteClock();
@@ -132,8 +189,6 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
   const [cardSheet, setCardSheet] = useState(false);
   const [card, setCard] = useState<SavedCard | null>(null);
   useCustomerOpen(card !== null);
-  const [toast, setToast] = useState<string | null>(null);
-  const [interrupted, setInterrupted] = useState<string | null>(null);
   const [micError, setMicError] = useState<MicError | null>(null);
   const [lowStorage, setLowStorage] = useState(false);
   const [reminderDay, setReminderDay] = useState<string | null>("unknown");
@@ -156,14 +211,10 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
     };
   }, [userId, queue.items.length]);
 
-  // 上次没来得及转正的录音（页面加载时发现）：同一个提示条，“上次的录音被打断”。
-  const { recovered, clearRecovered } = queue;
-  const shownInterrupted =
-    interrupted ??
-    (recovered !== null ? `上次的录音被打断，已存下 ${durationLabel(recovered)}。` : null);
-  const dismissInterrupted = () => {
-    setInterrupted(null);
-    clearRecovered();
+  // 开始新录音：上一条“录音被打断”不再需要。
+  const startVoice = () => {
+    dismissInterrupted();
+    setMode("voice");
   };
 
   const mine = queue.items.filter((item) => item.exhibitionId === exhibition.id);
@@ -192,28 +243,31 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
     queue.openPanel({ sync: true });
   };
 
-  const onDone = useCallback((done: CaptureDone) => {
-    setMode(null);
-    if (done.kind === "mic_error") {
-      setMicError(done.error);
-      return;
-    }
-    if (done.kind !== "saved") return;
-    setCard(null);
-    setMicError(null);
-    if (done.interrupted && done.durationMs !== null) {
-      setInterrupted(`录音被打断，已存下 ${durationLabel(done.durationMs)}。`);
-    } else {
-      setToast(SAVED_TEXT);
-    }
-  }, []);
+  const onDone = useCallback(
+    (done: CaptureDone) => {
+      setMode(null);
+      if (done.kind === "mic_error") {
+        setMicError(done.error);
+        return;
+      }
+      if (done.kind !== "saved") return;
+      setCard(null);
+      setMicError(null);
+      onSaved(
+        done.interrupted && done.durationMs !== null
+          ? `录音被打断，已存下 ${durationLabel(done.durationMs)}。`
+          : null,
+      );
+    },
+    [onSaved],
+  );
 
   const cardFlow = me?.data_flow?.card ?? null;
   const micBanner = micError ? (
     <Banner
       tone="alert"
       title="麦克风未授权"
-      action={<BannerAction onClick={() => setMode("voice")}>再试一次</BannerAction>}
+      action={<BannerAction onClick={startVoice}>再试一次</BannerAction>}
     >
       {/* 刚拍完名片的那一屏（card）没有“拍名片”按钮，不写（states.md §1，08-02）。 */}
       {micError === "denied" && cardFlow && !card
@@ -255,7 +309,7 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
           card={card}
           notice={micBanner}
           onRetake={() => setCardSheet(true)}
-          onVoice={() => setMode("voice")}
+          onVoice={startVoice}
           onType={() => setMode("text")}
           onLeave={() => {
             setMicError(null);
@@ -296,10 +350,7 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
 
       <button
         type="button"
-        onClick={() => {
-          dismissInterrupted();
-          setMode("voice");
-        }}
+        onClick={startVoice}
         className={cx(
           "grid w-full cursor-pointer place-items-center gap-1 rounded-lg bg-booth text-white",
           hasBanner ? "min-h-40" : "min-h-50",
@@ -380,15 +431,6 @@ function Home({ exhibition }: { exhibition: Exhibition }) {
       </section>
 
       {capture}
-      {shownInterrupted ? (
-        <FloatingToast
-          text={shownInterrupted}
-          stays
-          action={{ label: "知道了", onClick: dismissInterrupted }}
-        />
-      ) : (
-        <FloatingToast text={toast} onHide={() => setToast(null)} />
-      )}
     </div>
   );
 }
