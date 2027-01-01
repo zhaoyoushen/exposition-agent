@@ -40,6 +40,10 @@ FACTORY = SOURCE / "app/shared/infrastructure/outbound.py"
 #: 不在 backend/src 里、但会带着密钥对外发请求的运维脚本；和 backend/src 用同一套检查。
 OPS_SCRIPTS = (ROOT / "scripts/delete-user.py",)
 
+#: 只有运维脚本能多导入的包。psycopg 只连数据库，不发 HTTP 请求，也不读代理变量；
+#: 删除脚本直接用它给每次等待加上限（EA-CLOUD-07），应用代码仍然只经过 SQLAlchemy。
+OPS_ONLY_IMPORTS = frozenset({"psycopg"})
+
 HTTPX_BUILDERS = {
     *("Client", "AsyncClient", "HTTPTransport", "AsyncHTTPTransport"),
     *("get", "post", "put", "patch", "delete", "head", "options", "request", "stream"),
@@ -91,10 +95,14 @@ def third_party_imports(source: str) -> list[tuple[int, str]]:
     return found
 
 
-def import_problems(source: str, path: str) -> list[tuple[int, str]]:
-    """``path`` 是相对 backend/src 的路径；返回 (行号, 说明)。"""
+def import_problems(
+    source: str, path: str, also_allowed: frozenset[str] = frozenset()
+) -> list[tuple[int, str]]:
+    """``path`` 是相对 backend/src 的路径；``also_allowed`` 是另外放行的包名；返回 (行号, 说明)。"""
     found = []
     for line, name in third_party_imports(source):
+        if name in also_allowed:
+            continue
         if name not in ALLOWED_IMPORTS:
             found.append((line, f"import {name}：不在 ALLOWED_IMPORTS"))
         elif name in ALLOWED_ONLY_IN and path not in ALLOWED_ONLY_IN[name]:
@@ -177,6 +185,20 @@ def test_only_the_factory_builds_http_clients():
     )
 
 
+@pytest.mark.parametrize(
+    "source",
+    ["import psycopg, boto3", "import boto3, psycopg", "import psycopg\nimport boto3"],
+)
+def test_ops_only_packages_do_not_let_others_through(source):
+    """放行按包名，不按行号：和 psycopg 写在同一行的别的包照样报出来。"""
+    problems_found = import_problems(source, "scripts/x.py", OPS_ONLY_IMPORTS)
+    assert [text for _, text in problems_found] == ["import boto3：不在 ALLOWED_IMPORTS"]
+
+
+def test_application_code_still_cannot_import_ops_only_packages():
+    assert len(import_problems("import psycopg", "app/main.py")) == 1
+
+
 @pytest.mark.parametrize("path", OPS_SCRIPTS, ids=lambda path: path.name)
 def test_ops_scripts_use_the_factory_and_reviewed_packages(path):
     """运维脚本不能自己构造 HTTP 客户端，也不能导入名单外的包；必须从工厂拿客户端。
@@ -187,7 +209,7 @@ def test_ops_scripts_use_the_factory_and_reviewed_packages(path):
     source = path.read_text(encoding="utf-8")
     relative = path.relative_to(ROOT).as_posix()
     assert problems(source) == []
-    assert import_problems(source, relative) == []
+    assert import_problems(source, relative, OPS_ONLY_IMPORTS) == []
     imported = {
         (node.module, alias.name)
         for node in ast.walk(ast.parse(source))

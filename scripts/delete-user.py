@@ -38,10 +38,14 @@
 可以重跑：每一步都按当前状态判断。数据库部分已提交、账号那一步失败时，重跑只补账号那一步；
 已经删完的账号再跑一次，不开事务、不调删除接口，只核对。
 
+数据库不回应时不会一直等（EA-CLOUD-07）：每一步都有上限（见 ``begin_step``），超过就停下，写明停在
+哪一步、改了没有，退出码 1。提交之前超时或按 Ctrl+C，事务不会提交，什么都没改；正好在等提交的结果时
+停下，结果不确定，会照实说。两种情况都可以原样再运行一次；数据库可能还留着这次的锁时，提示里写明先等几秒。
+
 失败语义和退出码：0 成功（预览完成、删除并核对通过、单独核对通过）；1 没有做完或核对没有通过
-（例如连不上、密码或密钥不被接受、账号那一步失败，重跑即可）；2 参数或环境变量不对，不用连接就能
-判断，还没有连接任何地方；3 拒绝（编号和邮箱对不上、唯一管理员、确认输入不一致等），拒绝时什么都
-没改。
+（例如连不上、数据库超时、按了 Ctrl+C、密码或密钥不被接受、账号那一步失败，重跑即可）；2 参数或
+环境变量不对，不用连接就能判断，还没有连接任何地方；3 拒绝（编号和邮箱对不上、唯一管理员、确认输入
+不一致等），拒绝时什么都没改。
 
 报错里没有秘密：环境变量不对时只写变量名；其他异常只打印类型（数据库错误再加五位 SQLSTATE），
 从不打印异常的原文——驱动和 HTTP 库的原文里会带连接串、主机名或密码的片段。
@@ -72,6 +76,7 @@ import hashlib
 import logging
 import os
 import re
+import signal
 import sys
 import unicodedata
 from dataclasses import dataclass, field
@@ -86,6 +91,7 @@ if _CHECKOUT_SRC.is_dir():  # 在仓库里运行；镜像里没有这个目录�
     sys.path.insert(0, str(_CHECKOUT_SRC))
 
 import httpx  # noqa: E402
+import psycopg  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.engine import URL, make_url  # noqa: E402
 from sqlalchemy.exc import DBAPIError  # noqa: E402
@@ -115,8 +121,28 @@ DIRECT_DATABASE_HOST = re.compile(r"db\.([a-z0-9]+)\.supabase\.co")
 POOLER_HOST = re.compile(r"(?:[a-z0-9-]+\.)+pooler\.supabase\.com")
 POOLER_USER = re.compile(r"[^.]+\.([a-z0-9]+)")
 EMAIL_PATTERN = re.compile(r"^[^\s@,;*%?]+@[^\s@,;*%?]+$")
-HTTP_TIMEOUT_SECONDS = 30.0
-LOCK_TIMEOUT = "15s"
+HTTP_TIMEOUT_SECONDS = 30.0  #: 一个认证请求从发出到收完回答的总时限
+
+#: 数据库每一步的上限（秒）。没有总时长的上限：每次回应都晚 2 秒、但能用的连接，删完一个人要
+#: 两分多钟。
+#: 建立一条连接；连接串里的 ``connect_timeout`` 可以改，见 ``connect_limit``。比 API 的 5 秒宽：
+#: 建连要来回好几次（TLS 协商、登录），每次回应都晚 2 秒时 5 秒不够。
+CONNECT_SECONDS = 15
+#: 一条普通语句，由 PostgreSQL 取消（``statement_timeout``）；和 API 的运行连接相同。
+STATEMENT_SECONDS = 5
+LOCK_SECONDS = 15  #: 等一个锁。别人的事务（例如上传）可能正常地占着几秒，所以比普通语句宽
+#: 删除整个团队是一条语句，外键级联删掉团队的全部数据，时间比客户数增长得更快（三个外键没有索引），
+#: 所以单独给上限。本机实测 1 万客户 21 秒、3 万客户 240 秒；600 秒约是后者的 2.5 倍。
+TEAM_DELETE_SECONDS = 600
+#: 事务开着却没有语句在执行：到时间由服务器断开、回滚、放开锁。防的是脚本已经放弃（或断网）而
+#: 服务器不知道，团队一直锁着。必须比 LOCK_SECONDS 短，这样马上重跑也能等到锁。
+IDLE_TRANSACTION_SECONDS = 10
+#: 客户端比服务器多等的时间。正常情况下让服务器先取消；数据库不回应时靠客户端自己放弃。
+CLIENT_MARGIN_SECONDS = 3
+#: 按 Ctrl+C 时，请服务器取消正在执行的语句最多花多久。
+CANCEL_SECONDS = 2
+#: 超过上限时的 SQLSTATE：语句被取消、等锁超时、事务空闲太久。
+TIMEOUT_STATES = {"57014", "55P03", "25P03"}
 
 EXIT_OK, EXIT_INCOMPLETE, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, 3
 
@@ -402,8 +428,10 @@ class AuthAdmin:
     async def identity_of(self, user_id: UUID) -> AuthIdentity | None:
         """这个编号在认证服务里的邮箱和建立时间；认证服务没有这个编号时返回 None。"""
         try:
-            response = await self.client.get(self.base + str(user_id), headers=self.headers)
-        except httpx.HTTPError as error:
+            # httpx 的超时只管“多久没收到数据”；对方一点一点地回答时永远不触发，所以再加总时限。
+            async with asyncio.timeout(HTTP_TIMEOUT_SECONDS):
+                response = await self.client.get(self.base + str(user_id), headers=self.headers)
+        except (httpx.HTTPError, TimeoutError) as error:
             raise Incomplete(f"连不上认证服务（{type(error).__name__}），什么都没改。") from None
         if response.status_code == 404:
             return None
@@ -427,13 +455,14 @@ class AuthAdmin:
             "如果他在这之前又打开过应用，会要求输入他新团队的名字。"
         )
         try:
-            response = await self.client.request(
-                "DELETE",
-                self.base + str(user_id),
-                headers=self.headers,
-                json={"should_soft_delete": True},
-            )
-        except httpx.HTTPError as error:
+            async with asyncio.timeout(HTTP_TIMEOUT_SECONDS):
+                response = await self.client.request(
+                    "DELETE",
+                    self.base + str(user_id),
+                    headers=self.headers,
+                    json={"should_soft_delete": True},
+                )
+        except (httpx.HTTPError, TimeoutError) as error:
             raise Incomplete(
                 f"没有收到软删除账号的结果（{type(error).__name__}），不确定做没做。{retry}"
             ) from None
@@ -500,6 +529,60 @@ class Plan:
         return self.action != "none" or bool(self.profiles or self.preferences or self.receipts)
 
 
+@dataclass
+class Progress:
+    """停下来时告诉操作人：停在哪一步（``step``），改了什么（``note``）。每过一步更新一次。"""
+
+    note: str = "什么都没改。"
+    step: str = ""
+    seconds: float = 0  #: 这一步里一条语句在服务器上的上限
+    locking: bool = False  #: 正在数据库事务里，可能已经拿到团队的锁
+
+    def rerun(self, *, statement_over: bool) -> str:
+        """怎么重跑。断网时数据库不知道脚本已经停下，旧会话会留着锁，所以写明先等几秒。
+
+        ``statement_over``：服务器上那条语句已经到过上限，只剩“事务空闲”那段时间；否则
+        （Ctrl+C、连接断了）语句可能还在执行，要把它的上限也算进去。
+        """
+        if not self.locking:
+            return "原样再运行一次是安全的。"
+        seconds = IDLE_TRANSACTION_SECONDS + (0 if statement_over else self.seconds)
+        return (
+            f"请等 {round(seconds)} 秒再原样运行一次：数据库可能还留着这次的锁，到时间会自己放开。"
+        )
+
+
+async def begin_step(
+    session: AsyncSession, progress: Progress, step: str, seconds: float | None = None
+) -> None:
+    """开始一步：记下名字，并给本事务后面的每条语句设上限（默认 ``STATEMENT_SECONDS``）。
+
+    上限有两道（和 API 的运行连接一样）：服务器的由 PostgreSQL 执行，到时间取消语句；客户端的在
+    ``BoundedConnection`` 里，数据库完全不回应、服务器的取消传不过来时靠它结束。
+
+    为什么用 ``set_config(…, true)``（等于 ``SET LOCAL``）而不用连接的启动参数：启动参数要放进
+    ``options``，共享连接池用同一个字段认项目，还可能丢掉它。只在本事务内有效，所以每个新事务都要
+    先调用一次。``.NET`` 类比：每条命令的 ``CommandTimeout``，但服务器自己也会执行。
+    """
+    progress.step = step
+    seconds = STATEMENT_SECONDS if seconds is None else seconds
+    progress.seconds = seconds
+    connection = await (await session.connection()).get_raw_connection()
+    connection.driver_connection.answer_seconds = seconds + CLIENT_MARGIN_SECONDS
+    await session.execute(
+        text(
+            """SELECT set_config('statement_timeout', :statement, true),
+                      set_config('lock_timeout', :lock, true),
+                      set_config('idle_in_transaction_session_timeout', :idle, true)"""
+        ),
+        {
+            "statement": f"{round(seconds * 1000)}ms",
+            "lock": f"{round(LOCK_SECONDS * 1000)}ms",
+            "idle": f"{round(IDLE_TRANSACTION_SECONDS * 1000)}ms",
+        },
+    )
+
+
 async def scalar(session: AsyncSession, sql: str, **params) -> int:
     return (await session.execute(text(sql), params)).scalar_one()
 
@@ -538,7 +621,9 @@ async def active_team(session: AsyncSession, user_id: UUID) -> UUID | None:
     ).scalar_one_or_none()
 
 
-async def read_plan(session: AsyncSession, user_id: UUID, *, lock: bool) -> Plan:
+async def read_plan(
+    session: AsyncSession, user_id: UUID, progress: Progress, *, lock: bool
+) -> Plan:
     """读出计划。``lock=True`` 时先按“团队行 → 成员行”加锁，再读（必须在事务里）。
 
     为什么先锁再判断：不锁的话，判断“还有别的管理员”之后、移除之前，那位管理员可能刚好被降级或
@@ -546,6 +631,11 @@ async def read_plan(session: AsyncSession, user_id: UUID, *, lock: bool) -> Plan
     再锁住全部成员行，这些成员正在进行的上传（持有成员行的共享锁）也先做完。
     等锁期间他的团队变了（例如被移除、接受了别的邀请）就拒绝，让操作人重新预览。
     """
+    # 加锁的语句可以等满 LOCK_SECONDS，所以语句的上限要更宽，让等锁超时先发生（55P03）。
+    if lock:
+        await begin_step(session, progress, "锁住团队和成员", LOCK_SECONDS + STATEMENT_SECONDS)
+    else:
+        await begin_step(session, progress, "读取预览")
     team_id = await active_team(session, user_id)
     if lock and team_id is not None:
         await session.execute(
@@ -559,6 +649,8 @@ async def read_plan(session: AsyncSession, user_id: UUID, *, lock: bool) -> Plan
         )
         if await active_team(session, user_id) != team_id:
             raise Refused("等待锁的时候他的团队变了。什么都没改，请重新预览。")
+    if lock:
+        await begin_step(session, progress, "在锁内重新读取团队的情况")
     leftovers = {
         "profiles": await scalar(
             session, "SELECT count(*) FROM app.profiles WHERE user_id = :user", user=user_id
@@ -649,7 +741,11 @@ def refuse_sole_admin(plan: Plan) -> Refused:
 
 
 async def run_database_part(
-    engine: AsyncEngine, user_id: UUID, previewed: Plan, typed_team_name: str | None
+    engine: AsyncEngine,
+    user_id: UUID,
+    previewed: Plan,
+    typed_team_name: str | None,
+    progress: Progress,
 ) -> Done:
     """数据库部分：一个事务。提交之前任何一步失败或被拒绝，整个事务回滚，什么都不留下。
 
@@ -661,9 +757,10 @@ async def run_database_part(
     """
     done = Done()
     async with AsyncSession(engine) as session:  # 没有走到 commit 就离开时自动回滚
-        await session.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+        await begin_step(session, progress, CONNECT_STEP)
         await preflight(session)
-        plan = await read_plan(session, user_id, lock=True)
+        progress.locking = True
+        plan = await read_plan(session, user_id, progress, lock=True)
         if plan.action == "refuse":
             raise refuse_sole_admin(plan)
         if (plan.action, plan.team_id) != (previewed.action, previewed.team_id):
@@ -673,6 +770,9 @@ async def run_database_part(
                 raise Refused("输入的团队名和团队现在的名字不一致。什么都没改。")
             # 全部成员行已经锁住，没有进行中的上传；这时才把团队行锁升级成 FOR UPDATE 再删
             # （和应用里接受邀请时删除空团队的顺序相同）。外键级联删掉团队的全部数据。
+            await begin_step(session, progress, "删除整个团队", TEAM_DELETE_SECONDS)
+            minutes = round(TEAM_DELETE_SECONDS / 60)
+            print(f"正在删除整个团队；客户很多时要几分钟，最多等 {minutes} 分钟。", flush=True)
             await session.execute(
                 text("SELECT 1 FROM app.teams WHERE id = :team FOR UPDATE"), {"team": plan.team_id}
             )
@@ -688,6 +788,7 @@ async def run_database_part(
             # 复用应用的“移除成员”：app.remove_member 要求调用者是本团队管理员，所以在这个事务里
             # 把身份设成接收随手记的那位管理员（removed_by 记的也是他）。set_config 的第三个参数
             # true 表示只在本事务内有效。
+            await begin_step(session, progress, "移除成员、转交随手记")
             await session.execute(
                 text("SELECT set_config('app.user_id', :heir, true)"),
                 {"heir": str(plan.heir.user_id)},
@@ -698,6 +799,7 @@ async def run_database_part(
                 plan.heir, user_id
             )
             await session.execute(text("SELECT set_config('app.user_id', '', true)"))
+        await begin_step(session, progress, "删除个人资料、偏好和上传回执")
         for table, attribute in (
             ("member_preferences", "preferences_deleted"),
             ("sync_receipts", "receipts_deleted"),
@@ -707,13 +809,18 @@ async def run_database_part(
                 text(f"DELETE FROM app.{table} WHERE user_id = :user"), {"user": user_id}
             )
             setattr(done, attribute, result.rowcount)
+        progress.step = "提交"
+        progress.note = "正在等数据库提交的结果，不确定数据库部分做没做；登录账号还没删。"
         try:
             await session.commit()
         except Exception as error:  # noqa: BLE001 - 不论哪种错误，结果都不确定
             raise Incomplete(
                 f"没有收到数据库提交的结果（{describe(error)}），不确定数据库部分做没做；"
-                "登录账号还没删。原样再运行一次，脚本会按现在的状态核对并补完。"
+                f"登录账号还没删。{progress.rerun(statement_over=True)}"
+                "脚本会按现在的状态核对并补完；想先看做没做，用 --verify。"
             ) from None
+        progress.locking = False
+        progress.note = "数据库部分已经提交；原样再运行一次会补完剩下的步骤。"
     return done
 
 
@@ -912,9 +1019,17 @@ def print_summary(request: Request, done: Done, checks: list[Check]) -> bool:
 
 
 def confirm(prompt: str) -> str:
-    """让操作人再输入一遍；读不到输入（非交互、没有标准输入）时拒绝。"""
+    """让操作人再输入一遍；读不到输入（非交互、没有标准输入）时拒绝。此时没有打开的事务。
+
+    等输入期间换回 Python 默认的 Ctrl+C 处理：``asyncio.run`` 装的那个只取消任务，要等到下一个
+    ``await`` 才生效，而这里是同步读取，操作人得再按一次回车才停得下来。
+    """
     print(prompt, end="", flush=True)
-    line = sys.stdin.readline()
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        line = sys.stdin.readline()
+    finally:
+        signal.signal(signal.SIGINT, previous)
     if not line:
         raise Refused("没有读到确认输入。什么都没改。")
     return line.rstrip("\r\n")
@@ -923,30 +1038,93 @@ def confirm(prompt: str) -> str:
 # ---------------------------------------------------------------- 主流程
 
 
+CONNECT_STEP = "连接数据库，检查角色和修订号"
+
+
+class DatabaseNoAnswer(psycopg.OperationalError):
+    """客户端等到上限也没有收到数据库的回应；连接已经丢掉。"""
+
+
+class BoundedConnection(psycopg.AsyncConnection):
+    """每次等数据库回应都有上限的 psycopg 连接。
+
+    psycopg 建好连接之后的所有等待（语句、COMMIT、ROLLBACK、驱动自己的查询）都经过 ``wait``，所以
+    上限只写在这一处。到上限时直接关掉连接，不用 psycopg 原来的做法：它先请服务器取消，再继续等
+    那条语句的回应，数据库不回应时这一等没有尽头。没提交的事务由服务器回滚。
+    """
+
+    answer_seconds: float = STATEMENT_SECONDS + CLIENT_MARGIN_SECONDS
+
+    async def wait(self, gen, interval: float = 0.1):
+        try:
+            async with asyncio.timeout(self.answer_seconds):
+                return await psycopg.waiting.wait_async(gen, self.pgconn.socket, interval=interval)
+        except TimeoutError:
+            await self.close()
+            raise DatabaseNoAnswer("no answer from the database") from None
+        except asyncio.CancelledError:  # Ctrl+C
+            # 请服务器停下那条语句，免得它等锁等到上限、一直占着已经拿到的锁。请求送不到也没关系：
+            # 连接关掉以后事务不会提交。
+            try:
+                await self.cancel_safe(timeout=CANCEL_SECONDS)
+            except psycopg.Error:
+                pass
+            await self.close()
+            raise
+
+
+def connect_limit(url: URL) -> float:
+    """建立一条连接（域名查询、TLS、登录合计）的上限，秒。
+
+    连接串里写了 ``connect_timeout`` 就用它，最多 60 秒；0 在 libpq 里是一直等，按没写处理。
+    写得不是数字时用默认值，错误由驱动报告。
+    """
+    value = str(url.query.get("connect_timeout", ""))
+    asked = int(value) if value.isascii() and value.isdigit() else 0
+    return min(asked, 60) or CONNECT_SECONDS
+
+
 def engine_for(config: Config) -> AsyncEngine:
     """迁移连接的异步引擎。不用连接池：脚本只跑一次，连接随事务关闭。
 
     连接串的驱动统一换成 psycopg（迁移用的也是它）；SQLAlchemy 的 psycopg 方言同时支持同步和
-    异步，``transfer_open_notes`` 需要 ``AsyncSession``。
+    异步，``transfer_open_notes`` 需要 ``AsyncSession``。连接换成带上限的 ``BoundedConnection``。
     """
     url = config.database_url.set(drivername="postgresql+psycopg")
-    return create_async_engine(url, poolclass=NullPool)
+
+    async def connect(*args, **kwargs) -> BoundedConnection:
+        async with asyncio.timeout(connect_limit(url)):
+            return await BoundedConnection.connect(*args, **kwargs)
+
+    return create_async_engine(url, poolclass=NullPool, connect_args={"async_creator_fn": connect})
 
 
-@dataclass
-class Progress:
-    """出了没预料到的错误时，告诉操作人已经做到哪一步。每过一步更新一次。"""
+def timed_out(error: BaseException) -> bool:
+    """是不是“到了上限”：建连、客户端等回应，或服务器取消语句、等锁超时、事务空闲太久。"""
+    if isinstance(error, DBAPIError) and error.orig is not None:
+        error = error.orig
+    return (
+        isinstance(error, TimeoutError | DatabaseNoAnswer | psycopg.errors.ConnectionTimeout)
+        or getattr(error, "sqlstate", None) in TIMEOUT_STATES
+    )
 
-    note: str = "什么都没改。"
+
+async def wake_regularly() -> None:
+    """让事件循环每 0.2 秒醒一次。Windows 的 ``select`` 不会被 Ctrl+C 打断，没有这个任务时，
+    等认证服务回答期间按 Ctrl+C 要等到回答或超时才生效。"""
+    while True:
+        await asyncio.sleep(0.2)
 
 
 async def run(request: Request, config: Config, progress: Progress) -> int:
+    waker = asyncio.create_task(wake_regularly())
     engine = engine_for(config)
     outbound = OutboundHttp()
     try:
         async with outbound.async_client(Purpose.AUTH, timeout=HTTP_TIMEOUT_SECONDS) as client:
             return await run_with(request, engine, AuthAdmin(client, config), progress)
     finally:
+        waker.cancel()
         await engine.dispose()
 
 
@@ -954,14 +1132,18 @@ async def run_with(
     request: Request, engine: AsyncEngine, auth: AuthAdmin, progress: Progress
 ) -> int:
     async with AsyncSession(engine) as session:
+        await begin_step(session, progress, CONNECT_STEP)
         await preflight(session)
+        await begin_step(session, progress, "读取账号")
         account = await load_account(session, request.user_id)
+        await session.rollback()  # 只读过；等认证服务回答时不开着事务
         check_identity(request, account, await auth.identity_of(request.user_id))
         assert account is not None
         if request.verify:
+            await begin_step(session, progress, "核对")
             checks = await verify(session, request, request.deleted_team_id)
             return EXIT_OK if print_summary(request, Done(), checks) else EXIT_INCOMPLETE
-        plan = await read_plan(session, request.user_id, lock=False)
+        plan = await read_plan(session, request.user_id, progress, lock=False)
     print_preview(request, account, plan)
     if not request.execute:
         if plan.action == "refuse":
@@ -984,10 +1166,10 @@ async def run_with(
                 "这会删除整个团队和其中全部客户。请照上面显示的写法输入团队名确认："
             )
         if plan.has_database_work:
-            done = await run_database_part(engine, request.user_id, plan, typed_team_name)
-            progress.note = "数据库部分已经提交；原样再运行一次会补完剩下的步骤。"
+            done = await run_database_part(engine, request.user_id, plan, typed_team_name, progress)
             print("数据库部分已提交。")
         if account.deleted_at is None:
+            progress.note = "数据库部分已经完成，不确定登录账号删没删；原样再运行一次会补完。"
             await auth.soft_delete(request.user_id)
             done.accounts_soft_deleted = 1
             progress.note = "删除已经做完，只是没有核对完；用 --verify 再核对一次。"
@@ -998,6 +1180,7 @@ async def run_with(
         print(f"已删除的团队编号：{done.deleted_team_id}（单独核对时用 --deleted-team-id）")
 
     async with AsyncSession(engine) as session:
+        await begin_step(session, progress, "核对")
         checks = await verify(session, request, done.deleted_team_id)
     return EXIT_OK if print_summary(request, done, checks) else EXIT_INCOMPLETE
 
@@ -1021,8 +1204,20 @@ def main(argv: list[str] | None = None) -> int:
     except Incomplete as error:
         print(f"没有做完：{error}", file=sys.stderr)
         return EXIT_INCOMPLETE
+    except KeyboardInterrupt:
+        rerun = progress.rerun(statement_over=False)
+        print(f"已中断（Ctrl+C）。{progress.note}{rerun}", file=sys.stderr)
+        return EXIT_INCOMPLETE
     except Exception as error:  # noqa: BLE001 - 不打印调用栈和原文：可能带连接串或密码的片段
-        print(f"出错（{describe(error)}）。{progress.note}", file=sys.stderr)
+        if timed_out(error):
+            print(
+                f"超时：数据库没有在上限内完成“{progress.step}”（{describe(error)}）。"
+                f"{progress.note}{progress.rerun(statement_over=True)}",
+                file=sys.stderr,
+            )
+            return EXIT_INCOMPLETE
+        rerun = progress.rerun(statement_over=False) if progress.locking else ""
+        print(f"出错（{describe(error)}）。{progress.note}{rerun}", file=sys.stderr)
         return EXIT_INCOMPLETE
 
 
