@@ -13,6 +13,8 @@
   组策略规定不合并本地防火墙规则（规则存在但不生效）时同样拒绝——
   同一 Wi-Fi 上的人可以用 CLI 公开的默认密码/密钥读库、看邮件接管账号。
   -SkipExposureCheck 跳过自检（默认关闭，只在确知网络可信时使用）。
+  -DeviceTest 换成真机测试启动方式（EA-DEVICE-01）：转写和 AI 返回固定的虚构结果、不联网，
+  收到的录音原样写进环境变量 DEVICE_TEST_AUDIO_DIR 指定的目录（仓库之外）。只能录虚构内容。
   只能在可信 Wi-Fi 上使用，不能在展会现场或公共网络上使用。
   详见 docs/真机测试/局域网HTTPS与证书.md。
 #>
@@ -23,11 +25,24 @@ param(
     [switch]$Tunnel,
     [switch]$SkipInfra,
     [switch]$Down,
-    [switch]$SkipExposureCheck
+    [switch]$SkipExposureCheck,
+    [switch]$DeviceTest
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $composeArgs = @('compose', '--env-file', '.tools/compose.env', '-f', 'deploy/compose.lan.yaml')
+
+function Resolve-DeviceTestAudioDir {
+    # 录音留底目录：必须是仓库之外的绝对路径；不存在就创建。返回规范化后的路径。
+    $value = $env:DEVICE_TEST_AUDIO_DIR
+    if ([string]::IsNullOrWhiteSpace($value)) { throw 'Set $env:DEVICE_TEST_AUDIO_DIR to a directory outside the repository before using -DeviceTest.' }
+    if ($value -notmatch '^[A-Za-z]:[\\/]') { throw "DEVICE_TEST_AUDIO_DIR must be an absolute path such as C:\ea-device-audio: $value" }
+    $path = [System.IO.Path]::GetFullPath($value).TrimEnd('\')
+    $repo = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
+    if ("$path\".StartsWith("$repo\", [System.StringComparison]::OrdinalIgnoreCase)) { throw "DEVICE_TEST_AUDIO_DIR must be outside the repository: $path" }
+    New-Item -ItemType Directory -Force -Path $path | Out-Null
+    return $path
+}
 
 function Test-PrivateIPv4([string]$Address) {
     $ip = $null
@@ -213,6 +228,12 @@ try {
         return
     }
 
+    if ($DeviceTest) {
+        # 叠加文件只换 api 的启动命令和挂载；-Down 不需要它。
+        $env:DEVICE_TEST_AUDIO_DIR = Resolve-DeviceTestAudioDir
+        $composeArgs += @('-f', 'deploy/compose.device-test.yaml')
+    }
+
     & docker info --format '{{.ServerVersion}}' *> $null
     if ($LASTEXITCODE -ne 0) { throw 'Docker is not running. Start Docker Desktop first.' }
 
@@ -258,6 +279,11 @@ try {
     Write-Host "Root CA SHA-1:      $fingerprint1  (only if the phone shows SHA-1)"
     Write-Host 'Verify the fingerprint on the phone BEFORE trusting the certificate.'
     Write-Host 'Trusted Wi-Fi only - never at a trade show or on a public network. See docs/真机测试/局域网HTTPS与证书.md'
+
+    if ($DeviceTest) {
+        Write-Warning "DEVICE TEST MODE: every recording is SAVED to $env:DEVICE_TEST_AUDIO_DIR, although the app says recordings are not kept. Tell the testers; fictional speech only."
+        Write-Warning 'Transcription and AI results are fixed fictional text. Delete the directory when QA is done.'
+    }
 
     if ($Tunnel) {
         # 临时隧道地址只出现在 cloudflared 日志里，每次启动都不同。

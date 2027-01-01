@@ -44,6 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
 | `-SkipInfra` | Supabase 已在运行时跳过 `start-infra.ps1`。 |
 | `-Tunnel` | 同时启动 Cloudflare 临时隧道（见第 5 节）。 |
 | `-Down` | 停止此栈。不删除证书卷，手机上的根证书继续有效。启动失败后（例如端口被占用）先执行一次 `-Down` 清理残留容器再重试。 |
+| `-DeviceTest` | 真机测试启动方式：转写和 AI 用固定的虚构结果，录音留底供 QA 检查（见 2.2 节）。 |
 | `-SkipExposureCheck` | 跳过 Supabase 端口自检（默认关闭）。只在确知网络可信且隔离时使用，真机日进入条件不允许跳过。 |
 
 常用排查：
@@ -115,6 +116,44 @@ Remove-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN'
 启动脚本按这个 DisplayName 识别规则，全部满足才通过，否则拒绝启动并逐条说明原因和对应命令（缺规则→添加命令；规则无效→替换命令；某个栈的端口不在 21 段内→该栈的项目名、端口和 `npx supabase stop --project-id <项目名>`，这时问题不在防火墙规则。**停之前先确认没人在用**：这条命令按项目名停止，不管栈是从哪个目录启动的；名字是 `exhibition-leads-test-<哈希>` 的栈可能是另一个工作目录里正在运行的集成测试，停掉它那次测试就失败了，脚本在给出命令时会提醒）：① 期望的 Supabase 项目（`SUPABASE_PROJECT_ID` 或 `config.toml` 的 `project_id`）正在运行——没运行或运行的是别的项目名时不会静默通过；② 规则启用、入站、阻止、对全部网络类型生效、TCP 端口覆盖全部 21 段，且**没有附加限制**（本地/远程地址、远程端口、网卡、网卡类型、程序、服务都必须是 Any——带限制的规则只挡部分流量）；③ 当前网络类型对应的 Windows 防火墙配置文件处于启用状态；④ **所有**正在运行的 Supabase 栈（开发、集成测试、验证用，不只当前项目）发布在所有网卡上的端口都在这 21 段内；⑤ 组策略没有让防火墙忽略本机创建的规则：当前网络类型的 `AllowLocalFirewallRules` 是 `False` 时（公司电脑上常见），规则查得到、显示为启用，但不生效，脚本拒绝启动——需要管理员通过组策略下发同样的阻止规则，或换一台没有这条策略的电脑；用 `Get-NetFirewallProfile -PolicyStore ActiveStore | Select-Object Name, Enabled, AllowLocalFirewallRules` 查看。阻止规则优先于 Docker Desktop 的允许规则。规则是否真的挡住了，**只能用手机验证**（清单进入条件 EC2：同一 Wi-Fi 的手机打开 `http://<局域网IP>:54321`、`:54323`、`:54324` 必须失败；54322 用另一台设备检查）。
 
 备选（方案 2，未采用）：Docker Desktop → Settings → Docker Engine，在 JSON 中加入 `"ip": "127.0.0.1"`，Apply & restart。之后所有未指定地址的容器端口都只监听本机（影响本机所有 Docker 项目，重启会停掉正在运行的容器）；`deploy/compose.lan.yaml` 显式绑定局域网 IP，不受影响。单容器实测：绑定 127.0.0.1 的端口从局域网 IP 连接被拒绝，容器经 `host.docker.internal` 仍可访问。采用方案 2 时自检会看到端口不再监听所有地址而直接通过。
+
+### 2.2 真机测试启动方式（`-DeviceTest`，EA-DEVICE-01）
+
+用来检查手机录的音有没有丢开头或结尾。正式应用不保存录音，也没有回听，所以要用这种方式启动。和平时只有三点不同：
+
+- **转写**：每段录音都返回同一段文字，不看录音内容，不联网，也不需要准备 Whisper 模型：
+
+  > 【真机测试固定文字，不是录音内容】客户 Lena Vogt，德国不来梅 Nordlicht Haushalt GmbH 的采购负责人，想要 500 个帆布袋，下一步寄样品。
+
+- **AI**（整理、补充、历史摘要、名片整理、跟进邮件）：返回固定的虚构结果，不联网。`backend/.env` 里的供应商和密钥在这种方式下不起作用，不会产生费用。
+- **录音留底**：服务器收到的录音原样写进你指定的目录。写文件在格式检查和时长检查之前，所以打不开的录音也会留下。
+
+> **应用里的“数据去向说明”仍然写着不保留录音，在这种方式下不成立。** 开始前告诉每个拿手机的人：录音会存到电脑上，只能说虚构内容，不要录到旁边的人。QA 检查完就删掉整个目录。
+
+启动：在真机日要用的那个目录里，照平时的步骤做（单独的克隆和数据库时，同样先设 `SUPABASE_PROJECT_ID`），只多设一个环境变量、多加一个参数：
+
+```powershell
+$env:DEVICE_TEST_AUDIO_DIR = 'C:\ea-device-audio'      # 绝对路径，必须在仓库之外；没有会自动创建
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -Python $py -LanIp 192.168.x.x -DeviceTest
+```
+
+`$py` 是 Python 的路径，平时用什么就写什么。启动成功后会多两行黄色警告，写明录音存到哪里。没有这两行，就不是真机测试方式。
+
+- 文件名是收到时的 UTC 时间加扩展名，例如 `20270102T091530123456Z.webm`，没有账号信息。同一段录音重传一次就多一个文件。
+- 扩展名来自手机上传时写的格式：`.webm` 或 `.mp4`。其他格式（例如电脑 Firefox 的 ogg）和超过 10 MB 的不留。
+- iPhone 的文件是 `.webm`，说明它走了每秒一块的分块录音；是 `.mp4`，说明是停止时一次写入。
+- 除了上面两种不留的情况，没有文件就说明录音没有完整传到服务器。每存一个文件，API 日志有一行 `device_test_audio_saved`，写着文件名和字节数。
+- 写不进去（例如磁盘满）时，这次上传会失败，录音还在手机里，可以重试。
+- 要造出一条“转写失败”（检查“改为打字”和连续快点两下）：在留底目录里建一个叫 `FAIL_NEXT` 的空文件，下一段录音转写失败一次，文件随即自动删除，之后恢复正常。这段录音照样留底。再要一条就再建一次：
+
+  ```powershell
+  New-Item -ItemType File -Path (Join-Path $env:DEVICE_TEST_AUDIO_DIR 'FAIL_NEXT')
+  ```
+
+  用命令建，不要用记事本（会变成 `FAIL_NEXT.txt`，不起作用）。服务器解不开的录音本来就会被拒绝，不会用掉这个文件。
+- 换回平时的方式：不加 `-DeviceTest` 再启动一次。停止仍用 `-Down`。
+
+生产环境开不了：替身代码在 `backend/device_test/`，不进镜像；正式应用没有打开它的配置项；`APP_ENV` 不是 development 或 test 时这个入口拒绝启动。
 
 ## 3. 安装根证书
 
