@@ -145,7 +145,31 @@ describe("没到期的：内容原样，不算失败次数，恢复后正好传�
     fails.submit = { status: 404 };
     fails.notes = UNREACHABLE;
     await sync.run();
-    expect(await getItem(item.id)).toMatchObject({ state: "saved", maybeSent: false });
+    expect(await getItem(item.id)).toMatchObject({
+      state: "saved",
+      rejectReason: null,
+      maybeSent: false,
+      attempts: 0,
+    });
+  });
+
+  it("404 以后分辨展会还是客户被删时回 401：不标“被删除”，登录恢复后传一次", async () => {
+    const { sync, fails, stored } = setup();
+    const item = await saveText(context(ALICE, LEAD), "补充", T0);
+    fails.submit = { status: 404 };
+    fails.notes = { status: 401 };
+    await sync.run();
+    expect(await getItem(item.id)).toMatchObject({
+      state: "saved",
+      rejectReason: null,
+      maybeSent: false,
+      attempts: 0,
+    });
+    delete fails.submit;
+    delete fails.notes;
+    await sync.run();
+    expect([...stored.values()]).toEqual(["补充"]);
+    expect(await listItems(ALICE)).toEqual([]);
   });
 });
 
@@ -184,6 +208,17 @@ describe("到期补传：不算试过，同一次打开里恢复后再传", () =
     delete fails.receipts;
     await sync.run();
     expect([...stored.values()]).toEqual(["Marco"]);
+  });
+
+  it("404 以后分辨展会还是客户被删时回 401：不删，不记进已删除清单", async () => {
+    const { sync, clock, fails } = setup();
+    await saveText(context(ALICE, LEAD), "补充", T0);
+    clock.now = T0 + 8 * DAY_MS;
+    fails.submit = { status: 404 };
+    fails.notes = { status: 401 };
+    await sync.run();
+    expect(await listItems(ALICE)).toHaveLength(1);
+    expect(await listDeleted(ALICE, clock.now)).toEqual([]);
   });
 });
 

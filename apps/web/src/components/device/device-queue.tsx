@@ -27,6 +27,7 @@ import type { DataFlow } from "@/content/data-use-notice";
 import type { SyncStatus } from "../ui/sync-pill";
 import { DeletionNotice } from "./deletion-notice";
 import { SyncPanel } from "./sync-panel";
+import { SESSION_UNREACHABLE } from "@/lib/api-client";
 import { countsChanged } from "@/lib/counts-changed";
 import { queueApi } from "@/lib/local-queue/queue-api";
 import {
@@ -142,9 +143,36 @@ const currentSession: {
 } = { base: null, confirmed: true, onDataFlow: null };
 let engineInstance: SyncEngine | null = null;
 
+/**
+ * 同步最近一次是不是因为读不到登录才没做成。只有这时换到新令牌才要补一轮；令牌平常也会换新，而且手机时钟
+ * 比服务器快 1 小时左右时每次读登录都换，见到新令牌就同步会停不下来（QA D-1）。
+ */
+let loginMissing = false;
+
+/** 照原样调用，顺便记下 `loginMissing`。 */
+function watched<A extends unknown[], T>(call: (...args: A) => Promise<T>) {
+  return async (...args: A): Promise<T> => {
+    try {
+      const result = await call(...args);
+      loginMissing = false;
+      return result;
+    } catch (error) {
+      loginMissing = (error as { code?: string } | null)?.code === SESSION_UNREACHABLE;
+      throw error;
+    }
+  };
+}
+
 function syncEngine(): SyncEngine {
   engineInstance ??= new SyncEngine({
-    api: queueApi,
+    api: {
+      me: watched(queueApi.me),
+      notesConversation: watched(queueApi.notesConversation),
+      transcribe: watched(queueApi.transcribe),
+      recognizeCard: watched(queueApi.recognizeCard),
+      submit: watched(queueApi.submit),
+      receipts: watched(queueApi.receipts),
+    },
     sessionUser: () => currentSession.base?.userId ?? null,
     // 同步每一轮都读 `/me`，外壳只在加载和回到前台时读：把同步读到的数据去向交给外壳，下一次录音或
     // 拍名片前才会按现在的配置决定要不要再出说明（EA-17 验收 8）。只交给同一个账号的外壳。
@@ -153,8 +181,12 @@ function syncEngine(): SyncEngine {
         currentSession.onDataFlow?.(me.dataFlow);
     },
     // 共用的登录会话此刻属于谁：别的标签页换了账号时它先变（D1 的兜底）。
-    currentAccount: async () =>
-      (await getSupabase().auth.getSession()).data.session?.user.id ?? null,
+    currentAccount: async () => {
+      const account = (await getSupabase().auth.getSession()).data.session?.user.id ?? null;
+      // 请求没有回应，接着又读不到登录：这一轮也会结束。
+      if (account === null) loginMissing = true;
+      return account;
+    },
     loginUnconfirmed: () => !currentSession.confirmed || loginRefused(),
     lock: webLock(),
   });
@@ -168,6 +200,7 @@ function syncEngine(): SyncEngine {
 export function forgetDeviceSession(): void {
   currentSession.base = null;
   currentSession.onDataFlow = null;
+  loginMissing = false;
   if (retryTimer !== null) window.clearTimeout(retryTimer);
   retryTimer = null;
   void engineInstance?.stop();
@@ -234,8 +267,9 @@ export function DeviceQueueProvider({
   /** `base` 来自手机上存的副本（打开时没读到 `/me`）。变回 false 就是读到了，立即同步一次（EA-M1A-01）。 */
   fromSnapshot?: boolean;
   /**
-   * 现在这份登录的访问令牌；null：登录还没恢复或被拒绝了。换成新的就立即同步一次：刚才那一轮多半是因为
-   * 换不了新登录才停下的，不用等前台每 60 秒的检查（EA-M1A-04）。没有内容时这一次不发请求。
+   * 现在这份登录的访问令牌；null：登录还没恢复或被拒绝了。登录恢复时立即同步一次，不等前台每 60 秒的检查
+   * （EA-M1A-04）：从 null 变成有令牌，或刚才那一轮因为读不到登录才停下、现在换到了新的。
+   * 登录一直有效、只是换了新令牌时不同步。没有内容时这一次不发请求。
    */
   loginStamp?: string | null;
   /**
@@ -395,9 +429,15 @@ export function DeviceQueueProvider({
 
   const lastStamp = useRef(loginStamp);
   useEffect(() => {
-    const renewed = loginStamp !== null && loginStamp !== lastStamp.current;
+    const before = lastStamp.current;
     lastStamp.current = loginStamp;
-    if (renewed && userId) void engine.idle().then(() => runAll());
+    if (!userId || loginStamp === null || loginStamp === before) return;
+    // 先等进行中的一轮结束：它可能正要因为读不到登录而停下。
+    void engine.idle().then(() => {
+      if (before !== null && !loginMissing) return;
+      loginMissing = false; // 一次只补一轮
+      void runAll();
+    });
   }, [loginStamp, userId, engine, runAll]);
 
   // 有没有网络和 `/me` 无关：读取失败的页面上胶囊也要照常显示“离线”。
