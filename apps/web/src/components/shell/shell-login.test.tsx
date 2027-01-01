@@ -92,10 +92,12 @@ const me = (user = USER) => ({
 const UNREACHABLE = new ApiError("x", 0, undefined, "SESSION_UNREACHABLE");
 let failure: unknown = null;
 let mounts = 0;
+/** 点“重新读取”。 */
+let tapReload = () => {};
 const use = { active: false, set: (value: boolean) => void value };
 
 function Page() {
-  const { status, current, offline, email, refused, goLogin } = useShell();
+  const { status, current, offline, email, refused, goLogin, reload } = useShell();
   const active = useSyncExternalStore(
     (listener) => {
       use.set = (value) => {
@@ -107,6 +109,7 @@ function Page() {
     () => use.active,
   );
   useKeepPage(active);
+  useEffect(() => void (tapReload = reload), [reload]);
   useEffect(() => void (mounts += 1), []);
   return (
     <button onClick={goLogin}>
@@ -196,6 +199,50 @@ describe("本机账号", () => {
     await become(signedInAs(USER));
     await pass(100);
     expect(shown()).toMatch(/^ready 春季展/);
+  });
+
+  // 第一次还没读完时登录恢复，接着 `/me` 又失败（架构师审 PR #90）：不能一直停在“正在读取”。
+  it.each([
+    ["断网", new ApiError("x", 0, undefined, "NETWORK")],
+    ["503", new ApiError("x", 503)],
+  ])(
+    "副本还没读完时登录恢复，接着读 /me 失败（%s）：服务器好了以后自己读到",
+    async (_how, down) => {
+      await snapshot();
+      failure = down;
+      auth.state = { ...OUT, localUserId: USER };
+      render(
+        <AppShellRoot>
+          <Page />
+        </AppShellRoot>,
+      );
+      expect(shown()).toMatch(/^loading/);
+      await become(signedInAs(USER));
+      await vi.waitFor(() => expect(shown()).not.toMatch(/^loading/));
+      failure = null;
+      await pass(6_000); // 第一次退避是 5 秒
+      expect(shown()).toMatch(/^ready .*展 user-1@example.test$/);
+    },
+  );
+
+  it("没有副本、点“重新读取”等结果时登录恢复，接着又失败：回到出错页，服务器好了以后自己读到", async () => {
+    failure = UNREACHABLE;
+    await open({ localUserId: USER });
+    expect(shown()).toMatch(/^error -/);
+    // 外壳同时读 /me、/profile、/exhibitions：三个都挂住，只挂一个时另外两个会让它马上失败。
+    const hung: ((error: unknown) => void)[] = [];
+    for (let i = 0; i < 3; i += 1)
+      api.mockImplementationOnce(() => new Promise((_resolve, reject) => void hung.push(reject)));
+    await act(async () => tapReload());
+    expect(hung).toHaveLength(3);
+    expect(shown()).toMatch(/^loading/);
+    failure = new ApiError("x", 0, undefined, "TIMEOUT");
+    await become(signedInAs(USER));
+    await act(async () => hung.forEach((reject) => reject(UNREACHABLE)));
+    await vi.waitFor(() => expect(shown()).toMatch(/^error -/));
+    failure = null;
+    await pass(6_000);
+    expect(shown()).toMatch(/^ready 春季展 user-1@example.test$/);
   });
 
   it("副本里是别人的资料：不用", async () => {

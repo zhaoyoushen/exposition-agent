@@ -408,11 +408,17 @@ function ShellStateProvider({
     }, []),
   );
 
+  const statusRef = useRef(status);
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
   // 登录恢复了（本机账号，或被拒绝以后同一个人重新登录）：马上安静地读一次，不等退避。
+  // 第一次还没读完时不能安静：这次会作废正在进行的那一次，自己再失败就没人显示结果、也没人再读了。
   const confirmed = useRef(loginConfirmed);
   useEffect(() => {
     if (loginConfirmed && !confirmed.current) {
-      silent.current = true;
+      silent.current = statusRef.current !== "loading";
       setAttempt((value) => value + 1);
     }
     confirmed.current = loginConfirmed;
@@ -555,10 +561,6 @@ function ShellStateProvider({
 
   // 页面回到前台时重新读取当前展会（EA-20 第 6 条）：别的设备可能切换了展会、改了日期或删除了展会。
   // 走和首次读取同一套选择规则；首次读取还没完成时不插手，没读到时由 `useRetryRead` 负责。
-  const statusRef = useRef(status);
-  useEffect(() => {
-    statusRef.current = status;
-  }, [status]);
   useOnForeground(() => {
     if (statusRef.current !== "ready" || retry.waiting()) return;
     silent.current = true;
