@@ -32,6 +32,7 @@ export function kindsLabel(kinds: CaptureKind[]): string {
 /** 标签语气：local 在手机上（黄+点）、processing 上传中（蓝+转圈）、due 黄色删除时间、fail 红。 */
 export type ChipTone = "local" | "processing" | "due" | "fail";
 
+/** `spinner`：正在传，不管什么颜色都画转圈（红色的“已到期，正在上传”也是，states.md §1.1）。 */
 export type ItemChip = { tone: ChipTone; text: string; spinner?: boolean };
 
 /** 行标题：客户名称（只有“补充一条”有）或“未命名客户”，加类型。 */
@@ -76,9 +77,13 @@ export function syncRow(
   }
   const stage = stageOf(item, context.now);
   if (context.now >= deleteAt(item)) {
-    if (context.inFlight === item.id)
-      return { chip: { tone: "fail", text: "已到期，正在上传", spinner: true }, detail: saved };
     const latest = `最晚 ${due(hardLimitAt(item))}`;
+    // 小字和等待时写一样的，行高不变：每次自动再试时下面的按钮不跳（Designer 2-C）。
+    if (context.inFlight === item.id)
+      return {
+        chip: { tone: "fail", text: "已到期，正在上传", spinner: true },
+        detail: `${saved} · ${latest}`,
+      };
     if (stage === "warning")
       return {
         chip: { tone: "fail", text: due(hardLimitAt(item)) },

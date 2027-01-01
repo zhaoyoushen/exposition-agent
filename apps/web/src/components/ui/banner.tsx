@@ -32,6 +32,11 @@ export type BannerProps = {
    *   按钮下外边距 -10px 吃进横幅的下内边距，按钮底离横幅底 2px。
    */
   actionPlacement?: "end" | "below";
+  /**
+   * 读屏怎么播报；不给时按颜色定（见下）。红色横幅里的字会自己变、不用打断用户时给 status
+   * （“N 条内容已到期，正在试着上传”，states.md §1.1）。
+   */
+  role?: "alert" | "status";
   className?: string;
 };
 
@@ -51,9 +56,9 @@ export function Banner({
   children,
   action,
   actionPlacement = "end",
+  role = tone === "alert" ? "alert" : "status",
   className,
 }: BannerProps) {
-  const role = tone === "alert" ? "alert" : "status";
   const below = action && actionPlacement === "below";
   return (
     <div

@@ -217,7 +217,9 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
                       {chip.text !== failedText ? ` · ${failedText}` : ""}
                     </p>
                   </div>
-                  <StatusChip tone={TONE[chip.tone]}>{chip.text}</StatusChip>
+                  <StatusChip tone={TONE[chip.tone]} spinner={chip.spinner}>
+                    {chip.text}
+                  </StatusChip>
                 </div>
                 <div className="flex gap-2">
                   {card && item.transcribeFailure === "no_speech" ? (

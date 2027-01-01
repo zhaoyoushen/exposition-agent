@@ -167,7 +167,7 @@ function UnsavedTextScreen({ capture }: { capture: UnsavedText }) {
       const item = await saveText(context, text);
       finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
     }
-    queue.kick();
+    queue.kick(replaceItemId ?? undefined);
   }
 
   return (
@@ -253,7 +253,7 @@ function UnsavedCardScreen({ capture }: { capture: UnsavedCard }) {
       const item = await saveText(context, text);
       finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
     }
-    queue.kick();
+    queue.kick(textReplacesId ?? undefined);
   }
 
   async function saveAgain() {

@@ -8,7 +8,8 @@
  * 3. 比较 epoch：存下时的 epoch 和现在不同 → 标“无法上传”，不发上传请求（还不知道入没入库的先不比较）；
  * 4. 没到期的内容按首次保存时间从早到晚、一次一条上传：录音先转写、名片先识别（成功就删录音或照片），
  *    再提交 `POST /conversations/{会话}/messages`，头里带**存下时**的 epoch；
- * 5. 没到期的都轮过了，才补传到期的内容（满 7×24 小时）：本次打开每条只试一次（ea08d 第 7 点 + ea08e 更正）。
+ * 5. 没到期的都轮过了，才补传到期的内容（满 7×24 小时）：一轮里每条只试一次；没有明确结果的，页面开着时按
+ *    和普通内容同一张退避表自己再试（5 秒、30 秒、2 分钟、之后每 10 分钟，EA-M1A-03）。
  *
  * 每传完一条都重新读一次手机上的内容再挑下一条（EA-M1A-02）：上传途中新存下的，上一条一结束就接着传，
  * 也排在还没轮到的到期内容前面。只有同一位客户、同一组名片里更早的那一条不能越过（`nextItem`）。
@@ -21,6 +22,9 @@
  *
  * 429（请求太频繁）只表示“等一会儿”：内容原样留在队列里，这一轮结束，这个账号等 `Retry-After` 秒后
  * 再试；不算失败次数，不标“无法上传”，不删除。
+ *
+ * “立即同步”、恢复联网、对一条内容点“重新转写”等，都是“现在就试”（`TryNow`）：结束退避的等待，但不清失败次数。
+ * 正在跑一轮时先记下，这一轮结束后再补一轮。
  *
  * 依赖都从构造函数注入（网络、时钟、当前账号），单元测试用假的实现，不碰真实网络。
  * .NET 类比：相当于一个注入了 HttpClient 抽象和 ISystemClock 的后台服务类，但只在页面开着时运行，
@@ -233,6 +237,7 @@ export type UploadOutcome =
   | "unclear"
   | "limited"
   | "lost"
+  | "replaced"
   | "auth";
 
 /** 这两条要按存下的先后上传：补充给同一位客户，或和同一张名片一起记的。 */
@@ -247,8 +252,6 @@ function keepsOrder(a: LocalItem, b: LocalItem): boolean {
 
 /** 一轮里做过什么、谁已经轮过（`round()` 开始时新建，重新走一遍时接着用）。 */
 type Turns = {
-  /** 用户点了“立即同步”。 */
-  manual: boolean;
   /** 这一轮已经查过回执。重新走一遍时不再查：查询没有回应时每次要等 8 秒，新内容会一直轮不到。 */
   receiptsAsked: boolean;
   /** 没到期、这一轮已经试过的；每补传一条到期的就清空一次。 */
@@ -256,6 +259,27 @@ type Turns = {
   /** 到期、这一轮已经补传过的。 */
   retried: Set<string>;
 };
+
+/**
+ * 现在就试，不等退避。`all`：所有内容（“立即同步”、恢复联网）；`items`：只有这几条（“重新转写”“重新识别”
+ * “改为打字”）；`limits`：429 的等待也结束，只有“立即同步”这样做——恢复联网不能说明服务器不忙了。
+ */
+type TryNow = { all: boolean; limits: boolean; items: Set<string> };
+
+export type RunOptions = {
+  /** 用户点了“立即同步”。 */
+  manual?: boolean;
+  /** 刚恢复联网。 */
+  online?: boolean;
+  /** 用户刚对这一条点了“重新转写”“重新识别”或“改为打字”。 */
+  item?: string;
+};
+
+/** 补传没有明确结果的到期内容：本次打开里连续失败几次、什么时候再试。只在内存里，每个标签页各记各的。 */
+type ExpiredRetry = { failures: number; at: number };
+
+/** 几条到期内容的等待在这么短的时间里先后结束时，等最后一条满了一起试：胶囊只变一次，`/me` 只读一次。 */
+const GROUP_MS = 1_000;
 
 export class SyncEngine {
   private readonly api: SyncApi;
@@ -265,8 +289,11 @@ export class SyncEngine {
   private readonly now: () => number;
   private readonly onAccount?: SyncDeps["onAccount"];
   private readonly lock?: SyncDeps["lock"];
-  /** 本次打开里补传过的到期内容（架构师 Q12：页面加载或后台满 10 分钟回来算一次新的打开）。 */
-  private readonly triedThisOpen = new Set<string>();
+  /**
+   * 本次打开里补传失败过的到期内容（架构师 Q12：页面加载或后台满 10 分钟回来算一次新的打开，从头算起）。
+   * 和 `nextAttemptAt` 分开：到期以前的失败不推迟第一次补传，补传失败也不增加界面上的“上传失败 N 次”。
+   */
+  private readonly expiredRetries = new Map<string, ExpiredRetry>();
   private readonly nextAttemptAt = new Map<string, number>();
   /**
    * 收到 429 的账号等到什么时候。限流按账号算，换一条内容也会得到同样的回答，所以整个账号一起等，
@@ -281,6 +308,11 @@ export class SyncEngine {
   private current: Promise<void> | null = null;
   /** 最近一次读清单之后又有人要求同步（多半是刚存下新内容）：这一轮结束后马上再跑一轮，不等每分钟的检查。 */
   private again = false;
+  /**
+   * 正在跑一轮时来的“现在就试”。和 `again` 分开：`again` 在每次重读清单时清掉，而这一轮里试过的不会再轮到，
+   * 合在一起就丢了——例如断网时挂住的请求，要等恢复联网以后才失败，又记下最多 10 分钟的等待。
+   */
+  private tryNow: TryNow | null = null;
   /** 每次 `stop()` 加一；一轮开始时记下（`roundGeneration`），之后变了就说明这一轮已经被叫停。 */
   private generation = 0;
   /** 已经通过发出前核对、还没有回答的请求数（`stop({ wait: false })` 只在它为 0 时不等）。 */
@@ -291,6 +323,8 @@ export class SyncEngine {
   /** 正在上传的那一条（30 天上限等它结束再处理，提案 §5.3）。 */
   inFlight: string | null = null;
   uploading = false;
+  /** 这一轮已经轮到过还没试过的到期内容（首页横幅“正在试着上传”从这时显示到它们都试过或这一轮结束）。 */
+  catchingUp = false;
 
   constructor(deps: SyncDeps) {
     this.api = deps.api;
@@ -309,7 +343,7 @@ export class SyncEngine {
 
   onVisible(): void {
     if (this.hiddenAt !== null && this.now() - this.hiddenAt >= NEW_OPEN_AFTER_HIDDEN_MS) {
-      this.triedThisOpen.clear();
+      this.expiredRetries.clear();
     }
     this.hiddenAt = null;
   }
@@ -321,7 +355,13 @@ export class SyncEngine {
     let earliest: number | null = null;
     for (const at of this.nextAttemptAt.values())
       if (at > this.now() && (earliest === null || at < earliest)) earliest = at;
-    return earliest;
+    const expired = [...this.expiredRetries.values()]
+      .map((retry) => retry.at)
+      .filter((at) => at > this.now());
+    if (expired.length === 0) return earliest;
+    const first = Math.min(...expired);
+    const together = Math.max(...expired.filter((at) => at <= first + GROUP_MS));
+    return earliest === null ? together : Math.min(earliest, together);
   }
 
   /**
@@ -350,42 +390,82 @@ export class SyncEngine {
 
   /** 新的一次打开（测试和页面加载时用）。 */
   newOpen(): void {
-    this.triedThisOpen.clear();
+    this.expiredRetries.clear();
   }
 
   /**
-   * 跑一轮同步。`manual`：用户点了“立即同步”——退避清零，对“已到期，等待上传”再试一次（PR #27）。
-   * 已经在跑时返回同一个 Promise（同一时间只有一轮），并记下 `again`：进行中的一轮可能已经读过最后一次
-   * 清单，看不到刚存下的内容，结束后要再跑一轮。Promise 等到补跑的也结束才完成。
+   * 跑一轮同步。已经在跑时返回同一个 Promise（同一时间只有一轮），并记下 `again`：进行中的一轮可能已经读过
+   * 最后一次清单，看不到刚存下的内容，结束后要再跑一轮。Promise 等到补跑的也结束才完成。
+   * 带着选项（见 `RunOptions`）就是“现在就试”：没在跑时马上结束等待；正在跑时记进 `tryNow`，这一轮结束后
+   * 再结束等待、补跑一轮，来几次都只补一轮。
    */
-  run(options: { manual?: boolean } = {}): Promise<void> {
+  run(options: RunOptions = {}): Promise<void> {
     if (this.stopped) return Promise.resolve();
-    if (options.manual) {
-      this.nextAttemptAt.clear();
-      for (const limit of this.limits.values()) limit.until = 0;
-    }
+    const all = options.manual === true || options.online === true;
+    const request: TryNow | null =
+      all || options.item !== undefined
+        ? {
+            all,
+            limits: options.manual === true,
+            items: new Set(options.item === undefined ? [] : [options.item]),
+          }
+        : null;
     if (this.current) {
-      this.again = true;
+      if (!request) this.again = true;
+      else if (!this.tryNow) this.tryNow = request;
+      else {
+        this.tryNow.all ||= request.all;
+        this.tryNow.limits ||= request.limits;
+        for (const id of request.items) this.tryNow.items.add(id);
+      }
       return this.current;
     }
+    if (request) this.endWaits(request);
     const work = async () => {
-      let manual = options.manual === true;
       try {
         do {
           this.again = false;
-          const round = () => this.round(manual);
+          const owner = this.sessionUser();
+          const round = () => this.round();
           if (this.lock) await this.lock(round);
           else await round();
-          manual = false;
+          if (this.tryNow) await this.takeTryNow(owner);
         } while (this.again && !this.stopped);
       } finally {
         // 和上面的判断在同一段同步代码里：中间没有 await，不会有请求落在“判断完、还没清空”之间。
         this.current = null;
+        this.tryNow = null;
         this.setUploading(false);
       }
     };
     this.current = work();
     return this.current;
+  }
+
+  /** 一轮结束后处理途中来的“现在就试”：结束等待，再跑一轮。途中换了账号就算了。 */
+  private async takeTryNow(owner: string | null): Promise<void> {
+    // 读不到登录（null）不是换了账号：等待照样结束，登录恢复后的那一轮就能马上试。
+    const account = await this.currentAccount().catch(() => null);
+    const request = this.tryNow;
+    this.tryNow = null;
+    if (!request || (!request.all && request.items.size === 0)) return;
+    if (this.sessionUser() !== owner || (account !== null && account !== owner)) return;
+    this.endWaits(request);
+    this.again = true;
+  }
+
+  /** 结束退避的等待。失败次数不清：再失败就等下一级，不从 5 秒重新开始。 */
+  private endWaits(request: TryNow): void {
+    if (request.all) {
+      this.nextAttemptAt.clear();
+      for (const retry of this.expiredRetries.values()) retry.at = 0;
+    }
+    for (const id of request.items) {
+      this.nextAttemptAt.delete(id);
+      const retry = this.expiredRetries.get(id);
+      if (retry) retry.at = 0;
+    }
+    if (request.limits) for (const limit of this.limits.values()) limit.until = 0;
   }
 
   /**
@@ -395,6 +475,7 @@ export class SyncEngine {
   async stop(options: { wait?: boolean } = {}): Promise<void> {
     this.stopped = true;
     this.generation += 1;
+    this.tryNow = null; // 停止以前要求的“现在就试”不补跑
     // `wait: false`（PO 2026-12-24）：只在令牌**不可能**刷新时用（明知离线、存着的令牌已过期或在 90 秒余量内）。
     // 这时进行中的一轮卡在 auth-js 刷新令牌的退避重试里（约 25 秒），拿到令牌之前发不出任何请求，所以不等它。
     // 为了让它之后也不会上传：每次停止都换一“代”，进行中的一轮在每个请求之前核对代没变、这条内容还在手机上
@@ -449,17 +530,24 @@ export class SyncEngine {
     return (await getItem(item.id).catch(() => null)) === null;
   }
 
-  private async round(manual: boolean): Promise<void> {
+  private async round(): Promise<void> {
     this.roundGeneration = this.generation;
     const owner = this.sessionUser();
     if (!owner) return;
     const turns: Turns = {
-      manual,
       receiptsAsked: false,
       attempted: new Set(),
       retried: new Set(),
     };
-    while (await this.pass(owner, turns));
+    try {
+      while (await this.pass(owner, turns));
+    } finally {
+      // 试完了，或没网、登录过期、429、换账号提前结束了：横幅马上收起。
+      if (this.catchingUp) {
+        this.catchingUp = false;
+        notifyChanged();
+      }
+    }
   }
 
   /**
@@ -471,6 +559,9 @@ export class SyncEngine {
     // 这台手机上没有这个账号的内容：什么都不做，也不读 /me（/me 会给还没有团队的人建个人团队，
     // 邀请页不能因为同步而多出一个团队，EA-03b 第 30 条）。
     const before = new Set((await listItems(owner)).map((item) => item.id));
+    // 不在手机上了（查回执查到、别的标签页传完、放弃）：不再为它安排下一轮。
+    for (const id of this.expiredRetries.keys())
+      if (!before.has(id)) this.expiredRetries.delete(id);
     if (before.size === 0) return false;
     // 还在等 429 的时间：什么都不发（到期的内容也不动，最多晚 10 分钟处理）。
     if (this.isLimited(owner)) {
@@ -552,6 +643,7 @@ export class SyncEngine {
   }
 
   private async uploadFresh(item: LocalItem, turns: Turns): Promise<UploadOutcome> {
+    this.tryNow?.items.delete(item.id); // 正要试的就是它，这一轮结束后不用再补
     turns.attempted.add(item.id);
     const outcome = await this.uploadOne(item);
     // 这种结果只有用户能让它回到待上传（“重新转写”“改为打字”），那就是新的一次，这一轮里可以再传。
@@ -623,30 +715,39 @@ export class SyncEngine {
     }
   }
 
-  /** 第 5 步轮得到的：到期、能补传，本次打开还没试过；“立即同步”时“已到期，等待上传”的再试一次。 */
+  /** 第 5 步轮得到的：到期、能补传、这一轮还没试过，也不在等下一次。 */
   private expiredDue(item: LocalItem, turns: Turns): boolean {
     if (!this.isExpired(item) || isUnuploadable(item) || item.maybeSent) return false;
-    if (!this.triedThisOpen.has(item.id)) return true;
-    return turns.manual && item.expiry === "waiting" && !turns.retried.has(item.id);
+    if (turns.retried.has(item.id)) return false;
+    return (this.expiredRetries.get(item.id)?.at ?? 0) <= this.now();
   }
 
   /**
    * 第 5 步：到期内容的一次补传（ea08d 第 7 点、ea08e 更正）。能走到这里说明 `/me` 读到了、标识相同；
    * `/me` 读不到（没网、登录过期、被掐断、暂时失败）时整轮跳过，不删，也不算试过。
-   * 本次打开只试一次：成功按成功；明确被拒删除；没有明确结果查回执，查到按成功，
-   * 其余（没入库，或查询本身没结果）→ 这次不删，标“已到期，等待上传”，下次打开重走。
+   * 成功按成功；明确被拒删除；没有明确结果查回执，查到按成功，其余（没入库，或查询本身没结果）→ 这次不删，
+   * 标“已到期，等待上传”，从失败的这一刻起按退避表等，页面开着就自己再试（EA-M1A-03）。
+   * 有了结果才记：只有没有明确结果（`unclear`）算失败一次；没真的试成的（登录读不到、换了账号、被叫停、429）
+   * 次数不变。
    * 没网、掐断和暂时失败永远不是删除的理由（PO 2026-12-31，EA-CLOUD-06）；30 天硬上限在 `runExpiry`，照旧。
    */
   private async uploadExpired(item: LocalItem, turns: Turns): Promise<UploadOutcome> {
-    this.triedThisOpen.add(item.id);
+    this.tryNow?.items.delete(item.id); // 正要试的就是它，这一轮结束后不用再补
     turns.retried.add(item.id);
+    if (item.expiry !== "waiting") this.catchingUp = true; // `uploadOne` 马上通知页面
     const outcome = await this.uploadOne(item, { expired: true });
-    if (outcome === "blocked" || outcome === "rejected" || outcome === "transcribe_failed") {
+    if (outcome === "unclear") {
+      const failures = (this.expiredRetries.get(item.id)?.failures ?? 0) + 1;
+      this.expiredRetries.set(item.id, { failures, at: this.now() + backoff(failures) });
+    } else if (outcome === "uploaded" || outcome === "lost") {
+      this.expiredRetries.delete(item.id);
+    } else if (outcome === "blocked" || outcome === "rejected" || outcome === "transcribe_failed") {
       await deleteToList(
         item.id,
         outcome === "blocked" ? "unuploadable_expired" : "expired",
         this.now(),
       );
+      this.expiredRetries.delete(item.id);
     }
     // 没到期、刚才没传上的，退避满了就可以再试，不用等所有到期的轮完；反过来，它们再试之前
     // 至少有一条到期的轮过，所以一直失败的新内容也不会让到期的一直轮不到。
@@ -724,7 +825,6 @@ export class SyncEngine {
     const kind = classify(error);
     if (sessionUnreachable(error) && expired) {
       // 请求没有发出，不算试过：登录恢复后在同一次打开里再补传（架构师审草案第 7 点）。
-      this.triedThisOpen.delete(item.id);
       await setExpiryWaiting(item.id);
     }
     if (kind === "auth") return "auth";
@@ -733,7 +833,6 @@ export class SyncEngine {
       await this.limit(item.ownerUserId, error);
       if (expired) {
         // 到期补传碰到 429 不算试过：这次不删，等满后在同一次打开里再试。
-        this.triedThisOpen.delete(item.id);
         await setExpiryWaiting(item.id);
       }
       return "limited";
@@ -753,7 +852,11 @@ export class SyncEngine {
       } catch (limited) {
         return this.refused(item, limited, expired);
       }
-      if (reason === null) return this.temporaryFailure(item, errorCode(error));
+      if (reason === null) {
+        if (!expired) return this.temporaryFailure(item, errorCode(error));
+        await setExpiryWaiting(item.id);
+        return "unclear";
+      }
       if (!expired) await markRejected(item.id, reason, errorCode(error));
       return "rejected";
     }
@@ -762,8 +865,20 @@ export class SyncEngine {
     return "rejected";
   }
 
-  private async upload(item: LocalItem, expired: boolean): Promise<UploadOutcome> {
-    if (await this.cancelledFor(item)) return "auth";
+  /**
+   * 转写途中用户点了“改为打字”（转写失败过的到期录音会自己再试，面板上仍能点）：这次转写的结果不管是什么都
+   * 不能用，否则会盖掉或删掉用户打的字。打的字由“现在就试”补的那一轮上传。
+   */
+  private async replaced(item: LocalItem): Promise<boolean> {
+    const latest = await getItem(item.id).catch(() => null);
+    return latest !== null && latest.captureKind !== item.captureKind;
+  }
+
+  private async upload(listed: LocalItem, expired: boolean): Promise<UploadOutcome> {
+    if (await this.cancelledFor(listed)) return "auth";
+    // 重读一次：读清单以后用户可能刚把录音改成了打字。
+    const item = await getItem(listed.id).catch(() => null);
+    if (!item) return "auth";
     let conversationId: string;
     try {
       conversationId = await this.conversationFor(item);
@@ -798,6 +913,7 @@ export class SyncEngine {
             : this.api.transcribe(conversationId, binary, item.ownerUserId, guard),
         );
       } catch (error) {
+        if (await this.replaced(item)) return "replaced";
         if (sessionUnreachable(error)) return this.refused(item, error, expired);
         if (!(await this.stillOwner(item))) return "auth"; // 账号中途换了：录音原样保留
         const kind = classify(error);
@@ -810,7 +926,7 @@ export class SyncEngine {
           const failure = transcribeFailure((error as SyncError).code);
           if (expired && failure === "not_configured") {
             // 服务器没有配置名片识别：是服务器那边的问题，不是对这张照片的判断，不能因此删除
-            // （PO 2026-12-31）。照片留着，下次打开再试，最晚到 30 天。
+            // （PO 2026-12-31）。照片留着，按退避再试，最晚到 30 天。
             await setExpiryWaiting(item.id);
             return "unclear";
           }
@@ -819,6 +935,7 @@ export class SyncEngine {
         }
         return this.refused(item, error, expired);
       }
+      if (await this.replaced(item)) return "replaced";
       // 空文字或只有空白（没认出文字）不算转写成功：录音保留（PO D11）。
       if (!text.trim()) {
         if (!expired) await markTranscribeFailed(item.id, "no_speech");
@@ -900,7 +1017,7 @@ export class SyncEngine {
     await setMaybeSent(item.id, false);
     if (expired) {
       // “没入库”只说明这一次没传到，不是服务器不要它（PO 2026-12-31）：文字已经存下，不删，
-      // 下次打开或“立即同步”时用同一个编号再提交，不用重新转写。
+      // 再试时用同一个编号再提交，不用重新转写。
       await setExpiryWaiting(item.id);
       return "unclear";
     }

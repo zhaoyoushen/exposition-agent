@@ -486,7 +486,7 @@ describe("到期（ea08d 验收 7–15，ea08e，30 天）", () => {
     expect(await listDeleted(ALICE, T0 + 7 * DAY_MS)).toEqual([]);
   });
 
-  it("到期补传没有明确结果、查回执也没有结果：保留，“已到期，等待上传”，本次打开不再试", async () => {
+  it("到期补传没有明确结果、查回执也没有结果：保留，“已到期，等待上传”，还没到再试的时间不再试", async () => {
     const item = await saveText(context(), "x", T0);
     const api = new FakeApi();
     api.submitError = { status: 0 };
@@ -496,7 +496,7 @@ describe("到期（ea08d 验收 7–15，ea08e，30 天）", () => {
     const after = await getItem(item.id);
     expect(after?.expiry).toBe("waiting");
     await sync.run();
-    expect(api.submits).toHaveLength(1); // 本次打开只试一次
+    expect(api.submits).toHaveLength(1); // 还在等 5 秒的退避
     // “立即同步”对等待上传的内容再试一次，用原编号（PR #27）。
     api.submitError = null;
     api.receiptsError = null;
@@ -505,7 +505,7 @@ describe("到期（ea08d 验收 7–15，ea08e，30 天）", () => {
     expect(await getItem(item.id)).toBeNull();
   });
 
-  it("回到前台满 10 分钟算新的打开：再自动试一次（架构师 Q12）", async () => {
+  it("后台不到 10 分钟回来：接着原来的退避；满 10 分钟算新的打开，从头算起（架构师 Q12）", async () => {
     const item = await saveText(context(), "x", T0);
     const api = new FakeApi();
     api.submitError = { status: 0 };
@@ -518,13 +518,14 @@ describe("到期（ea08d 验收 7–15，ea08e，30 天）", () => {
     clock.now += 9 * 60 * 1000;
     sync.onVisible();
     await sync.run();
-    expect(api.submits).toHaveLength(1);
+    expect(api.submits).toHaveLength(2); // 5 秒早就满了
+    expect(sync.nextRetryAt()).toBe(clock.now + 30_000);
     sync.onHidden();
     clock.now += 10 * 60 * 1000;
     sync.onVisible();
     await sync.run();
-    expect(api.submits).toHaveLength(2);
-    void item;
+    expect(api.submits.map((s) => s.id)).toEqual([item.id, item.id, item.id]);
+    expect(sync.nextRetryAt()).toBe(clock.now + 5_000);
   });
 
   it("标识不同的到期内容：不发上传请求，直接删并记清单", async () => {
@@ -1381,7 +1382,7 @@ describe("被网关或代理掐断（408、499）：没有明确结果，自动�
   );
 
   it.each(CUT)(
-    "到期的录音补传收到 %i：不删除、不进清单，“已到期，等待上传”，本次打开不再试；之后传成功只有一条",
+    "到期的录音补传收到 %i：不删除、不进清单，“已到期，等待上传”，还没到再试的时间不再试；之后传成功只有一条",
     async (status) => {
       const item = await voice();
       const api = new FakeApi();
@@ -1395,7 +1396,7 @@ describe("被网关或代理掐断（408、499）：没有明确结果，自动�
       expect(await listDeleted(ALICE, clock.now)).toEqual([]);
       expect((await row(item.id, clock.now)).chip.text).toBe("已到期，等待上传");
       await sync.run();
-      expect(api.transcribeCalls).toBe(1); // 本次打开只试一次（和没有回应、5xx 一样）
+      expect(api.transcribeCalls).toBe(1); // 还在等 5 秒的退避（和没有回应、5xx 一样）
       expect(await getItem(item.id)).not.toBeNull();
 
       api.transcript = "转写文字";
@@ -1642,7 +1643,7 @@ describe("到期的内容碰到掐断或暂时失败：不删（EA-CLOUD-06）",
       api.submitError = error;
       const sync = engine(api, { now: DUE });
       await sync.run();
-      await sync.run(); // 本次打开只自动试一次
+      await sync.run(); // 还在等 5 秒的退避
       expect(api.submits).toHaveLength(1);
       expect(await getItem(item.id)).toMatchObject({
         state: "saved",

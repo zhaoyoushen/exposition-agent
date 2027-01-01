@@ -131,6 +131,21 @@ describe("登录还没恢复或被拒绝（EA-M1A-04）", () => {
     expect(submit).toHaveBeenCalledTimes(2);
   });
 
+  it("到期内容没传上，恢复联网：马上再试，不等退避（EA-M1A-03）", async () => {
+    const old = Date.now() - 8 * 24 * 60 * 60 * 1000;
+    await saveText(context(USER), "Marco", old);
+    me.mockResolvedValue(answer);
+    submit.mockImplementationOnce(async () => {
+      throw { status: 503 };
+    });
+    render(page("t1"));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    await shows('读完 {"kind":"pending","count":1}');
+    window.dispatchEvent(new Event("online"));
+    await shows('读完 {"kind":"synced"}');
+    expect(submit).toHaveBeenCalledTimes(2);
+  });
+
   it("登录一直有效，只是换了新令牌：不多同步一次（QA D-1）", async () => {
     await saveText({ ...context(USER), membershipEpoch: "old-epoch" }, "Marco");
     me.mockResolvedValue(answer);

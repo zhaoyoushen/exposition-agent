@@ -43,7 +43,7 @@ import {
   setMeta,
   subscribe,
 } from "@/lib/local-queue/store";
-import { SyncEngine, webLock } from "@/lib/local-queue/sync";
+import { SyncEngine, webLock, type RunOptions } from "@/lib/local-queue/sync";
 import { isUnsavedDraft } from "@/lib/local-queue/unsaved-capture";
 import { loginRefused } from "@/lib/login-refusal";
 import { getSupabase } from "@/lib/supabase";
@@ -91,10 +91,12 @@ export type DeviceQueue = {
   retryTranscription: (id: string) => Promise<void>;
   replaceWithText: (id: string, text: string) => Promise<void>;
   markNotified: (ids: string[]) => Promise<void>;
-  /** 有内容存下或修改后调用：立即试一次同步。 */
-  kick: () => void;
+  /** 有内容存下或修改后调用：立即试一次同步。`itemId`：改的是已有的这一条，它不等退避。 */
+  kick: (itemId?: string) => void;
   /** 正在上传的那一条（同步面板“上传中”）。 */
   inFlight: string | null;
+  /** 正在补传还没试过的到期内容（首页横幅，见 `catchUpCount`）。 */
+  catchingUp: boolean;
   /** 服务器说请求太频繁（429），正在等一会儿再试。 */
   limited: boolean;
   /**
@@ -208,7 +210,7 @@ export function forgetDeviceSession(): void {
 }
 
 /** 跑一轮同步。登录在这一页上被拒绝以后，页面可能还留着：什么都不发，等重新登录。 */
-async function syncOnce(engine: SyncEngine, options?: { manual?: boolean }): Promise<void> {
+async function syncOnce(engine: SyncEngine, options?: RunOptions): Promise<void> {
   if (loginRefused()) return;
   await engine.run(options).catch(() => undefined);
 }
@@ -293,6 +295,7 @@ export function DeviceQueueProvider({
   );
   const [recovered, setRecovered] = useState<number | null>(null);
   const [inFlight, setInFlight] = useState<string | null>(null);
+  const [catchingUp, setCatchingUp] = useState(false);
   const [limited, setLimited] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelIntent, setPanelIntent] = useState<"discard_blocked" | null>(null);
@@ -341,6 +344,7 @@ export function DeviceQueueProvider({
         setDeleted(removed);
         setUploading(engine.uploading);
         setInFlight(engine.inFlight);
+        setCatchingUp(engine.catchingUp);
         setLimited(engine.waitingAfterLimit());
         setCounted(true);
         setReady(true);
@@ -384,10 +388,10 @@ export function DeviceQueueProvider({
   }, [userId]);
 
   const runAll = useCallback(
-    async (manual = false) => {
+    async (options: RunOptions = {}) => {
       await engine.runExpiry().catch(() => undefined);
       if (!session.base) return;
-      await syncOnce(engine, { manual });
+      await syncOnce(engine, options);
       scheduleRetry(engine);
     },
     [engine, session],
@@ -405,7 +409,8 @@ export function DeviceQueueProvider({
         void runAll();
       }
     };
-    const onOnline = () => void runAll();
+    // 恢复联网：正在等退避的马上试，不等 10 分钟（429 的等待不变，架构师 2027-01-01）。
+    const onOnline = () => void runAll({ online: true });
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void runAll();
     }, EXPIRY_CHECK_MS);
@@ -470,9 +475,12 @@ export function DeviceQueueProvider({
     [session],
   );
 
-  const kick = useCallback(() => {
-    void syncOnce(engine).then(() => scheduleRetry(engine));
-  }, [engine]);
+  const kick = useCallback(
+    (itemId?: string) => {
+      void syncOnce(engine, { item: itemId }).then(() => scheduleRetry(engine));
+    },
+    [engine],
+  );
 
   const saveTyped = useCallback(
     async (text: string, target?: ItemTarget, captureGroupId?: string | null) => {
@@ -525,26 +533,27 @@ export function DeviceQueueProvider({
       saveTyped,
       syncNow: async () => {
         if (!userId && reloadAccount) reloadAccount();
-        else await runAll(true);
+        else await runAll({ manual: true });
       },
       discard,
       retryTranscription: async (id) => {
         await retryTranscription(id);
-        kick();
+        kick(id);
       },
       replaceWithText: async (id, text) => {
         await replaceWithText(id, text);
-        kick();
+        kick(id);
       },
       markNotified,
       kick,
       inFlight,
+      catchingUp,
       limited,
       panelOpen,
       openPanel: (options) => {
         setPanelIntent(options?.discardBlocked ? "discard_blocked" : null);
         setPanelOpen(true);
-        if (options?.sync) void runAll(true);
+        if (options?.sync) void runAll({ manual: true });
       },
       closePanel: () => {
         setPanelOpen(false);
@@ -571,6 +580,7 @@ export function DeviceQueueProvider({
     discard,
     kick,
     inFlight,
+    catchingUp,
     limited,
     panelOpen,
     panelIntent,
