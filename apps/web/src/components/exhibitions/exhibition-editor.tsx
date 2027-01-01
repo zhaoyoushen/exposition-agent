@@ -4,18 +4,22 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/api-client";
 import type { Exhibition } from "@/lib/exhibition-context";
+import { SETTINGS_REFUSED } from "@/lib/failure-text";
 import { FAILURE_TEXT, failureReason } from "@/lib/team-api";
 import { useDocumentTitle } from "@/lib/use-document-title";
 import { useReceiptSave } from "@/lib/use-receipt-save";
 import { AppPage, BackBar } from "../shell/app-page";
 import { useShell } from "../shell/shell-provider";
-import { ActionBar } from "../ui/action-bar";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { SaveProblemBanner } from "../ui/save-problem-banner";
+import { SubmitBar } from "../ui/submit-bar";
 import { ExhibitionForm, saveExhibition, type ExhibitionValues } from "./exhibition-form";
 
 export const FORM_ID = "exhibition-form";
+
+/** 登录被拒绝时新建展会（和上手引导第 1 步）底部那一句。 */
+export const CREATE_REFUSED = "填的内容还在，可以先复制。登录后要重新填写。";
 
 /**
  * 新建展会的提交过程，“我的 › 新建展会”和上手引导第 1 步（EA-21）共用，界面各画各的。
@@ -78,6 +82,7 @@ export function useCreateExhibition(after: () => void) {
 /** 新建展会页。成功后进入“记录”——新建展会通常就是要开始记录。 */
 export function NewExhibition() {
   const router = useRouter();
+  const { refused, goLogin } = useShell();
   const {
     receipt,
     submit,
@@ -89,9 +94,26 @@ export function NewExhibition() {
   const label = labelFor("创建展会");
   return (
     <AppPage
-      header={<BackBar href="/me/exhibitions" label="我的展会" />}
+      header={
+        <BackBar
+          href="/me/exhibitions"
+          label="我的展会"
+          onNavigate={(event) => {
+            if (!refused) return;
+            event.preventDefault();
+            goLogin();
+          }}
+        />
+      }
       footer={
-        <ActionBar label="新建展会操作">
+        <SubmitBar
+          label="新建展会操作"
+          refused={
+            refused && !receipt.busy
+              ? { body: CREATE_REFUSED, unknown: receipt.unknown, onLogin: goLogin }
+              : null
+          }
+        >
           {receipt.unknown && !receipt.busy ? (
             <Button size="lg" block onClick={() => void recheck()}>
               {label}
@@ -101,12 +123,12 @@ export function NewExhibition() {
               {label}
             </Button>
           )}
-        </ActionBar>
+        </SubmitBar>
       }
     >
       <h1 className="m-0 mb-4 text-name font-bold">新建展会</h1>
       <SaveProblemBanner
-        problem={receipt.problem}
+        problem={refused && !receipt.busy ? null : receipt.problem}
         verb="建"
         keep="填的内容还在。"
         className="mb-4"
@@ -114,6 +136,7 @@ export function NewExhibition() {
       <ExhibitionForm
         formId={FORM_ID}
         locked={receipt.busy || receipt.unknown}
+        refused={refused}
         onSubmit={(values) => void submit(values)}
       />
     </AppPage>
@@ -128,7 +151,7 @@ export function NewExhibition() {
  * 没有处理 → “没保存成功，请再试一次。你的修改还在这一页。”；查询也失败 → “重新确认”。
  */
 export function EditExhibition({ exhibitionId }: { exhibitionId: string }) {
-  const { upsertExhibition } = useShell();
+  const { upsertExhibition, refused, goLogin } = useShell();
   const [exhibition, setExhibition] = useState<Exhibition | null>(null);
   const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState("");
@@ -183,10 +206,27 @@ export function EditExhibition({ exhibitionId }: { exhibitionId: string }) {
           : "保存设置";
   return (
     <AppPage
-      header={<BackBar href="/me/exhibitions" label="我的展会" />}
+      header={
+        <BackBar
+          href="/me/exhibitions"
+          label="我的展会"
+          onNavigate={(event) => {
+            if (!refused) return;
+            event.preventDefault();
+            goLogin();
+          }}
+        />
+      }
       footer={
         exhibition && editable ? (
-          <ActionBar label="展会设置操作">
+          <SubmitBar
+            label="展会设置操作"
+            refused={
+              refused && !receipt.busy
+                ? { body: SETTINGS_REFUSED, unknown: receipt.unknown, onLogin: goLogin }
+                : null
+            }
+          >
             {receipt.unknown && !receipt.busy ? (
               <Button size="lg" block onClick={() => void recheck()}>
                 {label}
@@ -196,7 +236,7 @@ export function EditExhibition({ exhibitionId }: { exhibitionId: string }) {
                 {label}
               </Button>
             )}
-          </ActionBar>
+          </SubmitBar>
         ) : null
       }
     >
@@ -215,7 +255,7 @@ export function EditExhibition({ exhibitionId }: { exhibitionId: string }) {
       ) : (
         <>
           <SaveProblemBanner
-            problem={receipt.problem}
+            problem={refused && !receipt.busy ? null : receipt.problem}
             verb="保存"
             keep="你的修改还在这一页。"
             className="mb-4"
@@ -239,6 +279,7 @@ export function EditExhibition({ exhibitionId }: { exhibitionId: string }) {
             exhibition={exhibition}
             disabled={!editable}
             locked={receipt.busy || receipt.unknown}
+            refused={refused}
             onSubmit={(values) => void submit(values)}
           />
         </>

@@ -80,7 +80,8 @@ function limitErrors(values: Record<FieldName, string>): Errors {
  * 失去焦点时不动——加上或去掉出错说明不能发生在用户点按钮的那一下。
  *
  * `locked`：保存中或结果不明确时锁住输入（inert：不能聚焦和输入，但保持原来的对比度，
- * tokens.md §6 Input“保存中锁住输入，内容保持原对比度”）；`disabled`：没有修改权限的只读视图。
+ * tokens.md §6 Input“保存中锁住输入，内容保持原对比度”）；`disabled`：没有修改权限的只读视图；
+ * `refused`：登录被拒绝，输入框只读但能选中、复制（EA-M1A-04），所以不用 inert。
  *
  * 空字段提交为 null（不是空字符串）：后端用 null 表示“没有填写”，空字符串会被当成真实值。
  */
@@ -89,12 +90,14 @@ export function ExhibitionForm({
   exhibition,
   disabled,
   locked,
+  refused = false,
   onSubmit,
 }: {
   formId: string;
   exhibition?: Exhibition | null;
   disabled?: boolean;
   locked?: boolean;
+  refused?: boolean;
   onSubmit: (values: ExhibitionValues) => void;
 }) {
   const [errors, setErrors] = useState<Errors>({});
@@ -106,6 +109,7 @@ export function ExhibitionForm({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (refused) return;
     const form = event.currentTarget;
     const values = read(form);
     const found = validateExhibition(values);
@@ -151,8 +155,8 @@ export function ExhibitionForm({
     <form id={formId} onSubmit={submit} onInput={revalidate} noValidate className="grid gap-4">
       <fieldset
         disabled={disabled}
-        inert={locked || undefined}
-        aria-busy={locked || undefined}
+        inert={(locked && !refused) || undefined}
+        aria-busy={(locked && !refused) || undefined}
         className="m-0 grid min-w-0 gap-4 border-0 p-0"
       >
         <Field label="展会名称" error={errors.name}>
@@ -161,6 +165,7 @@ export function ExhibitionForm({
               name="name"
               defaultValue={initial.name}
               placeholder="例如：巴黎秋季采购展"
+              readOnly={refused}
               className={inputClassName}
               {...control}
             />
@@ -174,6 +179,7 @@ export function ExhibitionForm({
               <input
                 name="start_date"
                 type="date"
+                readOnly={refused}
                 defaultValue={initial.start_date}
                 className={inputClassName}
               />
@@ -182,6 +188,7 @@ export function ExhibitionForm({
               <input
                 name="end_date"
                 type="date"
+                readOnly={refused}
                 defaultValue={initial.end_date}
                 className={inputClassName}
                 aria-invalid={errors.end_date ? true : undefined}
@@ -200,6 +207,7 @@ export function ExhibitionForm({
                 name="timezone"
                 list="exhibition-timezones"
                 defaultValue={initial.timezone}
+                readOnly={refused}
                 className={inputClassName}
                 {...control}
               />
@@ -216,6 +224,7 @@ export function ExhibitionForm({
             <input
               name="default_owner_name"
               defaultValue={initial.default_owner_name}
+              readOnly={refused}
               className={inputClassName}
               {...control}
             />

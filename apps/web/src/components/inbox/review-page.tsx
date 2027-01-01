@@ -63,12 +63,13 @@ import { onGuard, useBackGuard } from "../leads/use-back-guard";
 import { AppPage, BackBar } from "../shell/app-page";
 import { ShellGate } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
-import { ActionBar } from "../ui/action-bar";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { EmptyState } from "../ui/empty-state";
 import { Sheet } from "../ui/sheet";
+import { SubmitBar } from "../ui/submit-bar";
+import { useDoubleTapGuard } from "../ui/use-double-tap-guard";
 import { SelectCustomerSheet, type ChosenCustomer } from "./select-customer-sheet";
 
 type Choice = "new" | "existing" | "note";
@@ -270,6 +271,7 @@ function ReviewForm({
   doneHref: string;
 }) {
   const router = useRouter();
+  const { refused, goLogin } = useShell();
   const record = records[0];
   const [texts, setTexts] = useState(() => records.map((item) => item.content));
   const suggested =
@@ -365,7 +367,7 @@ function ReviewForm({
   }
 
   async function submit() {
-    if (busy || !valid) return;
+    if (busy || !valid || refused) return;
     const chosen = target();
     if (!chosen) {
       setMissingCustomer(true);
@@ -403,7 +405,9 @@ function ReviewForm({
   }
 
   if (processed && !edited) return <AlreadyProcessed />;
-  const locked = busy || unknown || processed;
+  // 请求还在路上时等它自己的结果，按钮和横幅照旧；回来以后再换成“登录已过期”。
+  const loginRefused = refused && !busy;
+  const locked = busy || unknown || processed || refused;
   const primaryLabel =
     outcome.kind === "submitting"
       ? "正在提交…"
@@ -429,7 +433,7 @@ function ReviewForm({
           {kindsLabel(records.map((item) => item.capture_kind))}
           {record.created_by_name ? ` · 录入人 ${record.created_by_name}` : null}
         </p>
-        {processed ? (
+        {loginRefused ? null : processed ? (
           <Banner tone="warn" title="这条记录已经处理过了">
             它可能已经分配给客户，或者被删除。改过的文字还在这一页，可以先复制。
           </Banner>
@@ -533,7 +537,19 @@ function ReviewForm({
         </fieldset>
       </div>
       {/* 页面框（AppPage）的 main 有左右和底部内边距：操作栏贴边贴底。 */}
-      <ActionBar label="核对操作" className="-mx-4 -mb-6">
+      <SubmitBar
+        label="核对操作"
+        className="-mx-4 -mb-6"
+        refused={
+          loginRefused
+            ? {
+                body: "改过的文字还在这一页，可以先复制。",
+                unknown,
+                onLogin: () => (guarded ? askBeforeLeaving() : goLogin()),
+              }
+            : null
+        }
+      >
         {/* 360 宽时主按钮一行放下（“文字没问题，开始整理”不折行）：“稍后”收窄。 */}
         {processed ? (
           <Button size="lg" onClick={() => leave("/inbox")}>
@@ -559,7 +575,7 @@ function ReviewForm({
             </Button>
           </div>
         )}
-      </ActionBar>
+      </SubmitBar>
       <SelectCustomerSheet
         open={picking}
         exhibitionId={exhibitionId}
@@ -574,7 +590,11 @@ function ReviewForm({
         open={leaveOpen}
         unknown={unknown}
         onStay={() => setLeaveOpen(false)}
-        onLeave={() => leave("/inbox")}
+        onLeave={() => {
+          if (!refused) return leave("/inbox");
+          left.current = true;
+          goLogin();
+        }}
       />
     </>
   );
@@ -663,15 +683,11 @@ function RecordText({
   );
 }
 
-/** 离开面板出现后，两个按钮先不响应这么久（毫秒）。 */
-const DOUBLE_TAP_MS = 500;
-
 /**
  * 有改过的文字时离开（画法同核对客户资料页的离开面板，10-07）。
  * 普通面板，不用 `alert`：阻断型面板自带一套后退处理，不能和这一页的守卫同时用。
  *
- * 防连点（Designer 2026-12-26）：“仍然离开”正好在“稍后”原来的位置上，连点“稍后”时第二下会落在它上面，
- * 文字就丢了。面板刚出现时两个按钮不响应，样子不变；“关闭”、Esc、点遮罩照常。
+ * 防连点：“仍然离开”正好在“稍后”原来的位置上，见 `useDoubleTapGuard`；“关闭”、Esc、点遮罩照常。
  */
 function LeaveSheet({
   open,
@@ -685,18 +701,7 @@ function LeaveSheet({
   onStay: () => void;
   onLeave: () => void;
 }) {
-  // 从这一刻起算，和点击事件的 timeStamp 是同一个时钟；用点下去的时间，页面卡住时也不会算错。
-  const quietSince = useRef(0);
-  useEffect(() => {
-    if (open) quietSince.current = performance.now();
-  }, [open]);
-
-  /** 连点里的一下不算数，并且重新计时：慢慢点三下时，第三下可能已经过了 500 毫秒。 */
-  function unlessDoubleTap(event: MouseEvent, action: () => void) {
-    if (event.timeStamp - quietSince.current < DOUBLE_TAP_MS) quietSince.current = event.timeStamp;
-    else action();
-  }
-
+  const unlessDoubleTap = useDoubleTapGuard(open);
   return (
     <Sheet
       open={open}

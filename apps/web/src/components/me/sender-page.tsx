@@ -7,6 +7,7 @@ import {
   type SenderField,
   type SenderProfile,
 } from "@/lib/sender-profile";
+import { SETTINGS_REFUSED } from "@/lib/failure-text";
 import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { FAILURE_TEXT, failureReason, type FailureReason } from "@/lib/team-api";
 import { limitMessage } from "@/lib/text-limits";
@@ -14,13 +15,13 @@ import { useDocumentTitle } from "@/lib/use-document-title";
 import { useReceiptSave, type SaveDone } from "@/lib/use-receipt-save";
 import { AppPage, BackBar } from "../shell/app-page";
 import { useShell } from "../shell/shell-provider";
-import { ActionBar } from "../ui/action-bar";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { Field, inputClassName } from "../ui/field";
 import { FloatingToast } from "../ui/floating-toast";
 import { AlertIcon } from "../ui/icons";
 import { SaveProblemBanner } from "../ui/save-problem-banner";
+import { SubmitBar } from "../ui/submit-bar";
 
 /** 两个字段的上限（架构师 2026-12-25）：先去首尾空白，再按 Unicode 字符计，和服务器一致。 */
 const FIELDS: { key: SenderField; max: number }[] = [
@@ -46,7 +47,7 @@ function changedFields(values: SenderProfile, saved: SenderProfile): Partial<Sen
  * 已保存，不一样就让用户再保存（架构师 2026-12-25）。重复保存同样的值没有副作用，所以不需要编号。
  */
 export function SenderPage() {
-  const { noteSenderName } = useShell();
+  const { noteSenderName, refused, goLogin } = useShell();
   const [saved, setSaved] = useState<SenderProfile | null>(null);
   const [values, setValues] = useState<SenderProfile | null>(null);
   const [loadError, setLoadError] = useState<FailureReason | null>(null);
@@ -99,7 +100,7 @@ export function SenderPage() {
   }
 
   async function save() {
-    if (!saved || !values || submission.busy) return;
+    if (!saved || !values || submission.busy || refused) return;
     setNotice("");
     const changes = changedFields(values, saved);
     // 只检查改过的字段：以前存下的超长签名没改就不拦（服务器同样只检查提交的字段）。
@@ -146,10 +147,27 @@ export function SenderPage() {
 
   return (
     <AppPage
-      header={<BackBar href="/me" label="我的" />}
+      header={
+        <BackBar
+          href="/me"
+          label="我的"
+          onNavigate={(event) => {
+            if (!refused) return;
+            event.preventDefault();
+            goLogin();
+          }}
+        />
+      }
       footer={
         loadError ? undefined : (
-          <ActionBar label="保存发件人资料">
+          <SubmitBar
+            label="保存发件人资料"
+            refused={
+              refused && !submission.busy
+                ? { body: SETTINGS_REFUSED, unknown: submission.unknown, onLogin: goLogin }
+                : null
+            }
+          >
             <Button
               size="lg"
               block
@@ -159,7 +177,7 @@ export function SenderPage() {
             >
               {label}
             </Button>
-          </ActionBar>
+          </SubmitBar>
         )
       }
       className="grid content-start gap-4"
@@ -208,7 +226,11 @@ export function SenderPage() {
         </Card>
       ) : (
         <>
-          <SaveProblemBanner problem={submission.problem} verb="保存" keep="你的修改还在这一页。" />
+          <SaveProblemBanner
+            problem={refused && !submission.busy ? null : submission.problem}
+            verb="保存"
+            keep="你的修改还在这一页。"
+          />
           <form
             ref={formRef}
             noValidate
@@ -218,7 +240,7 @@ export function SenderPage() {
             }}
           >
             <fieldset
-              inert={submission.busy || submission.unknown || undefined}
+              inert={submission.busy || (submission.unknown && !refused) || undefined}
               aria-busy={submission.busy || undefined}
               className="m-0 grid min-w-0 gap-4 border-0 p-0"
             >
@@ -227,6 +249,7 @@ export function SenderPage() {
                   <input
                     name="sender_name"
                     value={values.sender_name}
+                    readOnly={refused}
                     placeholder="例如 Wang Xiaoyu"
                     autoComplete="off"
                     className={inputClassName}
@@ -244,6 +267,7 @@ export function SenderPage() {
                   <textarea
                     name="email_signature"
                     value={values.email_signature}
+                    readOnly={refused}
                     rows={4}
                     placeholder={"Sales Manager\n+86 138 0000 0000\nwww.example.com"}
                     className={inputClassName}
