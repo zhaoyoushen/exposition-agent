@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { useAuth } from "@/components/auth-provider";
+import { useShell } from "@/components/shell/shell-provider";
 import {
   createInvite,
   FAILURE_TEXT,
@@ -29,9 +28,7 @@ import { TeamView, type StaleList } from "./team-view";
  * （D5，EA-20 第 13 条，Designer 2026-12-23）。“重新读取”只读列表，不重发任何修改请求。
  */
 export function TeamPage() {
-  const router = useRouter();
-  const { session, loading } = useAuth();
-  const userId = session?.user.id;
+  const { userId } = useShell();
   const [members, setMembers] = useState<MemberList | null>(null);
   const [invite, setInvite] = useState<InviteStatus | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -73,12 +70,11 @@ export function TeamPage() {
   });
 
   useEffect(() => {
-    if (loading) return;
-    if (!session) router.replace("/login?next=/team");
+    // 登录检查由外壳负责（没有登录时这一页不会显示）。
     // 在 effect 里发起首次读取是本项目页面的既有写法（见 workspace.tsx）。
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    else void load();
-  }, [loading, session, router, load]);
+    void load();
+  }, [userId, load]);
 
   useEffect(() => {
     if (!notice) return;
@@ -99,7 +95,7 @@ export function TeamPage() {
         createInvite: async () => {
           const created = await createInvite();
           // 在这台手机上生成过邀请链接：首页“邀请同事一起记”提示卡不再出现（EA-21）。
-          if (userId) void setMark(tipInviteDoneKey(userId));
+          void setMark(tipInviteDoneKey(userId));
           setInvite({ active: true, expires_at: created.expires_at });
           return {
             link: inviteLink(window.location.origin, created.token),

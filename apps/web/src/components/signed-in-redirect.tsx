@@ -13,11 +13,13 @@ import { useAuth } from "./auth-provider";
  */
 export function SignedOutOnly({ to, children }: { to: string; children: ReactNode }) {
   const router = useRouter();
-  const { session, loading } = useAuth();
+  const { session, localUserId, loading } = useAuth();
+  // 手机上存着登录、只是现在换不到新的（本机账号，ADR 0020）：也进工作页。
+  const signedIn = Boolean(session || localUserId);
   useEffect(() => {
-    if (session) router.replace(to);
-  }, [session, router, to]);
-  if (loading || session)
+    if (signedIn) router.replace(to);
+  }, [signedIn, router, to]);
+  if (loading || signedIn)
     return (
       <p role="status" className="m-0 py-16 text-center text-meta text-muted">
         正在打开…

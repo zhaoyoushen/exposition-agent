@@ -99,7 +99,7 @@ export type ShellState = {
   signOut: () => Promise<string | null>;
   /**
    * 登录在这一页上被明确拒绝了，页面还留着，是因为用户正在用它（EA-M1A-04）。不能提交的页面据此把输入框
-   * 变成只读，底部换成“登录已过期，请重新登录”和“去登录”（`RefusedActionBar`）。
+   * 变成只读，底部换成“登录已过期，请重新登录”和“去登录”（`SubmitBar`）。
    */
   refused: boolean;
   /** 放下这一页还没提交的内容，去登录页；登录后回到这一页。 */
