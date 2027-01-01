@@ -11,7 +11,7 @@ const shellOrigin = `http://127.0.0.1:${e2ePorts.shell}`;
  *   SHELL_SCREENSHOTS=1 …   # 把 360×640、390×844 的截图写到 docs/ux/screenshots/ea-08-review/
  *
  * 两个项目都是引擎加设备参数的模拟，不等于真机（技术提案 §12.2 的假设要真机核对）：
- * - webkit-iphone：WebKit + iPhone 13（WebKit 的 MediaRecorder 只给 mp4，录音按“停止时写入”）；
+ * - webkit-iphone：WebKit + iPhone 13（没有 `userAgentData`，录音按“停止时写入”）；
  * - android-pixel：Chromium + Pixel 7，假音频设备（录音按“每秒一块”）。
  */
 export default defineConfig({

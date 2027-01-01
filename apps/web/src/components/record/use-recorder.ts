@@ -3,7 +3,7 @@
 /**
  * 录音并存进手机（EA-17、EA-08；技术提案 §12.1，架构师 Q3、E1）。
  *
- * - 写入方式由 `recordingWriteMode()` 选：Chromium 每秒一块、每块一条记录；WebKit 停止时一次写入；
+ * - 写入方式由 `recordingWriteMode()` 选：确认是 Chromium 的每秒一块、每块一条记录；其他的停止时一次写入；
  * - 自动停止并存下：页面隐藏（`visibilitychange → hidden`）、关闭（`pagehide`）、麦克风轨道结束
  *   （`ended`，iOS 来电会这样）都**立即**停；轨道 `mute` 持续满 2 秒才停（`MUTE_STOP_MS`），
  *   2 秒内 `unmute` 就继续录；单段满 3 分钟自动停；
@@ -130,7 +130,7 @@ export function useRecorder({
     stream.current = media;
     meter.current = levelMeter(media);
     const mode = recordingWriteMode();
-    const mime = recordingMime();
+    const mime = recordingMime(mode);
     const rec = mime ? new MediaRecorder(media, { mimeType: mime }) : new MediaRecorder(media);
     recorder.current = rec;
     chunks.current = [];
