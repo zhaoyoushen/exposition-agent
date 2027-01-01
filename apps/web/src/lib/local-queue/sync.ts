@@ -3,11 +3,15 @@
  *
  * `SyncEngine.run()` 一轮做这些事，前提是有登录会话，且只处理**当前账号**的内容：
  * 1. 读 `/me`（拿当前 epoch 和团队；读到的数据去向交给 `onAccount`）。失败 → 这轮不上传，到期内容原样留着；
- * 2. 补查“可能已发出”的：`maybe_sent` 的内容每 200 个一批查回执，查到已入库就按成功删除；
- * 3. 比较 epoch：存下时的 epoch 和现在不同 → 标“无法上传”，不发上传请求；
- * 4. 到期的内容（满 7×24 小时）：本次打开每条只试一次补传（ea08d 第 7 点 + ea08e 更正）；
- * 5. 其余内容按首次保存时间从早到晚、一次一条上传：录音先转写、名片先识别（成功就删录音或照片），
- *    再提交 `POST /conversations/{会话}/messages`，头里带**存下时**的 epoch。
+ * 2. 补查“可能已发出”的：`maybe_sent` 的内容每 200 个一批查回执，查到已入库就按成功删除。一轮只查一次；
+ *    没有结果时只有这些内容这轮不动，其他的照常上传；
+ * 3. 比较 epoch：存下时的 epoch 和现在不同 → 标“无法上传”，不发上传请求（还不知道入没入库的先不比较）；
+ * 4. 没到期的内容按首次保存时间从早到晚、一次一条上传：录音先转写、名片先识别（成功就删录音或照片），
+ *    再提交 `POST /conversations/{会话}/messages`，头里带**存下时**的 epoch；
+ * 5. 没到期的都轮过了，才补传到期的内容（满 7×24 小时）：本次打开每条只试一次（ea08d 第 7 点 + ea08e 更正）。
+ *
+ * 每传完一条都重新读一次手机上的内容再挑下一条（EA-M1A-02）：上传途中新存下的，上一条一结束就接着传，
+ * 也排在还没轮到的到期内容前面。只有同一位客户、同一组名片里更早的那一条不能越过（`nextItem`）。
  *
  * `runExpiry()` 处理不需要网络的部分，对这台手机上**所有账号**的内容执行：30 天硬上限（登录页也执行）、
  * 别的账号登录时到期的内容直接删除。
@@ -219,6 +223,28 @@ export type UploadOutcome =
   | "lost"
   | "auth";
 
+/** 这两条要按存下的先后上传：补充给同一位客户，或和同一张名片一起记的。 */
+function keepsOrder(a: LocalItem, b: LocalItem): boolean {
+  if (a.captureGroupId !== null && a.captureGroupId === b.captureGroupId) return true;
+  return (
+    a.target.kind === "lead" &&
+    b.target.kind === "lead" &&
+    a.target.conversationId === b.target.conversationId
+  );
+}
+
+/** 一轮里做过什么、谁已经轮过（`round()` 开始时新建，重新走一遍时接着用）。 */
+type Turns = {
+  /** 用户点了“立即同步”。 */
+  manual: boolean;
+  /** 这一轮已经查过回执。重新走一遍时不再查：查询没有回应时每次要等 8 秒，新内容会一直轮不到。 */
+  receiptsAsked: boolean;
+  /** 没到期、这一轮已经试过的；每补传一条到期的就清空一次。 */
+  attempted: Set<string>;
+  /** 到期、这一轮已经补传过的。 */
+  retried: Set<string>;
+};
+
 export class SyncEngine {
   private readonly api: SyncApi;
   private readonly sessionUser: () => string | null;
@@ -240,6 +266,8 @@ export class SyncEngine {
    */
   private readonly notesCache = new Map<string, string>();
   private current: Promise<void> | null = null;
+  /** 最近一次读清单之后又有人要求同步（多半是刚存下新内容）：这一轮结束后马上再跑一轮，不等每分钟的检查。 */
+  private again = false;
   /** 每次 `stop()` 加一；一轮开始时记下（`roundGeneration`），之后变了就说明这一轮已经被叫停。 */
   private generation = 0;
   /** 已经通过发出前核对、还没有回答的请求数（`stop({ wait: false })` 只在它为 0 时不等）。 */
@@ -313,7 +341,8 @@ export class SyncEngine {
 
   /**
    * 跑一轮同步。`manual`：用户点了“立即同步”——退避清零，对“已到期，等待上传”再试一次（PR #27）。
-   * 已经在跑时返回同一个 Promise（单次只有一轮）。
+   * 已经在跑时返回同一个 Promise（同一时间只有一轮），并记下 `again`：进行中的一轮可能已经读过最后一次
+   * 清单，看不到刚存下的内容，结束后要再跑一轮。Promise 等到补跑的也结束才完成。
    */
   run(options: { manual?: boolean } = {}): Promise<void> {
     if (this.stopped) return Promise.resolve();
@@ -321,15 +350,27 @@ export class SyncEngine {
       this.nextAttemptAt.clear();
       for (const limit of this.limits.values()) limit.until = 0;
     }
-    if (this.current) return this.current;
+    if (this.current) {
+      this.again = true;
+      return this.current;
+    }
     const work = async () => {
-      if (this.lock) await this.lock(() => this.round(options.manual === true));
-      else await this.round(options.manual === true);
+      let manual = options.manual === true;
+      try {
+        do {
+          this.again = false;
+          const round = () => this.round(manual);
+          if (this.lock) await this.lock(round);
+          else await round();
+          manual = false;
+        } while (this.again && !this.stopped);
+      } finally {
+        // 和上面的判断在同一段同步代码里：中间没有 await，不会有请求落在“判断完、还没清空”之间。
+        this.current = null;
+        this.setUploading(false);
+      }
     };
-    this.current = work().finally(() => {
-      this.current = null;
-      this.setUploading(false);
-    });
+    this.current = work();
     return this.current;
   }
 
@@ -398,11 +439,30 @@ export class SyncEngine {
     this.roundGeneration = this.generation;
     const owner = this.sessionUser();
     if (!owner) return;
+    const turns: Turns = {
+      manual,
+      receiptsAsked: false,
+      attempted: new Set(),
+      retried: new Set(),
+    };
+    while (await this.pass(owner, turns));
+  }
+
+  /**
+   * 第 1 到 5 步走一遍。返回 true：接下来该传的一条不在读 `/me` 之前的那份清单里，要从读 `/me` 重新走一遍——
+   * 它的 epoch 可能比这次读到的新（刚被移除又重新加入），拿旧的比较会错标“无法上传”；页面也要按现在的
+   * 配置更新数据去向（EA-17）。和单独为它跑一轮一样，只是不用等。
+   */
+  private async pass(owner: string, turns: Turns): Promise<boolean> {
     // 这台手机上没有这个账号的内容：什么都不做，也不读 /me（/me 会给还没有团队的人建个人团队，
     // 邀请页不能因为同步而多出一个团队，EA-03b 第 30 条）。
-    if ((await listItems(owner)).length === 0) return;
+    const before = new Set((await listItems(owner)).map((item) => item.id));
+    if (before.size === 0) return false;
     // 还在等 429 的时间：什么都不发（到期的内容也不动，最多晚 10 分钟处理）。
-    if (this.isLimited(owner)) return restoreFailedRetries(owner);
+    if (this.isLimited(owner)) {
+      await restoreFailedRetries(owner);
+      return false;
+    }
     let me: MeInfo | null = null;
     try {
       me = await this.api.me(owner);
@@ -411,36 +471,85 @@ export class SyncEngine {
       // 到期内容按提案 5.1 第 2 行由到期检查（`runExpiry`，在 B 的页面上）处理。
       // 其他失败（没网、令牌过期读不到会话、被掐断、5xx）me = null：这一轮不上传，到期内容也不删——
       // 读不到 `/me` 说明不了服务器收不收它（PO 2026-12-31，取代 R1；提案 5.2 第 2 步）。
-      if ((error as Partial<SyncError> | null)?.code === "ACCOUNT_CHANGED") return;
+      if ((error as Partial<SyncError> | null)?.code === "ACCOUNT_CHANGED") return false;
       // 429：记下这个账号要等多久，这一轮结束。
-      if (classify(error) === "limited") return this.limit(owner, error);
+      if (classify(error) === "limited") {
+        await this.limit(owner, error);
+        return false;
+      }
     }
-    if (me && me.userId !== owner) return; // 账号刚换过：这一轮作废。
-    if (me) {
-      // 先告诉页面再上传：这一轮接下来的转写和提交用的就是这份配置。
-      this.onAccount?.(me);
-      if (!(await this.reconcileReceipts(owner))) return;
-      await this.compareEpochs(owner, me);
+    if (me && me.userId !== owner) return false; // 账号刚换过：这一轮作废。
+    if (!me) {
+      // “无法上传”的到期删除不需要网络，照常执行；其余的等下一轮。
+      await this.deleteUnuploadable(owner, await listItems(owner));
+      return false;
     }
-    await this.handleExpired(owner, me, manual);
-    if (!me || this.isLimited(owner)) return;
-    const items = await listItems(owner);
-    for (const item of items) {
-      if (this.cancelled() || this.sessionUser() !== owner) return;
-      if (!this.uploadable(item, manual)) continue;
-      const outcome = await this.uploadOne(item);
-      if (outcome === "auth" || outcome === "limited") return;
+    // 先告诉页面再上传：接下来的转写和提交用的就是这份配置。
+    this.onAccount?.(me);
+    if (!turns.receiptsAsked) {
+      turns.receiptsAsked = true;
+      if (!(await this.reconcileReceipts(owner))) return false;
+    }
+    const compared = await this.compareEpochs(owner, me, before);
+    for (;;) {
+      // 这一轮已经作废：不清 `again`，叫停以后（或换账号以后）再来的要求留给下一轮。
+      if (this.cancelled() || this.sessionUser() !== owner) return false;
+      this.again = false; // 到这里为止存下的，下面这次都读得到
+      const items = await listItems(owner);
+      // “无法上传”的到期删除不排在上传后面：每次挑下一条之前先删（Designer 3-A）。
+      await this.deleteUnuploadable(owner, items);
+      if (this.cancelled() || this.sessionUser() !== owner) return false;
+      const next = this.nextItem(items, turns);
+      if (!next) return false;
+      if (!compared.has(next.id)) return true;
+      const outcome = this.isExpired(next)
+        ? await this.uploadExpired(next, turns)
+        : await this.uploadFresh(next, turns);
+      if (outcome === "auth" || outcome === "limited") return false;
     }
   }
 
-  private uploadable(item: LocalItem, manual: boolean): boolean {
+  /** 第 4 步可以传的：没到期、没被拒绝、不在退避里（“立即同步”在 `run()` 里已经把退避清零）。 */
+  private uploadable(item: LocalItem): boolean {
     if (item.state !== "saved" || item.blocked || item.maybeSent) return false;
     if (this.now() >= deleteAt(item)) return false; // 到期的走补传
-    if (!manual && (this.nextAttemptAt.get(item.id) ?? 0) > this.now()) return false;
-    return true;
+    return (this.nextAttemptAt.get(item.id) ?? 0) <= this.now();
   }
 
-  /** 第 2 步：按编号补查“可能已发出”的内容。查询失败返回 false：这轮不再上传。 */
+  /**
+   * 下一条传谁（`items` 按首次保存时间从早到晚）：没到期的在前，到期的在后，但不越过同一位客户、同一组
+   * 名片里更早、这一轮还没轮过的那一条——记录序号按到达的先后定。更早的已经到期时，先传别的新内容，
+   * 再传它，跟在它后面的接着传，都不用等其他到期的。
+   */
+  private nextItem(items: LocalItem[], turns: Turns): LocalItem | undefined {
+    const waiting = items.filter((item) =>
+      this.isExpired(item)
+        ? this.expiredDue(item, turns)
+        : this.uploadable(item) && !turns.attempted.has(item.id),
+    );
+    const earlier = (item: LocalItem) =>
+      waiting.slice(0, waiting.indexOf(item)).filter((other) => keepsOrder(other, item));
+    const fresh = waiting.filter((item) => !this.isExpired(item));
+    return (
+      fresh.find((item) => earlier(item).length === 0) ??
+      fresh.flatMap(earlier).find((item) => earlier(item).length === 0) ??
+      waiting[0]
+    );
+  }
+
+  private async uploadFresh(item: LocalItem, turns: Turns): Promise<UploadOutcome> {
+    turns.attempted.add(item.id);
+    const outcome = await this.uploadOne(item);
+    // 这种结果只有用户能让它回到待上传（“重新转写”“改为打字”），那就是新的一次，这一轮里可以再传。
+    if (outcome === "transcribe_failed") turns.attempted.delete(item.id);
+    return outcome;
+  }
+
+  /**
+   * 第 2 步：按编号补查“可能已发出”的内容。返回 false：429、401 或账号换了，这一轮结束。
+   * 其他失败（没有回应、超时、5xx……）返回 true：没查到的保持“可能已发出”，这一轮不重发也不比较 epoch，
+   * 剩下的批次也不查了（最多等一次超时），其他内容照常上传；下一轮再查。
+   */
   private async reconcileReceipts(owner: string): Promise<boolean> {
     const pending = (await listItems(owner)).filter((item) => item.maybeSent);
     for (let start = 0; start < pending.length; start += RECEIPT_BATCH) {
@@ -454,8 +563,9 @@ export class SyncEngine {
           ),
         );
       } catch (error) {
-        if (classify(error) === "limited") await this.limit(owner, error);
-        return false;
+        const kind = classify(error);
+        if (kind === "limited") await this.limit(owner, error);
+        return kind !== "limited" && kind !== "auth";
       }
       for (const item of batch) {
         // 查到就是已经进了当时的团队（回执和业务行同一事务写入）——即使现在是“无法上传”也算成功。
@@ -466,57 +576,72 @@ export class SyncEngine {
     return true;
   }
 
-  /** 第 3 步：存下时的 epoch 和现在不同 → 无法上传（被移除，或被移除后又重新加入）。 */
-  private async compareEpochs(owner: string, me: MeInfo): Promise<void> {
-    for (const item of await listItems(owner)) {
+  /**
+   * 第 3 步：存下时的 epoch 和现在不同 → 无法上传（被移除，或被移除后又重新加入）。返回比较过的编号。
+   * 只比较读 `/me` 之前就在清单里的（`before`）：读 `/me` 或等回执途中存下的，epoch 可能比 `me` 新。
+   * “可能已发出”的不比较：它可能已经入库，标成“无法上传”会丢掉这个标记，到期时被当作没传上删除。
+   */
+  private async compareEpochs(
+    owner: string,
+    me: MeInfo,
+    before: ReadonlySet<string>,
+  ): Promise<Set<string>> {
+    const items = (await listItems(owner)).filter((item) => before.has(item.id) && !item.maybeSent);
+    for (const item of items) {
       if (item.blocked || item.membershipEpoch === me.epoch) continue;
       await markBlocked(item.id, { reason: "epoch_mismatch", rejoined: item.teamId === me.teamId });
     }
+    return new Set(items.map((item) => item.id));
   }
 
-  /**
-   * 第 4 步：本账号到期（满 7 天、未满 30 天）的内容（ea08d 第 7 点、ea08e 更正）：
-   * - 无法上传的：不补传，直接删除并记清单；
-   * - `/me` 读不到（没网、登录过期、被掐断、暂时失败）：这一轮跳过，不删，也不算试过，下一轮再定；
-   * - 否则本次打开只试一次补传：成功按成功；明确被拒删除；没有明确结果查回执，查到按成功，
-   *   其余（没入库，或查询本身没结果）→ 这次不删，标“已到期，等待上传”，下次打开重走。
-   * 没网、掐断和暂时失败永远不是删除的理由（PO 2026-12-31，EA-CLOUD-06）；30 天硬上限在 `runExpiry`，照旧。
-   */
-  private async handleExpired(owner: string, me: MeInfo | null, manual: boolean): Promise<void> {
+  /** 本账号满 7 天、未满 30 天的内容（满 30 天的归 `runExpiry`）。 */
+  private isExpired(item: LocalItem): boolean {
     const now = this.now();
-    const expired = (await listItems(owner)).filter(
-      (item) => now >= deleteAt(item) && now < hardLimitAt(item) && item.state !== "recording",
-    );
-    for (const item of expired) {
+    return now >= deleteAt(item) && now < hardLimitAt(item) && item.state !== "recording";
+  }
+
+  /** “无法上传”的内容满 7 天：不补传，直接删除并记清单。有没有网都执行。 */
+  private async deleteUnuploadable(owner: string, items: LocalItem[]): Promise<void> {
+    for (const item of items) {
+      if (!this.isExpired(item) || !isUnuploadable(item)) continue;
       if (this.cancelled() || this.sessionUser() !== owner) return;
-      if (isUnuploadable(item)) {
-        await deleteToList(item.id, "unuploadable_expired", this.now());
-        continue;
-      }
-      if (!me) continue;
-      const again = manual && item.expiry === "waiting";
-      if (this.triedThisOpen.has(item.id) && !again) continue;
-      this.triedThisOpen.add(item.id);
-      const latest = (await listItems(owner)).find((row) => row.id === item.id);
-      if (!latest) continue;
-      if (latest.blocked) {
-        await deleteToList(item.id, "unuploadable_expired", this.now());
-        continue;
-      }
-      const outcome = await this.uploadOne(latest, { expired: true });
-      if (outcome === "blocked" || outcome === "rejected" || outcome === "transcribe_failed") {
-        await deleteToList(
-          item.id,
-          outcome === "blocked" ? "unuploadable_expired" : "expired",
-          this.now(),
-        );
-      }
-      if (outcome === "auth" || outcome === "limited") return;
+      await deleteToList(item.id, "unuploadable_expired", this.now());
     }
   }
 
+  /** 第 5 步轮得到的：到期、能补传，本次打开还没试过；“立即同步”时“已到期，等待上传”的再试一次。 */
+  private expiredDue(item: LocalItem, turns: Turns): boolean {
+    if (!this.isExpired(item) || isUnuploadable(item) || item.maybeSent) return false;
+    if (!this.triedThisOpen.has(item.id)) return true;
+    return turns.manual && item.expiry === "waiting" && !turns.retried.has(item.id);
+  }
+
   /**
-   * 上传一条（第 5 步）。`expired`：到期补传——没有明确结果时查一次回执决定删不删（由调用方处理
+   * 第 5 步：到期内容的一次补传（ea08d 第 7 点、ea08e 更正）。能走到这里说明 `/me` 读到了、标识相同；
+   * `/me` 读不到（没网、登录过期、被掐断、暂时失败）时整轮跳过，不删，也不算试过。
+   * 本次打开只试一次：成功按成功；明确被拒删除；没有明确结果查回执，查到按成功，
+   * 其余（没入库，或查询本身没结果）→ 这次不删，标“已到期，等待上传”，下次打开重走。
+   * 没网、掐断和暂时失败永远不是删除的理由（PO 2026-12-31，EA-CLOUD-06）；30 天硬上限在 `runExpiry`，照旧。
+   */
+  private async uploadExpired(item: LocalItem, turns: Turns): Promise<UploadOutcome> {
+    this.triedThisOpen.add(item.id);
+    turns.retried.add(item.id);
+    const outcome = await this.uploadOne(item, { expired: true });
+    if (outcome === "blocked" || outcome === "rejected" || outcome === "transcribe_failed") {
+      await deleteToList(
+        item.id,
+        outcome === "blocked" ? "unuploadable_expired" : "expired",
+        this.now(),
+      );
+    }
+    // 没到期、刚才没传上的，退避满了就可以再试，不用等所有到期的轮完；反过来，它们再试之前
+    // 至少有一条到期的轮过，所以一直失败的新内容也不会让到期的一直轮不到。
+    turns.attempted.clear();
+    return outcome;
+  }
+
+  /**
+   * 上传一条（第 4、5 步）。`expired`：到期补传——没有明确结果时查一次回执决定删不删（由调用方处理
    * 其余结果）。返回结果，调用方据此决定是否继续。
    */
   async uploadOne(item: LocalItem, options: { expired?: boolean } = {}): Promise<UploadOutcome> {
