@@ -8,6 +8,7 @@
  * 权限一律来自服务器（can_edit、can_confirm、split_prompt.can_decide/can_split），这里不推算。
  */
 import { ApiError, apiRequest } from "./api-client";
+import { countsChanged } from "./counts-changed";
 import type { Draft, Lead, LeadFields } from "./lead-fields";
 import { leadFields } from "./lead-fields";
 import {
@@ -390,6 +391,7 @@ async function afterConfirm(
   switch (outcome.status) {
     case "succeeded":
     case "confirmed":
+      countsChanged("now"); // 首页数字和“待处理”角标
       // 已经确认：回到待处理，不需要再读取（读取失败也不影响结果）。
       return { kind: "confirmed" };
     case "rejected":

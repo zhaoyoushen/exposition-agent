@@ -1,6 +1,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { onCountsChanged } from "@/lib/counts-changed";
 
 /*
  * EA-20 C17 删除客户的确认面板（Designer 2026-12-23 文案）：打开时读删除提示的数字，只有点主操作才发 DELETE，
@@ -76,6 +77,26 @@ describe("recordersLine", () => {
     expect(recordersLine(["王小雨", "李强", "陈一", "赵四", "钱五"], 5)).toBe(
       "录入人：王小雨、李强、陈一等 5 人。",
     );
+  });
+});
+
+describe("首页数字和角标（EA-FIX-01）", () => {
+  it.each([
+    ["删除成功", ok(null), 1],
+    ["已经不在了（404）", fail(404), 1],
+    ["被拒绝", fail(403), 0],
+  ])("%s：通知 %#", async (_name, result, times) => {
+    const heard = vi.fn();
+    const stop = onCountsChanged(heard);
+    on(`GET ${SUMMARY}`, ok(summary(1)));
+    on("DELETE /leads/L1", result);
+    open();
+    await screen.findByText("这位客户的资料和 1 条记录会一起删除，不能恢复。");
+    await userEvent.click(screen.getByRole("button", { name: "删除客户" }));
+    if (times) await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    else await screen.findByRole("alert");
+    expect(heard.mock.calls).toEqual(times ? [["now"]] : []);
+    stop();
   });
 });
 

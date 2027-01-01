@@ -1,16 +1,18 @@
-import { act, cleanup, render, renderHook, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SyncPill, syncLabel, type SyncStatus } from "../ui/sync-pill";
 import { AppPage } from "./app-page";
-import { usePendingCount } from "./use-pending-count";
 
 /*
- * 外壳的结构测试：底部栏位置约定、角标刷新时机、同步胶囊的接口。
+ * 外壳的结构测试：底部栏位置约定、同步胶囊的接口（角标刷新时机见 use-exhibition-counts.test.tsx）。
  * 真实的 sticky 位置和截图在 Playwright（tests/app-shell.spec.ts）里用真实浏览器检查。
  */
 
 const pathname = { value: "/record" };
-const shell = { pendingCount: null as number | null };
+const shell = {
+  current: { id: "fair-1" },
+  counts: null as { recorded_today: number; needs_action: number; confirmed: number } | null,
+};
 vi.mock("next/navigation", () => ({ usePathname: () => pathname.value }));
 vi.mock("./shell-provider", () => ({ useShell: () => shell }));
 // 底部导航也读本机队列（本机的转写失败算进角标、24 小时警告的“记录”红点）：这里给一个空队列。
@@ -19,63 +21,6 @@ const { BottomNav, isActive } = await import("./bottom-nav");
 
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
-});
-
-function setVisibility(state: "visible" | "hidden") {
-  Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
-  document.dispatchEvent(new Event("visibilitychange"));
-}
-
-describe("usePendingCount", () => {
-  it("挂载、回到前台和定时器都会刷新；在后台时不读", async () => {
-    vi.useFakeTimers();
-    setVisibility("visible");
-    let value = 1;
-    const load = vi.fn(async () => value);
-    const { result } = renderHook(() => usePendingCount(load, 1000));
-    await act(async () => {});
-    expect(load).toHaveBeenCalledTimes(1);
-    expect(result.current).toBe(1);
-
-    value = 2;
-    await act(async () => {
-      vi.advanceTimersByTime(1000);
-    });
-    expect(load).toHaveBeenCalledTimes(2);
-    expect(result.current).toBe(2);
-
-    await act(async () => setVisibility("hidden"));
-    await act(async () => {
-      vi.advanceTimersByTime(3000);
-    });
-    expect(load).toHaveBeenCalledTimes(2);
-
-    value = 5;
-    await act(async () => setVisibility("visible"));
-    expect(load).toHaveBeenCalledTimes(3);
-    expect(result.current).toBe(5);
-
-    await act(async () => window.dispatchEvent(new Event("focus")));
-    expect(load).toHaveBeenCalledTimes(4);
-  });
-
-  it("读取失败时保留上一次的数字；卸载后停止定时器", async () => {
-    vi.useFakeTimers();
-    setVisibility("visible");
-    const load = vi.fn<() => Promise<number | null>>().mockResolvedValueOnce(3);
-    load.mockRejectedValue(new Error("offline"));
-    const { result, unmount } = renderHook(() => usePendingCount(load, 1000));
-    await act(async () => {});
-    await act(async () => {
-      vi.advanceTimersByTime(1000);
-    });
-    expect(result.current).toBe(3);
-    unmount();
-    const calls = load.mock.calls.length;
-    vi.advanceTimersByTime(5000);
-    expect(load).toHaveBeenCalledTimes(calls);
-  });
 });
 
 describe("SyncPill", () => {
@@ -134,9 +79,9 @@ describe("BottomNav", () => {
 
   it("有待处理数量时显示角标，并写进链接名称", () => {
     pathname.value = "/record";
-    shell.pendingCount = 5;
+    shell.counts = { recorded_today: 8, needs_action: 5, confirmed: 2 };
     render(<BottomNav />);
     expect(screen.getByRole("link", { name: "待处理，5 条" })).toBeTruthy();
-    shell.pendingCount = null;
+    shell.counts = null;
   });
 });
