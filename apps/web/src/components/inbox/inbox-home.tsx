@@ -412,7 +412,7 @@ function ReplaceWithText({
       dataFlow={null}
       online={queue.online}
       onDone={() => onClose()}
-      replaceItemId={item.id}
+      replaces={item}
     />
   );
 }

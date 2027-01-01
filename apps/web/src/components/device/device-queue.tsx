@@ -89,7 +89,8 @@ export type DeviceQueue = {
   /** ea08b 第 2 点：删除当前账号的本机内容（缺省全部）。删不干净返回失败和剩余条数。 */
   discard: (filter?: (item: LocalItem) => boolean) => Promise<DiscardResult>;
   retryTranscription: (id: string) => Promise<void>;
-  replaceWithText: (id: string, text: string) => Promise<void>;
+  /** “改为打字”：`old` 是打字页打开时的那一条，这时它可能已经不在手机上了。 */
+  replaceWithText: (old: LocalItem, text: string) => Promise<void>;
   markNotified: (ids: string[]) => Promise<void>;
   /** 有内容存下或修改后调用：立即试一次同步。`itemId`：改的是已有的这一条，它不等退避。 */
   kick: (itemId?: string) => void;
@@ -540,9 +541,9 @@ export function DeviceQueueProvider({
         await retryTranscription(id);
         kick(id);
       },
-      replaceWithText: async (id, text) => {
-        await replaceWithText(id, text);
-        kick(id);
+      replaceWithText: async (old, text) => {
+        await replaceWithText(old, text);
+        kick();
       },
       markNotified,
       kick,

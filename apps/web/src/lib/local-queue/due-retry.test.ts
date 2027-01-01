@@ -19,7 +19,7 @@ import {
 } from "./store";
 import { SyncEngine, type RunOptions, type SyncApi, type SyncDeps, type SyncError } from "./sync";
 import { DAY_MS, EXPIRY_CHECK_MS, HOUR_MS } from "./time";
-import type { CaptureContext } from "./types";
+import type { CaptureContext, LocalItem } from "./types";
 
 const NOW = Date.parse("2026-03-12T09:00:00Z");
 const OLD = NOW - 8 * DAY_MS;
@@ -335,7 +335,7 @@ describe("恢复联网", () => {
 
 describe("一轮途中要求“现在就试”", () => {
   /** 一条到期录音已经试过（失败），另一条还在传时执行 `act`；返回录音在这一轮结束后有没有马上再试。 */
-  async function during(act: (sync: SyncEngine, id: string) => Promise<unknown>) {
+  async function during(act: (sync: SyncEngine, item: LocalItem) => Promise<unknown>) {
     const world = setup();
     const item = await failedVoice();
     await saveText(context, "另一条", OLD + 1000);
@@ -345,7 +345,7 @@ describe("一轮途中要求“现在就试”", () => {
       if (text !== "另一条" || acted) return;
       acted = true;
       world.server.onTranscribe = () => "转写文字";
-      await act(world.sync, item.id);
+      await act(world.sync, item);
     };
     await world.sync.run();
     expect(acted).toBe(true);
@@ -359,7 +359,7 @@ describe("一轮途中要求“现在就试”", () => {
   });
 
   it("重新转写", async () => {
-    const { texts } = await during(async (sync, id) => {
+    const { texts } = await during(async (sync, { id }) => {
       await retryTranscription(id);
       void sync.run({ item: id });
     });
@@ -367,9 +367,9 @@ describe("一轮途中要求“现在就试”", () => {
   });
 
   it("改为打字", async () => {
-    const { server, texts } = await during(async (sync, id) => {
-      await replaceWithText(id, "打的字");
-      void sync.run({ item: id });
+    const { server, texts } = await during(async (sync, item) => {
+      await replaceWithText(item, "打的字");
+      void sync.run();
     });
     expect(texts()).toEqual(["另一条", "打的字"]);
     expect(server.transcribed).toBe(1);
@@ -400,8 +400,8 @@ describe("一轮途中要求“现在就试”", () => {
       const { server, sync, texts } = setup();
       const item = await failedVoice();
       server.onTranscribe = async () => {
-        await replaceWithText(item.id, "打的字");
-        void sync.run({ item: item.id });
+        await replaceWithText(item, "打的字");
+        void sync.run();
         return answer();
       };
       await sync.run();
@@ -436,6 +436,77 @@ describe("一轮途中要求“现在就试”", () => {
       }
     },
   );
+});
+
+describe("打字页开着时，要代替的录音自己又试了一次（架构师 PR #91 第一轮）", () => {
+  /** 补传失败过一次、用户点开“改为打字”的到期录音。 */
+  async function typing() {
+    const world = setup();
+    const item = await failedVoice();
+    world.server.onTranscribe = fail(BUSY);
+    await world.sync.run();
+    world.clock.now += 5_000;
+    const save = async () => {
+      const typed = await replaceWithText(item, "打的字");
+      expect(typed).toMatchObject({ captureKind: "text", firstSavedAt: item.firstSavedAt });
+      expect(typed.id).not.toBe(item.id);
+      void world.sync.run(); // 页面存下以后会这样叫一次
+    };
+    return { ...world, item, save };
+  }
+
+  it("A. 已经传完、从手机移除了：打的字照样存下、传上去", async () => {
+    const { server, sync, item, save, texts } = await typing();
+    server.onTranscribe = () => "转写文字";
+    await sync.run();
+    expect(await getItem(item.id)).toBeNull();
+    await save();
+    await sync.idle();
+    expect(texts()).toEqual(["转写文字", "打的字"]);
+    expect(await listItems(ALICE)).toEqual([]);
+  });
+
+  it("B. 被明确拒绝、已经删除了：打的字照样存下、传上去", async () => {
+    const { server, clock, sync, item, save, texts } = await typing();
+    server.onTranscribe = fail({ status: 422, code: "TRANSCRIPTION_INVALID_TEXT" });
+    await sync.run();
+    expect(await getItem(item.id)).toBeNull();
+    expect(await listDeleted(ALICE, clock.now)).toHaveLength(1);
+    await save();
+    await sync.idle();
+    expect(texts()).toEqual(["打的字"]);
+    expect(await listItems(ALICE)).toEqual([]);
+  });
+
+  it("C. 正在提交转写文字时存下：两条都传上去", async () => {
+    const { server, sync, save, texts } = await typing();
+    server.onTranscribe = () => "转写文字";
+    server.onSubmit = async (text) => {
+      if (text === "转写文字") await save();
+    };
+    await sync.run();
+    expect(texts()).toEqual(["转写文字", "打的字"]);
+    expect(await listItems(ALICE)).toEqual([]);
+  });
+
+  it("D. 提交没有结果、回执也没查到时存下，后来查到已经入库：打的字不跟着删掉", async () => {
+    const { server, deps, sync, item, save, texts } = await typing();
+    const receipts = deps.api.receipts;
+    server.onTranscribe = () => "转写文字";
+    server.onSubmit = (text) => {
+      if (text !== "转写文字") return;
+      server.stored.add(item.id); // 服务器存下了，回答丢了
+      throw NO_ANSWER;
+    };
+    deps.api.receipts = fail(NO_ANSWER);
+    await sync.run();
+    expect(await getItem(item.id)).toMatchObject({ maybeSent: true });
+    deps.api.receipts = receipts;
+    await save();
+    await sync.idle();
+    expect(texts()).toEqual(["转写文字", "打的字"]);
+    expect(await listItems(ALICE)).toEqual([]);
+  });
 });
 
 describe("补传横幅的开关 `catchingUp`", () => {

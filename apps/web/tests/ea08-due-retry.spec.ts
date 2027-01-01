@@ -2,7 +2,7 @@ import path from "node:path";
 import { expect, test, type Page } from "./support/test";
 import { DAY_MS, oldTexts, reopenWithOld, typeOne } from "./support/old-items";
 import { json, NOW } from "./support/shell-stub";
-import { prepare, storedItems } from "./support/write-failed";
+import { prepare, RECORDED_MS, startRecording, storedItems } from "./support/write-failed";
 
 /*
  * 页面开着时到期内容自己再试，首页横幅和录音按钮不跟着跳（EA-M1A-03，Designer 2027-01-01）。
@@ -194,6 +194,54 @@ for (const [name, age, title] of [
     expect(moves).toBe(0);
   });
 }
+
+test("“改为打字”的打字页开着时，那条录音自己再试传上去了：再点“存下来”，打的字也传上去", async ({
+  page,
+}) => {
+  /** 转写：先没认出文字（出现“改为打字”），到期补传时 503，最后放行。 */
+  let transcribe: "empty" | "down" | "ok" = "empty";
+  let transcribes = 0;
+  const submitted: string[] = [];
+  await prepare(page, {
+    extra: (route, method, p) => {
+      if (p === `/conversations/${NOTES}/messages` && method === "POST")
+        submitted.push(route.request().postDataJSON().content as string);
+      if (p !== `/conversations/${NOTES}/transient-transcription`) return false;
+      transcribes += 1;
+      if (transcribe === "down") return route.fulfill({ status: 503, body: "" });
+      return transcribe === "empty"
+        ? json(route, { status: "succeeded", original_text: "" })
+        : false;
+    },
+  });
+  await page.goto("/record");
+  await startRecording(page);
+  await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
+  await page.getByRole("button", { name: "说完了" }).click();
+  await expect.poll(async () => (await storedItems(page))[0]?.state).toBe("transcribe_failed");
+
+  // 8 天后重新打开：补传失败一次，这条还在“需要重试”里。
+  transcribe = "down";
+  const later = NOW.getTime() + 8 * DAY_MS;
+  await page.clock.setFixedTime(later);
+  await page.goto("/inbox");
+  await expect.poll(async () => (await storedItems(page))[0]?.expiry).toBe("waiting");
+  await page.getByRole("button", { name: "改为打字" }).click();
+  await page.getByLabel("记录内容").fill("打的字");
+
+  // 打字页开着，退避满了自己再试，传上去并从手机移除。
+  transcribe = "ok";
+  const tried = transcribes;
+  await page.clock.setFixedTime(later + 7_000);
+  await expect.poll(() => transcribes, { timeout: 15_000 }).toBe(tried + 1);
+  await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+  expect(submitted).toHaveLength(1);
+
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect(page.getByRole("dialog", { name: "打字记录" })).toHaveCount(0);
+  await expect.poll(() => submitted.slice(1)).toEqual(["打的字"]);
+  await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+});
 
 /** 设 SHELL_SCREENSHOTS=1 时写截图；平时什么都不做。 */
 async function shoot(page: Page, name: string) {

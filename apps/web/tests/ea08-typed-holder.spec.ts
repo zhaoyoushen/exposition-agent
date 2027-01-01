@@ -257,8 +257,8 @@ test("待处理里的“改为打字”没存成：同样留住；存下后代�
   await expect(typing(page)).toHaveCount(0);
   const items = await storedItems(page);
   expect(items).toHaveLength(1);
+  expect(items[0].id).not.toBe(before.id); // 新编号（EA-M1A-03）
   expect(items[0]).toMatchObject({
-    id: before.id,
     firstSavedAt: before.firstSavedAt,
     captureKind: "text",
     text: TEXT,

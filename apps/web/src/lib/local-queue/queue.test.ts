@@ -369,7 +369,7 @@ describe("名片（EA-09）", () => {
 
   it("手动填写：文字代替照片，仍在同一组", async () => {
     const card = await saveCard(context(), photo(), T0);
-    expect(await replaceWithText(card.id, "Lena")).toMatchObject({
+    expect(await replaceWithText(card, "Lena")).toMatchObject({
       captureKind: "text",
       captureGroupId: card.captureGroupId,
       chunkCount: 0,

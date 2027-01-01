@@ -157,17 +157,17 @@ function finishAndTell(capture: UnsavedCapture, done: UnsavedSaved): void {
 /** 打的字没存成：字能接着改、能再存。后退和 ✕ 一样，有字先问，只有“放弃”才离开。 */
 function UnsavedTextScreen({ capture }: { capture: UnsavedText }) {
   const queue = useDeviceQueue();
-  const { context, replaceItemId } = capture;
+  const { context, replaces } = capture;
 
   async function save(text: string) {
-    if (replaceItemId) {
-      await replaceWithText(replaceItemId, text);
+    if (replaces) {
+      await replaceWithText(replaces, text);
       finishUnsaved(capture, null);
     } else {
       const item = await saveText(context, text);
       finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
     }
-    queue.kick(replaceItemId ?? undefined);
+    queue.kick();
   }
 
   return (
@@ -242,18 +242,18 @@ function UnsavedRecordingScreen({ capture }: { capture: UnsavedRecording }) {
 function UnsavedCardScreen({ capture }: { capture: UnsavedCard }) {
   const queue = useDeviceQueue();
   const [typing, setTyping] = useState(() => capture.typed !== null);
-  const { context, photo, replace, textReplacesId, firstSavedAt } = capture;
+  const { context, photo, replace, textReplaces, firstSavedAt } = capture;
 
   /** 文字写进手机之后才放掉照片；写入失败会抛出，照片原样留着。 */
   async function saveTyped(text: string) {
-    if (textReplacesId) {
-      await replaceWithText(textReplacesId, text);
+    if (textReplaces) {
+      await replaceWithText(textReplaces, text);
       finishUnsaved(capture, null);
     } else {
       const item = await saveText(context, text);
       finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
     }
-    queue.kick(textReplacesId ?? undefined);
+    queue.kick();
   }
 
   async function saveAgain() {

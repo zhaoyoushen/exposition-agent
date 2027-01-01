@@ -237,7 +237,6 @@ export type UploadOutcome =
   | "unclear"
   | "limited"
   | "lost"
-  | "replaced"
   | "auth";
 
 /** 这两条要按存下的先后上传：补充给同一位客户，或和同一张名片一起记的。 */
@@ -261,8 +260,7 @@ type Turns = {
 };
 
 /**
- * 现在就试，不等退避。`all`：所有内容（“立即同步”、恢复联网）；`items`：只有这几条（“重新转写”“重新识别”
- * “改为打字”）；`limits`：429 的等待也结束，只有“立即同步”这样做——恢复联网不能说明服务器不忙了。
+ * 现在就试，不等退避。`all`：所有内容（“立即同步”、恢复联网）；`items`：只有这几条（“重新转写”“重新识别”）；`limits`：429 的等待也结束，只有“立即同步”这样做——恢复联网不能说明服务器不忙了。
  */
 type TryNow = { all: boolean; limits: boolean; items: Set<string> };
 
@@ -271,7 +269,7 @@ export type RunOptions = {
   manual?: boolean;
   /** 刚恢复联网。 */
   online?: boolean;
-  /** 用户刚对这一条点了“重新转写”“重新识别”或“改为打字”。 */
+  /** 用户刚对这一条点了“重新转写”或“重新识别”。（“改为打字”是新编号的一条，没有等待。） */
   item?: string;
 };
 
@@ -865,20 +863,8 @@ export class SyncEngine {
     return "rejected";
   }
 
-  /**
-   * 转写途中用户点了“改为打字”（转写失败过的到期录音会自己再试，面板上仍能点）：这次转写的结果不管是什么都
-   * 不能用，否则会盖掉或删掉用户打的字。打的字由“现在就试”补的那一轮上传。
-   */
-  private async replaced(item: LocalItem): Promise<boolean> {
-    const latest = await getItem(item.id).catch(() => null);
-    return latest !== null && latest.captureKind !== item.captureKind;
-  }
-
-  private async upload(listed: LocalItem, expired: boolean): Promise<UploadOutcome> {
-    if (await this.cancelledFor(listed)) return "auth";
-    // 重读一次：读清单以后用户可能刚把录音改成了打字。
-    const item = await getItem(listed.id).catch(() => null);
-    if (!item) return "auth";
+  private async upload(item: LocalItem, expired: boolean): Promise<UploadOutcome> {
+    if (await this.cancelledFor(item)) return "auth";
     let conversationId: string;
     try {
       conversationId = await this.conversationFor(item);
@@ -913,7 +899,6 @@ export class SyncEngine {
             : this.api.transcribe(conversationId, binary, item.ownerUserId, guard),
         );
       } catch (error) {
-        if (await this.replaced(item)) return "replaced";
         if (sessionUnreachable(error)) return this.refused(item, error, expired);
         if (!(await this.stillOwner(item))) return "auth"; // 账号中途换了：录音原样保留
         const kind = classify(error);
@@ -935,7 +920,6 @@ export class SyncEngine {
         }
         return this.refused(item, error, expired);
       }
-      if (await this.replaced(item)) return "replaced";
       // 空文字或只有空白（没认出文字）不算转写成功：录音保留（PO D11）。
       if (!text.trim()) {
         if (!expired) await markTranscribeFailed(item.id, "no_speech");
