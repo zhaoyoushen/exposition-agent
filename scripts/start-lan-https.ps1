@@ -325,7 +325,7 @@ try {
         if ($url) {
             Write-Host "Quick tunnel (FICTIONAL DATA ONLY): $url"
         } else {
-            Write-Warning "Tunnel URL not found yet; run: docker compose --env-file .tools/compose.env -f deploy/compose.lan.yaml logs tunnel"
+            Write-Warning "Tunnel URL not found yet; run: docker logs exhibition-leads-lan-tunnel-1"
         }
     }
 } finally {
