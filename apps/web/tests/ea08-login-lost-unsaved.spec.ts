@@ -10,7 +10,13 @@ import {
   type,
   type LoginBackend,
 } from "./support/login-stub";
-import { panel, setFailWrites, startRecording, storedItems } from "./support/write-failed";
+import {
+  breakableStorage,
+  panel,
+  setFailWrites,
+  startRecording,
+  storedItems,
+} from "./support/write-failed";
 
 /*
  * 正在记时登录被拒绝，存下时手机又写不进去（EA-M1A-04，Designer 验收必须改 1）。之后再存成功或放弃，都要
@@ -30,18 +36,7 @@ async function prepare(page: Page): Promise<LoginBackend> {
     method === "POST" && p.endsWith("/transient-card-recognition")
       ? json(route, { status: "succeeded", original_text: CARD })
       : false;
-  await page.addInitScript(() => {
-    const w = window as unknown as { failWrites: boolean };
-    w.failWrites = false;
-    for (const name of ["add", "put"] as const) {
-      const original = IDBObjectStore.prototype[name];
-      IDBObjectStore.prototype[name] = function (this: IDBObjectStore, ...args: unknown[]) {
-        if (w.failWrites && (this.name === "items" || this.name === "chunks"))
-          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
-        return (original as (...a: unknown[]) => IDBRequest).apply(this, args);
-      } as typeof original;
-    }
-  });
+  await breakableStorage(page);
   return state;
 }
 

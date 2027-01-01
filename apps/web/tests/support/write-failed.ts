@@ -17,18 +17,9 @@ export const setFailWrites = (page: Page, fail: boolean) =>
     (window as unknown as { failWrites: boolean }).failWrites = value;
   }, fail);
 
-export type Uploads = { audio: number[]; submits: Record<string, unknown>[] };
-
-/**
- * 替身后端 + 可以让手机存储拒绝写入的开关。`upload: false`：转写一直 503，内容留在手机上，
- * 用例可以从 IndexedDB 里读出来核对。
- */
-export async function prepare(
-  page: Page,
-  { upload = true, extra }: { upload?: boolean; extra?: Handler } = {},
-): Promise<Uploads> {
-  const state: Uploads = { audio: [], submits: [] };
-  await page.addInitScript(() => {
+/** 让手机存储可以拒绝写入（`setFailWrites`）。打开页面之前调用。 */
+export const breakableStorage = (page: Page) =>
+  page.addInitScript(() => {
     const w = window as unknown as { failWrites: boolean };
     w.failWrites = false;
     for (const name of ["add", "put"] as const) {
@@ -40,6 +31,19 @@ export async function prepare(
       } as typeof original;
     }
   });
+
+export type Uploads = { audio: number[]; submits: Record<string, unknown>[] };
+
+/**
+ * 替身后端 + 可以让手机存储拒绝写入的开关。`upload: false`：转写一直 503，内容留在手机上，
+ * 用例可以从 IndexedDB 里读出来核对。
+ */
+export async function prepare(
+  page: Page,
+  { upload = true, extra }: { upload?: boolean; extra?: Handler } = {},
+): Promise<Uploads> {
+  const state: Uploads = { audio: [], submits: [] };
+  await breakableStorage(page);
   await stub(page, async (route, method, p) => {
     if (extra && (await extra(route, method, p)) !== false) return;
     // 真实的 /me 带 data_flow：回到前台重新读取后它是一个新对象，页面不能因此重新开始录音。
@@ -89,8 +93,8 @@ export const pushRoute = (page: Page, href: string) =>
   );
 
 /** 在记录首页开始录音，录到有声音写进来为止。 */
-export async function startRecording(page: Page) {
-  await page.getByRole("button", { name: /说一位客户/ }).click();
+export async function startRecording(page: Page, button = /说一位客户/) {
+  await page.getByRole("button", { name: button }).click();
   await page.getByRole("button", { name: "知道了，开始录音" }).click();
   await expect(page.getByRole("button", { name: "说完了" })).toBeEnabled();
   await page.waitForTimeout(1200);

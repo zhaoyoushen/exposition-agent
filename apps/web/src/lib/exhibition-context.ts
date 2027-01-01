@@ -168,6 +168,26 @@ export function exhibitionSubtitle(exhibition: Exhibition, now: Date): string {
 }
 
 /**
+ * 顶部条第二行的另一种写法（Designer 2027-01-01）：用手机上的副本打开，今天有几个展会在展期内、不能替用户选，
+ * 当前展会（最后选的）又不在展期内。这时换不了展会，写明先记到这里；联网以后再请用户选。
+ * `exhibitions` 是副本里的清单。其他情况返回 null，照常用 `exhibitionSubtitle`。
+ */
+export function recordingHereSubtitle(
+  current: Exhibition,
+  exhibitions: readonly Exhibition[],
+  now: Date,
+): string | null {
+  if (isInDates(current, now)) return null;
+  if (exhibitions.filter((item) => isInDates(item, now)).length < 2) return null;
+  const state = !current.start_date
+    ? "没填日期"
+    : exhibitionToday(current.timezone, now) < current.start_date
+      ? "还没开始"
+      : "已结束";
+  return `${state} · 先记到这里`;
+}
+
+/**
  * “我的展会”列表的副标题：和顶部条相同，只是已结束的展会写完整的短格式日期范围
  * （states.md 通用规则“展会日期（短格式）”：完整范围只在“我的展会”列表和展会设置里显示）。
  */

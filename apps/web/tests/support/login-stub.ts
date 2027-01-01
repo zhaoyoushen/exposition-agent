@@ -24,6 +24,8 @@ export type LoginBackend = {
   refusal: string;
   /** 业务接口：正常、断网、或一律 401。 */
   api: "ok" | "offline" | "401";
+  /** 换新登录成功时过多久才回答（毫秒）。 */
+  refreshMs: number;
   /** 退出请求过多久才回答（毫秒）。 */
   logoutMs: number;
   epoch: string;
@@ -77,6 +79,7 @@ export async function installLogin(
     refresh: "ok",
     refusal: "refresh_token_not_found",
     api: "ok",
+    refreshMs: 0,
     logoutMs: 0,
     epoch: EPOCH,
     passwordUser: USER_ID,
@@ -129,6 +132,7 @@ export async function installLogin(
       case 503:
         return route.fulfill({ status: 503, body: "" });
       default:
+        await new Promise((done) => setTimeout(done, state.refreshMs));
         return json(route, sessionFor(state.passwordUser, 3600));
     }
   });
