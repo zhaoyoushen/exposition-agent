@@ -208,6 +208,47 @@ describe("录音被打断", () => {
   });
 });
 
+describe("没录到、没能开始录", () => {
+  const EMPTY = "刚才那段没录到，没有存下。请再录一次，或打字记录。";
+  const fail = (why: "empty" | "not_started" = "empty") =>
+    act(async () => done({ kind: "not_recorded", why }));
+
+  it.each([
+    ["empty", EMPTY],
+    ["not_started", "没能开始录音。请再试一次，也可以先打字。"],
+  ] as const)("%s：不自动消失，不说已存，也不说麦克风未授权；点“知道了”消失", async (why, text) => {
+    await fail(why);
+    await pass(10_000);
+    expect(notice(text)).not.toBeNull();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(notice(SAVED)).toBeNull();
+    expect(screen.queryByText("麦克风未授权")).toBeNull();
+    tap("知道了");
+    expect(notice(text)).toBeNull();
+  });
+
+  it("开始新录音：消失", async () => {
+    await fail();
+    tap(/说一位客户/);
+    expect(notice(EMPTY)).toBeNull();
+  });
+
+  it("“名片已存到手机”那一屏上：留在这一屏，提示照样显示", async () => {
+    await openCard();
+    tap("说说需求");
+    await fail();
+    expect(screen.getByRole("button", { name: "说说需求" })).toBeTruthy();
+    expect(notice(EMPTY)).not.toBeNull();
+  });
+
+  it("照提示改为打字、存下了：换成“已存到手机”", async () => {
+    await fail();
+    await save();
+    expect(notice(EMPTY)).toBeNull();
+    expect(notice(SAVED)).not.toBeNull();
+  });
+});
+
 it("换成另一个展会：两条提示都不受影响", async () => {
   await save();
   show(TODAY);
