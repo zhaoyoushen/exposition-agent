@@ -1,7 +1,12 @@
 import { expect, test, type Page } from "./support/test";
 import path from "node:path";
 import { stub } from "./support/shell-stub";
-import { panel, recordUntilWriteFails, setFailWrites } from "./support/write-failed";
+import {
+  panel,
+  recordUntilWriteFails,
+  saveAgainAndFail,
+  setFailWrites,
+} from "./support/write-failed";
 
 /*
  * “这段录音没存进手机”面板（样稿 08-05）：按多少次 Esc 或返回，录音都不丢（M1 item 184）。
@@ -37,8 +42,7 @@ async function expectKeptThenSaved(
   await expect(panel(page)).toBeVisible();
   await expect(panel(page).getByRole("button", { name: "再存一次" })).toBeFocused();
   // 存储还满着：再存又失败，面板还在。
-  await panel(page).getByRole("button", { name: "再存一次" }).click();
-  await expect(panel(page)).toBeVisible();
+  await saveAgainAndFail(page);
   await setFailWrites(page, false);
   await panel(page).getByRole("button", { name: "再存一次" }).click();
   await expect(page.getByText("已存到手机，可以接待下一位了。")).toBeVisible();

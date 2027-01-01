@@ -20,17 +20,35 @@ export const setFailWrites = (page: Page, fail: boolean) =>
 /** 让手机存储可以拒绝写入（`setFailWrites`）。打开页面之前调用。 */
 export const breakableStorage = (page: Page) =>
   page.addInitScript(() => {
-    const w = window as unknown as { failWrites: boolean };
+    const w = window as unknown as { failWrites: boolean; refusedWrites: number };
     w.failWrites = false;
+    w.refusedWrites = 0;
     for (const name of ["add", "put"] as const) {
       const original = IDBObjectStore.prototype[name];
       IDBObjectStore.prototype[name] = function (this: IDBObjectStore, ...args: unknown[]) {
-        if (w.failWrites && (this.name === "items" || this.name === "chunks"))
+        if (w.failWrites && (this.name === "items" || this.name === "chunks")) {
+          w.refusedWrites += 1;
           throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        }
         return (original as (...a: unknown[]) => IDBRequest).apply(this, args);
       } as typeof original;
     }
   });
+
+/**
+ * 存储还满着时点“再存一次”，等这一次真的失败、面板又能点了才返回。
+ * 只看面板还在不够：正在存的时候它也在。那时就恢复存储，这一次会存成功，面板随之消失，下一次点击没有按钮可点。
+ */
+export async function saveAgainAndFail(page: Page) {
+  const refused = () =>
+    page.evaluate(() => (window as unknown as { refusedWrites: number }).refusedWrites);
+  const before = await refused();
+  const again = panel(page).getByRole("button", { name: "再存一次" });
+  await again.click();
+  await expect.poll(refused).toBeGreaterThan(before);
+  await expect(again).not.toHaveAttribute("aria-busy", "true");
+  await expect(panel(page)).toBeVisible();
+}
 
 export type Uploads = { audio: number[]; submits: Record<string, unknown>[] };
 
