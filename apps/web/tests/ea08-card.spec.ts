@@ -638,6 +638,8 @@ test("待处理里“重拍”没存成、改为打字：文字代替那张名�
   const panel = page.getByRole("alertdialog", { name: "这张名片没存进手机" });
   await panel.getByRole("button", { name: "改为打字记下要点" }).click();
   await page.getByLabel("记录内容").fill("Lena Vogt，要 500 个保温杯");
+  // 打的字也是新的一条：手机存储好了才存得下。
+  await restoreWrites(page);
   await page.getByRole("button", { name: "存下来" }).click();
   await expect.poll(() => state.submits.length).toBe(1);
   expect(state.submits[0]).toMatchObject({
