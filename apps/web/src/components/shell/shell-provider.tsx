@@ -15,7 +15,7 @@ import type { DataFlow } from "@/content/data-use-notice";
 import { ApiError, apiRequest, resetMembership, SESSION_UNREACHABLE } from "@/lib/api-client";
 import { FAILURE_TEXT } from "@/lib/failure-text";
 import { forgetJoins } from "@/lib/join-in-flight";
-import { getMeta, setMeta } from "@/lib/local-queue/store";
+import { getMeta, setMeta, updateMeta } from "@/lib/local-queue/store";
 import { forgetUnsaved, usePageInUse, useUnsaved } from "@/lib/local-queue/unsaved-capture";
 import { readFailureText } from "@/lib/request-failure";
 import { DeviceQueueProvider, forgetDeviceSession, type CaptureBase } from "../device/device-queue";
@@ -555,16 +555,10 @@ function ShellStateProvider({
     (flow: DataFlow) => {
       const changed = (old: Me) => JSON.stringify(old.data_flow) !== JSON.stringify(flow);
       setMe((old) => (old && changed(old) ? { ...old, data_flow: flow } : old));
-      void getMeta<ShellSnapshot>(snapshotKey(userId))
-        .then((saved) =>
-          saved && changed(saved.me)
-            ? setMeta<ShellSnapshot>(snapshotKey(userId), {
-                ...saved,
-                me: { ...saved.me, data_flow: flow },
-              })
-            : undefined,
-        )
-        .catch(() => undefined);
+      void updateMeta<ShellSnapshot>(snapshotKey(userId), (saved) => ({
+        ...saved,
+        me: { ...saved.me, data_flow: flow },
+      })).catch(() => undefined);
     },
     [userId],
   );
@@ -597,6 +591,14 @@ function ShellStateProvider({
           body: JSON.stringify({ last_exhibition_id: row.id }),
         });
         if (ticket !== switchGeneration.current) return false;
+        // 手机上的副本也跟着改：下次打开时没有网络或登录还没恢复，就用它，不能回到切换前的展会（QA D-3）。
+        // 展会可能不在副本的清单里（刚新建、从“加载更多”或客户链接来的），资料一起放进去，不然打开后没有
+        // 当前展会，不能记。写不进去不影响切换。
+        void updateMeta<ShellSnapshot>(snapshotKey(userId), (saved) => ({
+          ...saved,
+          exhibitions: [...saved.exhibitions.filter((item) => item.id !== row.id), row],
+          currentId: row.id,
+        })).catch(() => undefined);
         setCurrent(row);
         setError("");
         return true;
@@ -605,7 +607,7 @@ function ShellStateProvider({
         return false;
       }
     },
-    [current, exhibitions],
+    [current, exhibitions, userId],
   );
 
   const upsertExhibition = useCallback((row: Exhibition) => {

@@ -3,7 +3,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { useEffect, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
-import { deleteMeta, setMeta } from "@/lib/local-queue/store";
+import { deleteMeta, getMeta, setMeta } from "@/lib/local-queue/store";
 import {
   discardUnsaved,
   forgetUnsaved,
@@ -68,10 +68,10 @@ vi.mock("../device/device-queue", () => ({
   },
 }));
 vi.mock("../record/unsaved-capture-host", () => ({ UnsavedCaptureHost: () => null }));
-const api = vi.fn<(path: string) => Promise<unknown>>();
+const api = vi.fn<(path: string, options?: RequestInit) => Promise<unknown>>();
 vi.mock("@/lib/api-client", async (original) => ({
   ...(await original<typeof import("@/lib/api-client")>()),
-  apiRequest: (path: string) => api(path),
+  apiRequest: (path: string, options?: RequestInit) => api(path, options),
 }));
 const { AppShellRoot, useShell } = await import("./shell-provider");
 
@@ -95,10 +95,13 @@ let failure: unknown = null;
 let mounts = 0;
 /** 点“重新读取”。 */
 let tapReload = () => {};
+/** 切换当前展会。 */
+let switchTo: (id: string) => Promise<boolean> = async () => false;
 const use = { active: false, set: (value: boolean) => void value };
 
 function Page() {
-  const { status, current, offline, email, refused, goLogin, reload } = useShell();
+  const { status, current, offline, email, refused, goLogin, reload, switchExhibition } =
+    useShell();
   const active = useSyncExternalStore(
     (listener) => {
       use.set = (value) => {
@@ -111,6 +114,7 @@ function Page() {
   );
   useKeepPage(active);
   useEffect(() => void (tapReload = reload), [reload]);
+  useEffect(() => void (switchTo = switchExhibition), [switchExhibition]);
   useEffect(() => void (mounts += 1), []);
   return (
     <button onClick={goLogin}>
@@ -251,6 +255,141 @@ describe("本机账号", () => {
     failure = UNREACHABLE;
     await open({ localUserId: USER });
     expect(shown()).toMatch(/^error -/);
+  });
+});
+
+/*
+ * PO 2027-01-01（QA D-3）：重新打开时，显示的、存进去的都是这个人在这台手机上最后选的展会，不管登录有没有
+ * 过期、网络怎样；登录恢复后也不跳到别的展会。
+ */
+describe("切换展会以后关掉，再打开", () => {
+  const OFFLINE = new ApiError("x", 0, undefined, "NETWORK");
+  const PARIS = fair("fair-9", "巴黎展"); // 不在外壳读到的第一页里
+  /** 服务器记的“最近打开”。 */
+  let last = SPRING.id;
+  const savesInto = () => queueProps.mock.lastCall![0].base.exhibition.id as string;
+  const foreground = () =>
+    act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+
+  beforeEach(() => {
+    last = SPRING.id;
+    api.mockImplementation(async (path, options) => {
+      if (failure) throw failure;
+      if (path === "/me") return me();
+      if (path === "/profile") {
+        if (options?.body) last = JSON.parse(String(options.body)).last_exhibition_id;
+        return { last_exhibition_id: last };
+      }
+      if (path === `/exhibitions/${PARIS.id}`) return PARIS;
+      return { items: [SPRING, AUTUMN], next_offset: null };
+    });
+  });
+
+  /** 正常打开（春季展），切换，马上断网、关掉。 */
+  async function switchAndClose(id = AUTUMN.id) {
+    await open(signedInAs(USER));
+    expect(shown()).toMatch(/^ready 春季展/);
+    await act(async () => void expect(await switchTo(id)).toBe(true));
+    failure = OFFLINE;
+    cleanup();
+  }
+
+  /** 登录恢复、网络恢复，别的手机这时选了春季展；再切走、切回来。 */
+  async function recover() {
+    last = SPRING.id;
+    failure = null;
+    await become(signedInAs(USER, "t2"));
+    await pass(6_000); // 登录本来就在时等第一次退避（5 秒）
+    await foreground();
+    await pass(100);
+  }
+
+  it.each([
+    ["令牌过期、换新的很慢", UNREACHABLE, { localUserId: USER }],
+    ["令牌过期、没有网络", OFFLINE, { localUserId: USER }],
+    ["令牌没过期、没有网络", OFFLINE, signedInAs(USER)],
+  ])("%s：还是切换后的展会，登录恢复后也不变", async (_how, down, state) => {
+    await switchAndClose();
+    failure = down;
+    await open(state);
+    expect(shown()).toBe("ready 秋季展 副本 user-1@example.test");
+    expect(savesInto()).toBe(AUTUMN.id);
+    await recover();
+    expect(shown()).toBe("ready 秋季展 user-1@example.test");
+    expect(savesInto()).toBe(AUTUMN.id);
+  });
+
+  it("切到不在第一页里的展会：副本里也有它的资料", async () => {
+    await switchAndClose(PARIS.id);
+    await open({ localUserId: USER });
+    expect(shown()).toBe("ready 巴黎展 副本 user-1@example.test");
+    expect(savesInto()).toBe(PARIS.id);
+  });
+
+  it("切换的同时，同步读到了新的数据去向：两样都记下", async () => {
+    await open(signedInAs(USER));
+    const flow = { transcription: { recipient: "own_server", name: "新的" } };
+    await act(async () => {
+      const switched = switchTo(AUTUMN.id);
+      for (let i = 0; i < 8; i += 1) {
+        queueProps.mock.lastCall![0].onDataFlow({ ...flow, turn: i });
+        await Promise.resolve();
+      }
+      await switched;
+    });
+    await pass(50);
+    failure = OFFLINE;
+    cleanup();
+    await open({ localUserId: USER });
+    expect(shown()).toMatch(/^ready 秋季展 副本/);
+    expect(await getMeta(shellSnapshotKey(USER))).toMatchObject({
+      currentId: AUTUMN.id,
+      me: { data_flow: { ...flow, turn: 7 } },
+    });
+  });
+
+  it("切换没有成功：还是原来的", async () => {
+    await open(signedInAs(USER));
+    failure = OFFLINE;
+    await act(async () => void expect(await switchTo(AUTUMN.id)).toBe(false));
+    cleanup();
+    await open({ localUserId: USER });
+    expect(shown()).toMatch(/^ready 春季展 副本/);
+  });
+
+  it("切换的请求还没回来就退出登录：回来以后不把副本写回手机", async () => {
+    await open(signedInAs(USER));
+    let answer = () => {};
+    api.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve({ last_exhibition_id: AUTUMN.id }))),
+    );
+    let switched: Promise<boolean> = Promise.resolve(false);
+    await act(async () => void (switched = switchTo(AUTUMN.id)));
+    await deleteMeta([shellSnapshotKey(USER)]); // 退出登录时删副本（`signOutThisDevice`）
+    await become({});
+    answer();
+    await switched;
+    await pass(50);
+    expect(await getMeta(shellSnapshotKey(USER))).toBeNull();
+  });
+
+  it("副本写不进手机：切换照样成功", async () => {
+    await open(signedInAs(USER));
+    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => {
+      throw new DOMException("x", "QuotaExceededError");
+    });
+    await act(async () => void expect(await switchTo(AUTUMN.id)).toBe(true));
+    await pass(50);
+    expect(put).toHaveBeenCalled();
+    put.mockRestore();
+    expect(shown()).toMatch(/^ready 秋季展/);
+  });
+
+  it("同一台手机上的另一个账号：看不到这个人选的展会", async () => {
+    await switchAndClose();
+    await open({ localUserId: "user-2" });
+    expect(shown()).toMatch(/^error -/);
+    expect(queueProps.mock.lastCall![0].base).toBeNull();
   });
 });
 
