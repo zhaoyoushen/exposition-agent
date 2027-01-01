@@ -1,6 +1,10 @@
 """真机测试的数据库（EA-DEVICE-01）：只用自己的项目名和端口，碰到别的数据库就拒绝、什么都不改。"""
 
 import importlib.util
+import os
+import shutil
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -192,6 +196,34 @@ def test_every_start_script_checks_before_it_starts_anything():
     for name, action in first_action.items():
         text = (ROOT / "scripts" / name).read_text(encoding="utf-8-sig")
         assert 0 < text.index("refuse-default") < text.index(action), name
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell script")
+@pytest.mark.parametrize("name", ["start-compose.ps1", "start-infra.ps1", "start-lan-https.ps1"])
+def test_a_relative_python_path_is_resolved_from_the_repository_root(tmp_path, name):
+    """从仓库以外运行也一样（QA 第二轮第 5 条）。假的 Python 总是拒绝，什么都不会启动。"""
+    repo = tmp_path / "repo"
+    (repo / "tools").mkdir(parents=True)
+    shutil.copytree(ROOT / "scripts", repo / "scripts", ignore=shutil.ignore_patterns("*.pyc"))
+    (repo / "tools/py.cmd").write_text(f'@echo %*>>"{tmp_path}\\calls.txt"\n@exit /b 2\n')
+    command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
+    command += [str(repo / "scripts" / name), "-Python", r".\tools\py.cmd"]
+    if name == "start-lan-https.ps1":
+        # 只读查询本机地址，脚本要求是这台电脑的私网 IP；没有就跳过。
+        query = "(Get-NetIPAddress -AddressFamily IPv4).IPAddress -match '^(10|192\\.168)\\.'"
+        found = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True
+        ).stdout.split()
+        if not found:
+            pytest.skip("no private IPv4 address")
+        command += ["-LanIp", found[0]]
+    environment = {k: v for k, v in os.environ.items() if k != "SUPABASE_WORKDIR"}
+    result = subprocess.run(
+        command, cwd=tmp_path, env=environment, capture_output=True, timeout=60, check=False
+    )
+    assert result.returncode != 0
+    calls = (tmp_path / "calls.txt").read_text().split()
+    assert calls == ["scripts/device_stack.py", "refuse-default"]
 
 
 def test_images_have_their_own_tags():
