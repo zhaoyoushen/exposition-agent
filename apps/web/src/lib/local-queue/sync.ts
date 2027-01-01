@@ -149,6 +149,8 @@ const BACKOFF_MS = [5_000, 30_000, 120_000, 600_000];
 /** 429 等待时间的上下限（毫秒）：`Retry-After` 至少按 1 秒、最多按 10 分钟算。 */
 const LIMIT_WAIT_MIN_MS = 1_000;
 const LIMIT_WAIT_MAX_MS = 600_000;
+/** 退避和 429 的等待都不会超过它（见 `waiting`）。 */
+const MAX_WAIT_MS = 600_000;
 
 /** 第 `failures` 次（从 1 数）连续失败后等多久。外壳打开时读不到 `/me` 也用这一张表（EA-M1A-01）。 */
 export function backoff(failures: number): number {
@@ -352,10 +354,10 @@ export class SyncEngine {
     if (owner && this.isLimited(owner)) return this.limits.get(owner)!.until;
     let earliest: number | null = null;
     for (const at of this.nextAttemptAt.values())
-      if (at > this.now() && (earliest === null || at < earliest)) earliest = at;
+      if (this.waiting(at) && (earliest === null || at < earliest)) earliest = at;
     const expired = [...this.expiredRetries.values()]
       .map((retry) => retry.at)
-      .filter((at) => at > this.now());
+      .filter((at) => this.waiting(at));
     if (expired.length === 0) return earliest;
     const first = Math.min(...expired);
     const together = Math.max(...expired.filter((at) => at <= first + GROUP_MS));
@@ -371,8 +373,18 @@ export class SyncEngine {
     return owner !== null && this.limits.has(owner);
   }
 
+  /**
+   * 还在等（退避或 429）。剩下的时间比最长的等待还长，只能是手机时钟往回跳了：当作等完了。不然要等时钟追上来
+   * 才再试，跳得多的（超过约 24.8 天）页面的 `setTimeout` 会马上响，不停地读 `/me`（QA 2027-01-01）。
+   * 只跳回几分钟时分不出来，最多多等这几分钟。
+   */
+  private waiting(until: number | undefined): boolean {
+    const left = (until ?? 0) - this.now();
+    return left > 0 && left <= MAX_WAIT_MS;
+  }
+
   private isLimited(owner: string): boolean {
-    return (this.limits.get(owner)?.until ?? 0) > this.now();
+    return this.waiting(this.limits.get(owner)?.until);
   }
 
   /** 收到 429：记下这个账号等到什么时候。调用方随后结束这一轮。 */
@@ -616,7 +628,7 @@ export class SyncEngine {
   private uploadable(item: LocalItem): boolean {
     if (item.state !== "saved" || item.blocked || item.maybeSent) return false;
     if (this.now() >= deleteAt(item)) return false; // 到期的走补传
-    return (this.nextAttemptAt.get(item.id) ?? 0) <= this.now();
+    return !this.waiting(this.nextAttemptAt.get(item.id));
   }
 
   /**
@@ -717,7 +729,7 @@ export class SyncEngine {
   private expiredDue(item: LocalItem, turns: Turns): boolean {
     if (!this.isExpired(item) || isUnuploadable(item) || item.maybeSent) return false;
     if (turns.retried.has(item.id)) return false;
-    return (this.expiredRetries.get(item.id)?.at ?? 0) <= this.now();
+    return !this.waiting(this.expiredRetries.get(item.id)?.at);
   }
 
   /**

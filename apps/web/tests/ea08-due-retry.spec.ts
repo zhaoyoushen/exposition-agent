@@ -195,21 +195,27 @@ for (const [name, age, title] of [
   });
 }
 
-test("“改为打字”的打字页开着时，那条录音自己再试传上去了：再点“存下来”，打的字也传上去", async ({
-  page,
-}) => {
-  /** 转写：先没认出文字（出现“改为打字”），到期补传时 503，最后放行。 */
-  let transcribe: "empty" | "down" | "ok" = "empty";
-  let transcribes = 0;
-  const submitted: string[] = [];
+/** 一条补传失败过一次的到期录音，待处理里点开“改为打字”、打好字，还没有存。 */
+async function typingForTriedRecording(page: Page) {
+  const server = {
+    /** 转写：先没认出文字（出现“改为打字”），到期补传时 503，最后由用例放行。 */
+    transcribe: "empty" as "empty" | "down" | "ok",
+    transcribes: 0,
+    submitted: [] as string[],
+    /** 提交回 503。 */
+    submitDown: false,
+  };
   await prepare(page, {
     extra: (route, method, p) => {
-      if (p === `/conversations/${NOTES}/messages` && method === "POST")
-        submitted.push(route.request().postDataJSON().content as string);
+      if (p === `/conversations/${NOTES}/messages` && method === "POST") {
+        server.submitted.push(route.request().postDataJSON().content as string);
+        return server.submitDown ? route.fulfill({ status: 503, body: "" }) : false;
+      }
+      if (p === "/sync/receipts") return json(route, { accepted: [] });
       if (p !== `/conversations/${NOTES}/transient-transcription`) return false;
-      transcribes += 1;
-      if (transcribe === "down") return route.fulfill({ status: 503, body: "" });
-      return transcribe === "empty"
+      server.transcribes += 1;
+      if (server.transcribe === "down") return route.fulfill({ status: 503, body: "" });
+      return server.transcribe === "empty"
         ? json(route, { status: "succeeded", original_text: "" })
         : false;
     },
@@ -221,26 +227,58 @@ test("“改为打字”的打字页开着时，那条录音自己再试传上�
   await expect.poll(async () => (await storedItems(page))[0]?.state).toBe("transcribe_failed");
 
   // 8 天后重新打开：补传失败一次，这条还在“需要重试”里。
-  transcribe = "down";
+  server.transcribe = "down";
   const later = NOW.getTime() + 8 * DAY_MS;
   await page.clock.setFixedTime(later);
   await page.goto("/inbox");
   await expect.poll(async () => (await storedItems(page))[0]?.expiry).toBe("waiting");
   await page.getByRole("button", { name: "改为打字" }).click();
   await page.getByLabel("记录内容").fill("打的字");
+  return { server, later };
+}
 
+test("“改为打字”的打字页开着时，那条录音自己再试传上去了：再点“存下来”，打的字也传上去", async ({
+  page,
+}) => {
+  const { server, later } = await typingForTriedRecording(page);
   // 打字页开着，退避满了自己再试，传上去并从手机移除。
-  transcribe = "ok";
-  const tried = transcribes;
+  server.transcribe = "ok";
+  const tried = server.transcribes;
   await page.clock.setFixedTime(later + 7_000);
-  await expect.poll(() => transcribes, { timeout: 15_000 }).toBe(tried + 1);
+  await expect.poll(() => server.transcribes, { timeout: 15_000 }).toBe(tried + 1);
   await expect.poll(async () => (await storedItems(page)).length).toBe(0);
-  expect(submitted).toHaveLength(1);
+  expect(server.submitted).toHaveLength(1);
 
   await page.getByRole("button", { name: "存下来" }).click();
   await expect(page.getByRole("dialog", { name: "打字记录" })).toHaveCount(0);
-  await expect.poll(() => submitted.slice(1)).toEqual(["打的字"]);
+  await expect.poll(() => server.submitted.slice(1)).toEqual(["打的字"]);
   await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+});
+
+test("试过的到期录音改为打字，回到首页再传：没有横幅，录音按钮的位置和高度不变", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const { server, later } = await typingForTriedRecording(page);
+  server.submitDown = true;
+  await page.getByRole("button", { name: "存下来" }).click();
+  await expect(page.getByRole("dialog", { name: "打字记录" })).toHaveCount(0);
+  await expect.poll(() => server.submitted).toEqual(["打的字"]);
+  await page.getByRole("navigation").getByRole("link", { name: /^记录/ }).click();
+  await expect(home(page)).toBeVisible();
+  const list = page.getByRole("region", { name: /还在手机上 1 条/ });
+  await expect(list).toBeVisible();
+  await expect(list.getByText(/已到期/)).toHaveCount(0);
+  const seen = await watch(page);
+
+  // 在首页上再传一次失败、再传一次成功。
+  await page.clock.setFixedTime(later + 7_000);
+  await expect.poll(() => server.submitted.length, { timeout: 15_000 }).toBe(2);
+  server.submitDown = false;
+  await page.clock.setFixedTime(later + 60_000);
+  await expect.poll(async () => (await storedItems(page)).length, { timeout: 45_000 }).toBe(0);
+  await page.waitForTimeout(300);
+  expect(await seen()).toEqual({ banners: [""], moves: 0 });
 });
 
 /** 设 SHELL_SCREENSHOTS=1 时写截图；平时什么都不做。 */

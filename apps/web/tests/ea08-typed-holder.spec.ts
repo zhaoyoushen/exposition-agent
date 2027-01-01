@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./support/test";
-import { json } from "./support/shell-stub";
+import { json, NOW } from "./support/shell-stub";
 import {
   panel,
   prepare,
@@ -252,14 +252,19 @@ test("待处理里的“改为打字”没存成：同样留住；存下后代�
   await page.evaluate(() => history.back());
   await button(page, "继续写").click();
   await expect(page).toHaveURL(/\/inbox$/);
+  // 第一次没写进去：录音还在，没有多出一条。
+  expect(await storedItems(page)).toEqual([before]);
+  const SAVED_AT = NOW.getTime() + 60 * 60 * 1000;
+  await page.clock.setFixedTime(SAVED_AT);
   await setFailWrites(page, false);
   await button(page, "存下来").click();
   await expect(typing(page)).toHaveCount(0);
   const items = await storedItems(page);
   expect(items).toHaveLength(1);
   expect(items[0].id).not.toBe(before.id); // 新编号（EA-M1A-03）
+  // 期限从存下的这一刻重新算（PO 2027-01-01）。
+  expect(Date.parse(items[0].firstSavedAt as string)).toBe(SAVED_AT);
   expect(items[0]).toMatchObject({
-    firstSavedAt: before.firstSavedAt,
     captureKind: "text",
     text: TEXT,
   });

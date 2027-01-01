@@ -433,21 +433,20 @@ export async function restoreFailedRetries(ownerUserId: string): Promise<void> {
 }
 
 /**
- * “改为打字”：用户打的字代替录音或照片，同一个事务里删掉旧的。和“重拍”（`replaceCard`）同一个规则：
- * 首次保存时间、分组、目标不变（ea08d 第 8 点），编号换新的。打字页开着时旧的可能还在自己再试：已经转写出
- * 文字、已经传上去或已经删掉的，就不动它，打的字照样存下——可能多一条，不丢用户打的字（EA-M1A-03）。
+ * “改为打字”：和直接打字一样存成新的一条（新编号，首次保存时间是存下的这一刻，7 天和 30 天重新算，
+ * PO 2027-01-01），同一个事务里删掉被代替的录音或照片；写入失败时两样都不变。
+ * 打字页开着时旧的可能还在自己再试：已经转写出文字、已经传上去或已经删掉的，就不动它，打的字照样存下——
+ * 可能多一条，不丢用户打的字（EA-M1A-03）。`context` 由 `queue.replaceWithText` 给，页面不直接调用这里。
  */
-export async function replaceWithText(old: LocalItem, text: string): Promise<LocalItem> {
-  const item: LocalItem = {
-    ...replacement(old),
-    captureKind: "text",
-    text,
-    durationMs: null,
-    mime: null,
-    chunkCount: 0,
-  };
+export async function replaceWithText(
+  oldId: string,
+  context: CaptureContext,
+  text: string,
+  now: number = Date.now(),
+): Promise<LocalItem> {
+  const item = newItem(context, "text", { text }, now);
   await write(["items", "chunks"], async (tx) => {
-    await dropReplaced(tx, old.id);
+    await dropReplaced(tx, oldId);
     tx.objectStore("items").add(item);
   });
   return item;

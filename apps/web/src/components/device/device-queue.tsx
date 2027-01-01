@@ -46,6 +46,7 @@ import {
 import { SyncEngine, webLock, type RunOptions } from "@/lib/local-queue/sync";
 import { isUnsavedDraft } from "@/lib/local-queue/unsaved-capture";
 import { loginRefused } from "@/lib/login-refusal";
+import { storedUserId } from "@/lib/stored-session";
 import { getSupabase } from "@/lib/supabase";
 import { EXPIRY_CHECK_MS } from "@/lib/local-queue/time";
 import type {
@@ -89,7 +90,10 @@ export type DeviceQueue = {
   /** ea08b 第 2 点：删除当前账号的本机内容（缺省全部）。删不干净返回失败和剩余条数。 */
   discard: (filter?: (item: LocalItem) => boolean) => Promise<DiscardResult>;
   retryTranscription: (id: string) => Promise<void>;
-  /** “改为打字”：`old` 是打字页打开时的那一条，这时它可能已经不在手机上了。 */
+  /**
+   * “改为打字”：`old` 是打字页打开时的那一条，这时它可能已经不在手机上了。登录的已经不是它的账号时抛出，
+   * 什么都不写、录音不动（见 `mayStoreFor`）。
+   */
   replaceWithText: (old: LocalItem, text: string) => Promise<void>;
   markNotified: (ids: string[]) => Promise<void>;
   /** 有内容存下或修改后调用：立即试一次同步。`itemId`：改的是已有的这一条，它不等退避。 */
@@ -208,6 +212,36 @@ export function forgetDeviceSession(): void {
   retryTimer = null;
   void engineInstance?.stop();
   engineInstance = null;
+}
+
+/**
+ * 现在能不能替这个账号存：浏览器里存着的登录就是它，或者登录在这一页上被拒绝了、页面还留着（ADR 0020）。
+ * 别的标签页换了账号或退出时，这一页可能还没来得及离开。直接读存储，不用 `getSession()`：令牌过期又断网时
+ * 它也回答“没有登录”。
+ */
+function mayStoreFor(ownerUserId: string): boolean {
+  const stored = storedUserId();
+  return stored === null ? loginRefused() : stored === ownerUserId;
+}
+
+/**
+ * “改为打字”存下时的上下文：展会、时区、目标和分组用原来那条的。团队名和 epoch：现在还在同一个团队就用现在的，
+ * 和直接打字一样（移出又加入以后也传得上去）；已经在别的团队或还没读到 `/me` 就用原来的，不会传进别的团队，
+ * 最多标“无法上传”、留在手机上。
+ */
+function replacementContext(old: LocalItem, current: CaptureBase | null): CaptureContext {
+  const member =
+    current?.userId === old.ownerUserId && current.teamId === old.teamId ? current : null;
+  return {
+    ownerUserId: old.ownerUserId,
+    teamId: old.teamId,
+    teamName: member?.teamName ?? old.teamName,
+    membershipEpoch: member?.epoch ?? old.membershipEpoch,
+    exhibitionId: old.exhibitionId,
+    exhibitionTimeZone: old.exhibitionTimeZone,
+    target: old.target,
+    captureGroupId: old.captureGroupId,
+  };
 }
 
 /** 跑一轮同步。登录在这一页上被拒绝以后，页面可能还留着：什么都不发，等重新登录。 */
@@ -542,7 +576,8 @@ export function DeviceQueueProvider({
         kick(id);
       },
       replaceWithText: async (old, text) => {
-        await replaceWithText(old, text);
+        if (!mayStoreFor(old.ownerUserId)) throw new Error("登录的已经不是这条内容的账号。");
+        await replaceWithText(old.id, replacementContext(old, session.base), text);
         kick();
       },
       markNotified,
@@ -578,6 +613,7 @@ export function DeviceQueueProvider({
     captureContext,
     saveTyped,
     runAll,
+    session,
     discard,
     kick,
     inFlight,

@@ -21,13 +21,7 @@
  */
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import {
-  replaceCard,
-  replaceRecording,
-  replaceWithText,
-  saveCard,
-  saveText,
-} from "@/lib/local-queue/store";
+import { replaceCard, replaceRecording, saveCard, saveText } from "@/lib/local-queue/store";
 import {
   deleteUnsavedDraft,
   discardUnsaved,
@@ -161,13 +155,13 @@ function UnsavedTextScreen({ capture }: { capture: UnsavedText }) {
 
   async function save(text: string) {
     if (replaces) {
-      await replaceWithText(replaces, text);
+      await queue.replaceWithText(replaces, text);
       finishUnsaved(capture, null);
     } else {
       const item = await saveText(context, text);
       finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
+      queue.kick();
     }
-    queue.kick();
   }
 
   return (
@@ -247,13 +241,13 @@ function UnsavedCardScreen({ capture }: { capture: UnsavedCard }) {
   /** 文字写进手机之后才放掉照片；写入失败会抛出，照片原样留着。 */
   async function saveTyped(text: string) {
     if (textReplaces) {
-      await replaceWithText(textReplaces, text);
+      await queue.replaceWithText(textReplaces, text);
       finishUnsaved(capture, null);
     } else {
       const item = await saveText(context, text);
       finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
+      queue.kick();
     }
-    queue.kick();
   }
 
   async function saveAgain() {

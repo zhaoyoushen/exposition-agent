@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetDatabaseForTests } from "./db";
 import {
   getItem,
+  listAllItems,
   listDeleted,
   listItems,
   markTranscribeFailed,
@@ -368,7 +369,7 @@ describe("一轮途中要求“现在就试”", () => {
 
   it("改为打字", async () => {
     const { server, texts } = await during(async (sync, item) => {
-      await replaceWithText(item, "打的字");
+      await replaceWithText(item.id, context, "打的字", NOW);
       void sync.run();
     });
     expect(texts()).toEqual(["另一条", "打的字"]);
@@ -400,7 +401,7 @@ describe("一轮途中要求“现在就试”", () => {
       const { server, sync, texts } = setup();
       const item = await failedVoice();
       server.onTranscribe = async () => {
-        await replaceWithText(item, "打的字");
+        await replaceWithText(item.id, context, "打的字", NOW);
         void sync.run();
         return answer();
       };
@@ -447,8 +448,13 @@ describe("打字页开着时，要代替的录音自己又试了一次（架构�
     await world.sync.run();
     world.clock.now += 5_000;
     const save = async () => {
-      const typed = await replaceWithText(item, "打的字");
-      expect(typed).toMatchObject({ captureKind: "text", firstSavedAt: item.firstSavedAt });
+      const now = world.clock.now;
+      const typed = await replaceWithText(item.id, context, "打的字", now);
+      // 期限从存下的这一刻重新算（PO 2027-01-01）。
+      expect(typed).toMatchObject({
+        captureKind: "text",
+        firstSavedAt: new Date(now).toISOString(),
+      });
       expect(typed.id).not.toBe(item.id);
       void world.sync.run(); // 页面存下以后会这样叫一次
     };
@@ -506,6 +512,122 @@ describe("打字页开着时，要代替的录音自己又试了一次（架构�
     await sync.idle();
     expect(texts()).toEqual(["转写文字", "打的字"]);
     expect(await listItems(ALICE)).toEqual([]);
+  });
+});
+
+describe("改为打字以后，那条录音原来的情况不连累打的字", () => {
+  /** 存了 `days` 天的录音改为打字，再同步；返回手机上剩下的。 */
+  async function typedFrom(
+    days: number,
+    epoch = "e1",
+    prepare?: (world: ReturnType<typeof setup>) => void,
+  ) {
+    const world = setup();
+    const old = await saveRecording(context, new Blob(["a"]), 1000, NOW - days * DAY_MS);
+    await markTranscribeFailed(old.id, "failed");
+    prepare?.(world);
+    await replaceWithText(old.id, { ...context, membershipEpoch: epoch }, "打的字", NOW);
+    await world.sync.runExpiry();
+    await world.sync.run();
+    return { ...world, left: await listAllItems() };
+  }
+  const readded = ({ deps, server }: ReturnType<typeof setup>) => {
+    deps.api.me = async (userId) => {
+      server.meCalls += 1;
+      return { userId, epoch: "e2", teamId: "team-a" };
+    };
+  };
+  /** 再过 6 天也还在。 */
+  const staysSixDays = async ({ clock, sync }: ReturnType<typeof setup>) => {
+    clock.now += 6 * DAY_MS;
+    await sync.runExpiry();
+    await sync.run();
+    expect(await listAllItems()).toHaveLength(1);
+  };
+
+  it("展会已经删除：标“无法上传”，留在手机上", async () => {
+    const world = await typedFrom(8, "e1", ({ deps }) => {
+      deps.api.notesConversation = fail({ status: 404 });
+    });
+    expect(world.left).toMatchObject([
+      { text: "打的字", state: "rejected", rejectReason: "exhibition_deleted" },
+    ]);
+    await staysSixDays(world);
+  });
+
+  it("移出又加入，页面还是旧的 epoch：标“无法上传”，留在手机上", async () => {
+    const world = await typedFrom(8, "e1", readded);
+    expect(world.left).toMatchObject([{ text: "打的字", blocked: { rejoined: true } }]);
+    expect(world.texts()).toEqual([]);
+    await staysSixDays(world);
+  });
+
+  it("移出又加入，页面已经是新的 epoch：照常传上去", async () => {
+    const { left, texts } = await typedFrom(8, "e2", readded);
+    expect(left).toEqual([]);
+    expect(texts()).toEqual(["打的字"]);
+  });
+
+  it("录音已满 30 天：打的字照常传上去，不进已删除清单", async () => {
+    const { left, texts } = await typedFrom(30);
+    expect(left).toEqual([]);
+    expect(texts()).toEqual(["打的字"]);
+    expect(await listDeleted(ALICE, NOW)).toEqual([]);
+  });
+
+  it("这时登录的是别的账号：不发、不删，留给原来的账号", async () => {
+    const world = await typedFrom(8, "e1", ({ session }) => {
+      session.user = "bob";
+    });
+    expect(world.left).toMatchObject([{ text: "打的字", ownerUserId: ALICE }]);
+    expect(await listItems("bob")).toEqual([]);
+    expect(world.server.meCalls).toBe(0);
+    await staysSixDays(world);
+  });
+
+  it("试过的到期录音改为打字：不算到期，第一次传也不开补传横幅", async () => {
+    const { server, sync } = setup();
+    const old = await failedVoice();
+    server.onTranscribe = fail(BUSY);
+    await sync.run();
+    await replaceWithText(old.id, context, "打的字", NOW);
+    const seen: boolean[] = [];
+    server.onSubmit = () => {
+      seen.push(sync.catchingUp);
+      throw BUSY;
+    };
+    await sync.run();
+    expect(seen).toEqual([false]);
+    expect(await listItems(ALICE)).toMatchObject([{ expiry: null, attempts: 1 }]);
+  });
+});
+
+describe("手机时钟往回跳（QA 2027-01-01）", () => {
+  const HOURS = [
+    ["1 小时", HOUR_MS],
+    ["3 天", 3 * DAY_MS],
+    ["40 天", 40 * DAY_MS],
+  ] as const;
+  const KINDS = [
+    ["没到期的", 0, BUSY],
+    ["到期的", 20, BUSY],
+    ["429 的等待", 0, { status: 429, retryAfter: 600 }],
+  ] as [string, number, SyncError][];
+  it.each(
+    KINDS.flatMap(([kind, days, error]) =>
+      HOURS.map(([back, ms]) => ({ kind, back, days, error, ms })),
+    ),
+  )("$kind，往回跳 $back：下一次每分钟的检查就再试，不反复读 /me", async ({ days, error, ms }) => {
+    const { server, clock, sync, stayOpen } = setup();
+    await saveText(context, "x", NOW - days * DAY_MS);
+    server.onSubmit = fail(error);
+    await sync.run();
+    clock.now -= ms;
+    expect(sync.nextRetryAt()).toBeNull(); // 页面不会拿它去定时
+    server.onSubmit = () => {};
+    await stayOpen(clock.now + EXPIRY_CHECK_MS);
+    expect(await listItems(ALICE)).toEqual([]);
+    expect(server.meCalls).toBe(2);
   });
 });
 

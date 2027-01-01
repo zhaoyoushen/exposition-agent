@@ -351,7 +351,7 @@ export function TypingScreen({
 }: {
   target: ItemTarget;
   captureGroupId?: string | null;
-  /** “改为打字”：打的字代替这条录音（首次保存时间不变）。 */
+  /** “改为打字”：打的字代替这一条，存成新的一条。 */
   replaces?: LocalItem;
   /** 给了它就不会调用 `onDone`。 */
   held?: HeldTyping;

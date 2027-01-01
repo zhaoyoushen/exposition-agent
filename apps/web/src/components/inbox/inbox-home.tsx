@@ -390,7 +390,7 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
   );
 }
 
-/** “改为打字”：打的字代替这段录音（首次保存时间不变），录音同一事务删掉。 */
+/** “改为打字”：打的字代替这段录音，存成新的一条（期限从存下时重新算），录音同一事务删掉。 */
 function ReplaceWithText({
   item,
   userId,
