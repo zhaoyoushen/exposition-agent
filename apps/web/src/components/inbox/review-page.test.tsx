@@ -2,6 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
+import { onCountsChanged } from "@/lib/counts-changed";
 
 /*
  * 核对文字页：提交 503，按编号查回执又读不懂（例如代理换成了别的页面）。
@@ -91,6 +92,21 @@ async function expectRetryOffered() {
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
+
+describe("首页数字和角标（EA-FIX-01）", () => {
+  it("提交成功：通知一次马上重新读取；没提交成功以前不通知", async () => {
+    const heard = vi.fn();
+    const stop = onCountsChanged(heard);
+    answer([unavailable(), { records: [] }], ["not_done"]);
+    const user = await editAndSubmit();
+    const again = await screen.findByRole("button", { name: "再提交一次" });
+    expect(heard).not.toHaveBeenCalled();
+    await user.click(again);
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/inbox"));
+    expect(heard.mock.calls).toEqual([["now"]]);
+    stop();
+  });
+});
 
 describe("提交 503，回执也读不懂", () => {
   it("不叫用户刷新；重新确认查到已处理 → 按提交成功离开", async () => {

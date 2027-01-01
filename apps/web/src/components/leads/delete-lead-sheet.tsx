@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { withoutRefresh } from "@/lib/failure-text";
 import { startDeleteTapGuard } from "@/lib/delete-tap-guard";
 import { ApiError, apiRequest } from "@/lib/api-client";
+import { countsChanged } from "@/lib/counts-changed";
 import {
   deleteUnclearReason,
   failureCause,
@@ -106,6 +107,7 @@ export function DeleteLeadSheet({
   /** 删除成功（或按成功处理）：按钮保持忙，离开这一页。 */
   function finish() {
     setPhase("done");
+    countsChanged("now");
     onDeleted();
   }
 

@@ -27,6 +27,7 @@ import type { DataFlow } from "@/content/data-use-notice";
 import type { SyncStatus } from "../ui/sync-pill";
 import { DeletionNotice } from "./deletion-notice";
 import { SyncPanel } from "./sync-panel";
+import { countsChanged } from "@/lib/counts-changed";
 import { queueApi } from "@/lib/local-queue/queue-api";
 import {
   countsOf,
@@ -193,6 +194,9 @@ function scheduleRetry(engine: SyncEngine): void {
   );
 }
 
+/** 一轮上传很长时，首页数字最多压这么久就读一次；要短于 `QUEUE_READ_GAP_MS`，两个等待才不会加起来。 */
+const COUNTS_HOLD_MS = 2_000;
+
 export function syncStatusOf(counts: QueueCounts, online: boolean): SyncStatus {
   const unuploadable = counts.rejected + counts.blocked;
   if (unuploadable > 0) return { kind: "failed", count: unuploadable };
@@ -258,9 +262,29 @@ export function DeviceQueueProvider({
   }, [session, onDataFlow]);
 
   // 订阅本机内容的变化（本页和别的标签页），读当前账号的内容和已删除清单。
+  // 顺便看有没有影响首页数字的变化（EA-FIX-01）：一条不在了（传上去了，在哪个标签页传的都算；删除也算，
+  // 多读一次无妨），或变成、不再是“需要重试”。在这里比较而不在渲染后比较：两次读取可能合成一次渲染，
+  // 中间那条很快传完的就看不见了。一轮上传还没结束时先不说，等传完一起说；一轮很长时最多压 2 秒。
   useEffect(() => {
     if (!ownerId) return;
     let active = true;
+    let before: Map<string, boolean> | null = null;
+    let changed = false;
+    let hold: number | undefined;
+    const tell = () => {
+      window.clearTimeout(hold);
+      hold = undefined;
+      changed = false;
+      countsChanged("queue");
+    };
+    const compare = (mine: LocalItem[]) => {
+      const now = new Map(mine.map((item) => [item.id, item.state === "transcribe_failed"]));
+      for (const [id, failed] of before ?? []) if (now.get(id) !== failed) changed = true;
+      before = now;
+      if (!changed) return;
+      if (!engine.uploading) tell();
+      else hold ??= window.setTimeout(tell, COUNTS_HOLD_MS);
+    };
     const load = async () => {
       try {
         const [mine, removed] = await Promise.all([listItems(ownerId), listDeleted(ownerId)]);
@@ -272,6 +296,7 @@ export function DeviceQueueProvider({
         setLimited(engine.waitingAfterLimit());
         setCounted(true);
         setReady(true);
+        compare(mine);
       } catch {
         if (!active) return;
         setCounted(false);
@@ -283,6 +308,7 @@ export function DeviceQueueProvider({
     const unsubscribe = subscribe(() => void load());
     return () => {
       active = false;
+      window.clearTimeout(hold);
       unsubscribe();
     };
   }, [ownerId, engine]);

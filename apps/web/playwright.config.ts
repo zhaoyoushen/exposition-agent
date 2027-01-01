@@ -33,6 +33,8 @@ export default defineConfig({
     "data-api-off.spec.ts",
     // EA-08 手机本地队列的替身测试由 playwright.ea08.config.ts 单独运行（两个手机项目）。
     "ea08-*.spec.ts",
+    // 生产构建的“放着不动不重复读”检查由 playwright.prod.config.ts 单独运行。
+    "prod-*.spec.ts",
     // EA-21 上手引导的替身测试由 playwright.onboarding.config.ts 单独运行（假麦克风、拒绝麦克风、WebKit）。
     "onboarding.spec.ts",
   ],

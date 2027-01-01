@@ -8,7 +8,7 @@ import { InboxIcon, MicIcon, PeopleIcon, PersonIcon } from "./nav-icons";
 import { useDeviceQueue } from "../device/device-queue";
 import { useMinuteClock } from "../device/sync-panel";
 import { isUnuploadable, stageOf } from "@/lib/local-queue/time";
-import { useShell } from "./shell-provider";
+import { useHomeNumbers } from "./use-home-numbers";
 
 type NavItem = { href: string; label: string; icon: ReactNode; badge?: boolean };
 
@@ -35,13 +35,9 @@ export function isActive(pathname: string, href: string): boolean {
  */
 export function BottomNav() {
   const pathname = usePathname();
-  const { pendingCount, current } = useShell();
   const queue = useDeviceQueue();
-  // 本机的转写失败也属于“需要重试”，算进角标（Designer 界面 6）。
-  const localRetry = queue.items.filter(
-    (item) => item.state === "transcribe_failed" && item.exhibitionId === current?.id,
-  ).length;
-  const badgeCount = (pendingCount ?? 0) + localRetry;
+  // 和首页“等你处理”同一个数；还没读到时不显示角标。
+  const badgeCount = useHomeNumbers()?.needsAction ?? 0;
   // 有内容 24 小时内删除时，别的标签页上“记录”带红点（17-04；被移除成员的内容不触发）。
   const now = useMinuteClock();
   const urgent = queue.items.some(

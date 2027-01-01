@@ -27,7 +27,7 @@ import { UnsavedCaptureHost } from "../record/unsaved-capture-host";
 import { Button } from "../ui/button";
 import { useOnForeground } from "@/lib/use-on-foreground";
 import { useAuth } from "../auth-provider";
-import { usePendingCount } from "./use-pending-count";
+import { useExhibitionCounts, type ExhibitionCounts } from "./use-exhibition-counts";
 import { useRetryRead } from "./use-retry-read";
 
 /** GET /api/v1/me 的响应（EA-02a）。外壳只用到身份和团队名，其余字段由各页面按需读取。 */
@@ -76,8 +76,11 @@ export type ShellState = {
   switchExhibition: (id: string) => Promise<boolean>;
   /** 新建或修改展会后更新外壳里的列表和当前展会，不必重新读取全部数据。 */
   upsertExhibition: (row: Exhibition) => void;
-  /** 服务器上的“等你处理”（`GET /me/pending` 的 needs_action，EA-07）；本机的转写失败另算。 */
-  pendingCount: number | null;
+  /**
+   * 当前展会在服务器上的三个数字；null：还没读到。页面用 `useHomeNumbers()`（加上了本机的“需要重试”），
+   * 不直接用它。
+   */
+  counts: ExhibitionCounts | null;
   /** 外壳数据来自手机上存的副本（离线打开）。 */
   offline: boolean;
   /**
@@ -542,14 +545,7 @@ function ShellStateProvider({
   }, [afterSignOut, signingOutRef]);
 
   const currentId = current?.id ?? null;
-  const loadPendingCount = useCallback(async () => {
-    if (!currentId) return null;
-    const body = (await apiRequest(`/me/pending?exhibition_id=${currentId}`)) as {
-      needs_action: number;
-    };
-    return body.needs_action;
-  }, [currentId]);
-  const pendingCount = usePendingCount(loadPendingCount);
+  const counts = useExhibitionCounts(currentId, offline);
 
   const base = useMemo<CaptureBase | null>(
     () =>
@@ -577,7 +573,7 @@ function ShellStateProvider({
       current,
       switchExhibition,
       upsertExhibition,
-      pendingCount,
+      counts,
       offline,
       senderName,
       noteSenderName: setSenderName,
@@ -596,7 +592,7 @@ function ShellStateProvider({
       current,
       switchExhibition,
       upsertExhibition,
-      pendingCount,
+      counts,
       offline,
       senderName,
       switcherOpen,
