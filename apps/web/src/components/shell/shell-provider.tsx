@@ -15,7 +15,7 @@ import type { DataFlow } from "@/content/data-use-notice";
 import { ApiError, apiRequest, resetMembership, SESSION_UNREACHABLE } from "@/lib/api-client";
 import { FAILURE_TEXT } from "@/lib/failure-text";
 import { forgetJoins } from "@/lib/join-in-flight";
-import { getMeta, setMeta, updateMeta } from "@/lib/local-queue/store";
+import { getMeta, updateMeta } from "@/lib/local-queue/store";
 import {
   customerOpen,
   forgetUnsaved,
@@ -432,6 +432,11 @@ function ShellStateProvider({
   const owesChoice = useRef(false);
   /** 补选时用户正在记，没有换；等用户用完再读一次。 */
   const choiceWaits = useRef(false);
+  /**
+   * 这一页最后读到或写进副本的当前展会。副本里已经不是它，说明别的标签页切换过，那才是最后选的：
+   * 这一页安静地重新读取时只更新资料，不能把自己旧的当前展会写回去（QA D-4）。
+   */
+  const copyCurrentId = useRef<string | null>(null);
 
   // 打开时没读到：自动再读，和回到前台一样是安静的，出错页不闪成“正在读取…”。
   const retry = useRetryRead(
@@ -509,6 +514,7 @@ function ShellStateProvider({
           ? candidates.find((item) => item.id === currentIdRef.current)
           : undefined;
         let choice = kept ? { id: kept.id as string | null, changed: false } : choose(lastId);
+        let keeps = Boolean(kept);
         choiceWaits.current = false;
         // 欠的那一次。读的时候用户可能已经自己换了展会（`switchExhibition` 会清掉），所以读完才看。
         if (kept && owesChoice.current) {
@@ -522,7 +528,10 @@ function ShellStateProvider({
           // 打的字点“存下来”时、名片拍完时才取当前展会，录音和没存进手机的也还在：这时换会记到别的展会去。
           choiceWaits.current =
             better && (pageInUse() || customerOpen() || getUnsaved().length > 0);
-          if (better && !choiceWaits.current) choice = today;
+          if (better && !choiceWaits.current) {
+            choice = today;
+            keeps = false;
+          }
         }
         owesChoice.current = choiceWaits.current;
         const chosen = candidates.find((item) => item.id === choice.id) ?? null;
@@ -541,12 +550,32 @@ function ShellStateProvider({
         setOffline(false);
         setStatus("ready");
         retry.done();
-        void setMeta<ShellSnapshot>(snapshotKey(userId), {
+        const fresh: ShellSnapshot = {
           me: meBody,
           exhibitions: candidates,
           // 等用户选的时候留着服务器记的那个：还没选就断网重开时，仍然能记（PO 2027-01-01）。
           currentId: chosen?.id ?? serverLastId,
-        }).catch(() => undefined);
+        };
+        void updateMeta<ShellSnapshot>(
+          snapshotKey(userId),
+          (saved) => {
+            if (!keeps || saved.currentId === copyCurrentId.current) {
+              copyCurrentId.current = fresh.currentId;
+              return fresh;
+            }
+            // 别的标签页切换过：留着它选的。它可能不在这次读到的清单里，资料也留着，不然打开后不能记。
+            const theirs = saved.exhibitions.filter(
+              (item) =>
+                item.id === saved.currentId && !candidates.some((row) => row.id === item.id),
+            );
+            return {
+              ...fresh,
+              exhibitions: [...candidates, ...theirs],
+              currentId: saved.currentId,
+            };
+          },
+          fresh,
+        ).catch(() => undefined);
       } catch (err) {
         if (stale()) return;
         if (quiet) {
@@ -569,6 +598,7 @@ function ShellStateProvider({
               cached.currentId;
             const chosen = cached.exhibitions.find((item) => item.id === id) ?? null;
             owesChoice.current = !chosen || !isInDates(chosen, now);
+            copyCurrentId.current = cached.currentId;
             setMe(cached.me);
             setExhibitions(cached.exhibitions);
             setCurrent(chosen);
@@ -653,6 +683,7 @@ function ShellStateProvider({
         // 手机上的副本也跟着改：下次打开时没有网络或登录还没恢复，就用它，不能回到切换前的展会（QA D-3）。
         // 展会可能不在副本的清单里（刚新建、从“加载更多”或客户链接来的），资料一起放进去，不然打开后没有
         // 当前展会，不能记。写不进去不影响切换。
+        copyCurrentId.current = row.id;
         void updateMeta<ShellSnapshot>(snapshotKey(userId), (saved) => ({
           ...saved,
           exhibitions: [...saved.exhibitions.filter((item) => item.id !== row.id), row],
@@ -669,14 +700,22 @@ function ShellStateProvider({
     [current, exhibitions, userId],
   );
 
-  const upsertExhibition = useCallback((row: Exhibition) => {
-    setExhibitions((old) =>
-      old.some((item) => item.id === row.id)
-        ? old.map((item) => (item.id === row.id ? row : item))
-        : [row, ...old],
-    );
-    setCurrent((old) => (old?.id === row.id ? row : old));
-  }, []);
+  const upsertExhibition = useCallback(
+    (row: Exhibition) => {
+      const replace = (old: Exhibition[]) => old.map((item) => (item.id === row.id ? row : item));
+      setExhibitions((old) =>
+        old.some((item) => item.id === row.id) ? replace(old) : [row, ...old],
+      );
+      setCurrent((old) => (old?.id === row.id ? row : old));
+      // 用副本打开时按日期选展会，所以在这里改的日期也要写进副本（架构师 2027-01-01）。只换已有的那一行，
+      // 不动当前展会；新建的由随后的切换放进去。写不进去不影响保存。
+      void updateMeta<ShellSnapshot>(snapshotKey(userId), (saved) => ({
+        ...saved,
+        exhibitions: replace(saved.exhibitions),
+      })).catch(() => undefined);
+    },
+    [userId],
+  );
 
   const signOut = useCallback(async () => {
     signingOutRef.current = true;

@@ -3,7 +3,7 @@ import { act, cleanup, render, renderHook, screen } from "@testing-library/react
 import { useEffect, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
-import { exhibitionToday } from "@/lib/exhibition-context";
+import { exhibitionToday, type Exhibition } from "@/lib/exhibition-context";
 import { deleteMeta, getMeta, setMeta } from "@/lib/local-queue/store";
 import {
   discardUnsaved,
@@ -99,11 +99,22 @@ let mounts = 0;
 let tapReload = () => {};
 /** 切换当前展会。 */
 let switchTo: (id: string) => Promise<boolean> = async () => false;
+/** 在展会设置里保存。 */
+let saveSettings: (row: Exhibition) => void = () => undefined;
 const use = { active: false, set: (value: boolean) => void value };
 
 function Page() {
-  const { status, current, offline, email, refused, goLogin, reload, switchExhibition } =
-    useShell();
+  const {
+    status,
+    current,
+    offline,
+    email,
+    refused,
+    goLogin,
+    reload,
+    switchExhibition,
+    upsertExhibition,
+  } = useShell();
   const active = useSyncExternalStore(
     (listener) => {
       use.set = (value) => {
@@ -117,6 +128,7 @@ function Page() {
   useKeepPage(active);
   useEffect(() => void (tapReload = reload), [reload]);
   useEffect(() => void (switchTo = switchExhibition), [switchExhibition]);
+  useEffect(() => void (saveSettings = upsertExhibition), [upsertExhibition]);
   useEffect(() => void (mounts += 1), []);
   return (
     <button onClick={goLogin}>
@@ -319,6 +331,76 @@ describe("切换展会以后关掉，再打开", () => {
     await recover();
     expect(shown()).toBe("ready 秋季展 user-1@example.test");
     expect(savesInto()).toBe(AUTUMN.id);
+  });
+
+  /** 开着旧的那一页（春季展）时，另一个标签页切换了展会：改了服务器和副本，这一页不知道。 */
+  async function otherTabSwitches(row: ReturnType<typeof fair>) {
+    const key = shellSnapshotKey(USER);
+    const saved = (await getMeta<{ exhibitions: unknown[] }>(key))!;
+    await setMeta(key, {
+      ...saved,
+      exhibitions: [...saved.exhibitions.filter((item) => item !== row), row],
+      currentId: row.id,
+    });
+    last = row.id;
+  }
+
+  it.each([
+    ["换新的很慢", UNREACHABLE, AUTUMN],
+    ["没有网络", OFFLINE, AUTUMN],
+    ["换新的很慢，切到的不在第一页里", UNREACHABLE, PARIS],
+  ])("两个标签页，旧的那页回到前台：副本里仍是另一页切换后的（%s）", async (_how, down, row) => {
+    await open(signedInAs(USER));
+    await pass(100);
+    await otherTabSwitches(row);
+    await foreground();
+    await pass(100);
+    await foreground(); // 来回几次也一样
+    await pass(100);
+    expect(shown()).toMatch(/^ready 春季展/); // 旧的那页自己不换
+    cleanup();
+    failure = down;
+    await open({ localUserId: USER });
+    expect(savesInto()).toBe(row.id);
+    failure = null;
+    await become(signedInAs(USER, "t2"));
+    await pass(6_000);
+    await foreground();
+    expect(savesInto()).toBe(row.id);
+  });
+
+  it("两个标签页：旧的那页回到前台，展会资料照样更新；它自己切换以后以它为准", async () => {
+    let autumn: unknown = AUTUMN;
+    const before = api.getMockImplementation()!;
+    api.mockImplementation(async (path, options) =>
+      path.startsWith("/exhibitions?")
+        ? { items: [SPRING, autumn], next_offset: null }
+        : before(path, options),
+    );
+    await open(signedInAs(USER));
+    await pass(100);
+    await otherTabSwitches(AUTUMN);
+    autumn = { ...AUTUMN, end_date: "2026-01-09" };
+    await foreground();
+    await pass(100);
+    const key = shellSnapshotKey(USER);
+    expect(await getMeta(key)).toMatchObject({
+      exhibitions: [SPRING, autumn],
+      currentId: AUTUMN.id,
+    });
+    await act(async () => void expect(await switchTo(PARIS.id)).toBe(true));
+    await foreground();
+    await pass(100);
+    expect(await getMeta(key)).toMatchObject({ currentId: PARIS.id });
+  });
+
+  it("第一次没写进手机：回到前台时补上副本", async () => {
+    await open(signedInAs(USER));
+    await pass(100);
+    await deleteMeta([shellSnapshotKey(USER)]);
+    await foreground();
+    await pass(100);
+    expect(await getMeta(shellSnapshotKey(USER))).toMatchObject({ currentId: SPRING.id });
   });
 
   it("切到不在第一页里的展会：副本里也有它的资料", async () => {
@@ -531,6 +613,44 @@ describe("用副本打开，最后选的展会今天不在展期内", () => {
     });
   });
 
+  it.each(OPENS)(
+    "%s：在展会设置里延长了展期，第二天另一个展会开始，仍用延长的那个",
+    async (_how, down, state) => {
+      // 相当于昨天：副本里的日期还是改之前的。
+      await copyOf([ENDED, TODAY], ENDED.id);
+      const extended = { ...ENDED, end_date: TODAY.end_date };
+      online = [ENDED, TODAY];
+      await open(signedInAs(USER));
+      await act(async () => void (await switchTo(ENDED.id)));
+      await act(async () => saveSettings(extended as Exhibition));
+      await pass(100);
+      cleanup();
+      failure = down;
+      await open(state);
+      expect(shown()).toBe("ready 昨天结束的展 副本 user-1@example.test");
+      await recover([extended, TODAY]);
+      expect(savesInto()).toBe(ENDED.id);
+    },
+  );
+
+  it("改展会设置：只改副本里已有的那一行；没有副本时不新建", async () => {
+    online = [ENDED];
+    await open(signedInAs(USER));
+    await pass(100);
+    await act(async () => saveSettings({ ...ENDED, name: "改了名" } as Exhibition));
+    await act(async () => saveSettings(TODAY as Exhibition));
+    await pass(100);
+    const key = shellSnapshotKey(USER);
+    expect(await getMeta(key)).toMatchObject({
+      exhibitions: [{ ...ENDED, name: "改了名" }],
+      currentId: ENDED.id,
+    });
+    await deleteMeta([key]);
+    await act(async () => saveSettings(ENDED as Exhibition));
+    await pass(100);
+    expect(await getMeta(key)).toBeFalsy();
+  });
+
   /** 副本里没有今天的展会，用本机账号打开。 */
   async function openLackingToday() {
     await copyOf([ENDED, SOON], ENDED.id);
@@ -538,6 +658,18 @@ describe("用副本打开，最后选的展会今天不在展期内", () => {
     await open({ localUserId: USER });
   }
   const ONLINE = [ENDED, TODAY, SOON];
+
+  it("用副本打开时按展期选了今天的：登录恢复后副本也记住它，后来又多了一个也不退回昨天的", async () => {
+    await copyOf([ENDED, TODAY], ENDED.id);
+    failure = UNREACHABLE;
+    await open({ localUserId: USER });
+    await recover([ENDED, TODAY, ALSO_TODAY]);
+    expect(savesInto()).toBe(TODAY.id);
+    cleanup();
+    failure = UNREACHABLE;
+    await open({ localUserId: USER });
+    expect(savesInto()).toBe(TODAY.id);
+  });
 
   it("恢复后第一次读失败、第二次读到：仍然换一次", async () => {
     await openLackingToday();

@@ -623,12 +623,17 @@ export async function setMeta<T>(key: string, value: T): Promise<void> {
 
 /**
  * 改已经存着的一份：同一个事务里读出来、改、写回去。分成两次的话，中间别处写的会被旧的盖掉。
- * 没有存着的就什么都不做：退出登录会删掉它，晚到的结果不能再写回去。
+ * 没有存着的就什么都不做：退出登录会删掉它，晚到的结果不能再写回去。要在没有时新存一份，给 `missing`。
  */
-export async function updateMeta<T>(key: string, change: (value: T) => T): Promise<void> {
+export async function updateMeta<T>(
+  key: string,
+  change: (value: T) => T,
+  missing?: T,
+): Promise<void> {
   await transaction(["meta"], "readwrite", async (tx) => {
     const meta = tx.objectStore("meta");
     const row = (await requestResult(meta.get(key))) as { key: string; value: T } | undefined;
-    if (row) meta.put({ key, value: change(row.value) });
+    const value = row ? change(row.value) : missing;
+    if (value !== undefined) meta.put({ key, value });
   });
 }

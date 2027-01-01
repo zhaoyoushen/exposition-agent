@@ -54,7 +54,7 @@ vi.mock("../shell/app-page", () => ({
   BackBar: () => null,
 }));
 
-const { NewExhibition } = await import("./exhibition-editor");
+const { EditExhibition, NewExhibition } = await import("./exhibition-editor");
 const { ApiError } = await import("@/lib/api-client");
 
 function on(key: string, ...items: Handler[]) {
@@ -72,6 +72,7 @@ beforeEach(() => {
   handlers = {};
   router.push.mockClear();
   shell.switchExhibition.mockClear();
+  shell.upsertExhibition.mockClear();
 });
 afterEach(cleanup);
 
@@ -172,5 +173,66 @@ describe("新建展会", () => {
     await userEvent.click(screen.getByRole("button", { name: "创建展会" }));
     expect(await screen.findByText("这个提交标识已用于另一个操作。")).toBeTruthy();
     expect(calls.some((c) => c.path === "/sync/receipts")).toBe(false);
+  });
+});
+
+/*
+ * 外壳收到 `upsertExhibition` 就会把日期写进手机上的副本，断网打开时按它选展会。没有确认存到服务器的
+ * 日期不能交出去（QA 2027-01-01）。
+ */
+describe("展会设置：确认存下了才交给外壳", () => {
+  const ID = "e1a0c0de-0000-4000-8000-000000000011";
+  const OLD = {
+    id: ID,
+    name: "柏林甲展",
+    timezone: "Europe/Berlin",
+    start_date: "2026-09-08",
+    end_date: "2026-09-10",
+    default_owner_name: null,
+    can_edit: true,
+  };
+  const EXTENDED = { ...OLD, end_date: "2026-09-12" };
+  const SAVE = "PATCH /exhibitions/:id";
+  async function extend() {
+    on("GET /exhibitions/:id", () => OLD);
+    render(<EditExhibition exhibitionId={ID} />);
+    fireEvent.input(await screen.findByLabelText("结束日期"), {
+      target: { value: EXTENDED.end_date },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
+  }
+
+  it("保存成功：交出服务器回的那一份", async () => {
+    on(SAVE, () => EXTENDED);
+    await extend();
+    expect(await screen.findByText("展会设置已保存。")).toBeTruthy();
+    expect(shell.upsertExhibition.mock.calls).toEqual([[EXTENDED]]);
+  });
+
+  it("服务器拒绝：不交", async () => {
+    on(SAVE, fail(409, "这个提交标识已用于另一个操作。"));
+    await extend();
+    expect(await screen.findByText("这个提交标识已用于另一个操作。")).toBeTruthy();
+    expect(shell.upsertExhibition).not.toHaveBeenCalled();
+  });
+
+  it("没有回应，查到没有处理：不交", async () => {
+    on(SAVE, fail(0));
+    on("POST /sync/receipts", () => ({ accepted: [] }));
+    await extend();
+    expect(await screen.findByText(/没保存成功，请再试一次/)).toBeTruthy();
+    expect(shell.upsertExhibition).not.toHaveBeenCalled();
+  });
+
+  it("没有回应，也确认不了：不交；重新确认查到已处理，才交重新读到的那一份", async () => {
+    on(SAVE, fail(0));
+    on("POST /sync/receipts", fail(0), (call) => ({ accepted: call.body?.client_ids }));
+    await extend();
+    const again = await screen.findByRole("button", { name: "重新确认" });
+    expect(shell.upsertExhibition).not.toHaveBeenCalled();
+    on("GET /exhibitions/:id", () => EXTENDED);
+    await userEvent.click(again);
+    expect(await screen.findByText("展会设置已保存。")).toBeTruthy();
+    expect(shell.upsertExhibition.mock.calls).toEqual([[EXTENDED]]);
   });
 });
