@@ -40,7 +40,7 @@
 
 数据库不回应时不会一直等（EA-CLOUD-07）：每一步都有上限（见 ``begin_step``），超过就停下，写明停在
 哪一步、改了没有，退出码 1。提交之前超时或按 Ctrl+C，事务不会提交，什么都没改；正好在等提交的结果时
-停下，结果不确定，会照实说。两种情况都可以原样再运行一次。
+停下，结果不确定，会照实说。两种情况都可以原样再运行一次；数据库可能还留着这次的锁时，提示里写明先等几秒。
 
 失败语义和退出码：0 成功（预览完成、删除并核对通过、单独核对通过）；1 没有做完或核对没有通过
 （例如连不上、数据库超时、按了 Ctrl+C、密码或密钥不被接受、账号那一步失败，重跑即可）；2 参数或
@@ -121,9 +121,10 @@ DIRECT_DATABASE_HOST = re.compile(r"db\.([a-z0-9]+)\.supabase\.co")
 POOLER_HOST = re.compile(r"(?:[a-z0-9-]+\.)+pooler\.supabase\.com")
 POOLER_USER = re.compile(r"[^.]+\.([a-z0-9]+)")
 EMAIL_PATTERN = re.compile(r"^[^\s@,;*%?]+@[^\s@,;*%?]+$")
-HTTP_TIMEOUT_SECONDS = 30.0
+HTTP_TIMEOUT_SECONDS = 30.0  #: 一个认证请求从发出到收完回答的总时限
 
-#: 数据库每一步的上限（秒）。没有总时长的上限：每次回应都晚 2 秒、但能用的连接，删完一个人要两分多钟。
+#: 数据库每一步的上限（秒）。没有总时长的上限：每次回应都晚 2 秒、但能用的连接，删完一个人要
+#: 两分多钟。
 #: 建立一条连接；连接串里的 ``connect_timeout`` 可以改，见 ``connect_limit``。比 API 的 5 秒宽：
 #: 建连要来回好几次（TLS 协商、登录），每次回应都晚 2 秒时 5 秒不够。
 CONNECT_SECONDS = 15
@@ -427,8 +428,10 @@ class AuthAdmin:
     async def identity_of(self, user_id: UUID) -> AuthIdentity | None:
         """这个编号在认证服务里的邮箱和建立时间；认证服务没有这个编号时返回 None。"""
         try:
-            response = await self.client.get(self.base + str(user_id), headers=self.headers)
-        except httpx.HTTPError as error:
+            # httpx 的超时只管“多久没收到数据”；对方一点一点地回答时永远不触发，所以再加总时限。
+            async with asyncio.timeout(HTTP_TIMEOUT_SECONDS):
+                response = await self.client.get(self.base + str(user_id), headers=self.headers)
+        except (httpx.HTTPError, TimeoutError) as error:
             raise Incomplete(f"连不上认证服务（{type(error).__name__}），什么都没改。") from None
         if response.status_code == 404:
             return None
@@ -452,13 +455,14 @@ class AuthAdmin:
             "如果他在这之前又打开过应用，会要求输入他新团队的名字。"
         )
         try:
-            response = await self.client.request(
-                "DELETE",
-                self.base + str(user_id),
-                headers=self.headers,
-                json={"should_soft_delete": True},
-            )
-        except httpx.HTTPError as error:
+            async with asyncio.timeout(HTTP_TIMEOUT_SECONDS):
+                response = await self.client.request(
+                    "DELETE",
+                    self.base + str(user_id),
+                    headers=self.headers,
+                    json={"should_soft_delete": True},
+                )
+        except (httpx.HTTPError, TimeoutError) as error:
             raise Incomplete(
                 f"没有收到软删除账号的结果（{type(error).__name__}），不确定做没做。{retry}"
             ) from None
@@ -531,6 +535,21 @@ class Progress:
 
     note: str = "什么都没改。"
     step: str = ""
+    seconds: float = 0  #: 这一步里一条语句在服务器上的上限
+    locking: bool = False  #: 正在数据库事务里，可能已经拿到团队的锁
+
+    def rerun(self, *, statement_over: bool) -> str:
+        """怎么重跑。断网时数据库不知道脚本已经停下，旧会话会留着锁，所以写明先等几秒。
+
+        ``statement_over``：服务器上那条语句已经到过上限，只剩“事务空闲”那段时间；否则
+        （Ctrl+C、连接断了）语句可能还在执行，要把它的上限也算进去。
+        """
+        if not self.locking:
+            return "原样再运行一次是安全的。"
+        seconds = IDLE_TRANSACTION_SECONDS + (0 if statement_over else self.seconds)
+        return (
+            f"请等 {round(seconds)} 秒再原样运行一次：数据库可能还留着这次的锁，到时间会自己放开。"
+        )
 
 
 async def begin_step(
@@ -547,6 +566,7 @@ async def begin_step(
     """
     progress.step = step
     seconds = STATEMENT_SECONDS if seconds is None else seconds
+    progress.seconds = seconds
     connection = await (await session.connection()).get_raw_connection()
     connection.driver_connection.answer_seconds = seconds + CLIENT_MARGIN_SECONDS
     await session.execute(
@@ -739,6 +759,7 @@ async def run_database_part(
     async with AsyncSession(engine) as session:  # 没有走到 commit 就离开时自动回滚
         await begin_step(session, progress, CONNECT_STEP)
         await preflight(session)
+        progress.locking = True
         plan = await read_plan(session, user_id, progress, lock=True)
         if plan.action == "refuse":
             raise refuse_sole_admin(plan)
@@ -789,16 +810,16 @@ async def run_database_part(
             )
             setattr(done, attribute, result.rowcount)
         progress.step = "提交"
-        progress.note = (
-            "正在等数据库提交的结果，不确定数据库部分做没做；登录账号还没删。原样再运行一次会补完。"
-        )
+        progress.note = "正在等数据库提交的结果，不确定数据库部分做没做；登录账号还没删。"
         try:
             await session.commit()
         except Exception as error:  # noqa: BLE001 - 不论哪种错误，结果都不确定
             raise Incomplete(
                 f"没有收到数据库提交的结果（{describe(error)}），不确定数据库部分做没做；"
-                "登录账号还没删。原样再运行一次，脚本会按现在的状态核对并补完。"
+                f"登录账号还没删。{progress.rerun(statement_over=True)}"
+                "脚本会按现在的状态核对并补完；想先看做没做，用 --verify。"
             ) from None
+        progress.locking = False
         progress.note = "数据库部分已经提交；原样再运行一次会补完剩下的步骤。"
     return done
 
@@ -1088,13 +1109,22 @@ def timed_out(error: BaseException) -> bool:
     )
 
 
+async def wake_regularly() -> None:
+    """让事件循环每 0.2 秒醒一次。Windows 的 ``select`` 不会被 Ctrl+C 打断，没有这个任务时，
+    等认证服务回答期间按 Ctrl+C 要等到回答或超时才生效。"""
+    while True:
+        await asyncio.sleep(0.2)
+
+
 async def run(request: Request, config: Config, progress: Progress) -> int:
+    waker = asyncio.create_task(wake_regularly())
     engine = engine_for(config)
     outbound = OutboundHttp()
     try:
         async with outbound.async_client(Purpose.AUTH, timeout=HTTP_TIMEOUT_SECONDS) as client:
             return await run_with(request, engine, AuthAdmin(client, config), progress)
     finally:
+        waker.cancel()
         await engine.dispose()
 
 
@@ -1175,17 +1205,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"没有做完：{error}", file=sys.stderr)
         return EXIT_INCOMPLETE
     except KeyboardInterrupt:
-        print(f"已中断（Ctrl+C）。{progress.note}原样再运行一次是安全的。", file=sys.stderr)
+        rerun = progress.rerun(statement_over=False)
+        print(f"已中断（Ctrl+C）。{progress.note}{rerun}", file=sys.stderr)
         return EXIT_INCOMPLETE
     except Exception as error:  # noqa: BLE001 - 不打印调用栈和原文：可能带连接串或密码的片段
         if timed_out(error):
             print(
                 f"超时：数据库没有在上限内完成“{progress.step}”（{describe(error)}）。"
-                f"{progress.note}原样再运行一次是安全的。",
+                f"{progress.note}{progress.rerun(statement_over=True)}",
                 file=sys.stderr,
             )
             return EXIT_INCOMPLETE
-        print(f"出错（{describe(error)}）。{progress.note}", file=sys.stderr)
+        rerun = progress.rerun(statement_over=False) if progress.locking else ""
+        print(f"出错（{describe(error)}）。{progress.note}{rerun}", file=sys.stderr)
         return EXIT_INCOMPLETE
 
 

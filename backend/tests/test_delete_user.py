@@ -22,6 +22,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import select
 import signal
 import socket
@@ -391,7 +392,7 @@ def test_database_that_never_answers_the_connection_is_reported(monkeypatch, cap
     assert code == delete_user.EXIT_INCOMPLETE and waited < 5
     output = capsys.readouterr()
     assert "超时" in output.err and "连接数据库" in output.err
-    assert "什么都没改" in output.err and "原样再运行一次" in output.err
+    assert "什么都没改" in output.err and "原样再运行一次" in output.err  # 没拿过锁，不用等
     assert not [mark for mark in LEAK_MARKS if mark in output.err] and output.out == ""
 
 
@@ -419,6 +420,48 @@ def test_ctrl_c_at_the_prompt_stops_at_once():
     finally:
         process.kill()
         process.communicate()
+
+
+class Trickle(BaseHTTPRequestHandler):
+    """认证服务一点一点地回答：每 0.1 秒一个字节，读超时永远不触发（QA EA-QA-50 E）。"""
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "1000")
+        self.end_headers()
+        try:
+            for _ in range(200):
+                self.wfile.write(b" ")
+                time.sleep(0.1)
+        except OSError:
+            pass  # 脚本放弃了
+
+    do_GET = do_DELETE = answer
+
+
+@pytest.mark.parametrize(
+    ("method", "text"), [("identity_of", "什么都没改"), ("soft_delete", "不确定做没做")]
+)
+def test_auth_answer_that_trickles_in_is_cut_off_at_the_deadline(method, text, monkeypatch):
+    """每个认证请求有总时限，不只是“多久没收到数据”。查询超时什么都没改，删除超时不确定。"""
+    monkeypatch.setattr(delete_user, "HTTP_TIMEOUT_SECONDS", 1)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Trickle)
+    server.daemon_threads = True
+    address = f"http://127.0.0.1:{server.server_port}"
+    config = delete_user.Config(make_url(LOOPBACK_DSN), address, "x.y.z")
+
+    async def ask():
+        client = delete_user.OutboundHttp().async_client(delete_user.Purpose.AUTH, timeout=1)
+        async with client:
+            await getattr(delete_user.AuthAdmin(client, config), method)(UUID(USER))
+
+    started = time.monotonic()
+    with serving(server), pytest.raises(delete_user.Incomplete, match=text):
+        delete_user.asyncio.run(ask())
+    assert 1 <= time.monotonic() - started < 10
 
 
 def test_names_are_shown_on_one_line_and_the_escape_is_reversible():
@@ -1512,7 +1555,7 @@ def test_lost_commit_reply_is_reported_as_uncertain_and_rerun_completes(env, how
         lost = env.run(a3, "--execute", stdin=a3["email"] + "\n", MIGRATION_DATABASE_URL=through)
     assert proxy.lost == 1
     assert lost.returncode == delete_user.EXIT_INCOMPLETE, lost.stdout + lost.stderr
-    assert "不确定数据库部分做没做" in lost.stderr and "原样再运行一次" in lost.stderr
+    assert "不确定数据库部分做没做" in lost.stderr and "等 10 秒再原样运行一次" in lost.stderr
     assert "回滚" not in lost.stderr and "什么都没改" not in lost.stderr
     # 账号还没删；数据库部分做没做，核对的输出写得出来。
     member = env.one("SELECT removed_at FROM app.team_members WHERE user_id = %s", a3["id"])
@@ -1597,7 +1640,7 @@ def assert_timed_out(result, step: str) -> None:
     output = result.stdout + result.stderr
     assert result.returncode == delete_user.EXIT_INCOMPLETE, output
     assert result.stderr.startswith("超时：") and step in result.stderr, output
-    assert "什么都没改" in result.stderr and "原样再运行一次" in result.stderr, output
+    assert "什么都没改" in result.stderr and "运行一次" in result.stderr, output
     assert "数据库部分已提交" not in output and "Traceback" not in output, output
 
 
@@ -1772,6 +1815,7 @@ def test_ctrl_c_during_the_transaction_changes_nothing(env, tmp_path):
             output = result.stdout + result.stderr
             assert result.returncode == delete_user.EXIT_INCOMPLETE, output
             assert result.stderr.startswith("已中断") and "什么都没改" in result.stderr, output
+            assert "等 30 秒再原样运行一次" in result.stderr, output  # 语句 20 秒 + 空闲 10 秒
             assert "Traceback" not in output and "数据库部分已提交" not in output
             if not frozen:  # 服务器上的语句也被取消了：团队的锁已经放开
                 holder.execute(
@@ -1860,16 +1904,25 @@ def relay(env: Env, delay: float = 0):
 
 
 @integration
-def test_rerun_succeeds_at_once_although_the_old_session_still_holds_the_locks(env):
-    """删到一半网络断了、脚本被强行结束，数据库不知道：旧会话还拿着锁，马上重跑也要成功。
+@pytest.mark.parametrize("how", ["killed", "timed-out"])
+def test_rerun_succeeds_although_the_old_session_was_left_holding_the_locks(env, how):
+    """删到一半网络断了，数据库不知道：旧会话还拿着锁。用真正的上限，重跑要成功。
 
-    用真正的上限：旧会话空闲 10 秒后由数据库断开，比重跑时等锁的 15 秒短。
+    - ``killed``：脚本被强行结束，马上重跑。旧会话空闲 10 秒后由数据库断开，比等锁的 15 秒短；
+    - ``timed-out``：脚本自己超时，提示里写明等几秒；等过这么久，旧会话已经不在，重跑成功。
     """
     a1, a3 = env.world.a1, env.world.a3
     seed_member_data(env, a3, a1)
     before = env.snapshot()
     typed = a3["email"] + "\n"
     row = "SELECT 1 FROM app.profiles WHERE user_id = %s FOR UPDATE"
+
+    def old_sessions() -> int:
+        return env.one(
+            "SELECT count(*) AS n FROM pg_stat_activity "
+            "WHERE state = 'idle in transaction' AND query LIKE 'DELETE FROM app.profiles%%'"
+        )["n"]
+
     with relay(env) as (server, address):
         with holding(env, row, a3["id"]):
             process = env.start(a3, "--execute", MIGRATION_DATABASE_URL=address)
@@ -1877,20 +1930,26 @@ def test_rerun_succeeds_at_once_although_the_old_session_still_holds_the_locks(e
             process.stdin.flush()
             wait_for_lock(env, process, "DELETE FROM app.profiles%")
             server.frozen.set()
-            process.kill()
-            process.communicate()
-        time.sleep(0.5)
-        old = env.one(
-            "SELECT count(*) AS n FROM pg_stat_activity "
-            "WHERE state = 'idle in transaction' AND query LIKE 'DELETE FROM app.profiles%%'"
-        )
-        assert old["n"] == 1, "没有造出留着锁的旧会话"
-        assert env.snapshot() == before
+            if how == "killed":
+                process.kill()
+                process.communicate()
+        if how == "killed":
+            time.sleep(0.5)
+            assert old_sessions() == 1, "没有造出留着锁的旧会话"
+            assert env.snapshot() == before
+        else:
+            result = env.finish(process)
+            assert_timed_out(result, "删除个人资料")
+            stated = re.search(r"等 (\d+) 秒再原样运行一次", result.stderr)
+            assert stated, result.stderr
+            time.sleep(int(stated[1]))
+            assert old_sessions() == 0
+            assert env.snapshot() == before
         started = time.monotonic()
         again = env.run(a3, "--execute", stdin=typed)
         waited = time.monotonic() - started
     assert again.returncode == 0, again.stdout + again.stderr
-    assert waited > 5, "重跑没有等过旧会话的锁"
+    assert how == "timed-out" or waited > 5, "重跑没有等过旧会话的锁"
     assert_deleted(env, a3)
 
 
