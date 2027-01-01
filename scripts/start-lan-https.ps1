@@ -230,13 +230,21 @@ try {
 
     if ($Down) {
         # 不传 -v：保留 caddy_lan_data，手机已安装的根证书继续有效。
-        & docker @composeArgs --profile tunnel down
-        if ($LASTEXITCODE -ne 0) { throw 'Compose down failed.' }
+        $composeDown = $true
+        if ($DeviceTest -and -not (Test-Path -LiteralPath '.tools/compose.env')) {
+            # 第一次启动在写 compose.env 之前就失败：这个目录还没有启动过容器，只剩数据库要停。
+            Write-Host 'No app containers were started from this directory; stopping only the database.'
+        } else {
+            & docker @composeArgs --profile tunnel down
+            $composeDown = $LASTEXITCODE -eq 0
+        }
         if ($DeviceTest) {
+            # 容器没停成也要停数据库，最后再报错。
             . (Join-Path $PSScriptRoot 'use-local-node.ps1')
             & $Python scripts/device_stack.py stop
-            if ($LASTEXITCODE -ne 0) { throw 'Stopping the device-test Supabase failed.' }
+            if ($LASTEXITCODE -ne 0) { throw 'Stopping the device-test database failed. Run: npx supabase stop --project-id exhibition-leads-phone' }
         }
+        if (-not $composeDown) { throw 'Compose down failed.' }
         return
     }
 
@@ -244,6 +252,10 @@ try {
         # 叠加文件只换 api 的启动命令和挂载；-Down 不需要它。
         $env:DEVICE_TEST_AUDIO_DIR = Resolve-DeviceTestAudioDir
         $composeArgs += @('-f', 'deploy/compose.device-test.yaml')
+    } else {
+        # 真机测试的目录漏写 -DeviceTest 时，会改到日常开发的数据库：在启动任何东西之前拒绝。
+        & $Python scripts/device_stack.py refuse-default
+        if ($LASTEXITCODE -ne 0) { throw 'Refusing to use the default local stack from this directory (reason above).' }
     }
 
     & docker info --format '{{.ServerVersion}}' *> $null
@@ -274,7 +286,7 @@ try {
     if ($Tunnel) { $profileArgs = @('--profile', 'tunnel') }
     & docker @composeArgs @profileArgs up -d --build --wait
     if ($LASTEXITCODE -ne 0) {
-        throw "LAN compose startup failed. Check container logs and that ${LanIp}:8443/8081 are free. Partly started containers may remain: run this script with -Down first, then retry."
+        throw "LAN compose startup failed. Check container logs and that ${LanIp}:8443/8081 are free. Partly started containers may remain: run this script with $(if ($DeviceTest) { '-DeviceTest ' })-Down first, then retry."
     }
 
     # 导出公开根证书（不导出私钥），并打印 SHA-256 指纹供手机上核对。

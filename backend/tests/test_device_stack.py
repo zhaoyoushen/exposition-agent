@@ -5,6 +5,7 @@ import tomllib
 from pathlib import Path
 
 import device_stack
+import local_stack
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -126,3 +127,77 @@ def test_the_command_line_reports_a_refusal_in_one_line(stack, monkeypatch, caps
     assert device_stack.main(["prepare"]) == 2
     output = capsys.readouterr()
     assert output.out == "" and len(output.err.splitlines()) == 1
+
+
+# ---- 反方向：真机测试的目录不能用默认的开发栈（QA EA-QA-94 第 1 条） ----
+
+
+@pytest.fixture
+def directory(tmp_path, monkeypatch):
+    (tmp_path / "backend").mkdir()
+    monkeypatch.setattr(local_stack, "ROOT", tmp_path)
+    monkeypatch.setattr(local_stack, "DEVICE_WORKDIR", tmp_path / ".tools/supabase-device")
+    monkeypatch.delenv("SUPABASE_WORKDIR", raising=False)
+    return tmp_path
+
+
+def mark(directory: Path, how: str) -> None:
+    if how == "workdir":
+        (directory / ".tools/supabase-device").mkdir(parents=True)
+    else:
+        url = f"postgresql://u:hidden-password@127.0.0.1:{device_stack.DB_PORT}/postgres"
+        (directory / "backend/.env").write_text(f'{how}="{url}"\n', "utf-8")
+
+
+@pytest.mark.parametrize("how", ["workdir", "DATABASE_URL", "MIGRATION_DATABASE_URL"])
+def test_default_stack_is_refused_before_any_command_runs(directory, monkeypatch, capsys, how):
+    mark(directory, how)
+    monkeypatch.setattr(local_stack.subprocess, "run", lambda *a, **k: pytest.fail("CLI was run"))
+    monkeypatch.setattr(local_stack, "supabase_cli", lambda: "supabase")
+    # configure-local.py、reset-app-schema.py 第一步都是 supabase_status()。
+    with pytest.raises(local_stack.CleanupRefused, match="set up for the device test"):
+        local_stack.supabase_status()
+    assert device_stack.main(["refuse-default"]) == 2
+    assert "hidden-password" not in capsys.readouterr().err
+
+
+def test_the_device_stack_itself_can_still_be_read(directory, monkeypatch):
+    mark(directory, "workdir")
+    monkeypatch.setattr(local_stack, "supabase_cli", lambda: "supabase")
+
+    class Stopped:
+        returncode, stdout, stderr = 1, "", "not running"
+
+    monkeypatch.setattr(local_stack.subprocess, "run", lambda *a, **k: Stopped)
+    with pytest.raises(RuntimeError, match="supabase status failed"):
+        local_stack.supabase_status(directory / ".tools/supabase-device")
+    monkeypatch.setenv("SUPABASE_WORKDIR", ".tools/supabase-device")
+    with pytest.raises(RuntimeError, match="supabase status failed"):
+        local_stack.supabase_status()
+
+
+@pytest.mark.parametrize("port", ["54322", "bad"])
+def test_a_normal_directory_is_not_refused(directory, port):
+    assert device_stack.main(["refuse-default"]) == 0
+    (directory / "backend/.env").write_text(f'DATABASE_URL="postgresql://127.0.0.1:{port}/x"\n')
+    assert device_stack.main(["refuse-default"]) == 0
+
+
+def test_every_start_script_checks_before_it_starts_anything():
+    first_action = {
+        "start-infra.ps1": "docker info",
+        "start-compose.ps1": "'start-infra.ps1'",
+        "start-lan-https.ps1": "& docker info",
+    }
+    for name, action in first_action.items():
+        text = (ROOT / "scripts" / name).read_text(encoding="utf-8-sig")
+        assert 0 < text.index("refuse-default") < text.index(action), name
+
+
+def test_images_have_their_own_tags():
+    text = (ROOT / "deploy/compose.device-test.yaml").read_text(encoding="utf-8")
+    images = [line.split()[1] for line in text.splitlines() if line.strip().startswith("image:")]
+    assert sorted(images) == [
+        "exhibition-leads-api:device-test",
+        "exhibition-leads-web:device-test",
+    ]

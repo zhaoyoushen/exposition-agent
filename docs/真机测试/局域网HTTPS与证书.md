@@ -145,7 +145,7 @@ $env:DEVICE_TEST_AUDIO_DIR = 'C:\ea-device-audio'      # 绝对路径，必须�
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -LanIp 192.168.x.x -DeviceTest
 ```
 
-**留底目录不能放在会自动同步到云端的文件夹里**（OneDrive、iCloud、百度网盘等，Windows 的“文档”和“桌面”也可能在同步），否则录音会传出去。
+**留底目录不能放在会自动同步到云端的文件夹里**（OneDrive、iCloud、百度网盘等，Windows 的“文档”和“桌面”也可能在同步），否则录音会传出去。就用 `C:\ea-device-audio`：脚本只检查路径是不是在仓库里，认不出同步文件夹，也认不出指向仓库的目录链接。
 
 启动成功后会打印两行黄色警告和当天要用的东西：应用地址、看验证码的地址、留底目录、停止命令。没有这些，就不是真机测试方式。
 
@@ -161,7 +161,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
   $env:SUPABASE_WORKDIR = '.tools\supabase-device'      # Git Bash：export SUPABASE_WORKDIR=.tools/supabase-device
   ```
 
-- 文件名是收到时的 UTC 时间加扩展名，例如 `20270102T091530123456Z.webm`，没有账号信息。同一段录音重传一次就多一个文件。
+- 文件名是收到时的 UTC 时间加扩展名，例如 `20270102T091530123456Z.webm`，没有账号信息。同一段录音重传一次就多一个文件。一分钟上传超过 20 次时服务器会让手机稍后再传（429），被挡回的那次也留了文件，所以同一个编号有两个文件不一定是手机的问题。
 - 扩展名来自手机上传时写的格式：`.webm` 或 `.mp4`。其他格式（例如电脑 Firefox 的 ogg）和超过 10 MB 的不留。
 - iPhone 的文件是 `.webm`，说明它走了每秒一块的分块录音；是 `.mp4`，说明是停止时一次写入。
 - 除了上面两种不留的情况，没有文件就说明录音没有完整传到服务器。每存一个文件，API 日志有一行 `device_test_audio_saved`，写着文件名、录音编号和字节数。要把列表里的一条和文件对上，在电脑上算编号：
@@ -170,7 +170,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
   Get-ChildItem $env:DEVICE_TEST_AUDIO_DIR -File | Get-FileHash | ForEach-Object { $_.Hash.Substring(0, 6).ToLower() + '  ' + (Split-Path $_.Path -Leaf) }
   ```
 
-- 写不进去（例如磁盘满）时，这次上传会失败，录音还在手机里，可以重试。
+- 写不进去（例如磁盘满）时，这次上传会失败，录音还在手机里，可以重试；目录里可能留下半个文件。判断录音缺结尾之前，先在 API 日志里找到这个文件的 `device_test_audio_saved`，并核对字节数；没有这一行的文件不算。
 - 要造出一条“转写失败”（检查“改为打字”和连续快点两下）：在留底目录里建一个叫 `FAIL_NEXT` 的空文件，下一段录音转写失败一次，文件随即自动删除，之后恢复正常。这段录音照样留底。再要一条就再建一次：
 
   ```powershell
@@ -178,7 +178,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
   ```
 
   用命令建，不要用记事本（会变成 `FAIL_NEXT.txt`，不起作用）。服务器解不开的录音本来就会被拒绝，不会用掉这个文件。
-- 这个目录只用于真机测试：`backend/.env` 已经指向 57222，不加 `-DeviceTest` 启动会按 54321、54322 找数据库。
+- 这个目录只用于真机测试。漏写 `-DeviceTest`，或在这里运行 `start-infra.ps1`、`start-compose.ps1`、`configure-local.py`，都会拒绝，什么都不改。**不要在这里直接运行 `npm run infra:start`**：它不经过检查，会启动日常开发的那一套数据库。
+- 启动到一半失败：先运行 `-DeviceTest -Down` 再启动。还没启动过容器时它只停数据库。它也失败时，运行 `npx supabase stop --project-id exhibition-leads-phone`（数据保留）。
+- 镜像用单独的标签 `exhibition-leads-api:device-test` 和 `exhibition-leads-web:device-test`，不覆盖平时用的镜像。
 
 生产环境开不了：替身代码在 `backend/device_test/`，不进镜像；正式应用没有打开它的配置项；`APP_ENV` 不是 development 或 test 时这个入口拒绝启动。
 

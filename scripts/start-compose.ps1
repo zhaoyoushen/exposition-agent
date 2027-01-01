@@ -1,5 +1,8 @@
 param([string]$Python = 'python')
 $ErrorActionPreference = 'Stop'
+# 真机测试的目录不能用平时的方式启动：在启动任何东西之前拒绝。
+& $Python (Join-Path $PSScriptRoot 'device_stack.py') refuse-default
+if ($LASTEXITCODE -ne 0) { throw 'Refusing to use the default local stack from this directory (reason above).' }
 # Initialize existing infrastructure without resetting data.
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'start-infra.ps1') -Python $Python
 if ($LASTEXITCODE -ne 0) { throw 'Infrastructure initialization failed.' }

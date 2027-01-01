@@ -4,6 +4,7 @@
 
     python scripts/device_stack.py prepare   # 检查并生成配置，向标准输出写一行 JSON，不启动任何东西
     python scripts/device_stack.py stop      # 停止这一套，数据保留
+    python scripts/device_stack.py refuse-default  # 这个目录已给真机测试用时退出码 2（平时的启动脚本先调用它）
 
 为什么由脚本固定，不靠人设环境变量：漏设一次就会连到 54322 上的旧数据库，迁移会改它。
 
@@ -27,14 +28,20 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
-from local_stack import supabase_cli, supabase_cli_env
+from local_stack import (
+    DEVICE_DB_PORT,
+    DEVICE_WORKDIR,
+    refuse_default_stack_in_device_directory,
+    supabase_cli,
+    supabase_cli_env,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKDIR = ROOT / ".tools/supabase-device"
+WORKDIR = DEVICE_WORKDIR
 PROJECT_ID = "exhibition-leads-phone"
 #: 57220-57229：集成测试的 20 个端口段之一，局域网模式的防火墙规则已经覆盖。
 PORT_BASE = 57200
-API_PORT, DB_PORT, MAIL_PORT = PORT_BASE + 21, PORT_BASE + 22, PORT_BASE + 24
+API_PORT, DB_PORT, MAIL_PORT = PORT_BASE + 21, DEVICE_DB_PORT, PORT_BASE + 24
 
 
 class DeviceStackRefused(RuntimeError):
@@ -158,10 +165,13 @@ def main(arguments: list[str]) -> int:
             return 0
         if arguments == ["stop"]:
             return stop()
+        if arguments == ["refuse-default"]:
+            refuse_default_stack_in_device_directory()
+            return 0
     except RuntimeError as error:
         print(f"Device test refused: {error}", file=sys.stderr)
         return 2
-    print("Usage: device_stack.py prepare|stop", file=sys.stderr)
+    print("Usage: device_stack.py prepare|stop|refuse-default", file=sys.stderr)
     return 2
 
 
