@@ -1,5 +1,6 @@
 /** HTTP 客户端：负责传输、超时和错误，业务页面不直接处理供应商响应。 */
 import { FAILURE_TEXT } from "./failure-text";
+import { retryAfterSeconds } from "./retry-after";
 import { getSupabase } from "./supabase";
 
 export class ApiError extends Error {
@@ -22,12 +23,6 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
-}
-
-/** 只读整数秒；日期写法、小数、负数都当作没有（架构师 PR A 规则 3）。 */
-function retryAfterSeconds(response: Response): number | undefined {
-  const value = response.headers.get("Retry-After")?.trim() ?? "";
-  return /^\d+$/.test(value) ? Number(value) : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
