@@ -1,14 +1,14 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
 import path from "node:path";
 import { json, shoot } from "./support/shell-stub";
+import { expect, guardedTest as test, type Page, type Route } from "./support/test";
 
 /*
  * EA-21 上手引导的浏览器测试和截图（样稿 13，states.md §7）。
  * 必须用 playwright.onboarding.config.ts 运行；三个项目各自验证什么见那个文件的说明。
  * 加 SCREENSHOTS=1 时把 360×640、390×844 的截图写到 docs/ux/screenshots/ea-21-onboarding/。
  *
- * `/api/v1` 和 `/auth/v1` 是替身，IndexedDB 是浏览器真实的。这里用 Playwright 自带的 `test`，
- * 不用 tests/support/test.ts（那一份让页面以为“已经做过引导”，其它测试用）。数据都是虚构的。
+ * `/api/v1` 和 `/auth/v1` 是替身，IndexedDB 是浏览器真实的。这里用 tests/support/test.ts 的
+ * `guardedTest`，不用那里的 `test`（那一份让页面以为“已经做过引导”，其它测试用）。数据都是虚构的。
  *
  * 麦克风：
  * - android-pixel：Chromium 的假麦克风（真的 getUserMedia、真的 AudioContext），里面放一段持续的音
