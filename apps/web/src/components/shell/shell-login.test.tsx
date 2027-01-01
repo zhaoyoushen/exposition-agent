@@ -1,14 +1,16 @@
 import "fake-indexeddb/auto";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
 import { useEffect, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
+import { exhibitionToday } from "@/lib/exhibition-context";
 import { deleteMeta, getMeta, setMeta } from "@/lib/local-queue/store";
 import {
   discardUnsaved,
   forgetUnsaved,
   getUnsaved,
   holdUnsaved,
+  useCustomerOpen,
   useKeepPage,
 } from "@/lib/local-queue/unsaved-capture";
 import { shellSnapshotKey } from "@/lib/sign-out";
@@ -390,6 +392,301 @@ describe("切换展会以后关掉，再打开", () => {
     await open({ localUserId: "user-2" });
     expect(shown()).toMatch(/^error -/);
     expect(queueProps.mock.lastCall![0].base).toBeNull();
+  });
+});
+
+/*
+ * 最后选的展会今天不在展期内时（PO、架构师 2027-01-01）：和网络正常时用同一套规则，选今天在展期内的那一个；
+ * 副本里没有它，离线时先不动，登录恢复后按展期补选一次，只这一次，而且不打断正在记的内容。
+ */
+describe("用副本打开，最后选的展会今天不在展期内", () => {
+  const OFFLINE = new ApiError("x", 0, undefined, "NETWORK");
+  const day = (offset: number) =>
+    exhibitionToday("Europe/Berlin", new Date(Date.now() + offset * 86_400_000));
+  const dated = (id: string, name: string, from: number, to: number) => ({
+    ...fair(id, name),
+    start_date: day(from),
+    end_date: day(to),
+  });
+  const ENDED = dated("fair-old", "昨天结束的展", -3, -1);
+  const TODAY = dated("fair-today", "今天的展", 0, 2);
+  const ALSO_TODAY = dated("fair-also", "今天的另一个展", -1, 1);
+  const SOON = dated("fair-soon", "下周的展", 5, 7);
+  const OPENS = [
+    ["令牌过期、换新的很慢", UNREACHABLE, { localUserId: USER }],
+    ["令牌过期、没有网络", OFFLINE, { localUserId: USER }],
+    ["令牌没过期、没有网络", OFFLINE, signedInAs(USER)],
+  ] as const;
+  let online: unknown[] = [];
+  let patches: string[] = [];
+  /** 服务器记的“最近打开”。 */
+  let last = ENDED.id;
+  const base = () => queueProps.mock.lastCall![0].base;
+  const savesInto = () => base().exhibition?.id as string | undefined;
+
+  beforeEach(() => {
+    online = [];
+    patches = [];
+    last = ENDED.id;
+    api.mockImplementation(async (path, options) => {
+      if (failure) throw failure;
+      if (path === "/me") return me();
+      if (path === "/profile") {
+        if (options?.body)
+          patches.push((last = JSON.parse(String(options.body)).last_exhibition_id));
+        return { last_exhibition_id: last };
+      }
+      return { items: online, next_offset: null };
+    });
+  });
+  const copyOf = (exhibitions: unknown[], currentId: string) =>
+    setMeta(shellSnapshotKey(USER), { me: me(), exhibitions, currentId });
+  async function recover(items: unknown[]) {
+    online = items;
+    failure = null;
+    await become(signedInAs(USER, "t2"));
+    await pass(6_000);
+  }
+  async function foreground() {
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    await pass(100);
+  }
+
+  describe.each(OPENS)("%s", (_how, down, state) => {
+    it("今天的展会在副本里：选今天的，恢复后不变；打开时不写回服务器", async () => {
+      await copyOf([ENDED, TODAY, SOON], ENDED.id);
+      failure = down;
+      await open(state);
+      expect(shown()).toBe("ready 今天的展 副本 user-1@example.test");
+      expect(savesInto()).toBe(TODAY.id);
+      expect(patches).toEqual([]);
+      await recover([ENDED, TODAY, SOON]);
+      await foreground();
+      expect(shown()).toBe("ready 今天的展 user-1@example.test");
+    });
+
+    it("今天的展会不在副本里：离线时保持原来的；连上以后换成今天的，只换这一次", async () => {
+      await copyOf([ENDED, SOON], ENDED.id);
+      failure = down;
+      await open(state);
+      expect(shown()).toBe("ready 昨天结束的展 副本 user-1@example.test");
+      expect(savesInto()).toBe(ENDED.id);
+      await recover([ENDED, TODAY, SOON]);
+      expect(shown()).toBe("ready 今天的展 user-1@example.test");
+      expect(savesInto()).toBe(TODAY.id);
+      expect(patches).toEqual([TODAY.id]);
+      // 之后用户自己选回已经结束的：这次打开期间不再改，切走再回来、断网再连上也一样。
+      await act(async () => void expect(await switchTo(ENDED.id)).toBe(true));
+      await foreground();
+      failure = OFFLINE;
+      await foreground();
+      failure = null;
+      await foreground();
+      await become(signedInAs(USER, "t3"));
+      await pass(6_000);
+      expect(shown()).toBe("ready 昨天结束的展 user-1@example.test");
+      expect(patches).toEqual([TODAY.id, ENDED.id]);
+      // 重新打开页面：和 main 一样重新选。
+      cleanup();
+      await open(signedInAs(USER));
+      expect(savesInto()).toBe(TODAY.id);
+    });
+
+    it("最后选的还没开始：和 main 联网打开一样，选今天的", async () => {
+      await copyOf([ENDED, TODAY, SOON], SOON.id);
+      failure = down;
+      await open(state);
+      expect(savesInto()).toBe(TODAY.id);
+    });
+
+    it("最后选的正在展期内，同时还有别的：保持用户选的", async () => {
+      const list = [ENDED, TODAY, ALSO_TODAY, SOON];
+      await copyOf(list, ALSO_TODAY.id);
+      failure = down;
+      await open(state);
+      expect(savesInto()).toBe(ALSO_TODAY.id);
+      last = TODAY.id; // 别的手机选了另一个
+      await recover(list);
+      await foreground();
+      expect(savesInto()).toBe(ALSO_TODAY.id);
+      expect(patches).toEqual([]);
+    });
+
+    it("今天有几个展会在展期内：离线时记到原来的；登录恢复后请用户选；没选又断网重开，还能记", async () => {
+      const list = [ENDED, TODAY, ALSO_TODAY];
+      await copyOf(list, ENDED.id);
+      failure = down;
+      await open(state);
+      expect(savesInto()).toBe(ENDED.id);
+      await recover(list);
+      expect(shown()).toBe("ready - user-1@example.test");
+      expect(base().exhibition).toBeNull();
+      expect(patches).toEqual([]);
+      await foreground();
+      expect(base().exhibition).toBeNull();
+      failure = down;
+      cleanup();
+      await open(state);
+      expect(savesInto()).toBe(ENDED.id);
+    });
+  });
+
+  /** 副本里没有今天的展会，用本机账号打开。 */
+  async function openLackingToday() {
+    await copyOf([ENDED, SOON], ENDED.id);
+    failure = UNREACHABLE;
+    await open({ localUserId: USER });
+  }
+  const ONLINE = [ENDED, TODAY, SOON];
+
+  it("恢复后第一次读失败、第二次读到：仍然换一次", async () => {
+    await openLackingToday();
+    failure = new ApiError("x", 503);
+    online = ONLINE;
+    await become(signedInAs(USER, "t2"));
+    await pass(100);
+    expect(savesInto()).toBe(ENDED.id);
+    failure = null;
+    await pass(31_000); // 打开时算第一次失败，这是第二次：退避 30 秒
+    expect(savesInto()).toBe(TODAY.id);
+    expect(patches).toEqual([TODAY.id]);
+  });
+
+  it("只补选一次：决定以后，安静的重新读取不再换", async () => {
+    await openLackingToday();
+    await recover([ENDED, SOON]); // 这时服务器上也没有今天的：保持，算决定过了
+    expect(savesInto()).toBe(ENDED.id);
+    online = ONLINE;
+    await foreground();
+    expect(savesInto()).toBe(ENDED.id);
+    cleanup();
+
+    await openLackingToday();
+    await recover(ONLINE);
+    expect(savesInto()).toBe(TODAY.id);
+    online = [...ONLINE, ALSO_TODAY];
+    last = ALSO_TODAY.id; // 别的手机换了
+    await foreground();
+    expect(savesInto()).toBe(TODAY.id);
+  });
+
+  it("恢复时正在记：不换；用完以后再读一次才换", async () => {
+    await openLackingToday();
+    await keep(true);
+    await recover(ONLINE);
+    await foreground();
+    expect(shown()).toBe("ready 昨天结束的展 user-1@example.test");
+    expect(patches).toEqual([]);
+    await keep(false);
+    await pass(100);
+    expect(savesInto()).toBe(TODAY.id);
+    expect(patches).toEqual([TODAY.id]);
+  });
+
+  it("恢复时停在“名片已存到手机”：不换；离开以后才换。登录被拒绝时不算正在用", async () => {
+    await openLackingToday();
+    const page = renderHook(() => useCustomerOpen(true));
+    await recover(ONLINE);
+    expect(savesInto()).toBe(ENDED.id);
+    page.unmount();
+    await pass(100);
+    expect(savesInto()).toBe(TODAY.id);
+
+    renderHook(() => useCustomerOpen(true));
+    await become({ refusedUserId: USER });
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(router.replace).toHaveBeenCalledWith("/login?next=%2Frecord");
+  });
+
+  it("恢复时有没存进手机的内容：不换；处理完以后才换", async () => {
+    await openLackingToday();
+    await act(async () =>
+      holdUnsaved({
+        kind: "text",
+        typed: "Marco",
+        replaceItemId: null,
+        path: "/record",
+        context: { ownerUserId: USER } as never,
+      }),
+    );
+    await recover(ONLINE);
+    expect(savesInto()).toBe(ENDED.id);
+    await act(async () => discardUnsaved(getUnsaved()[0]));
+    await pass(100);
+    expect(savesInto()).toBe(TODAY.id);
+  });
+
+  it("正常打开时选不出来：副本里留着服务器记的那个，断网重开还能记", async () => {
+    online = [ENDED, TODAY, ALSO_TODAY];
+    await open(signedInAs(USER));
+    expect(base().exhibition).toBeNull();
+    failure = OFFLINE;
+    cleanup();
+    await open(signedInAs(USER));
+    expect(savesInto()).toBe(ENDED.id);
+  });
+
+  it("恢复之前用户自己换成功了：不再补选", async () => {
+    await openLackingToday();
+    failure = null;
+    online = ONLINE;
+    await act(async () => void expect(await switchTo(SOON.id)).toBe(true));
+    await become(signedInAs(USER, "t2"));
+    await pass(6_000);
+    expect(savesInto()).toBe(SOON.id);
+    expect(patches).toEqual([SOON.id]);
+  });
+
+  it("恢复后有几个在展期内：正在记时先不清空，用完才请用户选；服务器记的在展期内就用它", async () => {
+    await openLackingToday();
+    await keep(true);
+    await recover([ENDED, TODAY, ALSO_TODAY]);
+    expect(savesInto()).toBe(ENDED.id);
+    await keep(false);
+    await pass(100);
+    expect(base().exhibition).toBeNull();
+    expect(patches).toEqual([]);
+    cleanup();
+    await openLackingToday();
+    last = ALSO_TODAY.id;
+    await recover([ENDED, TODAY, ALSO_TODAY]);
+    expect(savesInto()).toBe(ALSO_TODAY.id);
+    expect(patches).toEqual([]); // 服务器本来就是它
+  });
+
+  it("换了账号：上一个人欠的补选不影响新的账号", async () => {
+    await openLackingToday();
+    online = [SOON, ENDED];
+    last = SOON.id;
+    failure = null;
+    await become(signedInAs("user-2"));
+    await pass(100);
+    expect(savesInto()).toBe(SOON.id);
+    online = [SOON, ENDED, TODAY];
+    await foreground();
+    expect(savesInto()).toBe(SOON.id);
+    expect(patches).toEqual([]);
+  });
+
+  it("恢复后正在读的时候用户自己换了展会：以用户选的为准", async () => {
+    await copyOf([ENDED, SOON], ENDED.id);
+    failure = UNREACHABLE;
+    await open({ localUserId: USER });
+    failure = null;
+    const waiting: (() => void)[] = [];
+    const answer = api.getMockImplementation()!;
+    online = [ENDED, TODAY, SOON];
+    api.mockImplementation(async (path, options) => {
+      if (!options?.body) await new Promise<void>((resolve) => waiting.push(resolve));
+      return answer(path, options);
+    });
+    await become(signedInAs(USER, "t2"));
+    await act(async () => void expect(await switchTo(SOON.id)).toBe(true));
+    for (let i = 0; i < 4; i += 1) {
+      await act(async () => waiting.splice(0).forEach((go) => go()));
+      await pass(20);
+    }
+    expect(shown()).toBe("ready 下周的展 user-1@example.test");
   });
 });
 

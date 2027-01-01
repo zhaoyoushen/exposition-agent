@@ -16,10 +16,18 @@ import { ApiError, apiRequest, resetMembership, SESSION_UNREACHABLE } from "@/li
 import { FAILURE_TEXT } from "@/lib/failure-text";
 import { forgetJoins } from "@/lib/join-in-flight";
 import { getMeta, setMeta, updateMeta } from "@/lib/local-queue/store";
-import { forgetUnsaved, usePageInUse, useUnsaved } from "@/lib/local-queue/unsaved-capture";
+import {
+  customerOpen,
+  forgetUnsaved,
+  getUnsaved,
+  pageInUse,
+  useAnyCustomerOpen,
+  usePageInUse,
+  useUnsaved,
+} from "@/lib/local-queue/unsaved-capture";
 import { readFailureText } from "@/lib/request-failure";
 import { DeviceQueueProvider, forgetDeviceSession, type CaptureBase } from "../device/device-queue";
-import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
+import { chooseCurrentExhibition, isInDates, type Exhibition } from "@/lib/exhibition-context";
 import { takeFlashNotice } from "@/lib/flash-notice";
 import { forgetOnboardingSession } from "@/lib/onboarding";
 import { clearSignup } from "@/lib/pending-signup";
@@ -416,6 +424,14 @@ function ShellStateProvider({
   const generation = useRef(0);
   // 切换展会单独计票：切换不能作废正在进行的首次读取，反之亦然。
   const switchGeneration = useRef(0);
+  /**
+   * 还欠一次按展期的选择（架构师 2027-01-01，ADR 0020）：用手机上的副本打开，选出来的展会今天不在展期内，
+   * 副本里可能缺了今天的。登录恢复后第一次读到时补选一次，是“恢复后当前展会不变”唯一的例外。
+   * 只在内存里；外壳按账号重建，换了账号就没有了。
+   */
+  const owesChoice = useRef(false);
+  /** 补选时用户正在记，没有换；等用户用完再读一次。 */
+  const choiceWaits = useRef(false);
 
   // 打开时没读到：自动再读，和回到前台一样是安静的，出错页不闪成“正在读取…”。
   const retry = useRetryRead(
@@ -468,27 +484,47 @@ function ShellStateProvider({
         if (stale()) return;
         // 回到前台的重新读取：用户在本次使用中选的展会不能被选择规则改掉（规则只在外壳加载时用一次），
         // 所以以界面上的当前展会为准，只更新它的资料；它已被删除或没有权限时才重新按规则选。
-        const lastId = (quiet && currentIdRef.current) || profile.last_exhibition_id;
+        const serverLastId = profile.last_exhibition_id;
+        const lastId = (quiet && currentIdRef.current) || serverLastId;
         let candidates = page.items;
-        if (lastId && !candidates.some((item) => item.id === lastId)) {
+        // 补选和正常打开一样，用服务器记的“最近打开”，所以它也要读到。
+        for (const id of owesChoice.current ? [lastId, serverLastId] : [lastId]) {
+          if (!id || candidates.some((item) => item.id === id)) continue;
           // “最近打开”的展会不在第一页：先单独读取，选择规则第 1 条要看它是否在展期内。
           // 读不到（已删除或无权限）时当作没打开过。
-          const last = await (apiRequest(`/exhibitions/${lastId}`) as Promise<Exhibition>).catch(
+          const last = await (apiRequest(`/exhibitions/${id}`) as Promise<Exhibition>).catch(
             () => null,
           );
           if (stale()) return;
           if (last) candidates = [...candidates, last];
         }
+        const now = new Date();
+        const choose = (id: string | null) =>
+          chooseCurrentExhibition(
+            candidates,
+            candidates.some((item) => item.id === id) ? id : null,
+            now,
+          );
         const kept = quiet
           ? candidates.find((item) => item.id === currentIdRef.current)
           : undefined;
-        const choice = kept
-          ? { id: kept.id, changed: false }
-          : chooseCurrentExhibition(
-              candidates,
-              candidates.some((item) => item.id === lastId) ? lastId : null,
-              new Date(),
-            );
+        let choice = kept ? { id: kept.id as string | null, changed: false } : choose(lastId);
+        choiceWaits.current = false;
+        // 欠的那一次。读的时候用户可能已经自己换了展会（`switchExhibition` 会清掉），所以读完才看。
+        if (kept && owesChoice.current) {
+          const today = choose(serverLastId);
+          const running = candidates.filter((item) => isInDates(item, now));
+          // 换成今天的那一个；有几个在展期内、选不出来时清空，请用户选（和正常打开一样）。今天一个都没有就不动。
+          const better =
+            running.length > 0 &&
+            (today.id === null ||
+              (today.id !== kept.id && running.some((item) => item.id === today.id)));
+          // 打的字点“存下来”时、名片拍完时才取当前展会，录音和没存进手机的也还在：这时换会记到别的展会去。
+          choiceWaits.current =
+            better && (pageInUse() || customerOpen() || getUnsaved().length > 0);
+          if (better && !choiceWaits.current) choice = today;
+        }
+        owesChoice.current = choiceWaits.current;
         const chosen = candidates.find((item) => item.id === choice.id) ?? null;
         if (choice.changed && chosen) {
           // 自动选择的结果写回服务器；失败不影响使用，下次打开会重新选择。
@@ -508,7 +544,8 @@ function ShellStateProvider({
         void setMeta<ShellSnapshot>(snapshotKey(userId), {
           me: meBody,
           exhibitions: candidates,
-          currentId: chosen?.id ?? null,
+          // 等用户选的时候留着服务器记的那个：还没选就断网重开时，仍然能记（PO 2027-01-01）。
+          currentId: chosen?.id ?? serverLastId,
         }).catch(() => undefined);
       } catch (err) {
         if (stale()) return;
@@ -523,9 +560,18 @@ function ShellStateProvider({
           if (stale()) return;
           // 手机上的副本按账号存；里面的人对不上就不用，宁可说没读到。
           if (cached?.me.user_id === userId) {
+            // 和正常打开用同一套规则：昨天的展会结束了、今天的已经开始，不能还记到昨天的里去。选不出来时
+            // 保持原来的（PO 2027-01-01）：这时换不了展会，没有当前展会就不能记；连上以后再请用户选。
+            // 这里不写回服务器。
+            const now = new Date();
+            const id =
+              chooseCurrentExhibition(cached.exhibitions, cached.currentId, now).id ??
+              cached.currentId;
+            const chosen = cached.exhibitions.find((item) => item.id === id) ?? null;
+            owesChoice.current = !chosen || !isInDates(chosen, now);
             setMe(cached.me);
             setExhibitions(cached.exhibitions);
-            setCurrent(cached.exhibitions.find((item) => item.id === cached.currentId) ?? null);
+            setCurrent(chosen);
             setError("");
             setOffline(true);
             setStatus("ready");
@@ -578,6 +624,18 @@ function ShellStateProvider({
     setAttempt((value) => value + 1);
   });
 
+  // 补选在等用户记完：用完了安静地再读一次，按那时读到的决定。
+  const unsaved = useUnsaved().length > 0;
+  const pageBusy = usePageInUse();
+  const adding = useAnyCustomerOpen();
+  const inUse = pageBusy || adding || unsaved;
+  useEffect(() => {
+    if (inUse || !choiceWaits.current) return;
+    choiceWaits.current = false;
+    silent.current = true;
+    setAttempt((value) => value + 1);
+  }, [inUse]);
+
   const switchExhibition = useCallback(
     async (id: string) => {
       if (current?.id === id) return true;
@@ -591,6 +649,7 @@ function ShellStateProvider({
           body: JSON.stringify({ last_exhibition_id: row.id }),
         });
         if (ticket !== switchGeneration.current) return false;
+        owesChoice.current = false; // 用户自己选了，以这个为准
         // 手机上的副本也跟着改：下次打开时没有网络或登录还没恢复，就用它，不能回到切换前的展会（QA D-3）。
         // 展会可能不在副本的清单里（刚新建、从“加载更多”或客户链接来的），资料一起放进去，不然打开后没有
         // 当前展会，不能记。写不进去不影响切换。
