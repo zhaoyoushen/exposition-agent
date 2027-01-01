@@ -27,6 +27,7 @@ import { loginReachable, shellSnapshotKey, signOutWithStatus } from "@/lib/sign-
 import { storedUserEmail } from "@/lib/stored-session";
 import { UnsavedCaptureHost } from "../record/unsaved-capture-host";
 import { Button } from "../ui/button";
+import { stayLeaving } from "../ui/use-stay-on-back";
 import { useOnForeground } from "@/lib/use-on-foreground";
 import { useAuth } from "../auth-provider";
 import { useExhibitionCounts, type ExhibitionCounts } from "./use-exhibition-counts";
@@ -188,7 +189,23 @@ export function AppShellRoot({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (loading || userId || session || error || signingOutRef.current || signedOut) return;
-    router.replace(`/login?next=${encodeURIComponent(refusedAt.current ?? pathname)}`);
+    const go = () =>
+      router.replace(`/login?next=${encodeURIComponent(refusedAt.current ?? pathname)}`);
+    let active = true;
+    const leave = () => {
+      if (!active) return;
+      go();
+      // 去登录页还没完成又来一次后退（手机很慢时放开的那次才到）：网址被带回这里，再去一次。
+      window.addEventListener("popstate", go);
+    };
+    // 没存进手机的内容刚存成或放弃：放开“留在这一页”时的后退还没到，等它到了再走，不然会停在这里。
+    const leaving = stayLeaving();
+    if (leaving) void leaving.then(leave);
+    else leave();
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", go);
+    };
   }, [loading, userId, session, error, pathname, router, signedOut]);
 
   /**

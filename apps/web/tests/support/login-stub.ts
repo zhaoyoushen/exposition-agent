@@ -33,6 +33,8 @@ export type LoginBackend = {
   /** 发到业务接口的请求（方法 + 路径 + 账号）。 */
   calls: string[];
   submits: { user: string | null; id: string; content: string }[];
+  /** `/me` 里名片识别的去向；不给就没有“拍名片”。 */
+  card?: { recipient: string; name: string; outside_mainland_china: boolean };
   extra?: (route: Route, method: string, p: string) => Promise<void> | false;
 };
 
@@ -163,6 +165,7 @@ export async function installLogin(
             name: "OpenRouter",
             outside_mainland_china: true,
           },
+          ...(state.card && { card: state.card }),
         },
       });
     if (p === "/profile")

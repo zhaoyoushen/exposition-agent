@@ -12,6 +12,7 @@ import {
   useKeepPage,
 } from "@/lib/local-queue/unsaved-capture";
 import { shellSnapshotKey } from "@/lib/sign-out";
+import { stayOnBack } from "../ui/use-stay-on-back";
 
 /*
  * 外壳和登录状态（EA-M1A-04，ADR 0020）：本机账号用手机上的副本打开，登录恢复后在原地换成真的；
@@ -356,5 +357,30 @@ describe("登录被明确拒绝", () => {
     expect(shown()).toBe("ready 春季展 user-1@example.test");
     expect(mounts).toBe(1);
     expect(router.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("去登录页时，放开“留在这一页”的后退撞上来（Designer 必须改 1、QA D-2）", () => {
+  it("后退还没到：先等它，到了再去，只去一次", async () => {
+    await open(signedInAs(USER));
+    // 后退什么时候到由用例决定。
+    const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    stayOnBack()();
+    expect(back).toHaveBeenCalledTimes(1);
+    back.mockRestore();
+    await become({ refusedUserId: USER });
+    expect(router.replace).not.toHaveBeenCalled();
+    await act(async () => void window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(router.replace).toHaveBeenCalledTimes(1);
+    expect(router.replace).toHaveBeenCalledWith("/login?next=%2Frecord");
+  });
+
+  it("已经去了、晚到的后退又把网址带回来：再去一次", async () => {
+    await open(signedInAs(USER));
+    await become({ refusedUserId: USER });
+    expect(router.replace).toHaveBeenCalledTimes(1);
+    await act(async () => void window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(router.replace).toHaveBeenCalledTimes(2);
+    expect(router.replace).toHaveBeenLastCalledWith("/login?next=%2Frecord");
   });
 });
