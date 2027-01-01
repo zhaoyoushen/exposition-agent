@@ -180,7 +180,18 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
           <EmptyState
             title="读取不到待处理"
             description={`${failure}你刚记的内容都在手机上，不会丢。`}
-            action={<Button onClick={reload}>重新读取</Button>}
+            action={
+              <Button
+                onClick={() => {
+                  // 点了先换成“正在读取待处理…”，和客户列表、客户页一样（Designer network-message.md 第 3 条）；
+                  // 已经读出过内容时不闪空，提示留到读到为止。
+                  if (!pending) setFailure(null);
+                  reload();
+                }}
+              >
+                重新读取
+              </Button>
+            }
           />
         </div>
       ) : !pending ? (

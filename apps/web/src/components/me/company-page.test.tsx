@@ -42,6 +42,9 @@ vi.mock("@/lib/api-client", () => ({
   }),
 }));
 
+vi.mock("../shell/shell-provider", () => ({
+  useShell: () => ({ refused: false, goLogin: () => undefined }),
+}));
 const { CompanyPage, changedFields } = await import("./company-page");
 const { ApiError } = await import("@/lib/api-client");
 

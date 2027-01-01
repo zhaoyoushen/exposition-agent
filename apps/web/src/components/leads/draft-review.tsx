@@ -248,6 +248,7 @@ export function DraftReview({
   }, [dirty]);
 
   function setField(field: FieldName, value: string) {
+    if (refused) return; // 有的手机上只读的日期框仍能打开日历
     setFields((old) => ({ ...old, [field]: value === "" ? null : value }));
     // 内容变了：下一次存草稿和确认是新的操作，换新编号。
     submissions.current.save.finish();
