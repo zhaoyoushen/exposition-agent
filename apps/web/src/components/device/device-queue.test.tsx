@@ -12,6 +12,7 @@ import {
   saveText,
 } from "@/lib/local-queue/store";
 import type { CaptureContext } from "@/lib/local-queue/types";
+import { setLoginRefused } from "@/lib/login-refusal";
 
 /*
  * 外壳还没读到（或没读成）/me 时的队列：手机上的内容按登录会话的账号照样数得出来，
@@ -75,6 +76,62 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("登录还没恢复或被拒绝（EA-M1A-04）", () => {
+  const base = {
+    userId: USER,
+    teamId: "team-1",
+    teamName: "展位团队",
+    epoch: "epoch-1",
+    exhibition: { id: "fair-1", timezone: "Europe/Berlin" },
+  };
+  const page = (loginStamp: string | null) => (
+    <DeviceQueueProvider base={base} ownerId={USER} loginStamp={loginStamp}>
+      <Probe />
+    </DeviceQueueProvider>
+  );
+  const answer = { userId: USER, epoch: "epoch-1", teamId: "team-1" };
+  afterEach(() => setLoginRefused(false));
+  beforeEach(() => {
+    me.mockReset();
+    submit.mockClear();
+  });
+
+  it("换到新登录：马上同步，不等每 60 秒的检查", async () => {
+    await saveText(context(USER), "Marco");
+    me.mockRejectedValue({ status: 0, code: "SESSION_UNREACHABLE" });
+    const view = render(page("t1"));
+    await shows('读完 {"kind":"pending","count":1}');
+    await waitFor(() => expect(me).toHaveBeenCalled());
+    me.mockResolvedValue(answer);
+    view.rerender(page("t2"));
+    await shows('读完 {"kind":"synced"}');
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("本机账号：别的账号满 7 天的内容先不删；登录恢复后才删", async () => {
+    await saveText(context("someone-else"), "别人的", Date.now() - 8 * 24 * 3600_000);
+    me.mockRejectedValue({ status: 0, code: "SESSION_UNREACHABLE" });
+    await saveText(context(USER), "Marco");
+    const view = render(page(null));
+    await waitFor(() => expect(me).toHaveBeenCalled());
+    expect(await store.listItems("someone-else")).toHaveLength(1);
+    me.mockResolvedValue(answer);
+    view.rerender(page("t1"));
+    await waitFor(async () => expect(await store.listItems("someone-else")).toEqual([]));
+  });
+
+  it("被拒绝以后页面还留着：不同步", async () => {
+    setLoginRefused(true);
+    await saveText(context(USER), "Marco");
+    render(page(null));
+    await shows('读完 {"kind":"pending","count":1}');
+    await userEvent.click(screen.getByRole("button"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(me).not.toHaveBeenCalled();
+    expect(await store.listItems(USER)).toHaveLength(1);
+  });
 });
 
 describe("同步读到的数据去向交给外壳（EA-17 验收 8）", () => {

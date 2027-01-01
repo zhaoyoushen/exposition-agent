@@ -12,7 +12,7 @@ export const AUTH_STORAGE_KEY = "ea-auth-session";
 /** auth-js 认为需要先换新的余量（`EXPIRY_MARGIN_MS`，2.116.0 是 3 × 30 秒）。 */
 const EXPIRY_MARGIN_MS = 90_000;
 
-function read(): { expires_at?: unknown; user?: { id?: unknown } | null } | null {
+function read(): { expires_at?: unknown; user?: { id?: unknown; email?: unknown } | null } | null {
   try {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
     return raw ? JSON.parse(raw) : null;
@@ -34,6 +34,12 @@ export function hasStoredSession(): boolean {
 export function storedUserId(): string | null {
   const id = read()?.user?.id;
   return typeof id === "string" ? id : null;
+}
+
+/** 那份登录的邮箱（“我的”页显示）；没有时是空串。 */
+export function storedUserEmail(): string {
+  const email = read()?.user?.email;
+  return typeof email === "string" ? email : "";
 }
 
 /** 访问令牌在 `margin` 毫秒内过期（或已经过期）；默认用 auth-js 的余量，这时它要先换新的才能用。 */

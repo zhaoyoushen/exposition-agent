@@ -12,10 +12,11 @@ import {
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { DataFlow } from "@/content/data-use-notice";
-import { ApiError, apiRequest, resetMembership } from "@/lib/api-client";
+import { ApiError, apiRequest, resetMembership, SESSION_UNREACHABLE } from "@/lib/api-client";
+import { FAILURE_TEXT } from "@/lib/failure-text";
 import { forgetJoins } from "@/lib/join-in-flight";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
-import { forgetUnsaved } from "@/lib/local-queue/unsaved-capture";
+import { forgetUnsaved, usePageInUse, useUnsaved } from "@/lib/local-queue/unsaved-capture";
 import { readFailureText } from "@/lib/request-failure";
 import { DeviceQueueProvider, forgetDeviceSession, type CaptureBase } from "../device/device-queue";
 import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
@@ -23,6 +24,7 @@ import { takeFlashNotice } from "@/lib/flash-notice";
 import { forgetOnboardingSession } from "@/lib/onboarding";
 import { clearSignup } from "@/lib/pending-signup";
 import { loginReachable, shellSnapshotKey, signOutWithStatus } from "@/lib/sign-out";
+import { storedUserEmail } from "@/lib/stored-session";
 import { UnsavedCaptureHost } from "../record/unsaved-capture-host";
 import { Button } from "../ui/button";
 import { useOnForeground } from "@/lib/use-on-foreground";
@@ -95,6 +97,13 @@ export type ShellState = {
   setSwitcherOpen: (open: boolean) => void;
   /** 退出登录；成功后跳到登录页。失败时返回错误文字。 */
   signOut: () => Promise<string | null>;
+  /**
+   * 登录在这一页上被明确拒绝了，页面还留着，是因为用户正在用它（EA-M1A-04）。不能提交的页面据此把输入框
+   * 变成只读，底部换成“登录已过期，请重新登录”和“去登录”（`RefusedActionBar`）。
+   */
+  refused: boolean;
+  /** 放下这一页还没提交的内容，去登录页；登录后回到这一页。 */
+  goLogin: () => void;
 };
 
 const ShellContext = createContext<ShellState | null>(null);
@@ -112,6 +121,9 @@ export function useShell(): ShellState {
  *
  * 失败语义：
  * - 没有会话 → 跳到 `/login?next=当前路径`，登录后回来；
+ * - 登录存着但换不了新的（本机账号，ADR 0020）→ 用手机上的副本打开，录音和打字照常；登录恢复后在原地换成真的；
+ * - 登录被明确拒绝 → 去登录页。例外：这一页正在用（正在记、有没提交的修改，或有没存进手机的内容），先留着，
+ *   用完或用户点“去登录”再去（架构师审草案第 2 到 5 点）；这期间 `apiRequest` 什么都不发；
  * - 读取 /me、/profile、/exhibitions 失败 → status=error，页面显示错误和“重新读取”，不显示“加载中”；
  *   之后按退避、回到前台、恢复联网时自己再读，读到就照常显示（EA-M1A-01，`useRetryRead`）。
  *
@@ -145,16 +157,38 @@ function forgetAccountInMemory(): void {
 }
 
 export function AppShellRoot({ children }: { children: ReactNode }) {
-  const { session, loading, error } = useAuth();
+  const { session, loading, error, localUserId, refusedUserId } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const signingOutRef = useRef(false);
   const [signedOut, setSignedOut] = useState(signedOutHere);
 
+  // `usePageInUse` 不包括没存进手机、只在内存里的内容，要单独看。
+  const unsaved = useUnsaved().length > 0;
+  const inUse = usePageInUse() || unsaved;
+  const refused = Boolean(refusedUserId);
+  /** 用户在被拒绝以后点了“去登录”。 */
+  const [givenUp, setGivenUp] = useState(false);
+  if (givenUp && !refused) setGivenUp(false);
+  // 业务接口 401 以后退出还没完成（几秒）时 `session` 还在，页面照旧；这时去登录页会被当作已登录又送回来。
+  const keepRefused = !givenUp && (session !== null || inUse);
+  const userId = refused
+    ? keepRefused
+      ? (refusedUserId ?? null)
+      : null
+    : (session?.user.id ?? localUserId ?? null);
+
+  // 登录以后回到被拒绝时所在的那一页，不管用户后来是怎么离开它的。
+  const refusedAt = useRef<string | null>(null);
   useEffect(() => {
-    if (loading || session || error || signingOutRef.current || signedOut) return;
-    router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-  }, [loading, session, error, pathname, router, signedOut]);
+    if (!refused) refusedAt.current = null;
+    else if (userId) refusedAt.current ??= pathname;
+  }, [refused, userId, pathname]);
+
+  useEffect(() => {
+    if (loading || userId || session || error || signingOutRef.current || signedOut) return;
+    router.replace(`/login?next=${encodeURIComponent(refusedAt.current ?? pathname)}`);
+  }, [loading, userId, session, error, pathname, router, signedOut]);
 
   /**
    * 退出已经完成（本机内容、清单、会话和手机上的账号数据都清了）之后去哪（PO 验收 8）：
@@ -175,20 +209,25 @@ export function AppShellRoot({ children }: { children: ReactNode }) {
     [router],
   );
 
+  const goLogin = useCallback(() => setGivenUp(true), []);
+
   if (signedOut) return <SignedOutScreen />;
-  if (loading || !session)
+  if (loading || !userId)
     return (
       <main className="grid min-h-dvh place-items-center bg-paper px-4 font-sans text-body text-ink-2">
         <p role={error ? "alert" : "status"}>
-          {loading ? "正在恢复登录状态…" : error || "正在前往登录页面…"}
+          {loading ? "正在打开…" : error || "正在前往登录页面…"}
         </p>
       </main>
     );
   return (
     <ShellStateProvider
-      key={session.user.id}
-      userId={session.user.id}
-      email={session.user.email ?? ""}
+      key={userId}
+      userId={userId}
+      email={session?.user.email ?? ""}
+      loginStamp={session?.access_token ?? null}
+      refused={refused}
+      goLogin={goLogin}
       signingOutRef={signingOutRef}
       afterSignOut={afterSignOut}
     >
@@ -317,18 +356,29 @@ function SignedOutScreen() {
 
 function ShellStateProvider({
   userId,
-  email,
+  email: sessionEmail,
+  loginStamp,
+  refused,
+  goLogin,
   signingOutRef,
   afterSignOut,
   children,
 }: {
   userId: string;
   email: string;
+  /** 现在这份登录的访问令牌；null：登录还没恢复（本机账号），或被拒绝了。换成新的就说明刚连上过。 */
+  loginStamp: string | null;
+  refused: boolean;
+  goLogin: () => void;
   signingOutRef: React.RefObject<boolean>;
   /** 退出成功之后：转到登录页，或离线时在原地显示“已退出登录”（`AppShellRoot`）。 */
   afterSignOut: (offline: boolean) => Promise<void>;
   children: ReactNode;
 }) {
+  // 没有登录会话时（本机账号、被拒绝以后）仍显示这个账号的邮箱。
+  const [storedEmail] = useState(() => sessionEmail || storedUserEmail());
+  const email = sessionEmail || storedEmail;
+  const loginConfirmed = loginStamp !== null;
   const [status, setStatus] = useState<ShellState["status"]>("loading");
   const [error, setError] = useState("");
   const [me, setMe] = useState<Me | null>(null);
@@ -357,6 +407,16 @@ function ShellStateProvider({
     }, []),
   );
 
+  // 登录恢复了（本机账号，或被拒绝以后同一个人重新登录）：马上安静地读一次，不等退避。
+  const confirmed = useRef(loginConfirmed);
+  useEffect(() => {
+    if (loginConfirmed && !confirmed.current) {
+      silent.current = true;
+      setAttempt((value) => value + 1);
+    }
+    confirmed.current = loginConfirmed;
+  }, [loginConfirmed]);
+
   useEffect(() => {
     const ticket = ++generation.current;
     const stale = () => ticket !== generation.current;
@@ -365,6 +425,9 @@ function ShellStateProvider({
     const recovering = quiet && retry.waiting();
     (async () => {
       try {
+        // 本机账号第一次打开：登录还没恢复，读 `/me` 只会等满时限，直接用手机上的副本。
+        if (attempt === 0 && !confirmed.current)
+          throw new ApiError(FAILURE_TEXT.network, 0, undefined, SESSION_UNREACHABLE);
         // 自动再读时先只读 `/me`：没恢复时每次只发一个请求。读到了就丢掉共用的那次成员身份读取，
         // 它可能是断网时发出、还在等超时的（`api-client.ts`），下面两个请求会跟着它失败。
         const probed = recovering ? ((await apiRequest("/me")) as Me) : null;
@@ -434,7 +497,8 @@ function ShellStateProvider({
         if (offlineFailure(err)) {
           const cached = await getMeta<ShellSnapshot>(snapshotKey(userId)).catch(() => null);
           if (stale()) return;
-          if (cached) {
+          // 手机上的副本按账号存；里面的人对不上就不用，宁可说没读到。
+          if (cached?.me.user_id === userId) {
             setMe(cached.me);
             setExhibitions(cached.exhibitions);
             setCurrent(cached.exhibitions.find((item) => item.id === cached.currentId) ?? null);
@@ -580,6 +644,8 @@ function ShellStateProvider({
       switcherOpen,
       setSwitcherOpen,
       signOut,
+      refused,
+      goLogin,
     }),
     [
       status,
@@ -597,6 +663,8 @@ function ShellStateProvider({
       senderName,
       switcherOpen,
       signOut,
+      refused,
+      goLogin,
     ],
   );
   return (
@@ -606,6 +674,7 @@ function ShellStateProvider({
         ownerId={userId}
         reloadAccount={status === "error" ? reload : undefined}
         fromSnapshot={offline}
+        loginStamp={loginStamp}
         onDataFlow={learnDataFlow}
       >
         {children}
