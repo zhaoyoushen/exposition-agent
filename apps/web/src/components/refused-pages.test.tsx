@@ -349,3 +349,20 @@ it("核对文字的归属、核对客户资料的日期：被拒绝后改不了"
   await refuse();
   expect(screen.getByLabelText<HTMLInputElement>("跟进日期").readOnly).toBe(true);
 });
+
+it.each([
+  ["新建展会", 2],
+  ["展会设置", 3],
+] as const)("%s：有的手机在只读的日期框上仍能打开日历，选了也改不了", async (_name, index) => {
+  render(CASES[index].open());
+  fireEvent.input(await screen.findByLabelText("展会名称"), { target: { value: "改过的内容" } });
+  const end = screen.getByLabelText<HTMLInputElement>("结束日期");
+  fireEvent.input(end, { target: { value: "2026-03-14" } });
+  await refuse();
+  fireEvent.input(end, { target: { value: "2026-04-01" } });
+  expect(end.value).toBe("2026-03-14");
+  const start = screen.getByLabelText<HTMLInputElement>("开始日期");
+  const before = start.value;
+  fireEvent.input(start, { target: { value: "2026-04-01" } });
+  expect(start.value).toBe(before);
+});

@@ -134,6 +134,11 @@ export function ExhibitionForm({
     const target = event.target as HTMLInputElement;
     const name = target.name as FieldName;
     if (!ORDER.includes(name)) return;
+    if (refused) {
+      // 有的手机在只读的日期框上仍能打开日历：选了也放回原来的值。
+      target.value = (entered ?? initial)[name];
+      return;
+    }
     const values = read(event.currentTarget);
     setEntered(values);
     const all = validateExhibition(values);

@@ -170,8 +170,9 @@ export function AppShellRoot({ children }: { children: ReactNode }) {
   /** 用户在被拒绝以后点了“去登录”。 */
   const [givenUp, setGivenUp] = useState(false);
   if (givenUp && !refused) setGivenUp(false);
-  // 业务接口 401 以后退出还没完成（几秒）时 `session` 还在，页面照旧；这时去登录页会被当作已登录又送回来。
-  const keepRefused = !givenUp && (session !== null || inUse);
+  // 没在用就马上收起，不管退出完成没有：不然没改过的页面也会写“你的修改还在这一页”。退出还没完成（几秒）时
+  // `session` 还在，这时去登录页会被当作已登录又送回来，所以先停在“正在前往登录页面…”（见下面的 effect）。
+  const keepRefused = !givenUp && inUse;
   const userId = refused
     ? keepRefused
       ? (refusedUserId ?? null)

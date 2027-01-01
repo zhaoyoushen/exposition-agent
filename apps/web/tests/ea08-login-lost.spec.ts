@@ -11,6 +11,7 @@ import {
   pill,
   record,
   save,
+  sessionFor,
   shoot,
   type,
   type Answer,
@@ -360,6 +361,27 @@ test.describe("正在打字时登录被拒绝", () => {
   });
 });
 
+test("退出请求很慢时，别的标签页登录了另一个账号：正在打字的这一页马上离开", async ({
+  page,
+  context,
+}) => {
+  const state = await installLogin(context, { logoutMs: 4_000 });
+  await page.goto("/record");
+  await type(page, TEXT);
+  const other = await context.newPage();
+  await other.goto("/login-not-a-page");
+  state.api = "401";
+  await page.evaluate(() => window.dispatchEvent(new Event("auth-expired")));
+  await page.waitForTimeout(500);
+  await expect(page.getByLabel("记录内容")).toHaveValue(TEXT);
+  await other.evaluate(
+    (value) => localStorage.setItem("ea-auth-session", value),
+    JSON.stringify(sessionFor(OTHER_USER, 3600)),
+  );
+  await expect(page.getByLabel("记录内容")).toHaveCount(0, { timeout: 1_000 });
+  expect(state.submits).toEqual([]);
+});
+
 test("正在录音时登录被拒绝：录音不断，说完了存下以后去登录页", async ({
   page,
   context,
@@ -542,6 +564,26 @@ test.describe("要传服务器的页面，提交时登录被拒绝", () => {
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(page).toHaveURL(/\/login\?next=%2Fme%2Fcompany$/);
     await expect(page.getByText(EXPIRED)).toBeVisible();
+  });
+
+  test("没有改动、退出请求很慢：一次都不写“你的修改还在这一页”", async ({ page, context }) => {
+    const state = await installLogin(context, { logoutMs: 3_000 });
+    await page.goto("/me/company");
+    await expect(page.getByLabel("公司英文名")).toBeVisible();
+    await page.evaluate(() => {
+      const w = window as unknown as { sawKept: boolean };
+      w.sawKept = false;
+      new MutationObserver(() => {
+        if (document.body.textContent?.includes("还在这一页")) w.sawKept = true;
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+    state.api = "401";
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByText("正在前往登录页面…")).toBeVisible();
+    await expect(page).toHaveURL(/\/login\?next=%2Fme%2Fcompany$/);
+    expect(await page.evaluate(() => (window as unknown as { sawKept: boolean }).sawKept)).toBe(
+      false,
+    );
   });
 
   test("底部导航离开：去登录页，别的页面的资料不显示", async ({ page, context }) => {

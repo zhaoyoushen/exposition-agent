@@ -222,6 +222,16 @@ describe("登录被明确拒绝", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("没在用、退出请求还没回来：页面马上收起，不会看到“你的修改还在”；退出完成后去登录页", async () => {
+    await open(signedInAs(USER));
+    await become({ ...signedInAs(USER), refusedUserId: USER });
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(shown()).toBe("正在前往登录页面…");
+    expect(router.replace).not.toHaveBeenCalled();
+    await become({ refusedUserId: USER });
+    expect(router.replace.mock.calls).toEqual(LOGIN);
+  });
+
   it("正在打字：留在原处、不重新挂载；用完就去登录页", async () => {
     await open(signedInAs(USER));
     await keep(true);

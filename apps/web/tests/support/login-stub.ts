@@ -24,6 +24,8 @@ export type LoginBackend = {
   refusal: string;
   /** 业务接口：正常、断网、或一律 401。 */
   api: "ok" | "offline" | "401";
+  /** 退出请求过多久才回答（毫秒）。 */
+  logoutMs: number;
   epoch: string;
   /** 密码登录、换新登录成功后是谁。 */
   passwordUser: string;
@@ -39,7 +41,7 @@ function token(sub: string, lifetime: number): string {
   const exp = Math.floor(Date.now() / 1000) + lifetime;
   return `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub, exp, role: "authenticated" })}.sig`;
 }
-function sessionFor(sub: string, lifetime: number) {
+export function sessionFor(sub: string, lifetime: number) {
   return {
     access_token: token(sub, lifetime),
     refresh_token: `refresh-${sub.slice(-4)}`,
@@ -73,6 +75,7 @@ export async function installLogin(
     refresh: "ok",
     refusal: "refresh_token_not_found",
     api: "ok",
+    logoutMs: 0,
     epoch: EPOCH,
     passwordUser: USER_ID,
     refreshes: [],
@@ -89,8 +92,10 @@ export async function installLogin(
     JSON.stringify(sessionFor(USER_ID, lifetime)),
   );
 
-  await context.route("http://127.0.0.1:54399/auth/v1/**", (route) => {
+  await context.route("http://127.0.0.1:54399/auth/v1/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/logout") && state.logoutMs)
+      await new Promise((done) => setTimeout(done, state.logoutMs));
     if (url.pathname.endsWith("/logout"))
       return state.refresh === "offline"
         ? route.abort("internetdisconnected")
