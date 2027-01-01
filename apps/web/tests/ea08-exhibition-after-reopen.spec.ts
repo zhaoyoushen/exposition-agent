@@ -113,6 +113,8 @@ test.describe("切换展会以后关掉页面，再打开", () => {
 
       state.refresh = "ok";
       state.api = "ok";
+      // 刚存下的那一下胶囊可能还是“已全部上传”，所以等服务器收到。
+      await expect.poll(() => state.saved, { timeout: 40_000 }).toHaveLength(1);
       await expect(pill(reopened)).toHaveText("已全部上传", { timeout: 40_000 });
       expect(state.saved).toEqual([{ fair: B.name, content: TYPED }]);
       await foreground(reopened);
@@ -121,6 +123,88 @@ test.describe("切换展会以后关掉页面，再打开", () => {
       expect(state.last).toBe(B.id);
     });
 });
+
+test.describe("两个标签页都在甲展，一页切到乙展，旧的那页回到前台，再都关掉", () => {
+  for (const [how, offline] of [
+    ["换新的要 4.5 秒", false],
+    ["没有网络", true],
+  ] as const)
+    test(`令牌过期，${how}：重新打开是乙展，内容记到它里面`, async ({ page, context }) => {
+      const state = await install(context, [A, B]);
+      await page.goto("/record");
+      await expect(current(page, A.name)).toBeVisible();
+      const other = await context.newPage();
+      await other.goto("/record");
+      await current(other, A.name).click();
+      await other
+        .getByRole("dialog", { name: "切换展会" })
+        .getByRole("button", { name: new RegExp(B.name) })
+        .click();
+      await expect(current(other, B.name)).toBeVisible();
+      state.calls = [];
+      await foreground(page);
+      await expect
+        .poll(() => state.calls.some((call) => /^GET \/exhibitions/.test(call)))
+        .toBe(true);
+      await page.waitForTimeout(1_000);
+      await expect(current(page, A.name)).toBeVisible(); // 旧的那页自己不换，和 main 一样
+      await expireStored(page);
+      if (offline) goOffline(state);
+      else state.refreshMs = 4_500;
+      await page.close();
+      await other.close();
+
+      const reopened = await context.newPage();
+      await reopened.goto("/record");
+      await expect(current(reopened, B.name)).toBeVisible({ timeout: 8_000 });
+      await type(reopened, TYPED);
+      await save(reopened);
+      state.refresh = "ok";
+      state.api = "ok";
+      // 刚存下的那一下胶囊可能还是“已全部上传”，所以等服务器收到。
+      await expect.poll(() => state.saved, { timeout: 40_000 }).toHaveLength(1);
+      await expect(pill(reopened)).toHaveText("已全部上传", { timeout: 40_000 });
+      expect(state.saved).toEqual([{ fair: B.name, content: TYPED }]);
+      await expect(current(reopened, B.name)).toBeVisible();
+    });
+});
+
+const SAVED = "已存到手机，可以接待下一位了。";
+/** 记下一条提示每次出现了多久（毫秒）。打开页面之前调用。 */
+const watchNotice = (page: Page, text: string) =>
+  page.addInitScript((wanted) => {
+    const times: number[] = [];
+    Object.assign(window, { noticeTimes: times });
+    let since: number | null = null;
+    new MutationObserver(() => {
+      const shown = [...document.querySelectorAll("[role=status]")].some((item) =>
+        item.textContent?.includes(wanted),
+      );
+      if (shown && since === null) since = performance.now();
+      if (!shown && since !== null) {
+        times.push(performance.now() - since);
+        since = null;
+      }
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  }, text);
+const noticeTimes = (page: Page) =>
+  page.evaluate(() => (window as unknown as { noticeTimes: number[] }).noticeTimes);
+/** 正在记的时候登录恢复，等外壳读完。 */
+async function recoverInUse(page: Page, state: Backend) {
+  state.calls = [];
+  state.refresh = "ok";
+  state.api = "ok";
+  await expect
+    .poll(() => state.calls.some((call) => call.startsWith("GET /profile")), { timeout: 40_000 })
+    .toBe(true);
+  await page.waitForTimeout(1_000);
+}
+/** 切到后台、回到前台。浏览器自动化没有真的后台。 */
+const visibility = (page: Page, value: "hidden" | "visible") =>
+  page.evaluate((next) => {
+    Object.defineProperty(document, "visibilityState", { value: next, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  }, value);
 
 const stop = (page: Page) => page.getByRole("button", { name: "说完了" }).click();
 async function takeCard(page: Page) {
@@ -231,6 +315,61 @@ test.describe("副本里只有昨天结束的展会，正在记时登录恢复",
       await expect.poll(() => state.saved, { timeout: 20_000 }).toHaveLength(kind.content.length);
       expect(state.saved).toEqual(kind.content.map((content) => ({ fair: ENDED.name, content })));
     });
+
+  for (const kind of kinds.filter((one) => /^(打字|录音|拍名片，打字补充|打的字)/.test(one.name)))
+    test(`${kind.name}：存下后首页换成“先选一个展会”，“已存到手机”照样显示 4 秒，只一次`, async ({
+      page,
+      context,
+    }, testInfo) => {
+      test.skip(
+        kind.name === "录音" && testInfo.project.name !== "android-pixel",
+        "要假的麦克风，只在 Chromium 上",
+      );
+      await breakableStorage(page);
+      await watchNotice(page, SAVED);
+      const state = await openFromCopy(page, context, ENDED, [A, TODAY]);
+      await kind.start(page);
+      await recoverInUse(page, state);
+      await kind.finish(page);
+      await kind.follow?.(page);
+      await expect(none(page)).toBeVisible({ timeout: 3_000 });
+      await expect(page.getByText("先选一个展会")).toBeVisible();
+      await expect(page.getByText(SAVED)).toBeVisible();
+      if (kind.name === "打字") await shoot(page, "29-saved-choose");
+      await page.waitForTimeout(5_000);
+      const shown = await noticeTimes(page);
+      expect(shown).toHaveLength(1);
+      expect(shown[0]).toBeGreaterThan(3_800);
+      expect(shown[0]).toBeLessThan(4_500);
+    });
+
+  test("录音被打断：登录恢复后在“先选一个展会”上还在，选完回到首页也在，点“知道了”才消失", async ({
+    page,
+    context,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "android-pixel", "要假的麦克风，只在 Chromium 上");
+    const state = await openFromCopy(page, context, ENDED, [A, TODAY]);
+    await startRecording(page);
+    await visibility(page, "hidden");
+    const cut = page.getByRole("status").filter({ hasText: /录音被打断，已存下/ });
+    await expect(cut).toBeVisible();
+    state.refresh = "ok";
+    state.api = "ok";
+    await visibility(page, "visible");
+    await expect(none(page)).toBeVisible({ timeout: 40_000 });
+    await page.waitForTimeout(4_500);
+    await expect(cut).toBeVisible();
+    await shoot(page, "30-interrupted-choose");
+    await page.getByRole("main").getByRole("button", { name: "选择展会" }).click();
+    await page
+      .getByRole("dialog", { name: "选择展会" })
+      .getByRole("button", { name: new RegExp(TODAY.name) })
+      .click();
+    await expect(current(page, TODAY.name)).toBeVisible();
+    await expect(cut).toBeVisible();
+    await cut.getByRole("button", { name: "知道了" }).click();
+    await expect(cut).toHaveCount(0);
+  });
 });
 
 const SOON = fair(15, "下周开始的展", 5, 8);
