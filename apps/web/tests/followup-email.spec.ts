@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "./support/test";
+import { expect, takeBlockedUrls, test, type Page, type Route } from "./support/test";
 import path from "node:path";
 import {
   FAIR,
@@ -125,6 +125,31 @@ test("复制被拒：选中主题和正文，不含收件人", async ({ page }) 
   await shoot(page, DIR, "06-copy-failed");
 });
 
+const openMail = (page: Page) => page.getByRole("button", { name: "用手机邮箱打开" }).click();
+
+/**
+ * 点按确实要打开邮箱，而且只打开一次：页面跳向的 `mailto:` 在 support/test.ts 里拦下，不会真的打开邮件应用。
+ * 网址在这里拆开核对收件人、主题和正文，不调用产品的 `mailtoUrl`，它写错时才看得出来。
+ */
+async function expectMailOpened(page: Page, email: { subject: string; body?: string }) {
+  const urls = await takeBlockedUrls(page);
+  expect(urls).toHaveLength(1);
+  const [address, query] = urls[0].split("?");
+  expect(address).toBe(`mailto:${encodeURIComponent(EMAIL.to)}`);
+  const fields = query.split("&").map((field) => field.split("=").map(decodeURIComponent));
+  expect(fields).toEqual([
+    ["subject", email.subject],
+    ...(email.body ? [["body", email.body.replaceAll("\n", "\r\n")]] : []),
+  ]);
+}
+
+test("用手机邮箱打开：带上收件人、主题和全部正文", async ({ page }) => {
+  await open(page, EMAIL);
+  await openMail(page);
+  await expectMailOpened(page, EMAIL);
+  await expect(page.getByText("到邮箱里粘贴")).toHaveCount(0);
+});
+
 test("正文太长：打开邮箱的同时复制，结果留在操作栏上方", async ({ page, context, browserName }) => {
   test.skip(browserName !== "chromium", "剪贴板权限只有 Chromium 能授予");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -133,7 +158,9 @@ test("正文太长：打开邮箱的同时复制，结果留在操作栏上方",
     body: EMAIL.body.replace("\n\nBest", ` ${"We noted it. ".repeat(120)}\n\nBest`),
   };
   await open(page, long);
-  await page.getByRole("button", { name: "用手机邮箱打开" }).click();
+  await openMail(page);
+  // 太长的正文不带进邮箱，只有收件人和主题。
+  await expectMailOpened(page, { subject: EMAIL.subject });
   await expect(page.getByText("已经复制好，到邮箱里粘贴。")).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied.replaceAll("\r\n", "\n")).toBe(long.body);
@@ -146,7 +173,9 @@ test("正文太长、复制也失败：红色提示", async ({ page }) => {
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
   });
   await open(page, { ...EMAIL, body: `${EMAIL.body}\n${"We noted it. ".repeat(120)}` });
-  await page.getByRole("button", { name: "用手机邮箱打开" }).click();
+  await openMail(page);
+  // 太长的正文不带进邮箱，只有收件人和主题。
+  await expectMailOpened(page, { subject: EMAIL.subject });
   await expect(page.getByText("点“复制全文”，再到邮箱里粘贴。")).toBeVisible();
   await noHorizontalOverflow(page);
   await shoot(page, DIR, "14-long-copy-failed");
