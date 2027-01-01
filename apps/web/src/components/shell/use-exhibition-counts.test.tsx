@@ -1,13 +1,9 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { countsChanged } from "@/lib/counts-changed";
-import {
-  QUEUE_READ_GAP_MS,
-  useExhibitionCounts,
-  type ExhibitionCounts,
-} from "./use-exhibition-counts";
+import type { ExhibitionCounts } from "./use-exhibition-counts";
 
-/* 首页三个数字和角标什么时候重新读取（EA-FIX-01，Designer 的 5 条规则）。读取函数是替身，定时器是假的。 */
+/* 首页三个数字和角标什么时候重新读取（EA-FIX-01，Designer 的 5 条规则）。接口是替身，定时器是假的。 */
 type Call = {
   id: string;
   answer: (needsAction: number) => Promise<void>;
@@ -23,10 +19,14 @@ const pending = (id: string) =>
     });
   });
 const load = vi.fn(pending);
+vi.mock("@/lib/api-client", () => ({
+  apiRequest: (path: string) => load(/^\/exhibitions\/([^/]+)\/summary$/.exec(path)![1]),
+}));
+const { QUEUE_READ_GAP_MS, useExhibitionCounts } = await import("./use-exhibition-counts");
 const mount = (id: string | null, offline = false) =>
   renderHook(
     (props: { id: string | null; offline: boolean }) =>
-      useExhibitionCounts(props.id, props.offline, load),
+      useExhibitionCounts(props.id, props.offline),
     { initialProps: { id, offline } },
   );
 const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -104,7 +104,7 @@ it("切换展会：同一次渲染就清掉旧数字，旧展会晚到的结果�
   const seen: [string | null, number | undefined][] = [];
   const view = renderHook(
     ({ id }: { id: string }) => {
-      const counts = useExhibitionCounts(id, false, load);
+      const counts = useExhibitionCounts(id);
       seen.push([id, counts?.needs_action]);
       return counts;
     },

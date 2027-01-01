@@ -29,7 +29,7 @@ const readCounts = (exhibitionId: string) =>
  *
  * 什么时候读：
  * - 读到当前展会、切换展会、外壳从手机上的副本换成服务器的数据（`offline` 变回 false）；
- * - 恢复联网、回到前台、窗口重新获得焦点、前台每 `intervalMs`；
+ * - 恢复联网、回到前台、窗口重新获得焦点、前台每 `COUNTS_REFRESH_MS`；
  * - `countsChanged` 通知（见 `lib/counts-changed.ts`）。页面在后台时都不读，回到前台会读。
  *
  * 返回 null 表示这个展会的数字还没读到（页面写“—”、不显示角标）。切换展会时在同一次渲染里就变成 null，
@@ -37,12 +37,14 @@ const readCounts = (exhibitionId: string) =>
  *
  * 几次读取可以同时在路上：用户刚确认完就读，不等前一次（它可能正等着超时）。每次读取有编号，
  * 比已显示的更早发出的结果晚到时不采用，数字不会倒退。
+ *
+ * 读取函数不做成参数：带默认值的函数参数在生产构建里会被压缩工具内联成每次渲染都新建的函数，放进 effect
+ * 的依赖就成了“读 → 渲染 → 再读”的死循环，而开发服务器和单元测试里都没有这个问题
+ * （`tests/prod-idle-reads.spec.ts` 用生产构建检查）。effect 的依赖只放字符串、布尔这样的值。
  */
 export function useExhibitionCounts(
   exhibitionId: string | null,
   offline: boolean = false,
-  load: (exhibitionId: string) => Promise<ExhibitionCounts> = readCounts,
-  intervalMs: number = COUNTS_REFRESH_MS,
 ): ExhibitionCounts | null {
   const [shown, setShown] = useState<{ id: string | null; counts: ExhibitionCounts | null }>({
     id: exhibitionId,
@@ -66,7 +68,7 @@ export function useExhibitionCounts(
       const ticket = ++sent;
       onWay += 1;
       try {
-        const counts = await load(exhibitionId);
+        const counts = await readCounts(exhibitionId);
         if (!active || ticket < applied) return;
         applied = ticket;
         setShown({ id: exhibitionId, counts });
@@ -93,7 +95,7 @@ export function useExhibitionCounts(
     const readNow = () => void read();
 
     readNow();
-    const timer = window.setInterval(readIfIdle, intervalMs);
+    const timer = window.setInterval(readIfIdle, COUNTS_REFRESH_MS);
     const unsubscribe = onCountsChanged((change) => {
       if (change === "queue") readForQueue();
       else if (change === "now") readNow();
@@ -111,7 +113,7 @@ export function useExhibitionCounts(
       window.removeEventListener("focus", readIfIdle);
       window.removeEventListener("online", readNow);
     };
-  }, [exhibitionId, offline, load, intervalMs]);
+  }, [exhibitionId, offline]);
 
   return shown.id === exhibitionId ? shown.counts : null;
 }
