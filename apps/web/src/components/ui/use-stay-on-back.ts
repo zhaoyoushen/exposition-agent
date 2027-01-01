@@ -40,6 +40,31 @@ function onPop() {
   window.history.forward();
 }
 
+/** 放开时的那次后退还没到；没有就是 null。 */
+let leaving: Promise<void> | null = null;
+/** 后退一般几毫秒就到。万一没有 popstate，最多等这么久。 */
+const LEAVE_MAX_MS = 1_000;
+
+function leaveStay(): void {
+  leaving = new Promise((resolve) => {
+    const done = () => {
+      window.removeEventListener("popstate", done);
+      window.clearTimeout(timer);
+      leaving = null;
+      resolve();
+    };
+    const timer = window.setTimeout(done, LEAVE_MAX_MS);
+    window.addEventListener("popstate", done);
+  });
+  window.history.back();
+}
+
+/**
+ * 放开以后应用要自己换页面时先等它：换得太早，晚到的后退会把网址带回原来那一页，页面就停在半路
+ * （EA-M1A-04：登录被拒绝、没存进手机的内容存成或放弃以后去登录页）。null：不用等。
+ */
+export const stayLeaving = (): Promise<void> | null => leaving;
+
 /**
  * 从现在起浏览器后退不离开这一页，直到调用返回的函数。给生命周期比组件长的场合用（没存进手机的录音，
  * `record/unsaved-capture-host.tsx`）；组件里用下面的 `useStayOnBack`。
@@ -50,7 +75,7 @@ function onPop() {
  *
  * 用的时候守两条规则（架构师，PR #65 的条件）：
  * 1. 不要在放开（关闭阻断面板）的同一步里换页面。放开时的 `history.back()` 是异步的，会和换页面撞在一起，
- *    把用户带离刚打开的那一页。
+ *    把用户带离刚打开的那一页。躲不开时先等 `stayLeaving()`。
  * 2. a page that uses useBackGuard must not open its own blocking panel; the app-level holder
  *    (unsaved-capture-host.tsx) is the one allowed case, see PR #67
  */
@@ -68,7 +93,7 @@ export function stayOnBack(): () => void {
     if (holds > 0) return;
     window.removeEventListener("popstate", onPop);
     // 已经用链接去了别的页面时，当前记录不是我们放的，不动。
-    if (onStay()) window.history.back();
+    if (onStay()) leaveStay();
   };
 }
 

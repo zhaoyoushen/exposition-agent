@@ -1,5 +1,11 @@
 /** 浏览器只持有可公开的项目 key。用户权限由 Auth + Python + 数据库 RLS 决定。 */
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { limitWait } from "./local-queue/sync";
+import { noteRefreshRefused } from "./login-refusal";
+import { retryAfterSeconds } from "./retry-after";
+import { AUTH_STORAGE_KEY, storedSessionExpiring } from "./stored-session";
+
+export { AUTH_STORAGE_KEY };
 
 /**
  * 构建时写入 NEXT_PUBLIC_SUPABASE_URL=same-origin 时，浏览器把当前页面地址当作 Supabase 地址，
@@ -60,8 +66,75 @@ async function fetchWithLimit(input: RequestInfo | URL, init?: RequestInit): Pro
   }
 }
 
+/** 认证服务拒绝这份登录时可能用的状态码；别的 4xx（408、409、425、429……）都不说明登录失效。 */
+const REFUSAL_STATUS = new Set([400, 401, 403, 404, 422]);
+/** 429 没有给 `Retry-After` 时等多久（秒）。 */
+const REFRESH_WAIT_SECONDS = 60;
+/** 收到 429 之后，到这个时刻之前不再发换新登录的请求。 */
+let refreshWaitUntil = 0;
+
+function jsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 是不是认证服务（GoTrue）自己的明确拒绝：状态码在上面那几个里，正文是它的 JSON，带文字的错误码。 */
+function isRefusal(status: number, body: Record<string, unknown> | null): boolean {
+  return (
+    REFUSAL_STATUS.has(status) &&
+    (typeof body?.error_code === "string" || typeof body?.code === "string")
+  );
+}
+
 /**
- * 给 Supabase 用的 fetch：只对退出请求（`/auth/v1/logout`）加时限、记下原始结果。auth-js 把 5xx
+ * 换新登录（EA-M1A-04，ADR 0020）。输入和 `fetch` 一样；只有两种回答交给 auth-js：带着新登录的 2xx，
+ * 和认证服务的明确拒绝。其余一律抛错，也就是“没有回应”：auth-js 收到抛错只会稍后再试，登录留在手机上；
+ * 收到任何别的回答（代理的 403 网页、500、200 的登录页）它都会把登录删掉。
+ *
+ * - 最多等 `AUTH_TIMEOUT_MS`，包括读正文：一条不断开的死连接会让 auth-js 一直等，内容就一直传不上去；
+ * - 429：等 `Retry-After`（上下限和本机队列相同，没有给时 60 秒），这段时间里直接失败，不发请求；
+ * - 明确拒绝、访问令牌也已经过期：auth-js 接下来会删掉登录，先记下是这个页面自己收到的。
+ */
+async function refreshWithLimit(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (Date.now() < refreshWaitUntil) throw new TypeError("refresh rate limited: not sent");
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(AUTH_TIMED_OUT));
+    }, AUTH_TIMEOUT_MS);
+  });
+  init?.signal?.addEventListener("abort", () => controller.abort());
+  const read = async () => {
+    const answer = await fetch(input, { ...init, signal: controller.signal });
+    return { answer, text: await answer.text() };
+  };
+  try {
+    const { answer, text } = await Promise.race([read(), timeout]);
+    if (answer.status === 429) {
+      const seconds = retryAfterSeconds(answer) ?? REFRESH_WAIT_SECONDS;
+      refreshWaitUntil = Date.now() + limitWait(seconds, 1);
+    }
+    const body = jsonObject(text);
+    const refused = isRefusal(answer.status, body);
+    const renewed =
+      answer.ok && typeof body?.access_token === "string" && typeof body.refresh_token === "string";
+    if (!refused && !renewed) throw new TypeError(`refresh: no clear answer (${answer.status})`);
+    // 留 1 秒余量：auth-js 稍后才看令牌过没过期。
+    if (refused && storedSessionExpiring(1000)) noteRefreshRefused();
+    return new Response(text, { status: answer.status, headers: answer.headers });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 给 Supabase 用的 fetch：换新登录见 `refreshWithLimit`；退出请求（`/auth/v1/logout`）加时限、记下原始结果。auth-js 把 5xx
  * 和网络失败都归成“可重试的 fetch 错误”，分不清“服务器回答了 500”和“根本没回应”，所以在这里看原始结果
  * （QA ①）。时限到了就中止请求，auth-js 照常删掉本机会话（`signOut` 不管请求结果都会删）。
  */
@@ -69,8 +142,10 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   // 退出之后（存储里已经没有会话）不再发刷新令牌的请求：离线退出时 auth-js 可能还在退避重试刷新，
   // 联网后那一次重试会带着旧账号的刷新令牌发出去。正常的刷新一定有存着的会话，不受影响。
-  if (/\/auth\/v1\/token\?(.*&)?grant_type=refresh_token/.test(url) && !hasStoredSession())
-    throw new TypeError("signed out: refresh not sent");
+  if (/\/auth\/v1\/token\?(.*&)?grant_type=refresh_token/.test(url)) {
+    if (!hasStoredSession()) throw new TypeError("signed out: refresh not sent");
+    return refreshWithLimit(input, init);
+  }
   if (isCodeRequest(url, init?.method)) return fetchWithLimit(input, init);
   if (!/\/auth\/v1\/logout(\?|$)/.test(url)) return fetch(input, init);
   const controller = new AbortController();
@@ -91,12 +166,6 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
     clearTimeout(timer);
   }
 }
-
-/**
- * 登录会话在 localStorage 里的键（固定名字，不读 auth-js 的私有字段）。退出后要直接检查、必要时直接删它
- * （见 `signOutWithStatus`）。改成固定名字之后，测试栈上已登录的人要重新登录一次。
- */
-export const AUTH_STORAGE_KEY = "ea-auth-session";
 
 /**
  * auth-js 存 PKCE code verifier 的键（EA-SEC-06）。2.116.0 有三种：`<键>-code-verifier`（最近一次）、

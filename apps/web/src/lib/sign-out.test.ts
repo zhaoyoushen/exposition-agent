@@ -292,7 +292,9 @@ describe("authFetch：退出之后不再发刷新令牌的请求", () => {
 
   it("存储里有会话：照常发", async () => {
     localStorage.setItem(AUTH_STORAGE_KEY, "{}");
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response('{"access_token":"a","refresh_token":"b"}'));
     await authFetch(refresh, { method: "POST" });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });

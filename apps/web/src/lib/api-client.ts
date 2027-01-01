@@ -1,5 +1,9 @@
 /** HTTP 客户端：负责传输、超时和错误，业务页面不直接处理供应商响应。 */
+import type { Session } from "@supabase/supabase-js";
 import { FAILURE_TEXT } from "./failure-text";
+import { retryAfterSeconds } from "./retry-after";
+import { loginRefused } from "./login-refusal";
+import { hasStoredSession } from "./stored-session";
 import { getSupabase } from "./supabase";
 
 export class ApiError extends Error {
@@ -22,12 +26,6 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
-}
-
-/** 只读整数秒；日期写法、小数、负数都当作没有（架构师 PR A 规则 3）。 */
-function retryAfterSeconds(response: Response): number | undefined {
-  const value = response.headers.get("Retry-After")?.trim() ?? "";
-  return /^\d+$/.test(value) ? Number(value) : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -151,6 +149,38 @@ function currentMembership(token: string, userId: string): Promise<Membership> {
 // 这时不能先读 /me——没有团队的人会被自动建一个个人团队（同上）。
 const NO_MEMBERSHIP_PATHS = new Set(["/me", "/invites/preview", "/invites/accept", "/team"]);
 
+/** 手机上存着登录，但令牌过期了、这时换不了新的：请求没有发出（EA-M1A-04，ADR 0020）。 */
+export const SESSION_UNREACHABLE = "SESSION_UNREACHABLE";
+
+/**
+ * 读登录会话，最多等到 `signal` 中止（auth-js 换不到新的时要重试约 30 秒）。三种结果：
+ * - 有会话：返回它；
+ * - 没有会话，但手机上还存着登录，或者等到了时限：`SESSION_UNREACHABLE`，按没有网络处理。用户看到的是
+ *   网络的原因，不是“请先登录”——他登录着，只是现在连不上；
+ * - 真的没有登录，或登录在这一页上被明确拒绝了：401。被拒绝以后页面可能还留着正在打的字，
+ *   这期间不再发任何业务请求（架构师审草案第 4 点）。
+ */
+async function currentSession(signal: AbortSignal): Promise<Session> {
+  if (loginRefused()) throw new ApiError("登录已过期，请重新登录。", 401);
+  const aborted = new Promise<null>((resolve) =>
+    signal.addEventListener("abort", () => resolve(null), { once: true }),
+  );
+  const answer = await Promise.race([getSupabase().auth.getSession(), aborted]);
+  if (answer?.data.session && !answer.error) return answer.data.session;
+  if (loginRefused()) throw new ApiError("登录已过期，请重新登录。", 401);
+  if (answer === null || hasStoredSession())
+    throw new ApiError(
+      FAILURE_TEXT.network,
+      0,
+      undefined,
+      SESSION_UNREACHABLE,
+      undefined,
+      undefined,
+      true,
+    );
+  throw new ApiError("请先登录。", 401);
+}
+
 /** `beforeSend` 返回 false：请求没有发出。 */
 export const CANCELLED = "CANCELLED";
 
@@ -197,13 +227,12 @@ export async function apiRequest(
     const headers = new Headers(init.headers);
     headers.set("Accept", "application/json");
     if (path !== "/health") {
-      const { data, error } = await getSupabase().auth.getSession();
-      if (error || !data.session) throw new ApiError("请先登录。", 401);
-      if (options.expectedUser && data.session.user.id !== options.expectedUser)
+      const session = await currentSession(controller.signal);
+      if (options.expectedUser && session.user.id !== options.expectedUser)
         throw new ApiError(ACCOUNT_CHANGED_TEXT, 401, undefined, ACCOUNT_CHANGED);
-      headers.set("Authorization", `Bearer ${data.session.access_token}`);
+      headers.set("Authorization", `Bearer ${session.access_token}`);
       if (!NO_MEMBERSHIP_PATHS.has(path)) {
-        const member = await currentMembership(data.session.access_token, data.session.user.id);
+        const member = await currentMembership(session.access_token, session.user.id);
         if (needsEpoch(path, init))
           headers.set("X-Membership-Epoch", options.membershipEpoch ?? member.epoch);
       }
@@ -270,16 +299,15 @@ export async function streamTranscription(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 90000);
   try {
-    const { data, error } = await getSupabase().auth.getSession();
-    if (error || !data.session) throw new ApiError("请先登录。", 401);
-    await currentMembership(data.session.access_token, data.session.user.id);
+    const session = await currentSession(controller.signal);
+    await currentMembership(session.access_token, session.user.id);
     const response = await fetch(`/api/v1${path}?stream=true`, {
       method: "POST",
       body: blob,
       cache: "no-store",
       signal: controller.signal,
       headers: {
-        Authorization: `Bearer ${data.session.access_token}`,
+        Authorization: `Bearer ${session.access_token}`,
         "Content-Type": blob.type,
         Accept: "text/event-stream",
       },
@@ -322,6 +350,7 @@ export async function streamTranscription(
     if (!result.trim()) throw new Error("转写未完成，请重新录制或使用文字输入。");
     return result;
   } catch (error) {
+    if (error instanceof ApiError && error.code === SESSION_UNREACHABLE) throw error;
     if (controller.signal.aborted) throw new ApiError("转写超时，请重新录制或使用文字输入。", 0);
     if (error instanceof Error) throw error;
     throw new Error("转写失败，请重新录制或使用文字输入。");

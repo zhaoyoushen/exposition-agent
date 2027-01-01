@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDocumentTitle } from "@/lib/use-document-title";
-import { FORM_ID, useCreateExhibition } from "../exhibitions/exhibition-editor";
+import { CREATE_REFUSED, FORM_ID, useCreateExhibition } from "../exhibitions/exhibition-editor";
 import { ExhibitionForm } from "../exhibitions/exhibition-form";
 import { AppPage } from "../shell/app-page";
 import { useShell } from "../shell/shell-provider";
@@ -19,6 +19,7 @@ import { ActionBar } from "../ui/action-bar";
 import { Button } from "../ui/button";
 import { cx } from "../ui/cx";
 import { SaveProblemBanner } from "../ui/save-problem-banner";
+import { SubmitBar } from "../ui/submit-bar";
 import { useMicTrial, type TrialResult } from "./use-mic-trial";
 
 export function Onboarding({ onLeave }: { onLeave: () => void }) {
@@ -73,13 +74,21 @@ function Title({ children, focus = false }: { children: ReactNode; focus?: boole
 
 /** 第 1 步 · 建展会（13-01、13-02）。保存成功后进第 2 步，不去“记录”首页。 */
 function CreateStep({ onNext }: { onNext: () => void }) {
+  const { refused, goLogin } = useShell();
   const { receipt, submit, recheck, label } = useCreateExhibition(onNext);
   useDocumentTitle("先建你要去的展会");
   const text = label("下一步：试录 10 秒");
   return (
     <AppPage
       footer={
-        <ActionBar label="上手引导操作">
+        <SubmitBar
+          label="上手引导操作"
+          refused={
+            refused && !receipt.busy
+              ? { body: CREATE_REFUSED, unknown: receipt.unknown, onLogin: goLogin }
+              : null
+          }
+        >
           {receipt.unknown && !receipt.busy ? (
             <Button size="lg" block onClick={() => void recheck()}>
               {text}
@@ -93,14 +102,14 @@ function CreateStep({ onNext }: { onNext: () => void }) {
           <Button variant="ghost" block disabled={receipt.busy} onClick={onNext}>
             先跳过
           </Button>
-        </ActionBar>
+        </SubmitBar>
       }
     >
       <StepLine step={1} />
       <Title>先建你要去的展会</Title>
       <p className="m-0 mb-4 text-ink-2">记下的客户都归到这个展会。之后可以再建。</p>
       <SaveProblemBanner
-        problem={receipt.problem}
+        problem={refused && !receipt.busy ? null : receipt.problem}
         verb="建"
         keep="填的内容还在。"
         className="mb-4"
@@ -108,6 +117,7 @@ function CreateStep({ onNext }: { onNext: () => void }) {
       <ExhibitionForm
         formId={FORM_ID}
         locked={receipt.busy || receipt.unknown}
+        refused={refused}
         onSubmit={(values) => void submit(values)}
       />
     </AppPage>

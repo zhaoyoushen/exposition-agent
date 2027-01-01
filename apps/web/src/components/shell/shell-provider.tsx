@@ -12,19 +12,30 @@ import {
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { DataFlow } from "@/content/data-use-notice";
-import { ApiError, apiRequest, resetMembership } from "@/lib/api-client";
+import { ApiError, apiRequest, resetMembership, SESSION_UNREACHABLE } from "@/lib/api-client";
+import { FAILURE_TEXT } from "@/lib/failure-text";
 import { forgetJoins } from "@/lib/join-in-flight";
-import { getMeta, setMeta } from "@/lib/local-queue/store";
-import { forgetUnsaved } from "@/lib/local-queue/unsaved-capture";
+import { getMeta, updateMeta } from "@/lib/local-queue/store";
+import {
+  customerOpen,
+  forgetUnsaved,
+  getUnsaved,
+  pageInUse,
+  useAnyCustomerOpen,
+  usePageInUse,
+  useUnsaved,
+} from "@/lib/local-queue/unsaved-capture";
 import { readFailureText } from "@/lib/request-failure";
 import { DeviceQueueProvider, forgetDeviceSession, type CaptureBase } from "../device/device-queue";
-import { chooseCurrentExhibition, type Exhibition } from "@/lib/exhibition-context";
+import { chooseCurrentExhibition, isInDates, type Exhibition } from "@/lib/exhibition-context";
 import { takeFlashNotice } from "@/lib/flash-notice";
 import { forgetOnboardingSession } from "@/lib/onboarding";
 import { clearSignup } from "@/lib/pending-signup";
 import { loginReachable, shellSnapshotKey, signOutWithStatus } from "@/lib/sign-out";
+import { storedUserEmail } from "@/lib/stored-session";
 import { UnsavedCaptureHost } from "../record/unsaved-capture-host";
 import { Button } from "../ui/button";
+import { stayLeaving } from "../ui/use-stay-on-back";
 import { useOnForeground } from "@/lib/use-on-foreground";
 import { useAuth } from "../auth-provider";
 import { useExhibitionCounts, type ExhibitionCounts } from "./use-exhibition-counts";
@@ -95,6 +106,13 @@ export type ShellState = {
   setSwitcherOpen: (open: boolean) => void;
   /** 退出登录；成功后跳到登录页。失败时返回错误文字。 */
   signOut: () => Promise<string | null>;
+  /**
+   * 登录在这一页上被明确拒绝了，页面还留着，是因为用户正在用它（EA-M1A-04）。不能提交的页面据此把输入框
+   * 变成只读，底部换成“登录已过期，请重新登录”和“去登录”（`SubmitBar`）。
+   */
+  refused: boolean;
+  /** 放下这一页还没提交的内容，去登录页；登录后回到这一页。 */
+  goLogin: () => void;
 };
 
 const ShellContext = createContext<ShellState | null>(null);
@@ -112,6 +130,9 @@ export function useShell(): ShellState {
  *
  * 失败语义：
  * - 没有会话 → 跳到 `/login?next=当前路径`，登录后回来；
+ * - 登录存着但换不了新的（本机账号，ADR 0020）→ 用手机上的副本打开，录音和打字照常；登录恢复后在原地换成真的；
+ * - 登录被明确拒绝 → 去登录页。例外：这一页正在用（正在记、有没提交的修改，或有没存进手机的内容），先留着，
+ *   用完或用户点“去登录”再去（架构师审草案第 2 到 5 点）；这期间 `apiRequest` 什么都不发；
  * - 读取 /me、/profile、/exhibitions 失败 → status=error，页面显示错误和“重新读取”，不显示“加载中”；
  *   之后按退避、回到前台、恢复联网时自己再读，读到就照常显示（EA-M1A-01，`useRetryRead`）。
  *
@@ -145,16 +166,55 @@ function forgetAccountInMemory(): void {
 }
 
 export function AppShellRoot({ children }: { children: ReactNode }) {
-  const { session, loading, error } = useAuth();
+  const { session, loading, error, localUserId, refusedUserId } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const signingOutRef = useRef(false);
   const [signedOut, setSignedOut] = useState(signedOutHere);
 
+  // `usePageInUse` 不包括没存进手机、只在内存里的内容，要单独看。
+  const unsaved = useUnsaved().length > 0;
+  const inUse = usePageInUse() || unsaved;
+  const refused = Boolean(refusedUserId);
+  /** 用户在被拒绝以后点了“去登录”。 */
+  const [givenUp, setGivenUp] = useState(false);
+  if (givenUp && !refused) setGivenUp(false);
+  // 没在用就马上收起，不管退出完成没有：不然没改过的页面也会写“你的修改还在这一页”。退出还没完成（几秒）时
+  // `session` 还在，这时去登录页会被当作已登录又送回来，所以先停在“正在前往登录页面…”（见下面的 effect）。
+  const keepRefused = !givenUp && inUse;
+  const userId = refused
+    ? keepRefused
+      ? (refusedUserId ?? null)
+      : null
+    : (session?.user.id ?? localUserId ?? null);
+
+  // 登录以后回到被拒绝时所在的那一页，不管用户后来是怎么离开它的。
+  const refusedAt = useRef<string | null>(null);
   useEffect(() => {
-    if (loading || session || error || signingOutRef.current || signedOut) return;
-    router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-  }, [loading, session, error, pathname, router, signedOut]);
+    if (!refused) refusedAt.current = null;
+    else if (userId) refusedAt.current ??= pathname;
+  }, [refused, userId, pathname]);
+
+  useEffect(() => {
+    if (loading || userId || session || error || signingOutRef.current || signedOut) return;
+    const go = () =>
+      router.replace(`/login?next=${encodeURIComponent(refusedAt.current ?? pathname)}`);
+    let active = true;
+    const leave = () => {
+      if (!active) return;
+      go();
+      // 去登录页还没完成又来一次后退（手机很慢时放开的那次才到）：网址被带回这里，再去一次。
+      window.addEventListener("popstate", go);
+    };
+    // 没存进手机的内容刚存成或放弃：放开“留在这一页”时的后退还没到，等它到了再走，不然会停在这里。
+    const leaving = stayLeaving();
+    if (leaving) void leaving.then(leave);
+    else leave();
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", go);
+    };
+  }, [loading, userId, session, error, pathname, router, signedOut]);
 
   /**
    * 退出已经完成（本机内容、清单、会话和手机上的账号数据都清了）之后去哪（PO 验收 8）：
@@ -175,20 +235,25 @@ export function AppShellRoot({ children }: { children: ReactNode }) {
     [router],
   );
 
+  const goLogin = useCallback(() => setGivenUp(true), []);
+
   if (signedOut) return <SignedOutScreen />;
-  if (loading || !session)
+  if (loading || !userId)
     return (
       <main className="grid min-h-dvh place-items-center bg-paper px-4 font-sans text-body text-ink-2">
         <p role={error ? "alert" : "status"}>
-          {loading ? "正在恢复登录状态…" : error || "正在前往登录页面…"}
+          {loading ? "正在打开…" : error || "正在前往登录页面…"}
         </p>
       </main>
     );
   return (
     <ShellStateProvider
-      key={session.user.id}
-      userId={session.user.id}
-      email={session.user.email ?? ""}
+      key={userId}
+      userId={userId}
+      email={session?.user.email ?? ""}
+      loginStamp={session?.access_token ?? null}
+      refused={refused}
+      goLogin={goLogin}
       signingOutRef={signingOutRef}
       afterSignOut={afterSignOut}
     >
@@ -317,18 +382,29 @@ function SignedOutScreen() {
 
 function ShellStateProvider({
   userId,
-  email,
+  email: sessionEmail,
+  loginStamp,
+  refused,
+  goLogin,
   signingOutRef,
   afterSignOut,
   children,
 }: {
   userId: string;
   email: string;
+  /** 现在这份登录的访问令牌；null：登录还没恢复（本机账号），或被拒绝了。换成新的就说明刚连上过。 */
+  loginStamp: string | null;
+  refused: boolean;
+  goLogin: () => void;
   signingOutRef: React.RefObject<boolean>;
   /** 退出成功之后：转到登录页，或离线时在原地显示“已退出登录”（`AppShellRoot`）。 */
   afterSignOut: (offline: boolean) => Promise<void>;
   children: ReactNode;
 }) {
+  // 没有登录会话时（本机账号、被拒绝以后）仍显示这个账号的邮箱。
+  const [storedEmail] = useState(() => sessionEmail || storedUserEmail());
+  const email = sessionEmail || storedEmail;
+  const loginConfirmed = loginStamp !== null;
   const [status, setStatus] = useState<ShellState["status"]>("loading");
   const [error, setError] = useState("");
   const [me, setMe] = useState<Me | null>(null);
@@ -348,6 +424,19 @@ function ShellStateProvider({
   const generation = useRef(0);
   // 切换展会单独计票：切换不能作废正在进行的首次读取，反之亦然。
   const switchGeneration = useRef(0);
+  /**
+   * 还欠一次按展期的选择（架构师 2027-01-01，ADR 0020）：用手机上的副本打开，选出来的展会今天不在展期内，
+   * 副本里可能缺了今天的。登录恢复后第一次读到时补选一次，是“恢复后当前展会不变”唯一的例外。
+   * 只在内存里；外壳按账号重建，换了账号就没有了。
+   */
+  const owesChoice = useRef(false);
+  /** 补选时用户正在记，没有换；等用户用完再读一次。 */
+  const choiceWaits = useRef(false);
+  /**
+   * 这一页最后读到或写进副本的当前展会。副本里已经不是它，说明别的标签页切换过，那才是最后选的：
+   * 这一页安静地重新读取时只更新资料，不能把自己旧的当前展会写回去（QA D-4）。
+   */
+  const copyCurrentId = useRef<string | null>(null);
 
   // 打开时没读到：自动再读，和回到前台一样是安静的，出错页不闪成“正在读取…”。
   const retry = useRetryRead(
@@ -357,6 +446,22 @@ function ShellStateProvider({
     }, []),
   );
 
+  const statusRef = useRef(status);
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  // 登录恢复了（本机账号，或被拒绝以后同一个人重新登录）：马上安静地读一次，不等退避。
+  // 第一次还没读完时不能安静：这次会作废正在进行的那一次，自己再失败就没人显示结果、也没人再读了。
+  const confirmed = useRef(loginConfirmed);
+  useEffect(() => {
+    if (loginConfirmed && !confirmed.current) {
+      silent.current = statusRef.current !== "loading";
+      setAttempt((value) => value + 1);
+    }
+    confirmed.current = loginConfirmed;
+  }, [loginConfirmed]);
+
   useEffect(() => {
     const ticket = ++generation.current;
     const stale = () => ticket !== generation.current;
@@ -365,6 +470,9 @@ function ShellStateProvider({
     const recovering = quiet && retry.waiting();
     (async () => {
       try {
+        // 本机账号第一次打开：登录还没恢复，读 `/me` 只会等满时限，直接用手机上的副本。
+        if (attempt === 0 && !confirmed.current)
+          throw new ApiError(FAILURE_TEXT.network, 0, undefined, SESSION_UNREACHABLE);
         // 自动再读时先只读 `/me`：没恢复时每次只发一个请求。读到了就丢掉共用的那次成员身份读取，
         // 它可能是断网时发出、还在等超时的（`api-client.ts`），下面两个请求会跟着它失败。
         const probed = recovering ? ((await apiRequest("/me")) as Me) : null;
@@ -381,27 +489,51 @@ function ShellStateProvider({
         if (stale()) return;
         // 回到前台的重新读取：用户在本次使用中选的展会不能被选择规则改掉（规则只在外壳加载时用一次），
         // 所以以界面上的当前展会为准，只更新它的资料；它已被删除或没有权限时才重新按规则选。
-        const lastId = (quiet && currentIdRef.current) || profile.last_exhibition_id;
+        const serverLastId = profile.last_exhibition_id;
+        const lastId = (quiet && currentIdRef.current) || serverLastId;
         let candidates = page.items;
-        if (lastId && !candidates.some((item) => item.id === lastId)) {
+        // 补选和正常打开一样，用服务器记的“最近打开”，所以它也要读到。
+        for (const id of owesChoice.current ? [lastId, serverLastId] : [lastId]) {
+          if (!id || candidates.some((item) => item.id === id)) continue;
           // “最近打开”的展会不在第一页：先单独读取，选择规则第 1 条要看它是否在展期内。
           // 读不到（已删除或无权限）时当作没打开过。
-          const last = await (apiRequest(`/exhibitions/${lastId}`) as Promise<Exhibition>).catch(
+          const last = await (apiRequest(`/exhibitions/${id}`) as Promise<Exhibition>).catch(
             () => null,
           );
           if (stale()) return;
           if (last) candidates = [...candidates, last];
         }
+        const now = new Date();
+        const choose = (id: string | null) =>
+          chooseCurrentExhibition(
+            candidates,
+            candidates.some((item) => item.id === id) ? id : null,
+            now,
+          );
         const kept = quiet
           ? candidates.find((item) => item.id === currentIdRef.current)
           : undefined;
-        const choice = kept
-          ? { id: kept.id, changed: false }
-          : chooseCurrentExhibition(
-              candidates,
-              candidates.some((item) => item.id === lastId) ? lastId : null,
-              new Date(),
-            );
+        let choice = kept ? { id: kept.id as string | null, changed: false } : choose(lastId);
+        let keeps = Boolean(kept);
+        choiceWaits.current = false;
+        // 欠的那一次。读的时候用户可能已经自己换了展会（`switchExhibition` 会清掉），所以读完才看。
+        if (kept && owesChoice.current) {
+          const today = choose(serverLastId);
+          const running = candidates.filter((item) => isInDates(item, now));
+          // 换成今天的那一个；有几个在展期内、选不出来时清空，请用户选（和正常打开一样）。今天一个都没有就不动。
+          const better =
+            running.length > 0 &&
+            (today.id === null ||
+              (today.id !== kept.id && running.some((item) => item.id === today.id)));
+          // 打的字点“存下来”时、名片拍完时才取当前展会，录音和没存进手机的也还在：这时换会记到别的展会去。
+          choiceWaits.current =
+            better && (pageInUse() || customerOpen() || getUnsaved().length > 0);
+          if (better && !choiceWaits.current) {
+            choice = today;
+            keeps = false;
+          }
+        }
+        owesChoice.current = choiceWaits.current;
         const chosen = candidates.find((item) => item.id === choice.id) ?? null;
         if (choice.changed && chosen) {
           // 自动选择的结果写回服务器；失败不影响使用，下次打开会重新选择。
@@ -418,11 +550,32 @@ function ShellStateProvider({
         setOffline(false);
         setStatus("ready");
         retry.done();
-        void setMeta<ShellSnapshot>(snapshotKey(userId), {
+        const fresh: ShellSnapshot = {
           me: meBody,
           exhibitions: candidates,
-          currentId: chosen?.id ?? null,
-        }).catch(() => undefined);
+          // 等用户选的时候留着服务器记的那个：还没选就断网重开时，仍然能记（PO 2027-01-01）。
+          currentId: chosen?.id ?? serverLastId,
+        };
+        void updateMeta<ShellSnapshot>(
+          snapshotKey(userId),
+          (saved) => {
+            if (!keeps || saved.currentId === copyCurrentId.current) {
+              copyCurrentId.current = fresh.currentId;
+              return fresh;
+            }
+            // 别的标签页切换过：留着它选的。它可能不在这次读到的清单里，资料也留着，不然打开后不能记。
+            const theirs = saved.exhibitions.filter(
+              (item) =>
+                item.id === saved.currentId && !candidates.some((row) => row.id === item.id),
+            );
+            return {
+              ...fresh,
+              exhibitions: [...candidates, ...theirs],
+              currentId: saved.currentId,
+            };
+          },
+          fresh,
+        ).catch(() => undefined);
       } catch (err) {
         if (stale()) return;
         if (quiet) {
@@ -434,10 +587,21 @@ function ShellStateProvider({
         if (offlineFailure(err)) {
           const cached = await getMeta<ShellSnapshot>(snapshotKey(userId)).catch(() => null);
           if (stale()) return;
-          if (cached) {
+          // 手机上的副本按账号存；里面的人对不上就不用，宁可说没读到。
+          if (cached?.me.user_id === userId) {
+            // 和正常打开用同一套规则：昨天的展会结束了、今天的已经开始，不能还记到昨天的里去。选不出来时
+            // 保持原来的（PO 2027-01-01）：这时换不了展会，没有当前展会就不能记；连上以后再请用户选。
+            // 这里不写回服务器。
+            const now = new Date();
+            const id =
+              chooseCurrentExhibition(cached.exhibitions, cached.currentId, now).id ??
+              cached.currentId;
+            const chosen = cached.exhibitions.find((item) => item.id === id) ?? null;
+            owesChoice.current = !chosen || !isInDates(chosen, now);
+            copyCurrentId.current = cached.currentId;
             setMe(cached.me);
             setExhibitions(cached.exhibitions);
-            setCurrent(cached.exhibitions.find((item) => item.id === cached.currentId) ?? null);
+            setCurrent(chosen);
             setError("");
             setOffline(true);
             setStatus("ready");
@@ -467,16 +631,10 @@ function ShellStateProvider({
     (flow: DataFlow) => {
       const changed = (old: Me) => JSON.stringify(old.data_flow) !== JSON.stringify(flow);
       setMe((old) => (old && changed(old) ? { ...old, data_flow: flow } : old));
-      void getMeta<ShellSnapshot>(snapshotKey(userId))
-        .then((saved) =>
-          saved && changed(saved.me)
-            ? setMeta<ShellSnapshot>(snapshotKey(userId), {
-                ...saved,
-                me: { ...saved.me, data_flow: flow },
-              })
-            : undefined,
-        )
-        .catch(() => undefined);
+      void updateMeta<ShellSnapshot>(snapshotKey(userId), (saved) => ({
+        ...saved,
+        me: { ...saved.me, data_flow: flow },
+      })).catch(() => undefined);
     },
     [userId],
   );
@@ -490,15 +648,23 @@ function ShellStateProvider({
 
   // 页面回到前台时重新读取当前展会（EA-20 第 6 条）：别的设备可能切换了展会、改了日期或删除了展会。
   // 走和首次读取同一套选择规则；首次读取还没完成时不插手，没读到时由 `useRetryRead` 负责。
-  const statusRef = useRef(status);
-  useEffect(() => {
-    statusRef.current = status;
-  }, [status]);
   useOnForeground(() => {
     if (statusRef.current !== "ready" || retry.waiting()) return;
     silent.current = true;
     setAttempt((value) => value + 1);
   });
+
+  // 补选在等用户记完：用完了安静地再读一次，按那时读到的决定。
+  const unsaved = useUnsaved().length > 0;
+  const pageBusy = usePageInUse();
+  const adding = useAnyCustomerOpen();
+  const inUse = pageBusy || adding || unsaved;
+  useEffect(() => {
+    if (inUse || !choiceWaits.current) return;
+    choiceWaits.current = false;
+    silent.current = true;
+    setAttempt((value) => value + 1);
+  }, [inUse]);
 
   const switchExhibition = useCallback(
     async (id: string) => {
@@ -513,6 +679,16 @@ function ShellStateProvider({
           body: JSON.stringify({ last_exhibition_id: row.id }),
         });
         if (ticket !== switchGeneration.current) return false;
+        owesChoice.current = false; // 用户自己选了，以这个为准
+        // 手机上的副本也跟着改：下次打开时没有网络或登录还没恢复，就用它，不能回到切换前的展会（QA D-3）。
+        // 展会可能不在副本的清单里（刚新建、从“加载更多”或客户链接来的），资料一起放进去，不然打开后没有
+        // 当前展会，不能记。写不进去不影响切换。
+        copyCurrentId.current = row.id;
+        void updateMeta<ShellSnapshot>(snapshotKey(userId), (saved) => ({
+          ...saved,
+          exhibitions: [...saved.exhibitions.filter((item) => item.id !== row.id), row],
+          currentId: row.id,
+        })).catch(() => undefined);
         setCurrent(row);
         setError("");
         return true;
@@ -521,17 +697,25 @@ function ShellStateProvider({
         return false;
       }
     },
-    [current, exhibitions],
+    [current, exhibitions, userId],
   );
 
-  const upsertExhibition = useCallback((row: Exhibition) => {
-    setExhibitions((old) =>
-      old.some((item) => item.id === row.id)
-        ? old.map((item) => (item.id === row.id ? row : item))
-        : [row, ...old],
-    );
-    setCurrent((old) => (old?.id === row.id ? row : old));
-  }, []);
+  const upsertExhibition = useCallback(
+    (row: Exhibition) => {
+      const replace = (old: Exhibition[]) => old.map((item) => (item.id === row.id ? row : item));
+      setExhibitions((old) =>
+        old.some((item) => item.id === row.id) ? replace(old) : [row, ...old],
+      );
+      setCurrent((old) => (old?.id === row.id ? row : old));
+      // 用副本打开时按日期选展会，所以在这里改的日期也要写进副本（架构师 2027-01-01）。只换已有的那一行，
+      // 不动当前展会；新建的由随后的切换放进去。写不进去不影响保存。
+      void updateMeta<ShellSnapshot>(snapshotKey(userId), (saved) => ({
+        ...saved,
+        exhibitions: replace(saved.exhibitions),
+      })).catch(() => undefined);
+    },
+    [userId],
+  );
 
   const signOut = useCallback(async () => {
     signingOutRef.current = true;
@@ -580,6 +764,8 @@ function ShellStateProvider({
       switcherOpen,
       setSwitcherOpen,
       signOut,
+      refused,
+      goLogin,
     }),
     [
       status,
@@ -597,6 +783,8 @@ function ShellStateProvider({
       senderName,
       switcherOpen,
       signOut,
+      refused,
+      goLogin,
     ],
   );
   return (
@@ -606,6 +794,7 @@ function ShellStateProvider({
         ownerId={userId}
         reloadAccount={status === "error" ? reload : undefined}
         fromSnapshot={offline}
+        loginStamp={loginStamp}
         onDataFlow={learnDataFlow}
       >
         {children}

@@ -138,6 +138,31 @@ export function usePageInUse(): boolean {
   return useSyncExternalStore(subscribeUnsaved, pageInUse, () => false);
 }
 
+/** 还在给同一位客户补内容的界面有几处。 */
+let sameCustomer = 0;
+
+export const customerOpen = () => sameCustomer > 0;
+
+/**
+ * `active` 期间外壳不能自己换当前展会（登录恢复后的补选，`shell-provider.tsx`）：名片已经存下，用户还能给它
+ * 补一句，换了的话同一位客户会分到两个展会。和 `useKeepPage` 分开：登录被拒绝时这一屏照样离开。
+ */
+export function useCustomerOpen(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const change = (by: number) => {
+      sameCustomer += by;
+      for (const listener of [...listeners]) listener();
+    };
+    change(1);
+    return () => change(-1);
+  }, [active]);
+}
+
+export function useAnyCustomerOpen(): boolean {
+  return useSyncExternalStore(subscribeUnsaved, customerOpen, () => false);
+}
+
 /** 写入手机失败的那一刻调用：排在最后，前面的都留着。 */
 export function holdUnsaved(capture: UnsavedCapture): void {
   set([...held, capture]);

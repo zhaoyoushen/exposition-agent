@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SETTINGS_REFUSED } from "@/lib/failure-text";
 import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import {
   FAILURE_TEXT,
@@ -16,12 +17,13 @@ import { limitMessage } from "@/lib/text-limits";
 import { useDocumentTitle } from "@/lib/use-document-title";
 import { useReceiptSave, type SaveDone } from "@/lib/use-receipt-save";
 import { AppPage, BackBar } from "../shell/app-page";
-import { ActionBar } from "../ui/action-bar";
+import { useShell } from "../shell/shell-provider";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { Field, inputClassName } from "../ui/field";
 import { FloatingToast } from "../ui/floating-toast";
 import { SaveProblemBanner } from "../ui/save-problem-banner";
+import { SubmitBar } from "../ui/submit-bar";
 
 type Values = Record<TeamSettingsField, string>;
 
@@ -76,6 +78,7 @@ export function changedFields(values: Values, saved: Values): Partial<Values> {
  * - 保存成功留在本页，表单显示服务器存下的值（去首尾空白后），“已保存”提示 4 秒（Designer 2026-12-23）。
  */
 export function CompanyPage() {
+  const { refused, goLogin } = useShell();
   const [team, setTeam] = useState<TeamSettings | null>(null);
   const [loadError, setLoadError] = useState<FailureReason | null>(null);
   const [values, setValues] = useState<Values | null>(null);
@@ -123,7 +126,7 @@ export function CompanyPage() {
   }
 
   async function save() {
-    if (!team || !values || receipt.busy) return;
+    if (!team || !values || receipt.busy || refused) return;
     setNotice("");
     const found = limitErrors(values);
     setErrors(found);
@@ -175,10 +178,27 @@ export function CompanyPage() {
 
   return (
     <AppPage
-      header={<BackBar href="/me" label="我的" />}
+      header={
+        <BackBar
+          href="/me"
+          label="我的"
+          onNavigate={(event) => {
+            if (!refused) return;
+            event.preventDefault();
+            goLogin();
+          }}
+        />
+      }
       footer={
         team && editable ? (
-          <ActionBar label="保存公司背景与术语">
+          <SubmitBar
+            label="保存公司背景与术语"
+            refused={
+              refused && !receipt.busy
+                ? { body: SETTINGS_REFUSED, unknown: receipt.unknown, onLogin: goLogin }
+                : null
+            }
+          >
             {receipt.unknown && !receipt.busy ? (
               <Button size="lg" block onClick={() => void recheck()}>
                 {label}
@@ -188,7 +208,7 @@ export function CompanyPage() {
                 {label}
               </Button>
             )}
-          </ActionBar>
+          </SubmitBar>
         ) : undefined
       }
       className="grid content-start gap-4"
@@ -213,7 +233,11 @@ export function CompanyPage() {
         </p>
       ) : editable ? (
         <>
-          <SaveProblemBanner problem={receipt.problem} verb="保存" keep="你的修改还在这一页。" />
+          <SaveProblemBanner
+            problem={refused && !receipt.busy ? null : receipt.problem}
+            verb="保存"
+            keep="你的修改还在这一页。"
+          />
           <form
             ref={formRef}
             noValidate
@@ -224,7 +248,7 @@ export function CompanyPage() {
             className="grid gap-4"
           >
             <fieldset
-              inert={receipt.busy || receipt.unknown || undefined}
+              inert={receipt.busy || (receipt.unknown && !refused) || undefined}
               aria-busy={receipt.busy || undefined}
               className="m-0 grid min-w-0 gap-4 border-0 p-0"
             >
@@ -240,6 +264,7 @@ export function CompanyPage() {
                       <input
                         name={key}
                         value={values[key]}
+                        readOnly={refused}
                         autoComplete="organization"
                         className={inputClassName}
                         onChange={(event) => {
@@ -257,6 +282,7 @@ export function CompanyPage() {
                       <textarea
                         name={key}
                         value={values[key]}
+                        readOnly={refused}
                         rows={key === "company_background" ? 5 : 3}
                         className={inputClassName}
                         onChange={(event) => {

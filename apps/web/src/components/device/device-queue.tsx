@@ -27,6 +27,7 @@ import type { DataFlow } from "@/content/data-use-notice";
 import type { SyncStatus } from "../ui/sync-pill";
 import { DeletionNotice } from "./deletion-notice";
 import { SyncPanel } from "./sync-panel";
+import { SESSION_UNREACHABLE } from "@/lib/api-client";
 import { countsChanged } from "@/lib/counts-changed";
 import { queueApi } from "@/lib/local-queue/queue-api";
 import {
@@ -44,6 +45,7 @@ import {
 } from "@/lib/local-queue/store";
 import { SyncEngine, webLock } from "@/lib/local-queue/sync";
 import { isUnsavedDraft } from "@/lib/local-queue/unsaved-capture";
+import { loginRefused } from "@/lib/login-refusal";
 import { getSupabase } from "@/lib/supabase";
 import { EXPIRY_CHECK_MS } from "@/lib/local-queue/time";
 import type {
@@ -134,14 +136,43 @@ export type CaptureBase = {
  */
 const currentSession: {
   base: CaptureBase | null;
+  /** 有登录会话；false 时 `base` 只是手机上存着的登录（本机账号）或刚被拒绝的登录（ADR 0020）。 */
+  confirmed: boolean;
   /** 外壳的“同步读到了数据去向”回调（`DeviceQueueProvider` 的 `onDataFlow`）。 */
   onDataFlow: ((flow: DataFlow) => void) | null;
-} = { base: null, onDataFlow: null };
+} = { base: null, confirmed: true, onDataFlow: null };
 let engineInstance: SyncEngine | null = null;
+
+/**
+ * 同步最近一次是不是因为读不到登录才没做成。只有这时换到新令牌才要补一轮；令牌平常也会换新，而且手机时钟
+ * 比服务器快 1 小时左右时每次读登录都换，见到新令牌就同步会停不下来（QA D-1）。
+ */
+let loginMissing = false;
+
+/** 照原样调用，顺便记下 `loginMissing`。 */
+function watched<A extends unknown[], T>(call: (...args: A) => Promise<T>) {
+  return async (...args: A): Promise<T> => {
+    try {
+      const result = await call(...args);
+      loginMissing = false;
+      return result;
+    } catch (error) {
+      loginMissing = (error as { code?: string } | null)?.code === SESSION_UNREACHABLE;
+      throw error;
+    }
+  };
+}
 
 function syncEngine(): SyncEngine {
   engineInstance ??= new SyncEngine({
-    api: queueApi,
+    api: {
+      me: watched(queueApi.me),
+      notesConversation: watched(queueApi.notesConversation),
+      transcribe: watched(queueApi.transcribe),
+      recognizeCard: watched(queueApi.recognizeCard),
+      submit: watched(queueApi.submit),
+      receipts: watched(queueApi.receipts),
+    },
     sessionUser: () => currentSession.base?.userId ?? null,
     // 同步每一轮都读 `/me`，外壳只在加载和回到前台时读：把同步读到的数据去向交给外壳，下一次录音或
     // 拍名片前才会按现在的配置决定要不要再出说明（EA-17 验收 8）。只交给同一个账号的外壳。
@@ -150,8 +181,13 @@ function syncEngine(): SyncEngine {
         currentSession.onDataFlow?.(me.dataFlow);
     },
     // 共用的登录会话此刻属于谁：别的标签页换了账号时它先变（D1 的兜底）。
-    currentAccount: async () =>
-      (await getSupabase().auth.getSession()).data.session?.user.id ?? null,
+    currentAccount: async () => {
+      const account = (await getSupabase().auth.getSession()).data.session?.user.id ?? null;
+      // 请求没有回应，接着又读不到登录：这一轮也会结束。
+      if (account === null) loginMissing = true;
+      return account;
+    },
+    loginUnconfirmed: () => !currentSession.confirmed || loginRefused(),
     lock: webLock(),
   });
   return engineInstance;
@@ -164,10 +200,17 @@ function syncEngine(): SyncEngine {
 export function forgetDeviceSession(): void {
   currentSession.base = null;
   currentSession.onDataFlow = null;
+  loginMissing = false;
   if (retryTimer !== null) window.clearTimeout(retryTimer);
   retryTimer = null;
   void engineInstance?.stop();
   engineInstance = null;
+}
+
+/** 跑一轮同步。登录在这一页上被拒绝以后，页面可能还留着：什么都不发，等重新登录。 */
+async function syncOnce(engine: SyncEngine, options?: { manual?: boolean }): Promise<void> {
+  if (loginRefused()) return;
+  await engine.run(options).catch(() => undefined);
 }
 
 /**
@@ -185,10 +228,7 @@ function scheduleRetry(engine: SyncEngine): void {
     () => {
       retryTimer = null;
       if (document.visibilityState !== "visible") return;
-      void engine
-        .run()
-        .catch(() => undefined)
-        .then(() => scheduleRetry(engine));
+      void syncOnce(engine).then(() => scheduleRetry(engine));
     },
     Math.max(0, next - Date.now()) + 50,
   );
@@ -211,6 +251,7 @@ export function DeviceQueueProvider({
   ownerId = base?.userId ?? null,
   reloadAccount,
   fromSnapshot = false,
+  loginStamp = "",
   onDataFlow,
   children,
 }: {
@@ -225,6 +266,12 @@ export function DeviceQueueProvider({
   reloadAccount?: () => void;
   /** `base` 来自手机上存的副本（打开时没读到 `/me`）。变回 false 就是读到了，立即同步一次（EA-M1A-01）。 */
   fromSnapshot?: boolean;
+  /**
+   * 现在这份登录的访问令牌；null：登录还没恢复或被拒绝了。登录恢复时立即同步一次，不等前台每 60 秒的检查
+   * （EA-M1A-04）：从 null 变成有令牌，或刚才那一轮因为读不到登录才停下、现在换到了新的。
+   * 登录一直有效、只是换了新令牌时不同步。没有内容时这一次不发请求。
+   */
+  loginStamp?: string | null;
   /**
    * 同步读 `/me` 时读到的数据去向（只在读到了、且是当前账号时调用）。内容没变也会调用，
    * 由外壳比较后决定要不要更新。
@@ -253,7 +300,8 @@ export function DeviceQueueProvider({
   const engine = syncEngine();
   useEffect(() => {
     session.base = base;
-  }, [session, base]);
+    session.confirmed = loginStamp !== null;
+  }, [session, base, loginStamp]);
   useEffect(() => {
     session.onDataFlow = onDataFlow ?? null;
     return () => {
@@ -339,7 +387,7 @@ export function DeviceQueueProvider({
     async (manual = false) => {
       await engine.runExpiry().catch(() => undefined);
       if (!session.base) return;
-      await engine.run({ manual }).catch(() => undefined);
+      await syncOnce(engine, { manual });
       scheduleRetry(engine);
     },
     [engine, session],
@@ -379,6 +427,19 @@ export function DeviceQueueProvider({
     if (recovered && userId) void engine.idle().then(() => runAll());
   }, [fromSnapshot, userId, engine, runAll]);
 
+  const lastStamp = useRef(loginStamp);
+  useEffect(() => {
+    const before = lastStamp.current;
+    lastStamp.current = loginStamp;
+    if (!userId || loginStamp === null || loginStamp === before) return;
+    // 先等进行中的一轮结束：它可能正要因为读不到登录而停下。
+    void engine.idle().then(() => {
+      if (before !== null && !loginMissing) return;
+      loginMissing = false; // 一次只补一轮
+      void runAll();
+    });
+  }, [loginStamp, userId, engine, runAll]);
+
   // 有没有网络和 `/me` 无关：读取失败的页面上胶囊也要照常显示“离线”。
   useEffect(() => {
     const onOnline = () => setOnline(true);
@@ -410,10 +471,7 @@ export function DeviceQueueProvider({
   );
 
   const kick = useCallback(() => {
-    void engine
-      .run()
-      .catch(() => undefined)
-      .then(() => scheduleRetry(engine));
+    void syncOnce(engine).then(() => scheduleRetry(engine));
   }, [engine]);
 
   const saveTyped = useCallback(

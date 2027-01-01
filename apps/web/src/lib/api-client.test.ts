@@ -1,16 +1,19 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiRequest, CANCELLED, resetMembership, streamTranscription } from "./api-client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  apiRequest,
+  CANCELLED,
+  resetMembership,
+  SESSION_UNREACHABLE,
+  streamTranscription,
+} from "./api-client";
+import { setLoginRefused } from "./login-refusal";
 
-vi.mock("./supabase", () => ({
-  getSupabase: () => ({
-    auth: {
-      getSession: async () => ({
-        data: { session: { access_token: "token", user: { id: "user-a" } } },
-        error: null,
-      }),
-    },
-  }),
-}));
+const signedIn = async (): Promise<unknown> => ({
+  data: { session: { access_token: "token", user: { id: "user-a" } } },
+  error: null,
+});
+const auth = { getSession: signedIn };
+vi.mock("./supabase", () => ({ getSupabase: () => ({ auth }) }));
 
 /** 发出前的最后核对（架构师审阅 568232d）：在读完令牌之后、fetch 之前。 */
 describe("apiRequest beforeSend", () => {
@@ -93,5 +96,78 @@ describe("Retry-After", () => {
       return streamTranscription("/x", new Blob(["a"]), () => {}).catch((e: Error) => e.message);
     };
     expect(await failure(429)).toBe(await failure(503));
+  });
+});
+
+/** 登录存着、这时换不了新的（EA-M1A-04，草案 2.4）：什么都没发，说的是网络的原因，不说“请先登录”。 */
+describe("登录还没恢复：SESSION_UNREACHABLE", () => {
+  const NO_SESSION = { data: { session: null }, error: null };
+  const call = {
+    apiRequest: () => apiRequest("/me"),
+    streamTranscription: () =>
+      streamTranscription("/x", new Blob(["a"], { type: "audio/webm" }), () => undefined),
+  };
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse("2026-03-12T09:00:00Z") });
+    fetchSpy = vi.spyOn(globalThis, "fetch");
+  });
+  afterEach(() => {
+    auth.getSession = signedIn;
+    setLoginRefused(false);
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const store = () =>
+    localStorage.setItem(
+      "ea-auth-session",
+      JSON.stringify({ expires_at: Date.now() / 1000 - 60, user: { id: "user-a" } }),
+    );
+  const unreachable = {
+    status: 0,
+    code: SESSION_UNREACHABLE,
+    message: "连接不上，请检查网络后再试一次。",
+    noVerdict: true,
+  };
+
+  it.each(["apiRequest", "streamTranscription"] as const)(
+    "%s：存着登录 → 网络的原因；真的没有登录 → 401",
+    async (name) => {
+      auth.getSession = async () => NO_SESSION;
+      store();
+      await expect(call[name]()).rejects.toMatchObject(unreachable);
+      localStorage.clear();
+      await expect(call[name]()).rejects.toMatchObject({ status: 401, message: "请先登录。" });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["apiRequest", 8_000],
+    ["streamTranscription", 90_000],
+  ] as const)("%s：等登录也算在这次请求的时限里", async (name, limit) => {
+    auth.getSession = () => new Promise(() => {});
+    store();
+    const result = call[name]().catch((error: unknown) => error);
+    let done = false;
+    void result.then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(limit - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toMatchObject(unreachable);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("登录在这一页上被明确拒绝以后：不读登录、什么都不发，不说“请先登录”", async () => {
+    auth.getSession = vi.fn(signedIn);
+    setLoginRefused(true);
+    for (const send of Object.values(call))
+      await expect(send()).rejects.toMatchObject({
+        status: 401,
+        message: "登录已过期，请重新登录。",
+      });
+    expect(auth.getSession).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

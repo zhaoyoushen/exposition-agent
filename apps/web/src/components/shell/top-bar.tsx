@@ -3,7 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { exhibitionSubtitle, sortForSwitcher } from "@/lib/exhibition-context";
+import {
+  exhibitionSubtitle,
+  recordingHereSubtitle,
+  sortForSwitcher,
+} from "@/lib/exhibition-context";
 import { buttonClassName } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { CheckIcon } from "../ui/icons";
@@ -23,10 +27,14 @@ const contextCardClass =
 
 export function TopBar() {
   const router = useRouter();
-  const { status, current, exhibitions, setSwitcherOpen } = useShell();
+  const { status, current, exhibitions, offline, setSwitcherOpen } = useShell();
   const queue = useDeviceQueue();
   const setOpen = setSwitcherOpen;
   const now = new Date();
+  // `offline`：这次用手机上的副本打开，还没换成服务器的数据。
+  const recordingHere =
+    current && offline ? recordingHereSubtitle(current, exhibitions, now) : null;
+  const subtitle = recordingHere ?? (current ? exhibitionSubtitle(current, now) : "");
   // 没有当前展会时整条可点：一个展会都没有 → 去新建；有展会 → 打开切换面板选一个。
   const noShows = exhibitions.length === 0;
   const emptyHint = noShows ? "点这里新建展会" : "点这里选择展会";
@@ -40,12 +48,17 @@ export function TopBar() {
             onClick={() => setOpen(true)}
             aria-haspopup="dialog"
             // 显式名称：把两行文字和“可切换”拼成一句，读屏读出来不会被拆成零碎的片段。
-            aria-label={`当前展会：${current.name}，${exhibitionSubtitle(current, now)}，点按切换展会`}
+            aria-label={`当前展会：${current.name}，${subtitle}，点按切换展会`}
             className={cx(contextCardClass, "cursor-pointer active:bg-neutral-tint", focusRing)}
           >
             <span className="w-full truncate text-body font-bold text-ink">{current.name}</span>
-            <span className="w-full truncate text-meta text-muted">
-              {exhibitionSubtitle(current, now)}
+            <span
+              className={cx(
+                "w-full truncate text-meta",
+                recordingHere ? "font-semibold text-signal-ink" : "text-muted",
+              )}
+            >
+              {subtitle}
             </span>
           </button>
         ) : status === "ready" ? (

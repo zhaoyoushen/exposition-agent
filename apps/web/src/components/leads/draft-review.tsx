@@ -42,13 +42,15 @@ import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import type { Draft, Lead, LeadFields } from "@/lib/lead-fields";
 import { createSubmission, type QueryFailure } from "@/lib/submission";
 import { AppPage, BackBar } from "../shell/app-page";
-import { ActionBar } from "../ui/action-bar";
+import { useShell } from "../shell/shell-provider";
 import { Banner, BannerAction } from "../ui/banner";
 import { Button } from "../ui/button";
 import { FieldError } from "../ui/field";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
 import { StatusChip } from "../ui/status-chip";
+import { SubmitBar } from "../ui/submit-bar";
+import { useDoubleTapGuard } from "../ui/use-double-tap-guard";
 import { CardConflicts } from "./card-conflicts";
 import { MultiCustomerBlock } from "./multi-customer-block";
 import { PromptDecidedSheet, type DecidedSnapshot } from "./prompt-decided";
@@ -145,6 +147,7 @@ export function DraftReview({
   onToast,
   onDiscardAndReload,
 }: DraftReviewProps) {
+  const { refused, goLogin } = useShell();
   const loaded = draft.candidate_data;
   const [fields, setFields] = useState<LeadFields>(loaded);
   const [emptyOpen, setEmptyOpen] = useState(false);
@@ -200,6 +203,9 @@ export function DraftReview({
   const busy = pending !== null;
   // 结果不明确、查询也失败时表单只读，直到查清（编号按“一次操作 + 一个目标”持有）。
   const locked = busy || problem?.kind === "unknown" || needsReload;
+  // 登录被拒绝（EA-M1A-04）：请求还在路上时先等它自己的结果。之后字段只读但不禁用，改过的内容能选中、
+  // 复制；冲突和多位客户的按钮都要用服务器，不再出现。
+  const loginRefused = refused && !busy;
   // “不是，只有 1 位客户”成功后，这条提示在页面上就算处理完了（QA EA-QA-24）：表单可能还是旧的一份
   // （例如拆分因同事的修改被拒绝、用户先回去看自己的修改），重新读取不会替换它，提示块却还在、确认仍被
   // 挡住。只把这条提示藏起来，不动表单和修改；冲突那一行照旧。
@@ -225,6 +231,7 @@ export function DraftReview({
   useKeepPage(dirty && editable);
   function leavePage() {
     onDirtyChange(false);
+    if (refused) return goLogin();
     if (leaveVia.current === "back") leaveBack(backHref);
     else leaveTo(backHref);
   }
@@ -241,6 +248,7 @@ export function DraftReview({
   }, [dirty]);
 
   function setField(field: FieldName, value: string) {
+    if (refused) return; // 有的手机上只读的日期框仍能打开日历
     setFields((old) => ({ ...old, [field]: value === "" ? null : value }));
     // 内容变了：下一次存草稿和确认是新的操作，换新编号。
     submissions.current.save.finish();
@@ -354,7 +362,7 @@ export function DraftReview({
   }
 
   async function submit(mode: ReviewStep) {
-    if (busy) return;
+    if (busy || refused) return;
     if (overLimit.length) {
       focusField(overLimit[0].field);
       return;
@@ -385,6 +393,7 @@ export function DraftReview({
   }
 
   async function recheck(step: ReviewStep) {
+    if (refused) return;
     setPending({ mode: step, checking: true });
     try {
       apply(
@@ -461,7 +470,18 @@ export function DraftReview({
   );
 
   const footer = editable ? (
-    <ActionBar label="确认操作">
+    <SubmitBar
+      label="确认操作"
+      refused={
+        loginRefused
+          ? {
+              body: "你的修改还在这一页，可以先复制。",
+              unknown: problem?.kind === "unknown",
+              onLogin: () => (dirty ? setLeaveOpen(true) : goLogin()),
+            }
+          : null
+      }
+    >
       {stale ? (
         <div role="alert" className="text-meta text-alert-ink">
           {stale.reason === "RECORD_DELETED" && !newerDraft ? (
@@ -524,7 +544,7 @@ export function DraftReview({
           </Button>
         )}
       </div>
-    </ActionBar>
+    </SubmitBar>
   ) : undefined;
 
   const groups = partition.groups;
@@ -550,7 +570,7 @@ export function DraftReview({
       </h2>
       <p className="m-0 mt-0.5 text-meta text-muted">以下由 AI 整理，请逐项看一遍。</p>
       {/* 父组件只在表单有修改或 409 之后停住表单时才给 newerDraft（§4.2 C、必须改 1）。 */}
-      {newerDraft ? (
+      {newerDraft && !loginRefused ? (
         <div className="mt-4 text-body text-ink">
           <p className="m-0">
             <span className="font-semibold">有新的整理结果{bracket}。</span>
@@ -569,18 +589,20 @@ export function DraftReview({
         </p>
       ) : null}
       {prompt ? (
-        <MultiCustomerBlock
-          prompt={prompt}
-          titleRef={multiTitle}
-          undecided={splitUndecided}
-          deciding={deciding}
-          error={decideError?.promptId === prompt.id ? decideError.text : ""}
-          onSplit={() => {
-            setSplitShown({ id: draft.id, revision: draft.revision });
-            setSplitOpen(true);
-          }}
-          onNotMultiple={() => void notMultiple()}
-        />
+        <div inert={loginRefused || undefined}>
+          <MultiCustomerBlock
+            prompt={prompt}
+            titleRef={multiTitle}
+            undecided={splitUndecided}
+            deciding={deciding}
+            error={decideError?.promptId === prompt.id ? decideError.text : ""}
+            onSplit={() => {
+              setSplitShown({ id: draft.id, revision: draft.revision });
+              setSplitOpen(true);
+            }}
+            onNotMultiple={() => void notMultiple()}
+          />
+        </div>
       ) : null}
       {sources.length ? (
         <details className="mt-4 rounded-lg bg-surface">
@@ -613,7 +635,7 @@ export function DraftReview({
       ) : null}
       {draft.source_conflicts?.length ? (
         // 改选就是改字段：和下面的字段一样，提交期间不能改。
-        <fieldset disabled={locked} className="m-0 mt-4 min-w-0 border-0 p-0">
+        <fieldset disabled={locked || refused} className="m-0 mt-4 min-w-0 border-0 p-0">
           <CardConflicts
             conflicts={draft.source_conflicts}
             values={fields}
@@ -624,7 +646,7 @@ export function DraftReview({
           />
         </fieldset>
       ) : null}
-      <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
+      <fieldset disabled={locked && !loginRefused} className="m-0 min-w-0 border-0 p-0">
         <legend className="sr-only">客户资料</legend>
         {groups.map((group) => (
           <section key={group.title} aria-labelledby={`group-${group.title}`}>
@@ -638,6 +660,7 @@ export function DraftReview({
                   field={field}
                   fields={fields}
                   editable={editable}
+                  readOnly={refused}
                   edited={edited.has(field)}
                   dateHint={field === "follow_up_date" && dateHint}
                   hint={field === "notes" ? omittedText(draft.omitted_notes ?? []) : null}
@@ -664,6 +687,7 @@ export function DraftReview({
                       field={field}
                       fields={fields}
                       editable={editable}
+                      readOnly={refused}
                       edited={edited.has(field)}
                       dateHint={false}
                       onChange={setField}
@@ -699,7 +723,7 @@ export function DraftReview({
       </fieldset>
       {records}
       <ConflictSheet
-        conflict={panel}
+        conflict={loginRefused ? null : panel}
         changed={newerDraft ? changedFields(loaded, newerDraft.candidate_data) : []}
         timezone={timezone ?? "UTC"}
         onUseLatest={() => {
@@ -715,7 +739,7 @@ export function DraftReview({
       />
       {shownPrompt ? (
         <SplitSheet
-          open={splitOpen}
+          open={splitOpen && !loginRefused}
           prompt={shownPrompt}
           manuallyEdited={draft.revision > 1 || dirty}
           shown={splitShown}
@@ -746,7 +770,7 @@ export function DraftReview({
         />
       ) : null}
       <PromptDecidedSheet
-        snapshot={decidedByOther}
+        snapshot={loginRefused ? null : decidedByOther}
         timezone={timezone ?? "UTC"}
         onReload={onDiscardAndReload}
         onDeleted={leaveDeletedWithSplit}
@@ -757,6 +781,7 @@ export function DraftReview({
         overLimit={overLimit.length}
         saving={pending?.mode === "save"}
         saveDisabled={saveDisabled}
+        refused={loginRefused}
         onStay={() => setLeaveOpen(false)}
         onTrim={() => {
           setLeaveOpen(false);
@@ -794,6 +819,7 @@ function FieldRow({
   field,
   fields,
   editable,
+  readOnly,
   edited,
   dateHint,
   hint = null,
@@ -802,6 +828,8 @@ function FieldRow({
   field: FieldName;
   fields: LeadFields;
   editable: boolean;
+  /** 登录被拒绝：还是输入框（能选中、复制），但不能改。 */
+  readOnly: boolean;
   edited: boolean;
   dateHint: boolean;
   /** 字段下面的一行小字（名片内容放不下时，25-18）。 */
@@ -860,12 +888,19 @@ function FieldRow({
       <label className="grid cursor-text gap-0.5">
         {label}
         {field === "follow_up_date" ? (
-          <DateInput id={id} nameId={nameId} value={value} onChange={(v) => onChange(field, v)} />
+          <DateInput
+            id={id}
+            nameId={nameId}
+            value={value}
+            readOnly={readOnly}
+            onChange={(v) => onChange(field, v)}
+          />
         ) : (
           <AutoTextarea
             id={id}
             className={inputClass}
             value={value}
+            readOnly={readOnly}
             singleLine={!LONG_FIELDS.has(field)}
             aria-labelledby={nameId}
             aria-invalid={over || undefined}
@@ -935,11 +970,13 @@ function DateInput({
   id,
   nameId,
   value,
+  readOnly,
   onChange,
 }: {
   id: string;
   nameId: string;
   value: string;
+  readOnly: boolean;
   onChange: (value: string) => void;
 }) {
   const [focused, setFocused] = useState(false);
@@ -949,6 +986,7 @@ function DateInput({
       <input
         id={id}
         type="date"
+        readOnly={readOnly}
         aria-labelledby={nameId}
         className={cx(
           "block w-full min-w-0 border-0 bg-transparent p-0 py-0.5 text-body text-ink focus-visible:outline-none",
@@ -1048,6 +1086,7 @@ function LeaveSheet({
   overLimit,
   saving,
   saveDisabled,
+  refused,
   onStay,
   onTrim,
   onLeave,
@@ -1059,11 +1098,33 @@ function LeaveSheet({
   saving: boolean;
   /** 和底部“存草稿”同一个不可用条件。 */
   saveDisabled: boolean;
+  /** 登录被拒绝：草稿存不了，只剩“留在这里”和“不保存，离开”（去登录页）。 */
+  refused: boolean;
   onStay: () => void;
   onTrim: () => void;
   onLeave: () => void;
   onSaveAndLeave: () => void;
 }) {
+  // “不保存，离开”正好在“去登录”原来的位置上。
+  const unlessDoubleTap = useDoubleTapGuard(open && refused);
+  if (refused)
+    return (
+      <Sheet
+        open={open}
+        onClose={onStay}
+        title={`改了 ${changed} 处，还没保存`}
+        description={`离开后这 ${changed} 处修改会丢掉。`}
+      >
+        <div className="grid gap-2">
+          <Button size="lg" block onClick={(event) => unlessDoubleTap(event, onStay)}>
+            留在这里
+          </Button>
+          <Button variant="danger" block onClick={(event) => unlessDoubleTap(event, onLeave)}>
+            不保存，离开
+          </Button>
+        </div>
+      </Sheet>
+    );
   return (
     <Sheet
       open={open}

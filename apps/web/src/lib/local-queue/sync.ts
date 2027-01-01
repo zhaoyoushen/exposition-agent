@@ -123,6 +123,11 @@ export type SyncDeps = {
    * 页面的 `sessionUser` 后变）。回答到达后用它判断“账号是不是中途换了”。不给时用 `sessionUser`。
    */
   currentAccount?: () => Promise<string | null>;
+  /**
+   * `sessionUser` 只是手机上存着的登录，还没有确认有效（本机账号，ADR 0020），或者刚被明确拒绝。这时别的
+   * 账号满 7 天的内容先不删：如果随后确认登录失效，就是“没有人登录”，本来不该删。晚删没有损失，删了找不回来。
+   */
+  loginUnconfirmed?: () => boolean;
   now?: () => number;
   /**
    * 这一轮读到了当前账号的 `/me`（已核对是同一个账号）。页面用它跟上数据去向：同步是按**现在**的
@@ -151,6 +156,11 @@ export function limitWait(seconds: number | undefined, failures: number): number
   return seconds === undefined
     ? backoff(failures)
     : Math.min(Math.max(seconds * 1000, LIMIT_WAIT_MIN_MS), LIMIT_WAIT_MAX_MS);
+}
+
+/** 登录存在手机上、这时换不了新的，请求没有发出（`api-client.ts` 的同名错误码，EA-M1A-04）。 */
+function sessionUnreachable(error: unknown): boolean {
+  return (error as Partial<SyncError> | null)?.code === "SESSION_UNREACHABLE";
 }
 
 type Classified = "unclear" | "limited" | "auth" | "blocked" | "not_found" | "rejected";
@@ -186,7 +196,9 @@ function overUploadLimit(item: LocalItem, binary: Blob): boolean {
 export function classify(error: unknown): Classified {
   const e = error as Partial<SyncError> | null;
   // 账号换了、请求没发出：和 401 一样结束这一轮，内容原样不动（D1）。
-  if (e?.code === "ACCOUNT_CHANGED" || e?.code === "CANCELLED") return "auth";
+  // 登录还没恢复也一样：换一条内容结果相同，不用逐条去等。
+  if (e?.code === "ACCOUNT_CHANGED" || e?.code === "CANCELLED" || sessionUnreachable(e))
+    return "auth";
   const status = typeof e?.status === "number" ? e.status : 0;
   // 小于 400：2xx 却没认出回答（例如自动读 /me 得到登录页），也不是拒绝。
   if (status < 400 || status >= 500 || CUT_BY_PROXY.has(status)) return "unclear";
@@ -249,6 +261,7 @@ export class SyncEngine {
   private readonly api: SyncApi;
   private readonly sessionUser: () => string | null;
   private readonly currentAccount: () => Promise<string | null>;
+  private readonly loginUnconfirmed: () => boolean;
   private readonly now: () => number;
   private readonly onAccount?: SyncDeps["onAccount"];
   private readonly lock?: SyncDeps["lock"];
@@ -283,6 +296,7 @@ export class SyncEngine {
     this.api = deps.api;
     this.sessionUser = deps.sessionUser;
     this.currentAccount = deps.currentAccount ?? (async () => deps.sessionUser());
+    this.loginUnconfirmed = deps.loginUnconfirmed ?? (() => false);
     this.now = deps.now ?? Date.now;
     this.onAccount = deps.onAccount;
     this.lock = deps.lock;
@@ -674,7 +688,7 @@ export class SyncEngine {
   /**
    * 404 时分清是展会被删还是客户被删（架构师 Q16，服务器不改）：用存下的 exhibition_id 读一次
    * 展会会话，404 → 展会已被删除；其他明确结果 → 客户已被删除；读不清 → null（保留到下一轮）；
-   * 429 → 原样抛出，由 `refused` 按限流处理。
+   * 429、登录没恢复或失效 → 原样抛出，由 `refused` 处理。
    */
   private async deletedReason(item: LocalItem): Promise<RejectReason | null> {
     if (item.target.kind === "inbox") return "exhibition_deleted";
@@ -684,7 +698,7 @@ export class SyncEngine {
     } catch (error) {
       const kind = classify(error);
       if (kind === "not_found") return "exhibition_deleted";
-      if (kind === "limited") throw error;
+      if (kind === "limited" || kind === "auth") throw error;
       if (kind === "unclear") return null;
       return "lead_deleted";
     }
@@ -708,6 +722,11 @@ export class SyncEngine {
 
   private async refused(item: LocalItem, error: unknown, expired: boolean): Promise<UploadOutcome> {
     const kind = classify(error);
+    if (sessionUnreachable(error) && expired) {
+      // 请求没有发出，不算试过：登录恢复后在同一次打开里再补传（架构师审草案第 7 点）。
+      this.triedThisOpen.delete(item.id);
+      await setExpiryWaiting(item.id);
+    }
     if (kind === "auth") return "auth";
     if (!(await this.stillOwner(item))) return "auth";
     if (kind === "limited") {
@@ -749,6 +768,8 @@ export class SyncEngine {
     try {
       conversationId = await this.conversationFor(item);
     } catch (error) {
+      // 先看它：登录没恢复时 `stillOwner` 也读不到账号，会当成换了账号。下面几处相同。
+      if (sessionUnreachable(error)) return this.refused(item, error, expired);
       if (!(await this.stillOwner(item))) return "auth";
       if (classify(error) === "unclear") {
         if (expired) await setExpiryWaiting(item.id);
@@ -777,6 +798,7 @@ export class SyncEngine {
             : this.api.transcribe(conversationId, binary, item.ownerUserId, guard),
         );
       } catch (error) {
+        if (sessionUnreachable(error)) return this.refused(item, error, expired);
         if (!(await this.stillOwner(item))) return "auth"; // 账号中途换了：录音原样保留
         const kind = classify(error);
         if (kind === "unclear") {
@@ -835,6 +857,10 @@ export class SyncEngine {
         await setMaybeSent(item.id, false).catch(() => undefined);
         return "auth";
       }
+      if (sessionUnreachable(error)) {
+        await setMaybeSent(item.id, false); // 没有发出
+        return this.refused(item, error, expired);
+      }
       // 回答到达时账号已经换了：结果按“不明确”，保留“可能已发出”，所有人下次登录时第 2 步查回执。
       if (!(await this.stillOwner(item))) return "auth";
       if (classify(error) !== "unclear") {
@@ -858,6 +884,8 @@ export class SyncEngine {
     try {
       accepted = await this.api.receipts([item.id], item.ownerUserId);
     } catch (receiptError) {
+      // 提交已经发出，只是查不了回执：“可能已发出”留着，登录恢复后第 2 步先查。
+      if (sessionUnreachable(receiptError)) return this.refused(item, receiptError, expired);
       if (!(await this.stillOwner(item))) return "auth"; // 账号换了：保持 maybe_sent，原样留着
       if (classify(receiptError) === "limited") return this.refused(item, receiptError, expired);
       // 查询也没有结果：保持 maybe_sent，下一轮第 2 步再查；到期补传时这次不删。
@@ -883,17 +911,18 @@ export class SyncEngine {
    * 不需要网络的到期处理，对本机所有账号执行（ea08d 第 9 点、ea08e、owner 30 天）：
    * - 满 30 天：一律删除并记进所属账号的清单（登录页也执行；正在上传的那条等它结束）；
    * - 有人登录、内容属于别的账号、已满 7 天：直接删除，不补传，告知等所属账号登录时显示；
-   * - 没有人登录（`sessionUser` 为 null）：只做 30 天。
+   * - 没有人登录（`sessionUser` 为 null），或登录还没恢复（`loginUnconfirmed`）：只做 30 天。
    * 所属账号登录着的到期内容由 `run()` 的补传处理（要网络）。
    */
   async runExpiry(): Promise<void> {
     const session = this.sessionUser();
+    const mayDeleteOthers = session !== null && !this.loginUnconfirmed();
     const now = this.now();
     for (const item of await listAllItems()) {
       if (item.id === this.inFlight || item.state === "recording") continue;
       if (now >= hardLimitAt(item)) {
         await deleteToList(item.id, "hard_limit", now);
-      } else if (session && item.ownerUserId !== session && now >= deleteAt(item)) {
+      } else if (mayDeleteOthers && item.ownerUserId !== session && now >= deleteAt(item)) {
         await deleteToList(item.id, isUnuploadable(item) ? "unuploadable_expired" : "expired", now);
       }
     }

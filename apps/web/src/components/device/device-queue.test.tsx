@@ -12,13 +12,14 @@ import {
   saveText,
 } from "@/lib/local-queue/store";
 import type { CaptureContext } from "@/lib/local-queue/types";
+import { setLoginRefused } from "@/lib/login-refusal";
 
 /*
  * 外壳还没读到（或没读成）/me 时的队列：手机上的内容按登录会话的账号照样数得出来，
  * 只是不上传。存储是 fake-indexeddb，走真实的读写代码。
  */
 vi.mock("./sync-panel", () => ({ SyncPanel: () => null }));
-// 同步引擎的网络操作换成替身（只有给了 `base` 的用例才会同步）；登录会话固定是 USER。
+// 同步引擎的网络操作换成替身（只有给了 `base` 的用例才会同步）；登录会话是 USER，`login.session` 可以改成读不到。
 const me = vi.fn();
 const submit = vi.fn(async () => ({}));
 vi.mock("@/lib/local-queue/queue-api", () => ({
@@ -29,9 +30,11 @@ vi.mock("@/lib/local-queue/queue-api", () => ({
     receipts: async () => [],
   },
 }));
+const signedIn = { user: { id: "user-1" } };
+const login = { session: signedIn as typeof signedIn | null };
 vi.mock("@/lib/supabase", () => ({
   getSupabase: () => ({
-    auth: { getSession: async () => ({ data: { session: { user: { id: "user-1" } } } }) },
+    auth: { getSession: async () => ({ data: { session: login.session } }) },
   }),
 }));
 vi.mock("./deletion-notice", () => ({ DeletionNotice: () => null }));
@@ -75,6 +78,102 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("登录还没恢复或被拒绝（EA-M1A-04）", () => {
+  const base = {
+    userId: USER,
+    teamId: "team-1",
+    teamName: "展位团队",
+    epoch: "epoch-1",
+    exhibition: { id: "fair-1", timezone: "Europe/Berlin" },
+  };
+  const page = (loginStamp: string | null) => (
+    <DeviceQueueProvider base={base} ownerId={USER} loginStamp={loginStamp}>
+      <Probe />
+    </DeviceQueueProvider>
+  );
+  const answer = { userId: USER, epoch: "epoch-1", teamId: "team-1" };
+  afterEach(() => {
+    setLoginRefused(false);
+    login.session = signedIn;
+  });
+  beforeEach(() => {
+    me.mockReset();
+    submit.mockClear();
+  });
+
+  it("换到新登录：马上同步，不等每 60 秒的检查", async () => {
+    await saveText(context(USER), "Marco");
+    me.mockRejectedValue({ status: 0, code: "SESSION_UNREACHABLE" });
+    const view = render(page("t1"));
+    await shows('读完 {"kind":"pending","count":1}');
+    await waitFor(() => expect(me).toHaveBeenCalled());
+    me.mockResolvedValue(answer);
+    view.rerender(page("t2"));
+    await shows('读完 {"kind":"synced"}');
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("提交没有回应、这时也读不到登录：换到新登录马上同步", async () => {
+    await saveText(context(USER), "Marco");
+    me.mockResolvedValue(answer);
+    submit.mockImplementationOnce(async () => {
+      login.session = null;
+      throw { status: 0, code: "NETWORK" };
+    });
+    const view = render(page("t1"));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    await shows('读完 {"kind":"pending","count":1}');
+    login.session = signedIn;
+    view.rerender(page("t2"));
+    await shows('读完 {"kind":"synced"}');
+    expect(submit).toHaveBeenCalledTimes(2);
+  });
+
+  it("登录一直有效，只是换了新令牌：不多同步一次（QA D-1）", async () => {
+    await saveText({ ...context(USER), membershipEpoch: "old-epoch" }, "Marco");
+    me.mockResolvedValue(answer);
+    const view = render(page("t1"));
+    await shows('读完 {"kind":"failed","count":1}');
+    view.rerender(page("t2"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(me).toHaveBeenCalledTimes(1);
+  });
+
+  it("本机账号：别的账号满 7 天的内容先不删；登录恢复后才删", async () => {
+    await saveText(context("someone-else"), "别人的", Date.now() - 8 * 24 * 3600_000);
+    me.mockRejectedValue({ status: 0, code: "SESSION_UNREACHABLE" });
+    await saveText(context(USER), "Marco");
+    const view = render(page(null));
+    await waitFor(() => expect(me).toHaveBeenCalled());
+    expect(await store.listItems("someone-else")).toHaveLength(1);
+    me.mockResolvedValue(answer);
+    view.rerender(page("t1"));
+    await waitFor(async () => expect(await store.listItems("someone-else")).toEqual([]));
+  });
+
+  it("被拒绝以后页面还留着：不同步", async () => {
+    setLoginRefused(true);
+    await saveText(context(USER), "Marco");
+    render(page(null));
+    await shows('读完 {"kind":"pending","count":1}');
+    await userEvent.click(screen.getByRole("button"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(me).not.toHaveBeenCalled();
+    expect(await store.listItems(USER)).toHaveLength(1);
+  });
+
+  it("被拒绝时什么都没发过，同一页重新登录：马上同步", async () => {
+    setLoginRefused(true);
+    me.mockResolvedValue(answer);
+    await saveText(context(USER), "Marco");
+    const view = render(page(null));
+    await shows('读完 {"kind":"pending","count":1}');
+    setLoginRefused(false);
+    view.rerender(page("t1"));
+    await shows('读完 {"kind":"synced"}');
+  });
 });
 
 describe("同步读到的数据去向交给外壳（EA-17 验收 8）", () => {

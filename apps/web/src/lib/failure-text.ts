@@ -14,6 +14,9 @@ export const FAILURE_TEXT: Record<FailureReason, string> = {
   unreadable: "出了点问题，请刷新页面再试。",
 };
 
+/** 登录被拒绝时，展会设置、公司背景、发件人资料底部那一句（Designer login-refused.md）。 */
+export const SETTINGS_REFUSED = "你的修改还在这一页，可以先复制。登录后要重新修改。";
+
 /**
  * 页面上有用户还没存下的内容时用：回答读不懂的那一句叫用户刷新页面，照做就丢了内容，
  * 换成“服务暂时不可用，请稍后再试。”（PO 2026-12-25）。其他文字（包括服务器给的原因）原样返回。

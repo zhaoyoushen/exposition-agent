@@ -15,7 +15,6 @@ import {
 } from "@/lib/lead-fields";
 import { markLeadDeleted } from "@/lib/lead-list";
 import { leadTitle } from "@/lib/lead-title";
-import { useAuth } from "./auth-provider";
 import { RecordTitleLine } from "./leads/record-meta";
 import { useShell } from "./shell/shell-provider";
 import { LeadAppend } from "./leads/lead-append";
@@ -44,8 +43,8 @@ import { StatusChip } from "./ui/status-chip";
  * 同一路由切换账号也重建状态（key 带用户 id），旧用户的字段不会短暂显示给新用户。
  */
 export function LeadDetail({ leadId }: { leadId: string }) {
-  const { session } = useAuth();
-  return <Editor key={`${session?.user.id}:${leadId}`} leadId={leadId} />;
+  const { userId } = useShell();
+  return <Editor key={`${userId}:${leadId}`} leadId={leadId} />;
 }
 
 /** 轮询间隔：有记录在整理中时 3–5 秒读一次（states.md §4.2 C）。 */

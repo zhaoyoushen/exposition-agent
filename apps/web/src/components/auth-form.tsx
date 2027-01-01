@@ -21,10 +21,11 @@ const titles = { login: "欢迎回来", register: "创建你的账号" };
  * 登录后回到哪里：只接受已知的站内已登录路径（白名单正则），避免登录链接形成开放跳转；
  * 其他情况进入记录首页（backlog EA-16：已登录用户直接到记录首页）。
  * 旧的 /exhibitions/... 仍接受：它们会设好当前展会再跳到新地址，旧书签登录后也能用。
+ * 登录在这一页上被拒绝后要回到原来的页面（EA-M1A-04），所以核对文字和“我的”下面的页面都在。
  * /me/company（公司背景与术语，EA-20）、/join（接受邀请，EA-03）和 /team（团队成员）也在白名单里：邀请链接登录或注册后要回到 /join 继续加入。
  */
 const NEXT_PATH =
-  /^\/(?:record|inbox|leads(?:\/[0-9a-f-]+)?|me(?:\/company|\/exhibitions(?:\/(?:new|[0-9a-f-]+))?)?|exhibitions(?:\/[0-9a-f-]+(?:\/notes)?)?|join|team)$/;
+  /^\/(?:record|inbox(?:\/review\/[0-9a-f-]+)?|leads(?:\/[0-9a-f-]+)?|me(?:\/company|\/sender|\/exhibitions(?:\/(?:new|[0-9a-f-]+))?)?|exhibitions(?:\/[0-9a-f-]+(?:\/notes)?)?|join|team)$/;
 
 export function safeNext(next: string | null): string {
   return next && NEXT_PATH.test(next) ? next : "/record";
@@ -72,7 +73,7 @@ export function validateAuth(
  */
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
-  const { session, loading, error: configError } = useAuth();
+  const { session, localUserId, loading, error: configError } = useAuth();
   const [codeStep, setCodeStep] = useState<{
     email: string;
     password?: string;
@@ -107,12 +108,13 @@ export function AuthForm({ mode }: { mode: Mode }) {
   }, [mode]);
 
   useEffect(() => {
-    if (session && mode === "login") {
+    // 本机账号也算已登录：登录还在，只是现在换不到新的。
+    if ((session || localUserId) && mode === "login") {
       sessionStorage.removeItem("auth_expired");
       const next = new URLSearchParams(window.location.search).get("next");
       router.replace(safeNext(next));
     }
-  }, [session, mode, router]);
+  }, [session, localUserId, mode, router]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
