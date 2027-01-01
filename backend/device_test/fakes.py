@@ -7,6 +7,7 @@ Pydantic 校验仍走正式代码，所以契约变了而这里没跟着改时�
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 
@@ -22,7 +23,7 @@ FAKE_MODEL_ID = "device-test-fake"
 #: 录音留底目录里有这个名字的文件时，下一次转写失败一次，文件随即删除。
 FAIL_NEXT = "FAIL_NEXT"
 
-#: 每段录音都返回这一段。开头写明是测试文字，避免被当成真的识别结果。
+#: 开头写明是测试文字，避免被当成真的识别结果；每段录音只有最后的编号不同（``fake_transcript``）。
 FAKE_TRANSCRIPT = (
     "【真机测试固定文字，不是录音内容】客户 Lena Vogt，德国不来梅 Nordlicht Haushalt GmbH 的"
     "采购负责人，想要 500 个帆布袋，下一步寄样品。"
@@ -87,8 +88,18 @@ OUTPUTS = {
 }
 
 
+def recording_id(content: bytes) -> str:
+    """录音编号：原始字节的 SHA-256 前 6 位。同一段传两次编号相同，录了两次编号不同。"""
+    return hashlib.sha256(content).hexdigest()[:6]
+
+
+def fake_transcript(content: bytes) -> str:
+    """固定文字加录音编号，列表里的一条记录因此能和留底的文件对上。"""
+    return f"{FAKE_TRANSCRIPT}录音编号 {recording_id(content)}。"
+
+
 class FakeTranscriber:
-    """实现 ``SpeechTranscriber``：不看录音内容，返回同一段虚构文字；有 ``FAIL_NEXT`` 时失败一次。
+    """实现 ``SpeechTranscriber``：不听录音内容，返回固定的虚构文字；有 ``FAIL_NEXT`` 时失败一次。
 
     失败用 ``InvalidInput``（422），不用 ``TranscriptionFailed``：手机把后者当成暂时的故障自动重试，
     只有服务器明确拒绝这段录音时，才停在“转写失败”等用户处理。
@@ -104,7 +115,7 @@ class FakeTranscriber:
             # 删除成功的那一次才失败：两段录音同时到，也只有一段失败。
             await asyncio.to_thread(self.flag.unlink)
         except FileNotFoundError:
-            return FAKE_TRANSCRIPT
+            return fake_transcript(content)
         raise InvalidInput("真机测试：按 FAIL_NEXT 让这次转写失败。")
 
 

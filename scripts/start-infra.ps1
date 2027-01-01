@@ -32,5 +32,6 @@ try {
     if ($infraProcess.ExitCode -ne 0) { throw 'Local Supabase startup failed. See .tools/infra-start-error.log.' }
     & $Python scripts/configure-local.py
     if ($LASTEXITCODE -ne 0) { throw 'Local configuration or migration failed.' }
-    Write-Host 'Auth: http://127.0.0.1:54321; Mail: http://127.0.0.1:54324'
+    # 用别的配置目录时（start-lan-https.ps1 -DeviceTest）端口不同，由调用方打印。
+    if (-not $env:SUPABASE_WORKDIR) { Write-Host 'Auth: http://127.0.0.1:54321; Mail: http://127.0.0.1:54324' }
 } finally { Pop-Location }

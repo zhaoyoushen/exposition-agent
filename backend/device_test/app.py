@@ -30,6 +30,9 @@ SAFE_PROVIDERS = {
     "ai_provider": "ollama",
     "extraction_model": FAKE_MODEL_ID,
     "summary_model": FAKE_MODEL_ID,
+    # 名片：正式代码里已有的替身，返回同一张虚构名片；默认关闭，界面没有“拍名片”。
+    "card_recognizer": "stub",
+    "card_stub_file": "",
     **dict.fromkeys(
         (
             "groq_api_key",

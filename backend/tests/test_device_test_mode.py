@@ -4,6 +4,7 @@
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -101,10 +102,24 @@ def test_recording_is_kept_byte_for_byte_and_the_fixed_text_returned(
     response = upload(client, content, mime, stream=stream)
     assert response.status_code == 200
     body = json.loads(response.text.removeprefix("data: ")) if stream else response.json()
-    assert body == {"status": "succeeded", "original_text": fakes.FAKE_TRANSCRIPT}
+    assert body == {"status": "succeeded", "original_text": fakes.fake_transcript(content)}
     (file,) = saved(tmp_path)
     assert file.read_bytes() == content
     assert FILE_NAME.fullmatch(file.name) and file.suffix == f".{kind}"
+
+
+def test_the_text_tells_an_upload_repeated_from_a_second_recording(client, tmp_path):
+    first, second = make_audio(seconds=1), make_audio(seconds=2)
+    texts = [upload(client, content).json()["original_text"] for content in (first, first, second)]
+    assert texts[0] == texts[1] != texts[2]
+    # 编号就是文件 SHA-256 的前 6 位，QA 用 Get-FileHash 也能算出来。
+    ids = [hashlib.sha256(file.read_bytes()).hexdigest()[:6] for file in saved(tmp_path)]
+    assert all(f"录音编号 {number}。" in text for number, text in zip(ids, texts, strict=True))
+
+
+def test_business_card_stub_is_on(client):
+    assert client.app.state.card_provider == "stub"
+    assert create_app(Settings(_env_file=None, app_env="test")).state.card_provider == "disabled"
 
 
 def test_upload_sent_in_pieces_is_kept_whole(client, tmp_path):
@@ -300,7 +315,7 @@ def test_the_normal_app_has_no_fake_provider_setting(values):
 
 def test_the_directory_variable_does_nothing_in_the_normal_app(tmp_path, monkeypatch):
     monkeypatch.setenv(AUDIO_DIR_VARIABLE, str(tmp_path))
-    app = create_app(settings(app_env="production"))
+    app = create_app(settings(app_env="production", card_recognizer="disabled"))
     assert all("device_test" not in layer.cls.__module__ for layer in app.user_middleware)
     assert not hasattr(app.state, "transcriber")
     assert not isinstance(app.state.extractor, fakes.FakeModelAdapter)

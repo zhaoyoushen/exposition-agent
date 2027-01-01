@@ -15,6 +15,9 @@
   -SkipExposureCheck 跳过自检（默认关闭，只在确知网络可信时使用）。
   -DeviceTest 换成真机测试启动方式（EA-DEVICE-01）：转写和 AI 返回固定的虚构结果、不联网，
   收到的录音原样写进环境变量 DEVICE_TEST_AUDIO_DIR 指定的目录（仓库之外）。只能录虚构内容。
+  数据库用单独的项目名和端口（scripts/device_stack.py），不碰日常开发的那一套；-Down 时一起停止，数据保留。
+  只有这种方式允许 -LanIp 127.0.0.1，用来在电脑上彩排。
+  不写 -Python 时，有 backend/.venv 就用它，没有才用 PATH 里的 python。
   只能在可信 Wi-Fi 上使用，不能在展会现场或公共网络上使用。
   详见 docs/真机测试/局域网HTTPS与证书.md。
 #>
@@ -30,6 +33,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+$venvPython = Join-Path $root 'backend/.venv/Scripts/python.exe'
+if (-not $PSBoundParameters.ContainsKey('Python') -and (Test-Path -LiteralPath $venvPython)) { $Python = $venvPython }
 $composeArgs = @('compose', '--env-file', '.tools/compose.env', '-f', 'deploy/compose.lan.yaml')
 
 function Resolve-DeviceTestAudioDir {
@@ -213,9 +218,11 @@ Only if you are certain the network is trusted and isolated, re-run with -SkipEx
 }
 
 Push-Location $root
+$previousProject, $previousWorkdir = $env:SUPABASE_PROJECT_ID, $env:SUPABASE_WORKDIR
 try {
     if (-not $LanIp) { $LanIp = Find-LanIp }
-    if (-not (Test-PrivateIPv4 $LanIp)) { throw "LAN IP must be a private IPv4 address: $LanIp" }
+    $rehearsal = $DeviceTest -and $LanIp -eq '127.0.0.1'
+    if (-not $rehearsal -and -not (Test-PrivateIPv4 $LanIp)) { throw "LAN IP must be a private IPv4 address: $LanIp" }
     $localIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddress })
     if ($localIps -notcontains $LanIp) { throw "LAN IP $LanIp is not assigned to this PC (local: $($localIps -join ', '))." }
     # Compose 读取进程环境变量做插值（优先于 env 文件）。
@@ -225,6 +232,11 @@ try {
         # 不传 -v：保留 caddy_lan_data，手机已安装的根证书继续有效。
         & docker @composeArgs --profile tunnel down
         if ($LASTEXITCODE -ne 0) { throw 'Compose down failed.' }
+        if ($DeviceTest) {
+            . (Join-Path $PSScriptRoot 'use-local-node.ps1')
+            & $Python scripts/device_stack.py stop
+            if ($LASTEXITCODE -ne 0) { throw 'Stopping the device-test Supabase failed.' }
+        }
         return
     }
 
@@ -236,6 +248,15 @@ try {
 
     & docker info --format '{{.ServerVersion}}' *> $null
     if ($LASTEXITCODE -ne 0) { throw 'Docker is not running. Start Docker Desktop first.' }
+
+    if ($DeviceTest) {
+        # 在启动或改动任何东西之前检查。后面的脚本和 Supabase CLI 都从这两个环境变量知道用哪一套。
+        $prepared = & $Python scripts/device_stack.py prepare
+        if ($LASTEXITCODE -ne 0) { throw 'The device-test database cannot be used (reason above). Nothing was started or changed.' }
+        $deviceStack = $prepared | ConvertFrom-Json
+        $env:SUPABASE_PROJECT_ID = $deviceStack.project
+        $env:SUPABASE_WORKDIR = $deviceStack.workdir
+    }
 
     if (-not $SkipInfra) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'start-infra.ps1') -Python $Python
@@ -283,6 +304,13 @@ try {
     if ($DeviceTest) {
         Write-Warning "DEVICE TEST MODE: every recording is SAVED to $env:DEVICE_TEST_AUDIO_DIR, although the app says recordings are not kept. Tell the testers; fictional speech only."
         Write-Warning 'Transcription and AI results are fixed fictional text. Delete the directory when QA is done.'
+        Write-Host ''
+        Write-Host '=== Device test ==='
+        Write-Host "App:                https://${LanIp}:8443"
+        Write-Host "Verification codes: $($deviceStack.mail)  (open on this PC)"
+        Write-Host "Recordings:         $env:DEVICE_TEST_AUDIO_DIR"
+        Write-Host "Database project:   $($deviceStack.project)"
+        Write-Host "Stop (data kept):   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -DeviceTest -Down -LanIp $LanIp"
     }
 
     if ($Tunnel) {
@@ -300,4 +328,8 @@ try {
             Write-Warning "Tunnel URL not found yet; run: docker compose --env-file .tools/compose.env -f deploy/compose.lan.yaml logs tunnel"
         }
     }
-} finally { Pop-Location }
+} finally {
+    # 在同一个窗口里直接运行脚本时，不把真机测试的项目留给后面的命令。
+    $env:SUPABASE_PROJECT_ID, $env:SUPABASE_WORKDIR = $previousProject, $previousWorkdir
+    Pop-Location
+}

@@ -23,6 +23,7 @@ from starlette.routing import compile_path
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.modules.capture.application.contracts import MAX_AUDIO_BYTES
+from device_test.fakes import recording_id
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -116,4 +117,9 @@ class AudioDumpMiddleware:
             logger.warning("device_test_audio_not_saved reason=unsupported_type")
             return
         path = await asyncio.to_thread(write_audio, self.directory, content, extension)
-        logger.info("device_test_audio_saved file=%s bytes=%d", path.name, len(content))
+        logger.info(
+            "device_test_audio_saved file=%s id=%s bytes=%d",
+            path.name,
+            recording_id(content),
+            len(content),
+        )

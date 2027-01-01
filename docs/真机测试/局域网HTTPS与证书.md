@@ -40,6 +40,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
 
 | 参数 | 作用 |
 |---|---|
+| `-Python` | Python 的路径。不写时，有 `backend/.venv` 就用它，没有才用 PATH 里的 `python`。 |
 | `-LanIp 192.168.1.20` | 指定局域网 IP。默认自动选择“有默认网关、已连接”的网卡的私网 IPv4；有多个时会提示并取第一个。 |
 | `-SkipInfra` | Supabase 已在运行时跳过 `start-infra.ps1`。 |
 | `-Tunnel` | 同时启动 Cloudflare 临时隧道（见第 5 节）。 |
@@ -119,30 +120,56 @@ Remove-NetFirewallRule -DisplayName 'EA-04 block local Supabase ports from LAN'
 
 ### 2.2 真机测试启动方式（`-DeviceTest`，EA-DEVICE-01）
 
-用来检查手机录的音有没有丢开头或结尾。正式应用不保存录音，也没有回听，所以要用这种方式启动。和平时只有三点不同：
+用来检查手机录的音有没有丢开头或结尾。正式应用不保存录音，也没有回听，所以要用这种方式启动。和平时不同的地方：
 
-- **转写**：每段录音都返回同一段文字，不看录音内容，不联网，也不需要准备 Whisper 模型：
+- **转写**：返回固定的文字，不听录音内容，不联网，也不需要准备 Whisper 模型。只有最后的录音编号会变，它是录音文件 SHA-256 的前 6 位：同一段传了两次，编号相同；录了两次，编号不同：
 
-  > 【真机测试固定文字，不是录音内容】客户 Lena Vogt，德国不来梅 Nordlicht Haushalt GmbH 的采购负责人，想要 500 个帆布袋，下一步寄样品。
+  > 【真机测试固定文字，不是录音内容】客户 Lena Vogt，德国不来梅 Nordlicht Haushalt GmbH 的采购负责人，想要 500 个帆布袋，下一步寄样品。录音编号 a1b2c3。
 
 - **AI**（整理、补充、历史摘要、名片整理、跟进邮件）：返回固定的虚构结果，不联网。`backend/.env` 里的供应商和密钥在这种方式下不起作用，不会产生费用。
+- **拍名片**：打开。不识别照片，总是返回同一张虚构名片。
 - **录音留底**：服务器收到的录音原样写进你指定的目录。写文件在格式检查和时长检查之前，所以打不开的录音也会留下。
 
 > **应用里的“数据去向说明”仍然写着不保留录音，在这种方式下不成立。** 开始前告诉每个拿手机的人：录音会存到电脑上，只能说虚构内容，不要录到旁边的人。QA 检查完就删掉整个目录。
 
-启动：在真机日要用的那个目录里，照平时的步骤做（单独的克隆和数据库时，同样先设 `SUPABASE_PROJECT_ID`），只多设一个环境变量、多加一个参数：
+- **数据库**：单独的一套，由脚本固定，不用自己设环境变量，不碰日常开发的那一套：
+
+  | 项目名 | 登录服务 | 数据库 | 邮件收件箱（看验证码） |
+  |---|---|---|---|
+  | `exhibition-leads-phone` | 57221 | 57222 | http://127.0.0.1:57224 |
+
+启动（在真机日单独克隆的目录里）：
 
 ```powershell
 $env:DEVICE_TEST_AUDIO_DIR = 'C:\ea-device-audio'      # 绝对路径，必须在仓库之外；没有会自动创建
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -Python $py -LanIp 192.168.x.x -DeviceTest
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps1 -LanIp 192.168.x.x -DeviceTest
 ```
 
-`$py` 是 Python 的路径，平时用什么就写什么。启动成功后会多两行黄色警告，写明录音存到哪里。没有这两行，就不是真机测试方式。
+**留底目录不能放在会自动同步到云端的文件夹里**（OneDrive、iCloud、百度网盘等，Windows 的“文档”和“桌面”也可能在同步），否则录音会传出去。
+
+启动成功后会打印两行黄色警告和当天要用的东西：应用地址、看验证码的地址、留底目录、停止命令。没有这些，就不是真机测试方式。
+
+- 先在电脑上彩排：把 IP 换成 `127.0.0.1`（只有加了 `-DeviceTest` 才允许），在电脑浏览器里打开 `https://127.0.0.1:8443`。
+- 停止：`-DeviceTest -Down`，同时停掉这一套数据库，数据保留。
+- 脚本拒绝启动时什么都没有改，按它说的处理：
+  - `backend/.env` 指向别的数据库端口：这个目录在用另一套数据库，换一个新克隆的目录；
+  - `SUPABASE_PROJECT_ID` 设成了别的名字：删掉这个变量；
+  - 57220–57229 有端口被占用：停掉占用它的程序或测试栈。
+- 在另一个窗口里手动运行 `confirm-local-user.py`、EC1 命令或 `supabase status` 时，先在仓库根目录设这个变量，它们才找得到这一套（只设 `SUPABASE_PROJECT_ID` 不够，端口会不对）：
+
+  ```powershell
+  $env:SUPABASE_WORKDIR = '.tools\supabase-device'      # Git Bash：export SUPABASE_WORKDIR=.tools/supabase-device
+  ```
 
 - 文件名是收到时的 UTC 时间加扩展名，例如 `20270102T091530123456Z.webm`，没有账号信息。同一段录音重传一次就多一个文件。
 - 扩展名来自手机上传时写的格式：`.webm` 或 `.mp4`。其他格式（例如电脑 Firefox 的 ogg）和超过 10 MB 的不留。
 - iPhone 的文件是 `.webm`，说明它走了每秒一块的分块录音；是 `.mp4`，说明是停止时一次写入。
-- 除了上面两种不留的情况，没有文件就说明录音没有完整传到服务器。每存一个文件，API 日志有一行 `device_test_audio_saved`，写着文件名和字节数。
+- 除了上面两种不留的情况，没有文件就说明录音没有完整传到服务器。每存一个文件，API 日志有一行 `device_test_audio_saved`，写着文件名、录音编号和字节数。要把列表里的一条和文件对上，在电脑上算编号：
+
+  ```powershell
+  Get-ChildItem $env:DEVICE_TEST_AUDIO_DIR -File | Get-FileHash | ForEach-Object { $_.Hash.Substring(0, 6).ToLower() + '  ' + (Split-Path $_.Path -Leaf) }
+  ```
+
 - 写不进去（例如磁盘满）时，这次上传会失败，录音还在手机里，可以重试。
 - 要造出一条“转写失败”（检查“改为打字”和连续快点两下）：在留底目录里建一个叫 `FAIL_NEXT` 的空文件，下一段录音转写失败一次，文件随即自动删除，之后恢复正常。这段录音照样留底。再要一条就再建一次：
 
@@ -151,7 +178,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan-https.ps
   ```
 
   用命令建，不要用记事本（会变成 `FAIL_NEXT.txt`，不起作用）。服务器解不开的录音本来就会被拒绝，不会用掉这个文件。
-- 换回平时的方式：不加 `-DeviceTest` 再启动一次。停止仍用 `-Down`。
+- 这个目录只用于真机测试：`backend/.env` 已经指向 57222，不加 `-DeviceTest` 启动会按 54321、54322 找数据库。
 
 生产环境开不了：替身代码在 `backend/device_test/`，不进镜像；正式应用没有打开它的配置项；`APP_ENV` 不是 development 或 test 时这个入口拒绝启动。
 
