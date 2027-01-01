@@ -16,6 +16,11 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
 }
 Push-Location $projectRoot
 try {
+    if (-not $env:SUPABASE_WORKDIR) {
+        # 真机测试的目录漏写 -DeviceTest 时，会改到日常开发的数据库：在启动任何东西之前拒绝。
+        & $Python scripts/device_stack.py refuse-default
+        if ($LASTEXITCODE -ne 0) { throw 'Refusing to use the default local stack from this directory (reason above).' }
+    }
     & docker info --format '{{.ServerVersion}}'
     if ($LASTEXITCODE -ne 0) { throw 'Start Docker Desktop first.' }
     New-Item -ItemType Directory -Force -Path .tools | Out-Null
@@ -32,5 +37,6 @@ try {
     if ($infraProcess.ExitCode -ne 0) { throw 'Local Supabase startup failed. See .tools/infra-start-error.log.' }
     & $Python scripts/configure-local.py
     if ($LASTEXITCODE -ne 0) { throw 'Local configuration or migration failed.' }
-    Write-Host 'Auth: http://127.0.0.1:54321; Mail: http://127.0.0.1:54324'
+    # 用别的配置目录时（start-lan-https.ps1 -DeviceTest）端口不同，由调用方打印。
+    if (-not $env:SUPABASE_WORKDIR) { Write-Host 'Auth: http://127.0.0.1:54321; Mail: http://127.0.0.1:54324' }
 } finally { Pop-Location }
