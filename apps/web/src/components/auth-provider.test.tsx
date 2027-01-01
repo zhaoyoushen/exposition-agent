@@ -259,6 +259,31 @@ describe("页面开着时被明确拒绝", () => {
     expect(await blocked()).toBe(false);
   });
 
+  it("退出请求还没回来（最多 5 秒）时，别的标签页登录了另一个账号：立即离开，不等退出完成", async () => {
+    logout = "hang";
+    valid();
+    await open();
+    await api401();
+    expect(now()).toBe("登录 user-1，被拒绝 user-1");
+    await storedElsewhere(session("user-2", NOW + 3600_000));
+    expect(now()).toBe("读取中"); // 上一个人的页面已经不在了
+    await pass(5_000);
+    // auth-js 收尾时把刚存的那份也删了（main 上也这样），所以这里是没有登录，不是 user-2。
+    expect(now()).toBe("没有登录");
+  });
+
+  it("退出完成时存储里是另一个账号（没收到通知）：不留在原来的页面，换成那个账号", async () => {
+    valid();
+    await open();
+    vi.setSystemTime(NOW + 3590_000);
+    await api401();
+    localStorage.setItem(KEY, JSON.stringify(session("user-2", NOW + 7200_000)));
+    await pass(40_000);
+    expect(now()).toBe("登录 user-2");
+    expect(history).not.toContain("被拒绝 user-1");
+    expect(await blocked()).toBe(false);
+  });
+
   it("被拒绝以后，同一个人在别的标签页重新登录：在原地恢复", async () => {
     valid();
     await open();

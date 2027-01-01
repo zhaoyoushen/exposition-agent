@@ -131,6 +131,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     void init();
 
+    /** 读存储里现在的登录（别的标签页刚写的）。 */
+    const readStored = () =>
+      void getSupabase()
+        .auth.getSession()
+        .then(({ data }) => {
+          if (data.session) signedIn(data.session);
+          else if (current.loading) show(SIGNED_OUT);
+        });
+
     // 业务接口 401。退出要先通知服务器，最多约 5 秒；这期间页面照旧，但业务请求已经停了（`loginRefused`）。
     const expired = () => {
       if (signingOut) return;
@@ -145,9 +154,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .then(() => {
           // 令牌过期又换不了新的时 auth-js 什么都不删。留着的话，登录页会当作已登录又送回来。
           // 这几秒里别的标签页登录了另一个账号：那份不能删。
-          if (storedUserId() === user) removeStoredSession();
+          const stored = storedUserId();
+          if (stored === user) removeStoredSession();
           signingOut = false;
-          refused();
+          if (stored && stored !== user) {
+            show(LOADING);
+            readStored();
+          } else if (current.loading)
+            show(SIGNED_OUT); // 已经因为换了账号离开（`checkStored`）
+          else refused();
         });
     };
     window.addEventListener("auth-expired", expired);
@@ -158,8 +173,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
      */
     const checkStored = () => {
       const mine = current.localUserId ?? current.refusedUserId;
-      if (!mine || current.session || signingOut) return;
+      if (!mine) return;
       const stored = storedUserId();
+      if (signingOut) {
+        // 换成了别的账号：不等退出完成，这一页的内容先离开；新的登录等退出完成再读。
+        if (stored && stored !== mine) show(LOADING);
+        return;
+      }
+      if (current.session) return;
       if (!stored) {
         if (current.localUserId) show(SIGNED_OUT);
         return;
@@ -167,12 +188,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (stored === mine && storedSessionExpiring()) return;
       // 换成了别的账号：先让这一页的内容离开，再读新的登录。
       if (stored !== mine) show(LOADING);
-      void getSupabase()
-        .auth.getSession()
-        .then(({ data }) => {
-          if (data.session) signedIn(data.session);
-          else if (current.loading) show(SIGNED_OUT);
-        });
+      readStored();
     };
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === AUTH_STORAGE_KEY) checkStored();
