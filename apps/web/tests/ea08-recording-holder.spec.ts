@@ -9,6 +9,7 @@ import {
   pushRoute,
   RECORDED_MS,
   recordUntilWriteFails,
+  saveAgainAndFail,
   setFailWrites,
   shoot,
   signInAs,
@@ -164,8 +165,7 @@ for (const how of ["offline", "unreachable"] as const)
       expect(asked).toEqual([]);
       await expect(page).toHaveURL(entry === "前进回来没走到" ? /\/leads$/ : /\/me$/);
       await expect(panel(page)).toBeVisible();
-      await button(page, "再存一次").click();
-      await expect(panel(page)).toBeVisible();
+      await saveAgainAndFail(page);
       await setFailWrites(page, false);
       await button(page, "再存一次").click();
       await expect(panel(page)).toHaveCount(0);

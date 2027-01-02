@@ -182,7 +182,11 @@ test("刚补充完：新记录“整理中”，横幅“正在整理”，不�
     if (method === "POST") calls.push(p);
     if (p === `/leads/${LEAD_ID}`) return json(route, current);
     if (p === `/conversations/${current.conversation_id}/messages` && method === "POST") {
-      const added = message(3, "样品寄汉堡仓库，下周三前发报价。", "processing");
+      // 和服务器一样带回这条内容的编号：手机只认得出它才算传成功（EA-CLOUD-06）。
+      const added = {
+        ...message(3, "样品寄汉堡仓库，下周三前发报价。", "processing"),
+        client_message_id: route.request().postDataJSON().client_message_id,
+      };
       current = lead({
         messages: [...current.messages, added],
         processing: { ...idle(), state: "processing", count: 1, run_id: "r1" },
