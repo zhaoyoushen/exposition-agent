@@ -69,10 +69,11 @@ import sys
 from functools import cache
 from ipaddress import ip_address
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import httpx
 import psycopg
+from dotenv import dotenv_values
 from psycopg.conninfo import conninfo_to_dict
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,10 +123,46 @@ def supabase_cli_env() -> dict[str, str]:
     return env
 
 
+# 真机测试专用的那一套（EA-DEVICE-01，scripts/device_stack.py）：配置目录和数据库端口。
+DEVICE_WORKDIR = ROOT / ".tools/supabase-device"
+DEVICE_DB_PORT = 57222
+
+
+def is_device_directory() -> bool:
+    """这个目录是不是已经给真机测试用了：有它的配置目录，或 ``backend/.env`` 指向它的数据库端口。"""
+    if DEVICE_WORKDIR.exists():
+        return True
+    env_path = ROOT / "backend/.env"
+    values = dotenv_values(env_path) if env_path.is_file() else {}
+    for name in ("DATABASE_URL", MIGRATION_URL_ENV):
+        try:
+            if urlsplit(values.get(name) or "").port == DEVICE_DB_PORT:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def refuse_default_stack_in_device_directory() -> None:
+    """真机测试的目录不能再用默认的开发栈（54321/54322），否则抛 CleanupRefused。
+
+    漏写 ``-DeviceTest`` 时，默认项目名是日常开发的那一套：``configure-local.py`` 会把那个库的
+    ``app_runtime`` 密码改成这个目录的密码并执行迁移，原来目录里的应用就连不上库了（QA EA-QA-94）。
+    """
+    if is_device_directory():
+        raise CleanupRefused(
+            "This directory is set up for the device test. Start it with "
+            "scripts/start-lan-https.ps1 -DeviceTest. For other local commands set "
+            "SUPABASE_WORKDIR to .tools/supabase-device first. Use another directory for normal "
+            "development. Nothing was changed."
+        )
+
+
 def supabase_status(workdir: Path | str | None = None) -> dict[str, str]:
     """读取 CLI 状态 JSON（含本地密钥，只在内存中解析，绝不回显）。
 
-    workdir 为 None 时用仓库根目录的开发栈。
+    workdir 为 None 时用仓库根目录的开发栈（或环境变量 SUPABASE_WORKDIR 指定的）。两个都没有、
+    而这个目录已经给真机测试用了，就在运行 CLI 之前拒绝（refuse_default_stack_in_device_directory）。
 
     ``DB_URL`` 必须是单个字面回环地址并写明端口（``require_local_dsn``），否则抛 CleanupRefused。
     CLI 失败时抛 RuntimeError，只带 stderr（stdout 可能含密钥）。
@@ -133,6 +170,8 @@ def supabase_status(workdir: Path | str | None = None) -> dict[str, str]:
     Data API 关闭时（EA-SEC-03）CLI 2.117.0 连 ``API_URL`` 也不输出，但网关仍在同一地址提供
     ``/auth/v1``；这里从同一网关的 ``STORAGE_S3_URL`` 取出地址补上，调用方不用区分两种情况。
     """
+    if workdir is None and not os.environ.get("SUPABASE_WORKDIR"):
+        refuse_default_stack_in_device_directory()
     command = [supabase_cli(), "status", "-o", "json"]
     if workdir is not None:
         command += ["--workdir", str(workdir)]

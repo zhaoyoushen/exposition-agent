@@ -8,6 +8,7 @@
  * 什么时候到期删除在 `expiry.ts`。
  */
 import { getAllByIndex, requestResult, transaction } from "./db";
+import { requestPersistence } from "./persist";
 import { DELETED_MAX_AGE_MS, DELETED_MAX_ENTRIES } from "./time";
 import type {
   Blocked,
@@ -107,6 +108,7 @@ export async function saveText(
   await write(["items"], (tx) => {
     tx.objectStore("items").add(item);
   });
+  void requestPersistence();
   return item;
 }
 
@@ -128,6 +130,7 @@ export async function saveRecording(
     tx.objectStore("items").add(item);
     tx.objectStore("chunks").add({ itemId: item.id, seq: 0, data, mime: item.mime } as Chunk);
   });
+  void requestPersistence();
   return item;
 }
 
@@ -152,6 +155,7 @@ export async function saveCard(
     now,
   );
   await putPhoto(item, photo, null);
+  void requestPersistence();
   return item;
 }
 
@@ -232,6 +236,7 @@ export async function replaceRecording(
     tx.objectStore("items").add(item);
     tx.objectStore("chunks").add({ itemId: item.id, seq: 0, data, mime: item.mime } as Chunk);
   });
+  void requestPersistence();
   return item;
 }
 
@@ -277,7 +282,7 @@ export async function finishRecording(
   itemId: string,
   durationMs?: number,
 ): Promise<LocalItem | null> {
-  return write(["items"], async (tx) => {
+  const finished = await write(["items"], async (tx) => {
     const store = tx.objectStore("items");
     const item = (await requestResult(store.get(itemId))) as LocalItem | undefined;
     if (!item) return null;
@@ -289,6 +294,8 @@ export async function finishRecording(
     store.put(next);
     return next;
   });
+  if (finished) void requestPersistence();
+  return finished;
 }
 
 /**

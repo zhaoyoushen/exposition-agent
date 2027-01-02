@@ -1,0 +1,16 @@
+# 真机测试专用叠加文件（EA-DEVICE-01），只和 compose.lan.yaml 一起用：scripts/start-lan-https.ps1 -DeviceTest。
+# 转写和 AI 换成固定的虚构结果，收到的录音原样写进 DEVICE_TEST_AUDIO_DIR。绝不能和 compose.yaml（生产）一起用。
+# 替身代码不在镜像里，由这里只读挂载；API 容器的工作目录是 /app，python -m 会从那里找到 device_test。
+# 说明：docs/真机测试/局域网HTTPS与证书.md
+# 镜像用自己的标签，不覆盖日常开发和平时局域网模式的镜像（exhibition-leads-api:dev、exhibition-leads-web:lan）。
+services:
+  web:
+    image: exhibition-leads-web:device-test
+  api:
+    image: exhibition-leads-api:device-test
+    command: ["python", "-m", "uvicorn", "device_test.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips=*"]
+    environment:
+      DEVICE_TEST_AUDIO_DIR: /device-test-audio
+    volumes:
+      - ../backend/device_test:/app/device_test:ro
+      - ${DEVICE_TEST_AUDIO_DIR:?Set DEVICE_TEST_AUDIO_DIR to a directory outside the repository}:/device-test-audio

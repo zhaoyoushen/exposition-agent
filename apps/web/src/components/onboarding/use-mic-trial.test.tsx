@@ -217,6 +217,25 @@ describe("试录", () => {
     expect(contexts).toHaveLength(0);
   });
 
+  it.each(["切到后台", "离开这一步"])(
+    "等权限的时候%s：之后才拿到的麦克风直接关掉（EA-DEVICE-05）",
+    async (how) => {
+      let allow: (stream: MediaStream) => void = () => undefined;
+      getUserMedia.mockImplementationOnce(() => new Promise((resolve) => (allow = resolve)));
+      const { result, unmount } = renderHook(() => useMicTrial());
+      act(() => void result.current.start());
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      if (how === "切到后台") {
+        visibility.mockReturnValue("hidden");
+        act(() => void document.dispatchEvent(new Event("visibilitychange")));
+      } else unmount();
+      await act(async () => allow(fakeStream()));
+      expect(allStopped()).toBe(true);
+      expect(contexts).toHaveLength(0);
+      visibility.mockRestore();
+    },
+  );
+
   it("再试一次：直接开始新的一次，上一次的麦克风先关掉", async () => {
     const { result } = await begin();
     await wait(10_000);

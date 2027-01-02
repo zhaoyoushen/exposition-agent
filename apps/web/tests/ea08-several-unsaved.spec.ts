@@ -441,9 +441,14 @@ for (const how of ["打", "录"] as const)
         }),
     );
     await button(page, "存下来").click();
-    await page.goBack();
-    await expect(page).toHaveURL(/\/record$/);
     const typing = page.getByRole("dialog", { name: "打字记录" });
+    // 正在存的时候后退留在打字屏（EA-DEVICE-06），所以换别的办法离开。
+    await page.evaluate(() => history.back());
+    await page.waitForTimeout(300);
+    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(typing).toBeVisible();
+    await pushRoute(page, "/record");
+    await expect(page).toHaveURL(/\/record$/);
     await expect(typing).toHaveCount(0);
     await page.clock.setFixedTime(NOW.getTime() + RECORDED_MS);
     if (how === "打") {
