@@ -10,6 +10,7 @@ import { useDocumentTitle } from "@/lib/use-document-title";
 import { useReceiptSave } from "@/lib/use-receipt-save";
 import { AppPage, BackBar } from "../shell/app-page";
 import { useShell } from "../shell/shell-provider";
+import { useStillHere } from "../shell/use-still-here";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { SaveProblemBanner } from "../ui/save-problem-banner";
@@ -79,16 +80,22 @@ export function useCreateExhibition(after: () => void) {
   return { receipt, submit, recheck, label };
 }
 
-/** 新建展会页。成功后进入“记录”——新建展会通常就是要开始记录。 */
+/**
+ * 新建展会页。成功后进入“记录”——新建展会通常就是要开始记录。等结果时用户已经去了别的页面就不再跳转
+ * （EA-DEVICE-07）；展会照样建好、进清单、设为当前展会。
+ */
 export function NewExhibition() {
   const router = useRouter();
+  const stillHere = useStillHere();
   const { refused, goLogin } = useShell();
   const {
     receipt,
     submit,
     recheck,
     label: labelFor,
-  } = useCreateExhibition(() => router.push("/record"));
+  } = useCreateExhibition(() => {
+    if (stillHere()) router.push("/record");
+  });
   useDocumentTitle("新建展会");
 
   const label = labelFor("创建展会");

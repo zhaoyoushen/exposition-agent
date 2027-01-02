@@ -41,6 +41,9 @@ vi.mock("./auth-provider", () => ({
 vi.mock("./shell/shell-provider", () => ({
   useShell: () => ({ status: "ready", current: null, userId: "user-1", refused: false }),
 }));
+vi.mock("./device/device-queue", () => ({
+  useDeviceQueue: () => ({ items: [], online: true, inFlight: null }),
+}));
 const router = { push: vi.fn(), replace: vi.fn() };
 vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => "/team" }));
 const api = vi.fn<(path: string) => Promise<unknown>>();

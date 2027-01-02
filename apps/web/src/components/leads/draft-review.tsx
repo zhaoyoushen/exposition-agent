@@ -37,7 +37,7 @@ import {
   submitReview,
   supersededBracket,
 } from "@/lib/draft-review";
-import { setFlashNotice } from "@/lib/flash-notice";
+import { setFlashNotice, showFlashNotice, type FlashNotice } from "@/lib/flash-notice";
 import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import type { Draft, Lead, LeadFields } from "@/lib/lead-fields";
 import { createSubmission, type QueryFailure } from "@/lib/submission";
@@ -84,6 +84,17 @@ export type DraftReviewProps = {
   /** “核对整理结果”标题：载入新结果后焦点落在这里（PR #41）。 */
   reviewHeadingRef: RefObject<HTMLHeadingElement | null>;
   onDirtyChange: (dirty: boolean) => void;
+  /**
+   * 确认（或“重新核对”）开始前报 `true`，结束时报 `false`；成功并且接着就要离开这一页时不报 `false`。
+   * 报 `true` 时返回 false：“补充一条”正开着，这次不能开始，成功后的跳转会把它关掉。
+   * 由请求自己调用，不跟着这个组件的挂载走：途中轮询可能先把核对页换掉，那次确认回来照样会跳转。
+   */
+  onConfirming: (confirming: boolean) => boolean;
+  /**
+   * 用户现在还在这位客户的页面上（`useStillHere`）。请求回来后要自动离开时先问，不在了就不跳转。
+   * 由父组件给：核对页只是被轮询换掉时，用户还在这一页，仍然是 true。
+   */
+  stillHere: () => boolean;
   /** 放弃我的修改，载入新结果（PR #41）。 */
   onLoadNewer: () => void;
   /** 重新读取客户（409、拆分失败后）。 */
@@ -140,6 +151,8 @@ export function DraftReview({
   records,
   reviewHeadingRef,
   onDirtyChange,
+  onConfirming,
+  stillHere,
   onLoadNewer,
   refresh,
   onHold,
@@ -276,11 +289,23 @@ export function DraftReview({
     focusMultiBlock();
   }, [prompt]);
 
+  /**
+   * 请求成功后自动离开，提示留给下一页。用户已经自己离开时不跳转，4 秒的成功提示也不出、不留着：会盖掉
+   * 那一页上的“没录到”，或过后才冒出来（Designer 2027-01-02）。只有要用户接着做事的（`sticky`，拆分成功）照样出。
+   */
+  function leaveAfterRequest(href: string, notice: string | FlashNotice) {
+    if (!stillHere()) {
+      if (typeof notice !== "string" && notice.sticky) showFlashNotice(notice);
+      return;
+    }
+    setFlashNotice(notice);
+    leaveTo(href);
+  }
+
   /** 客户随拆分删除了（“看最新的资料”读到 404）：回到返回条的地址，4 秒提示条。 */
   function leaveDeletedWithSplit() {
-    setFlashNotice(DELETED_WITH_SPLIT);
     onDirtyChange(false);
-    leaveTo(backHref);
+    leaveAfterRequest(backHref, DELETED_WITH_SPLIT);
   }
 
   /** 重新读取客户；失败时显示“连接不上……再试一次”，不抛出、不清掉页面内容。 */
@@ -310,12 +335,11 @@ export function DraftReview({
     }
     switch (outcome.kind) {
       case "confirmed": {
-        setFlashNotice({
+        onDirtyChange(false);
+        leaveAfterRequest("/inbox", {
           text: `${title} 已确认。会出现在导出的 Excel 里。`,
           action: { href: `/leads/${lead.id}`, label: "查看" },
         });
-        onDirtyChange(false);
-        leaveTo("/inbox");
         return;
       }
       case "saved":
@@ -372,9 +396,11 @@ export function DraftReview({
       focusMultiBlock();
       return;
     }
+    if (mode === "confirm" && !onConfirming(true)) return;
     setProblem(null);
     setStale(null);
     setPending({ mode, checking: false });
+    let leaving = false;
     try {
       const outcome = await submitReview({
         mode,
@@ -386,27 +412,32 @@ export function DraftReview({
         // 第一个请求没有明确结果、开始按编号查询：按钮换成“正在确认…”。
         onChecking: (step) => setPending({ mode: step, checking: true }),
       });
+      leaving = outcome.kind === "confirmed" && stillHere();
       apply(outcome);
     } finally {
       setPending(null);
+      if (mode === "confirm" && !leaving) onConfirming(false);
     }
   }
 
   async function recheck(step: ReviewStep) {
     if (refused) return;
+    if (step === "confirm" && !onConfirming(true)) return;
     setPending({ mode: step, checking: true });
+    let leaving = false;
     try {
-      apply(
-        await recheckReview({
-          step,
-          draft,
-          api: reviewApi(lead.id),
-          submissions: submissions.current,
-          saved: saved.current,
-        }),
-      );
+      const outcome = await recheckReview({
+        step,
+        draft,
+        api: reviewApi(lead.id),
+        submissions: submissions.current,
+        saved: saved.current,
+      });
+      leaving = outcome.kind === "confirmed" && stillHere();
+      apply(outcome);
     } finally {
       setPending(null);
+      if (step === "confirm" && !leaving) onConfirming(false);
     }
   }
 
@@ -760,12 +791,11 @@ export function DraftReview({
           onDeleted={leaveDeletedWithSplit}
           onClose={() => setSplitOpen(false)}
           onDone={(copies) => {
-            setFlashNotice({
+            onDirtyChange(false);
+            leaveAfterRequest("/inbox", {
               text: `已拆成 ${copies} 条。请逐条删掉不属于这位客户的文字，再开始整理。`,
               sticky: true,
             });
-            onDirtyChange(false);
-            leaveTo("/inbox");
           }}
         />
       ) : null}
@@ -803,7 +833,8 @@ export function DraftReview({
               submissions: submissions.current,
             });
             setLeaveOpen(false);
-            if (outcome.kind === "saved") leavePage();
+            // 存的时候已经自己离开了：不能再退历史或换页面。
+            if (outcome.kind === "saved" && stillHere()) leavePage();
             else apply(outcome);
           } finally {
             setPending(null);
