@@ -9,6 +9,8 @@
  * - ``sticky``：不自动消失，右侧“知道了”（拆分成功后的提示，和 20-04 同一种）。
  */
 export type FlashNotice = {
+  /** 以后要用 `clearFlashNotice` 单独清掉它时才给。 */
+  key?: string;
   text: string;
   sticky?: boolean;
   action?: { href: string; label: string };
@@ -32,6 +34,20 @@ export function showFlashNotice(notice: string | FlashNotice): void {
 export function onFlashNotice(listener: () => void): () => void {
   listeners.add(listener);
   return () => void listeners.delete(listener);
+}
+
+const clearers = new Set<(key: string) => void>();
+
+/** 只清掉这个 `key` 的提示条，不管还没显示还是正显示着；别的提示条不受影响。 */
+export function clearFlashNotice(key: string): void {
+  if (pending?.key === key) pending = null;
+  for (const clear of [...clearers]) clear(key);
+}
+
+/** `clearFlashNotice` 时通知已经在屏幕上的提示条。 */
+export function onClearFlashNotice(clear: (key: string) => void): () => void {
+  clearers.add(clear);
+  return () => void clearers.delete(clear);
 }
 
 /** 取出并清掉；没有时返回 null。 */

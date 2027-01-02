@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { dataUseNotice, type DataFlow } from "@/content/data-use-notice";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
+import { clearFlashNotice, showFlashNotice } from "@/lib/flash-notice";
 import { noticeSeenKey } from "@/lib/sign-out";
 import type { ItemTarget, LocalItem } from "@/lib/local-queue/types";
 import {
@@ -33,6 +34,7 @@ import { useBackAttempt } from "../ui/use-stay-on-back";
 import {
   useRecorder,
   type MicError,
+  type NotRecorded,
   type RecorderPhase,
   type RecorderResult,
 } from "./use-recorder";
@@ -42,12 +44,25 @@ export type CaptureMode = "voice" | "text";
 export type CaptureDone =
   | { kind: "saved"; item: LocalItem; interrupted: boolean; durationMs: number | null }
   | { kind: "cancelled" }
+  /** 没有开始录，或一点声音都没录到。由这一页显示 `NOT_RECORDED_TEXT`。 */
+  | { kind: "not_recorded"; why: NotRecorded }
   | { kind: "mic_error"; error: MicError };
 
 /** 存进手机以后的提示：没有客户的，和给这位客户补充的。 */
 export const SAVED_TEXT = "已存到手机，可以接待下一位了。";
 export const SAVED_FOR_LEAD_TEXT = "已存到手机，联网后自动补充给这位客户。";
 export const CARD_SAVED_FOR_LEAD_TEXT = "名片已存到手机，识别后补充给这位客户。";
+
+/**
+ * 没有录音时的提示（Designer 2027-01-02）：和“录音被打断”同一种提示条，不自动消失，右侧“知道了”。
+ * 不能写客户名、展会名：离开录音屏以后才知道没录到时，提示条可能出现在别的页面上。
+ */
+export const NOT_RECORDED_TEXT: Record<NotRecorded, string> = {
+  empty: "刚才那段没录到，没有存下。请再录一次，或打字记录。",
+  not_started: "没能开始录音。请再试一次，也可以先打字。",
+};
+/** 外壳提示条里“没录到”那一条的名字，用来只清掉它。 */
+export const NOT_RECORDED_NOTICE = "not-recorded";
 
 const noticeKey = noticeSeenKey;
 
@@ -266,6 +281,12 @@ function RecordingScreen({
       });
       onDone({ kind: "cancelled" });
     },
+    onNotRecorded: (why, left) => {
+      // 录音屏还在：由这一页自己说。已经离开了才交给外壳的提示条；两边都说会叠在同一个位置。
+      if (!left) onDone({ kind: "not_recorded", why });
+      else
+        showFlashNotice({ key: NOT_RECORDED_NOTICE, text: NOT_RECORDED_TEXT[why], sticky: true });
+    },
   });
   const { start, phase, error } = recorder;
 
@@ -281,6 +302,7 @@ function RecordingScreen({
       return;
     }
     path.current = window.location.pathname + window.location.search;
+    clearFlashNotice(NOT_RECORDED_NOTICE);
     void start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

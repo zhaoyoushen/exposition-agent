@@ -2,7 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { onFlashNotice, takeFlashNotice, type FlashNotice as Notice } from "@/lib/flash-notice";
+import {
+  onClearFlashNotice,
+  onFlashNotice,
+  takeFlashNotice,
+  type FlashNotice as Notice,
+} from "@/lib/flash-notice";
 import { FloatingToast } from "../ui/floating-toast";
 
 /**
@@ -26,6 +31,10 @@ export function FlashNotice() {
     show();
     return onFlashNotice(show);
   }, []);
+  useEffect(
+    () => onClearFlashNotice((key) => setNotice((shown) => (shown?.key === key ? null : shown))),
+    [],
+  );
   const hide = () => setNotice(null);
   if (notice?.sticky)
     return <FloatingToast text={notice.text} stays action={{ label: "知道了", onClick: hide }} />;
