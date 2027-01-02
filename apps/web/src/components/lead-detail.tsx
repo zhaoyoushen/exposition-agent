@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { withoutRefresh } from "@/lib/failure-text";
@@ -17,7 +17,7 @@ import { markLeadDeleted } from "@/lib/lead-list";
 import { leadTitle } from "@/lib/lead-title";
 import { RecordTitleLine } from "./leads/record-meta";
 import { useShell } from "./shell/shell-provider";
-import { LeadAppend } from "./leads/lead-append";
+import { LeadAppend, LeadAppendLayer, useLeadAppend } from "./leads/lead-append";
 import { OriginalText } from "./leads/original-text";
 import {
   DeleteRecordSheet,
@@ -378,6 +378,12 @@ function Editor({ leadId }: { leadId: string }) {
     }
   }
 
+  // 状态放在这里，不放在 `records` 里：页面换成新的整理结果时，正在打的字、录的音不能跟着卸载。
+  const append = useLeadAppend({
+    leadId,
+    onUploaded: () => void refresh().catch(() => undefined),
+  });
+
   const edited = !!lead?.draft && (lead.draft.revision > 1 || draftDirty);
   const timezone = lead ? leadTimezone(lead, current) : undefined;
   const title = lead
@@ -402,14 +408,7 @@ function Editor({ leadId }: { leadId: string }) {
         <h2 ref={sourceHeading} tabIndex={-1} className="focus:outline-none">
           交流原文
         </h2>
-        <LeadAppend
-          leadId={lead.id}
-          conversationId={lead.conversation_id}
-          leadName={namedTitle(lead)}
-          exhibitionName={lead.exhibition_name}
-          blocked={busy || draftDirty}
-          onUploaded={() => void refresh().catch(() => undefined)}
-        />
+        <LeadAppend append={append} blocked={busy || draftDirty} />
         {lead.messages.length ? (
           <>
             {lead.older_messages_before && (
@@ -512,8 +511,8 @@ function Editor({ leadId }: { leadId: string }) {
     </>
   ) : null;
 
-  if (lead?.draft && lead.draft.status !== "confirmed" && lead.draft.status !== "superseded")
-    return (
+  const page =
+    lead?.draft && lead.draft.status !== "confirmed" && lead.draft.status !== "superseded" ? (
       <DraftReview
         key={`${lead.draft.id}:${reviewMount}`}
         lead={lead}
@@ -533,79 +532,94 @@ function Editor({ leadId }: { leadId: string }) {
         onToast={setToast}
         onDiscardAndReload={discardAndReload}
       />
+    ) : (
+      <AppPage
+        header={<BackBar href="/leads" label="客户列表" />}
+        footer={
+          // EA-10（states.md §6.1，24-01）：只在“已确认资料”视图；团队里每个人都能用，整理中、失败时照常在。
+          lead?.confirmed_data ? (
+            <ActionBar label="客户操作">
+              <Link
+                href={`/leads/${lead.id}/email`}
+                prefetch={false}
+                className={buttonClassName({ size: "lg", block: true })}
+              >
+                写跟进邮件
+              </Link>
+            </ActionBar>
+          ) : undefined
+        }
+      >
+        {lead && <p className="eyebrow">{lead.exhibition_name} · 当前客户</p>}
+        <h1 className="m-0 mt-1 mb-3 text-name font-bold [overflow-wrap:anywhere]">
+          <TitleText text={title} />
+        </h1>
+        {banner}
+        {!lead ? (
+          error ? (
+            // 读取失败：原因句下面一个“再试一次”（Designer 验收必须改 6；main 在这里有“重新加载记录”）。
+            <div className="grid justify-items-start gap-2">
+              <p role="alert" className="error-message m-0">
+                {error}
+              </p>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setError("");
+                  setReload((v) => v + 1);
+                }}
+              >
+                再试一次
+              </Button>
+            </div>
+          ) : (
+            <p>正在加载…</p>
+          )
+        ) : (
+          <>
+            <section className="panel">
+              <h2 ref={reviewHeading} tabIndex={-1} className="focus:outline-none">
+                {lead.confirmed_data ? "已确认资料" : "等待整理结果"}
+              </h2>
+              {lead.confirmed_data ? (
+                <>
+                  <dl className="lead-values">
+                    {leadFields.map(([field, label]) => (
+                      <div key={field}>
+                        <dt>{label}</dt>
+                        <dd>{lead.confirmed_data?.[field] || "未提供"}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <button className="button secondary" disabled={busy} onClick={editConfirmed}>
+                    编辑已确认资料
+                  </button>
+                </>
+              ) : (
+                <p>成功整理后，可以逐项检查、修改并确认。尚未确认的信息不会导出。</p>
+              )}
+            </section>
+            {records}
+          </>
+        )}
+      </AppPage>
     );
 
+  // 采集界面是页面的兄弟节点，位置和 key 固定：上面的页面换成另一棵时，React 保留它的状态和 DOM（EA-DEVICE-07）。
   return (
-    <AppPage
-      header={<BackBar href="/leads" label="客户列表" />}
-      footer={
-        // EA-10（states.md §6.1，24-01）：只在“已确认资料”视图；团队里每个人都能用，整理中、失败时照常在。
-        lead?.confirmed_data ? (
-          <ActionBar label="客户操作">
-            <Link
-              href={`/leads/${lead.id}/email`}
-              prefetch={false}
-              className={buttonClassName({ size: "lg", block: true })}
-            >
-              写跟进邮件
-            </Link>
-          </ActionBar>
-        ) : undefined
-      }
-    >
-      {lead && <p className="eyebrow">{lead.exhibition_name} · 当前客户</p>}
-      <h1 className="m-0 mt-1 mb-3 text-name font-bold [overflow-wrap:anywhere]">
-        <TitleText text={title} />
-      </h1>
-      {banner}
-      {!lead ? (
-        error ? (
-          // 读取失败：原因句下面一个“再试一次”（Designer 验收必须改 6；main 在这里有“重新加载记录”）。
-          <div className="grid justify-items-start gap-2">
-            <p role="alert" className="error-message m-0">
-              {error}
-            </p>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setError("");
-                setReload((v) => v + 1);
-              }}
-            >
-              再试一次
-            </Button>
-          </div>
-        ) : (
-          <p>正在加载…</p>
-        )
-      ) : (
-        <>
-          <section className="panel">
-            <h2 ref={reviewHeading} tabIndex={-1} className="focus:outline-none">
-              {lead.confirmed_data ? "已确认资料" : "等待整理结果"}
-            </h2>
-            {lead.confirmed_data ? (
-              <>
-                <dl className="lead-values">
-                  {leadFields.map(([field, label]) => (
-                    <div key={field}>
-                      <dt>{label}</dt>
-                      <dd>{lead.confirmed_data?.[field] || "未提供"}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <button className="button secondary" disabled={busy} onClick={editConfirmed}>
-                  编辑已确认资料
-                </button>
-              </>
-            ) : (
-              <p>成功整理后，可以逐项检查、修改并确认。尚未确认的信息不会导出。</p>
-            )}
-          </section>
-          {records}
-        </>
-      )}
-    </AppPage>
+    <>
+      <Fragment key="page">{page}</Fragment>
+      {lead ? (
+        <LeadAppendLayer
+          key="append"
+          append={append}
+          leadId={lead.id}
+          conversationId={lead.conversation_id}
+          leadName={namedTitle(lead)}
+          exhibitionName={lead.exhibition_name}
+        />
+      ) : null}
+    </>
   );
 }
 

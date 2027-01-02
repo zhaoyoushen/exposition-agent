@@ -52,7 +52,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => router,
   usePathname: () => "/x",
 }));
-vi.mock("./leads/lead-append", () => ({ LeadAppend: () => null }));
+vi.mock("./leads/lead-append", () => ({
+  LeadAppend: () => null,
+  LeadAppendLayer: () => null,
+  useLeadAppend: () => ({}),
+}));
 const api = vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>();
 vi.mock("@/lib/api-client", async (original) => ({
   ...(await original<typeof import("@/lib/api-client")>()),

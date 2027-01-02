@@ -1,0 +1,299 @@
+/**
+ * 客户页开着“补充一条”时，轮询读到新的整理结果，页面整块换掉（EA-DEVICE-07，从 QA 的用例开始）。
+ * 真的 `LeadDetail`、打字屏、录音屏和名片面板；后端、外壳、麦克风和 MediaRecorder 是替身。
+ */
+import "fake-indexeddb/auto";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api-client";
+import { takeFlashNotice } from "@/lib/flash-notice";
+import { resetDatabaseForTests } from "@/lib/local-queue/db";
+
+const dataFlow = {
+  transcription: { recipient: "own_server", name: "", outside_mainland_china: false },
+  extraction: { recipient: "third_party", name: "OpenRouter", outside_mainland_china: true },
+  card: { recipient: "third_party", name: "OpenRouter", outside_mainland_china: true },
+};
+const shell = {
+  status: "ready",
+  current: null,
+  userId: "user-1",
+  refused: false,
+  me: { user_id: "user-1", data_flow: dataFlow },
+  switchExhibition: async () => undefined,
+  goLogin: () => undefined,
+};
+vi.mock("./shell/shell-provider", () => ({ useShell: () => shell }));
+
+const CONTEXT = {
+  ownerUserId: "user-1",
+  teamId: "team-1",
+  membershipEpoch: "e1",
+  exhibitionId: "e-1",
+  exhibitionTimeZone: "Europe/Berlin",
+  target: { kind: "lead", leadId: "lead-1", conversationId: "c-1", leadName: null },
+};
+const saveTyped = vi.fn();
+const queue = {
+  items: [],
+  online: true,
+  inFlight: null,
+  userId: "user-1",
+  captureContext: () => CONTEXT,
+  kick: vi.fn(),
+  saveTyped,
+};
+vi.mock("./device/device-queue", () => ({ useDeviceQueue: () => queue }));
+const router = { push: vi.fn(), replace: vi.fn() };
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/leads/lead-1",
+  useSearchParams: () => new URLSearchParams(),
+}));
+const api = vi.fn<(path: string) => Promise<unknown>>();
+vi.mock("@/lib/api-client", async (original) => ({
+  ...(await original<typeof import("@/lib/api-client")>()),
+  apiRequest: (path: string) => api(path),
+}));
+const { LeadDetail } = await import("./lead-detail");
+
+const stopped = vi.fn();
+/** 一直在录；停止时交出 `tail`，空串就是没录到。 */
+class FakeRecorder {
+  static tail = "";
+  static isTypeSupported = () => true;
+  state = "inactive";
+  mimeType = "audio/mp4";
+  ondataavailable: ((event: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  start() {
+    this.state = "recording";
+  }
+  stop() {
+    stopped();
+    this.state = "inactive";
+    this.ondataavailable?.({ data: new Blob([FakeRecorder.tail]) });
+    this.onstop?.();
+  }
+}
+
+const FIELDS = { contact_name: "Marco", company: "Casa Brisa" };
+const draft = (id: string) => ({
+  id,
+  revision: 1,
+  can_edit: true,
+  status: "pending",
+  ai_candidate_data: FIELDS,
+  candidate_data: FIELDS,
+});
+const lead = (state: "processing" | "idle", patch: object = {}) => ({
+  id: "lead-1",
+  exhibition_id: "e-1",
+  exhibition_name: "春季家居展",
+  exhibition_timezone: "Europe/Berlin",
+  conversation_id: "c-1",
+  version: 0,
+  confirmed_data: null,
+  draft: null,
+  older_messages_before: null,
+  messages: [],
+  processing: {
+    state,
+    count: state === "processing" ? 1 : 0,
+    run_id: null,
+    error_code: null,
+    failure_kind: null,
+    has_pending_draft: false,
+  },
+  ...patch,
+});
+const confirmed = { confirmed_data: FIELDS, version: 1 };
+
+/** 每一种都会把页面换成另一棵界面。 */
+const SWAPS = [
+  ["第一份整理结果到了", lead("processing"), lead("idle", { draft: draft("d-1") })],
+  [
+    "换成了新的一份草稿",
+    lead("processing", { draft: draft("d-1") }),
+    lead("idle", { draft: draft("d-2") }),
+  ],
+  [
+    "已确认的客户，来了新草稿",
+    lead("processing", confirmed),
+    lead("idle", { ...confirmed, draft: draft("d-3") }),
+  ],
+  [
+    "同事确认了，草稿没了",
+    lead("processing", { draft: draft("d-1") }),
+    lead("processing", confirmed),
+  ],
+] as const;
+
+const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+/** IndexedDB 的替身用真的 setImmediate，假时钟推不动它。 */
+const idle = () =>
+  act(async () => {
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  });
+const tap = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const box = () => screen.getByLabelText<HTMLTextAreaElement>("记录内容");
+const h1 = () => document.querySelector("main h1")!;
+const TEXT = "Marco 要两百块砧板";
+const SAVED = "已存到手机，联网后自动补充给这位客户。";
+const EMPTY = "刚才那段没录到，没有存下。请再录一次，或打字记录。";
+
+async function openLead(before: object) {
+  api.mockResolvedValue(before);
+  render(<LeadDetail leadId="lead-1" />);
+  await pass(50);
+}
+/** 下一次轮询读到 `after`，并且页面真的换了一棵（标题是新的元素），不然测的不是这件事。 */
+async function swapTo(after: object) {
+  const old = h1();
+  api.mockResolvedValue(after);
+  await pass(4_100);
+  expect(old.isConnected).toBe(false);
+}
+async function startTyping() {
+  tap("打字");
+  await pass(50);
+  fireEvent.change(box(), { target: { value: TEXT } });
+  box().setSelectionRange(3, 5);
+}
+async function startRecording() {
+  tap("录音");
+  await idle();
+  tap("知道了，开始录音");
+  await idle();
+  expect(screen.getByRole("button", { name: "说完了" })).toHaveProperty("disabled", false);
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+  });
+  takeFlashNotice();
+  await resetDatabaseForTests();
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("MediaRecorder", FakeRecorder);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const track = { stop: vi.fn(), readyState: "live" };
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: {
+      getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }),
+    },
+  });
+  // jsdom 没有 <dialog> 的打开和关闭。
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  FakeRecorder.tail = "";
+  stopped.mockReset();
+  saveTyped.mockReset().mockResolvedValue({ id: "item-1" });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, "mediaDevices");
+});
+
+describe.each(SWAPS)("%s", (_name, before, after) => {
+  it("正在打字：还是同一个输入框，字、光标和焦点都没动", async () => {
+    await openLead(before);
+    await startTyping();
+    const input = box();
+    await swapTo(after);
+    expect(box()).toBe(input);
+    expect(input.value).toBe(TEXT);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([3, 5]);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("正在录音：没有被停下，录音屏还是同一个", async () => {
+    await openLead(before);
+    await startRecording();
+    const view = screen.getByRole("dialog", { name: "正在录音" });
+    await swapTo(after);
+    expect(stopped).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "正在录音" })).toBe(view);
+  });
+
+  it("拍名片的面板开着：还开着", async () => {
+    await openLead(before);
+    tap("拍名片");
+    await idle();
+    const input = screen.getByTestId("card-camera");
+    await swapTo(after);
+    expect(screen.getByTestId("card-camera")).toBe(input);
+    expect(input.closest("dialog")!.open).toBe(true);
+  });
+});
+
+it("存下以后：新的整理结果马上在，“已存到手机”显示满 4 秒", async () => {
+  await openLead(SWAPS[0][1]);
+  await startTyping();
+  await swapTo(SWAPS[0][2]);
+  tap("存下来");
+  await pass(0);
+  expect(saveTyped.mock.calls[0][0]).toBe(TEXT);
+  expect(screen.queryByLabelText("记录内容")).toBeNull();
+  expect(screen.getByRole("button", { name: "确认客户资料" })).toBeTruthy();
+  await pass(3_900);
+  expect(screen.getByText(SAVED)).toBeTruthy();
+  await pass(200);
+  expect(screen.queryByText(SAVED)).toBeNull();
+});
+
+it("关掉以后页面才换：“已存到手机”照样显示满 4 秒", async () => {
+  await openLead(SWAPS[0][1]);
+  await pass(2_500); // 离下一次轮询不到 2 秒
+  await startTyping();
+  tap("存下来");
+  await pass(0);
+  const old = h1();
+  api.mockResolvedValue(SWAPS[0][2]);
+  await pass(3_900);
+  expect(old.isConnected).toBe(false);
+  expect(screen.getByText(SAVED)).toBeTruthy();
+  await pass(200);
+  expect(screen.queryByText(SAVED)).toBeNull();
+});
+
+it("没录到：页面换了以后还在，点“知道了”才消失", async () => {
+  await openLead(SWAPS[0][1]);
+  await startRecording();
+  await swapTo(SWAPS[0][2]);
+  tap("说完了");
+  await idle();
+  await pass(10_000);
+  expect(screen.getByText(EMPTY)).toBeTruthy();
+  tap("知道了");
+  expect(screen.queryByText(EMPTY)).toBeNull();
+});
+
+it("同事删了这位客户（读取 404）：打字屏留着，还能存进手机", async () => {
+  await openLead(SWAPS[0][1]);
+  await startTyping();
+  const input = box();
+  api.mockRejectedValue(new ApiError("客户不存在。", 404, undefined, "LEAD_NOT_FOUND"));
+  await pass(13_000);
+  expect(box()).toBe(input);
+  expect(input.value).toBe(TEXT);
+  tap("存下来");
+  await pass(0);
+  expect(saveTyped.mock.calls[0][0]).toBe(TEXT);
+  expect(screen.getByText(SAVED)).toBeTruthy();
+});
