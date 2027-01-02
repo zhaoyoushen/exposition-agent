@@ -3,7 +3,7 @@
  * 真的 `LeadDetail`、打字屏、录音屏和名片面板；后端、外壳、麦克风和 MediaRecorder 是替身。
  */
 import "fake-indexeddb/auto";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
@@ -412,6 +412,83 @@ describe("正在确认时不让补充", () => {
     expect(disabled()).toEqual(NONE);
   });
 
+  describe.each(["确认", "重新核对"])("等“%s”的结果时用户已经离开", (how) => {
+    /** 点下去，返回“服务器说成功了”。 */
+    async function start(): Promise<() => Promise<void>> {
+      if (how === "确认") {
+        tap("确认客户资料");
+        return () => answer.ok();
+      }
+      receipts = () => Promise.reject(TIMEOUT());
+      tap("确认客户资料");
+      await answer.fail(TIMEOUT());
+      await pass(0);
+      let found!: (value: unknown) => void;
+      receipts = () => new Promise((resolve) => (found = resolve));
+      tap("重新核对");
+      const [, init] = api.mock.calls.findLast(([path]) => path === "/sync/receipts")!;
+      const { client_ids } = JSON.parse(init!.body as string);
+      return () => act(async () => found({ accepted: client_ids }));
+    }
+    const moved = () => [...router.push.mock.calls, ...router.replace.mock.calls];
+
+    beforeEach(() => {
+      router.replace.mockReset();
+      window.history.replaceState(null, "", "/");
+    });
+    afterEach(() => window.history.replaceState(null, "", "/"));
+
+    it("页面已经换掉：不跳转，提示照样给", async () => {
+      const succeed = await start();
+      cleanup();
+      await succeed();
+      await pass(1_000);
+      expect(moved()).toEqual([]);
+      expect(takeFlashNotice()?.text).toContain("已确认");
+    });
+
+    it("后退了、地址已经变了但页面还没卸载：不跳转", async () => {
+      const succeed = await start();
+      window.history.replaceState(null, "", "/record");
+      await succeed();
+      await pass(1_000);
+      expect(moved()).toEqual([]);
+      expect(disabled()).toEqual(NONE); // 没有跳转就要放开
+    });
+
+    it("离开又回到这位客户，正在打字：不跳转，字还在", async () => {
+      const succeed = await start();
+      cleanup();
+      render(<LeadDetail leadId="lead-1" />);
+      await pass(50);
+      expect(disabled()).toEqual(NONE);
+      await startTyping();
+      await succeed();
+      await pass(1_000);
+      expect(moved()).toEqual([]);
+      expect(box().value).toBe(TEXT);
+    });
+  });
+
+  it("拍名片的面板开着时服务器关掉了名片识别：之后照样能确认", async () => {
+    tap("拍名片");
+    await idle();
+    const me = shell.me;
+    shell.me = { ...me, data_flow: { ...dataFlow, card: null } } as never;
+    try {
+      await pass(4_100); // 下一次轮询重新渲染
+      expect(screen.queryByTestId("card-camera")).toBeNull();
+      tap("确认客户资料");
+      expect(confirms()).toBe(1);
+      await answer.fail(new ApiError("不能确认。", 403, undefined, "FORBIDDEN"));
+    } finally {
+      shell.me = me;
+    }
+    await pass(4_100); // 又能用了：面板不会自己弹出来
+    expect(screen.getByRole("button", { name: "拍名片" })).toBeTruthy();
+    expect(document.querySelector("dialog[open]")).toBeNull();
+  });
+
   /** 两次点按落在同一次重新渲染之前：第二次点的时候按钮还没禁用。 */
   const together = (...names: string[]) => {
     const buttons = names.map((name) => screen.getByRole("button", { name }));
@@ -465,6 +542,158 @@ describe("正在确认时不让补充", () => {
       await idle();
       expect(api.mock.calls.filter(([path]) => path === "/sync/receipts").length).toBe(before);
       expect(opened()).not.toBeNull();
+    });
+  });
+});
+
+/**
+ * 客户页上其他“请求成功后自动离开”的地方（架构师，PR #99）：等的时候用户已经走了，就不跳转。
+ * 每一种都先证明还在这一页时会跳转，不然“没有跳转”说明不了什么。
+ */
+describe("等结果时用户已经离开：不跳转", () => {
+  const PROMPT = {
+    id: "p-1",
+    kind: "record",
+    mentions: [],
+    customer_count: 2,
+    record_count: 1,
+    copy_count: 2,
+    can_decide: true,
+    can_split: true,
+    deletes_customer: false,
+    other_recorder_names: [],
+    decider_name: null,
+  };
+  const SUMMARY = {
+    record_count: 1,
+    others_record_count: 0,
+    other_recorder_count: 0,
+    other_recorders: [],
+  };
+  let reply: { ok: (value: unknown) => void; fail: (error: Error) => void } | null;
+  let hold: (path: string, method: string) => boolean;
+  const moved = () => [...router.push.mock.calls, ...router.replace.mock.calls].flat();
+  const openSplit = () => {
+    tap("拆成 2 条，我来分文字");
+    const sheet = document.querySelector<HTMLElement>("dialog[open]")!;
+    fireEvent.click(within(sheet).getByRole("button", { name: "拆成 2 条" }));
+  };
+
+  type Exit = {
+    name: string;
+    to: string;
+    notice: string | null;
+    start: () => Promise<void>;
+    finish: () => void;
+  };
+  const EXITS: Exit[] = [
+    {
+      name: "拆分成功",
+      to: "/inbox",
+      notice: "已拆成 2 条",
+      start: async () => {
+        hold = (path) => path.endsWith("/split");
+        openSplit();
+      },
+      finish: () => reply!.ok({ copies: [{ id: "a" }, { id: "b" }], lead_deleted: false }),
+    },
+    {
+      name: "别人拆分了，客户跟着删除",
+      to: "/leads",
+      notice: "",
+      start: async () => {
+        hold = (path) => path.endsWith("/split");
+        openSplit();
+        await act(async () =>
+          reply!.fail(
+            new ApiError("已经处理过。", 409, undefined, "SPLIT_PROMPT_DECIDED", {
+              decision: "split",
+            }),
+          ),
+        );
+        hold = (path) => path === "/leads/lead-1";
+        tap("看最新的资料");
+      },
+      finish: () => reply!.fail(new ApiError("客户不存在。", 404)),
+    },
+    {
+      name: "存草稿再离开",
+      to: "/leads",
+      notice: null,
+      start: async () => {
+        hold = (_path, method) => method === "PATCH";
+        fireEvent.change(screen.getByLabelText("联系人"), { target: { value: "Marco B" } });
+        await pass(0);
+        fireEvent.click(screen.getByRole("link", { name: "返回客户列表" }));
+        tap("存草稿再离开");
+      },
+      finish: () => reply!.ok({ ...draft("d-1"), revision: 2 }),
+    },
+    {
+      name: "删除客户",
+      to: "/leads",
+      notice: "已删除 Marco",
+      start: async () => {
+        hold = (path, method) => path === "/leads/lead-1" && method === "DELETE";
+        tap("删除这位客户");
+        await pass(0);
+        const sheet = document.querySelector<HTMLElement>("dialog[open]")!;
+        fireEvent.click(within(sheet).getAllByRole("button", { name: /^删除/ })[0]);
+      },
+      finish: () => reply!.ok(null),
+    },
+  ];
+
+  beforeEach(async () => {
+    reply = null;
+    hold = () => false;
+    router.push.mockReset();
+    router.replace.mockReset();
+    api.mockReset().mockImplementation((path, init) => {
+      if (hold(path, init?.method ?? "GET"))
+        return new Promise((ok, fail) => {
+          reply = { ok, fail };
+        });
+      if (path.endsWith("/delete-summary")) return Promise.resolve(SUMMARY);
+      return Promise.resolve(lead("idle", { draft: { ...draft("d-1"), split_prompt: PROMPT } }));
+    });
+    window.history.replaceState(null, "", "/");
+    render(<LeadDetail leadId="lead-1" />);
+    await pass(50);
+  });
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  describe.each(EXITS)("$name", ({ to, notice, start, finish }) => {
+    async function expectNotice() {
+      const text = takeFlashNotice()?.text;
+      if (notice === null) expect(text).toBeUndefined();
+      else expect(text).toContain(notice);
+    }
+
+    it("对照：还在这一页，照常跳转", async () => {
+      await start();
+      expect(reply).not.toBeNull();
+      await act(async () => finish());
+      await pass(1_000);
+      expect(moved()).toEqual([to]);
+      await expectNotice();
+    });
+
+    it("页面已经换掉", async () => {
+      await start();
+      cleanup();
+      await act(async () => finish());
+      await pass(1_000);
+      expect(moved()).toEqual([]);
+      await expectNotice();
+    });
+
+    it("地址已经变了", async () => {
+      await start();
+      window.history.replaceState(null, "", "/record");
+      await act(async () => finish());
+      await pass(1_000);
+      expect(moved()).toEqual([]);
     });
   });
 });

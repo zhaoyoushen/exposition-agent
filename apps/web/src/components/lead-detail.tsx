@@ -17,6 +17,7 @@ import { markLeadDeleted } from "@/lib/lead-list";
 import { leadTitle } from "@/lib/lead-title";
 import { RecordTitleLine } from "./leads/record-meta";
 import { useShell } from "./shell/shell-provider";
+import { useStillHere } from "./shell/use-still-here";
 import { LeadAppend, LeadAppendLayer, useLeadAppend } from "./leads/lead-append";
 import { OriginalText } from "./leads/original-text";
 import {
@@ -25,7 +26,7 @@ import {
   type DeletePhase,
 } from "./leads/delete-record-sheet";
 import { failureCause, isRejection, retryUnclearReason } from "@/lib/request-failure";
-import { setFlashNotice } from "@/lib/flash-notice";
+import { setFlashNotice, showFlashNotice } from "@/lib/flash-notice";
 import { DeleteLeadSheet } from "./leads/delete-lead-sheet";
 import { LeadMoreActions } from "./leads/lead-more-actions";
 import { ProcessingBanner } from "./leads/processing-banner";
@@ -91,6 +92,7 @@ function Editor({ leadId }: { leadId: string }) {
   // 重新整理的提交编号绑定到客户（EA-22 修订）：没收到明确结果前重试复用同一个编号。
   const attemptId = useRef<string | null>(null);
   const alive = useRef(true);
+  const stillHere = useStillHere();
 
   /**
    * 收下服务器的客户状态。表单有没保存的修改且草稿换了：不替换表单（保留旧草稿），
@@ -498,7 +500,12 @@ function Editor({ leadId }: { leadId: string }) {
           markLeadDeleted(lead.id);
           const name = leadName(lead);
           onDirtyChange(false);
-          setFlashNotice(name ? `已删除 ${name}` : "已删除这位客户");
+          const notice = name ? `已删除 ${name}` : "已删除这位客户";
+          if (!stillHere()) {
+            showFlashNotice(notice);
+            return;
+          }
+          setFlashNotice(notice);
           router.replace("/leads");
         }}
       />
@@ -540,6 +547,7 @@ function Editor({ leadId }: { leadId: string }) {
         reviewHeadingRef={reviewHeading}
         onDirtyChange={onDirtyChange}
         onConfirming={onConfirming}
+        stillHere={stillHere}
         onLoadNewer={loadNewer}
         refresh={refresh}
         onHold={holdForm}

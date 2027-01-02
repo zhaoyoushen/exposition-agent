@@ -40,7 +40,7 @@ import {
   type RefObject,
 } from "react";
 import { withoutRefresh } from "@/lib/failure-text";
-import { setFlashNotice } from "@/lib/flash-notice";
+import { setFlashNotice, showFlashNotice } from "@/lib/flash-notice";
 import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { formatShortTime } from "@/lib/lead-title";
 import { kindsLabel } from "@/lib/local-queue/labels";
@@ -63,6 +63,7 @@ import { onGuard, useBackGuard } from "../leads/use-back-guard";
 import { AppPage, BackBar } from "../shell/app-page";
 import { ShellGate } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
+import { useStillHere } from "../shell/use-still-here";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
@@ -271,6 +272,7 @@ function ReviewForm({
   doneHref: string;
 }) {
   const router = useRouter();
+  const stillHere = useStillHere();
   const { refused, goLogin } = useShell();
   const record = records[0];
   const [texts, setTexts] = useState(() => records.map((item) => item.content));
@@ -356,6 +358,12 @@ function ReviewForm({
 
   function done() {
     countsChanged("now");
+    // 没改文字时后退不拦，等结果的时候用户可能已经走了：不跳转。
+    if (!stillHere()) {
+      showFlashNotice("已开始整理");
+      setOutcome({ kind: "idle" });
+      return;
+    }
     setFlashNotice("已开始整理");
     leave(doneHref);
   }

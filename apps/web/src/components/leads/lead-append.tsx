@@ -241,6 +241,13 @@ export function LeadAppendLayer({
   const target: ItemTarget = { kind: "lead", leadId, conversationId, leadName };
   const { toast } = append;
 
+  // 面板开着时服务器关掉了名片识别：面板跟着没有，不会再有人报“关掉了”。这里补报，不然一直算开着，
+  // 之后点“确认客户资料”没有反应。
+  const cardAvailable = Boolean(me?.data_flow?.card);
+  useEffect(() => {
+    if (append.cardOpen && !cardAvailable) append.closeCard();
+  });
+
   return (
     <div className="contents font-sans text-body text-ink">
       <CaptureFlow

@@ -213,3 +213,37 @@ for (const order of [
         expect(confirms).toBe(1);
       }
     });
+
+for (const how of ["后退", "点“客户列表”"])
+  test(`确认的结果没回来就${how}，在记录首页打字：确认成功后不跳走，字还在`, async ({ page }) => {
+    let answer = () => undefined as void;
+    let confirmed = false;
+    await prepare(page, {
+      upload: false,
+      extra: async (route, _method, p) => {
+        if (p === `/leads/${LEAD}`) return json(route, leadDetail({ draft: DRAFT }));
+        if (!p.endsWith("/confirm")) return false;
+        await new Promise<void>((done) => (answer = done));
+        await json(route, leadDetail({ confirmed_data: FIELDS, version: 1 }));
+        confirmed = true;
+      },
+    });
+    await page.goto("/record");
+    await expect(page.getByRole("button", { name: /说一位客户/ })).toBeVisible();
+    await pushRoute(page, `/leads/${LEAD}`);
+    await button(page, "确认客户资料").click();
+    if (how === "后退") await back(page);
+    else {
+      await page.getByRole("link", { name: "返回客户列表" }).click();
+      await expect(page).toHaveURL(/\/leads$/);
+      await page.getByRole("navigation").getByRole("link", { name: /^记录/ }).click();
+    }
+    await expect(page).toHaveURL(/\/record$/);
+    await page.getByRole("button", { name: /打字记录/ }).click();
+    await box(page).fill(TEXT);
+    answer();
+    await expect.poll(() => confirmed).toBe(true);
+    await page.waitForTimeout(1_500);
+    await expect(page).toHaveURL(/\/record$/);
+    await expect(box(page)).toHaveValue(TEXT);
+  });
