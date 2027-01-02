@@ -5,6 +5,9 @@
  *
  * 必须同步：认证客户端和各页面都在这之后才读地址（EA-SEC-06）。
  */
+import { listenBeforeRouter } from "@/components/ui/use-stay-on-back";
 import { stripAddressCredentials } from "@/lib/address-credentials";
 
 stripAddressCredentials();
+// 也要在 Next 开始监听后退之前（EA-DEVICE-06）。
+listenBeforeRouter();

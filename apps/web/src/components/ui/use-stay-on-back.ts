@@ -30,14 +30,35 @@ export function renewStay(): void {
 /** 现在有几处要求“留在这一页”：历史里只多放一条，最后一处放开时才退掉。 */
 let holds = 0;
 const backListeners = new Set<() => void>();
+/** 其中有几处要求后退期间不让 Next 换页面（`keepPage`）。 */
+let keepsPage = 0;
+/** 已经处理过的那次 popstate：早晚两个监听都在时，一次后退只通知一次、只前进一次。 */
+let handled: PopStateEvent | null = null;
 
-function onPop() {
-  if (onStay()) return;
+function onPop(event: PopStateEvent) {
+  if (onStay() || event === handled) return;
+  handled = event;
   for (const listener of [...backListeners]) listener();
   // 听到后退的界面可能就此结束了（例如没有字的打字屏）：不用再留，这次后退就算数。
   if (holds === 0) return;
+  // Next 看不到这次绕路，就不会卸载页面。能拦住是因为 `listenBeforeRouter` 比 Next 先注册。
+  if (keepsPage > 0) event.stopImmediatePropagation();
   // 一次退了好几步时，每前进一步又来一次 popstate，会一步步走回多放的那条。
   window.history.forward();
+}
+
+/** 没有打字屏要求 `keepPage` 时什么都不做，后退照常归 Next。 */
+function onEarlyPop(event: PopStateEvent) {
+  if (keepsPage > 0) onPop(event);
+}
+
+/**
+ * 在 Next 之前监听 popstate（`instrumentation-client.ts` 调用一次，一直留着，平时什么都不做）。
+ * 必须先注册：Chromium 对 window 上的事件按注册先后调用，不管是不是捕获阶段；WebKit 才是捕获的先来。
+ * 等到打字屏打开再注册，Chromium 里 Next 已经先把页面换掉了。
+ */
+export function listenBeforeRouter(): void {
+  window.addEventListener("popstate", onEarlyPop, { capture: true });
 }
 
 /** 放开时的那次后退还没到；没有就是 null。 */
@@ -78,9 +99,14 @@ export const stayLeaving = (): Promise<void> | null => leaving;
  *    把用户带离刚打开的那一页。躲不开时先等 `stayLeaving()`。
  * 2. a page that uses useBackGuard must not open its own blocking panel; the app-level holder
  *    (unsaved-capture-host.tsx) is the one allowed case, see PR #67
+ *
+ * `keepPage`（EA-DEVICE-06）：内容只在这一页的组件里时用。极快地连按两次后退、或一次退好几步时，地址会先到
+ * 别的页面再走回来；不拦的话 Next 这时已经把这一页卸载，走回来内容也没了。只在同一个文档里有用：退到别的
+ * 网站或整页加载的页面时，整个页面都没了，拦不住。内容由外壳保管的场合不需要它。
  */
-export function stayOnBack(): () => void {
+export function stayOnBack({ keepPage = false } = {}): () => void {
   holds += 1;
+  if (keepPage) keepsPage += 1;
   if (holds === 1) {
     pushStay();
     window.addEventListener("popstate", onPop);
@@ -89,6 +115,7 @@ export function stayOnBack(): () => void {
   return () => {
     if (released) return;
     released = true;
+    if (keepPage) keepsPage -= 1;
     holds -= 1;
     if (holds > 0) return;
     window.removeEventListener("popstate", onPop);

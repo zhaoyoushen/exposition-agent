@@ -395,6 +395,9 @@ export function TypingScreen({
   // 失败过一次以后，每次修改都要记住。
   const everFailed = useRef(startedFailed);
   const [confirmClose, setConfirmClose] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  /** 问“放弃这段文字？”之前的光标（选区的两头）。 */
+  const caret = useRef<[number, number]>([0, 0]);
   const check = checkRecordText(text);
   const over = !check.ok && check.reason === "too_long" ? check.over : 0;
 
@@ -466,7 +469,7 @@ export function TypingScreen({
     // 晚一步再放那条历史记录：开发模式（StrictMode）会挂载、卸载、再挂载，马上放的话，退掉第一条的那次后退
     // 晚到，会被当成用户按了后退，刚打开就关掉。
     const timer = window.setTimeout(() => {
-      letGo.current = stayOnBack();
+      letGo.current = stayOnBack({ keepPage: true });
     }, 0);
     return () => {
       window.clearTimeout(timer);
@@ -488,8 +491,14 @@ export function TypingScreen({
   function close() {
     // 文字正在写进手机：等它有结果，不然放弃以后又存下了，或没存成又冒出来。
     if (saving) return;
-    if (text.trim()) setConfirmClose(true);
-    else leave();
+    if (!text.trim()) {
+      leave();
+      return;
+    }
+    // 面板已经开着时又来一次后退：光标位置已经记过，不要用面板开着时的。
+    if (!confirmClose && box.current)
+      caret.current = [box.current.selectionStart, box.current.selectionEnd];
+    setConfirmClose(true);
   }
   // 后退和 ✕ 走同一条路：有字先问，没字直接关（Designer 2026-12-26、2027-01-02）。
   useBackAttempt(() => {
@@ -499,10 +508,15 @@ export function TypingScreen({
   });
 
   // “继续写”以后光标回到原来的位置接着打；没存成的那一屏照旧不弹键盘，免得盖住失败那一行。
-  const box = useRef<HTMLTextAreaElement>(null);
   const wasAsking = useRef(false);
   useEffect(() => {
-    if (wasAsking.current && !confirmClose && !held) box.current?.focus();
+    if (wasAsking.current && !confirmClose && !held && box.current) {
+      // 先失焦再聚焦：从后退打开的面板关掉时，Chromium 自己把焦点还给输入框，但光标到了开头、按键也打不进去，
+      // 这时直接 focus() 什么都不做（已经有焦点了）。
+      box.current.blur();
+      box.current.focus();
+      box.current.setSelectionRange(...caret.current);
+    }
     wasAsking.current = confirmClose;
   }, [confirmClose, held]);
 
