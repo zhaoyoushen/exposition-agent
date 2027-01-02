@@ -1,7 +1,8 @@
 /** 客户详情“补充一条”的提示条（EA-DEVICE-05）：没录到时不自动消失。录音和外壳状态是替身。 */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { CaptureDone } from "../record/capture-flow";
+import { setFlashNotice, takeFlashNotice } from "@/lib/flash-notice";
+import { NOT_RECORDED_NOTICE, type CaptureDone } from "../record/capture-flow";
 
 vi.mock("../shell/shell-provider", () => ({ useShell: () => ({ me: { user_id: "user-1" } }) }));
 vi.mock("../device/device-queue", () => ({
@@ -62,7 +63,11 @@ it("开始新录音：消失", async () => {
 
 it("之后存下了一条：换成“已存到手机”，照旧 4 秒消失", async () => {
   await finish({ kind: "not_recorded", why: "empty" });
+  setFlashNotice({ key: NOT_RECORDED_NOTICE, text: EMPTY });
+  await finish({ kind: "cancelled" }); // 没存成：都还在
+  expect(screen.getByText(EMPTY)).toBeTruthy();
   await finish(saved);
+  expect(takeFlashNotice()).toBeNull();
   expect(screen.queryByText(EMPTY)).toBeNull();
   expect(screen.getByText(SAVED)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "知道了" })).toBeNull();

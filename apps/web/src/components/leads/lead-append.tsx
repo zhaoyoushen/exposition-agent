@@ -9,12 +9,14 @@
 import { useEffect, useRef, useState } from "react";
 import { itemMeta, listChip } from "@/lib/local-queue/labels";
 import type { ItemTarget } from "@/lib/local-queue/types";
+import { clearFlashNotice } from "@/lib/flash-notice";
 import { useDeviceQueue } from "../device/device-queue";
 import { useMinuteClock } from "../device/sync-panel";
 import { CardCapture } from "../record/card-capture";
 import {
   CaptureFlow,
   CARD_SAVED_FOR_LEAD_TEXT,
+  NOT_RECORDED_NOTICE,
   NOT_RECORDED_TEXT,
   SAVED_FOR_LEAD_TEXT,
   type CaptureDone,
@@ -76,6 +78,12 @@ export function LeadAppend({
     setMode("voice");
   }
 
+  /** 用户又存下了一条：换掉这一页的“没录到”，外壳里还没来得及显示的那一条也清掉。 */
+  function showSaved(text: string) {
+    clearFlashNotice(NOT_RECORDED_NOTICE);
+    setToast({ text });
+  }
+
   function done(result: CaptureDone) {
     setMode(null);
     if (result.kind === "mic_error") {
@@ -86,12 +94,11 @@ export function LeadAppend({
       setToast({ text: NOT_RECORDED_TEXT[result.why], stays: true });
     if (result.kind !== "saved") return;
     setMicError(false);
-    setToast({
-      text:
-        result.interrupted && result.durationMs !== null
-          ? `录音被打断，已存下 ${durationLabel(result.durationMs)}。`
-          : SAVED_FOR_LEAD_TEXT,
-    });
+    showSaved(
+      result.interrupted && result.durationMs !== null
+        ? `录音被打断，已存下 ${durationLabel(result.durationMs)}。`
+        : SAVED_FOR_LEAD_TEXT,
+    );
   }
 
   return (
@@ -155,7 +162,7 @@ export function LeadAppend({
           onClose={() => setCardOpen(false)}
           onSaved={() => {
             setCardOpen(false);
-            setToast({ text: CARD_SAVED_FOR_LEAD_TEXT });
+            showSaved(CARD_SAVED_FOR_LEAD_TEXT);
           }}
         />
       ) : null}
