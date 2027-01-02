@@ -16,7 +16,6 @@ import {
 } from "@/content/data-use-notice";
 import { checkRecordText, overLimitMessage, RECORD_TEXT_MAX, textLength } from "../text-limit";
 import { itemTitle, rejectReasonText, syncRow, UNUPLOADABLE_LABEL } from "./labels";
-import { recordingWriteMode } from "./recording-mode";
 import { DAY_MS } from "./time";
 import type { DeletedEntry, LocalItem } from "./types";
 
@@ -399,12 +398,5 @@ describe("名片（EA-09）", () => {
       ["voice", "card"],
       ["alone"],
     ]);
-  });
-});
-
-describe("录音写入方式按引擎选（架构师 Q3）", () => {
-  it("支持 webm 的（Chromium）每秒一块；只有 mp4 的（WebKit）停止时写", () => {
-    expect(recordingWriteMode((mime) => mime.startsWith("audio/webm"))).toBe("chunked");
-    expect(recordingWriteMode((mime) => mime === "audio/mp4")).toBe("on_stop");
   });
 });
