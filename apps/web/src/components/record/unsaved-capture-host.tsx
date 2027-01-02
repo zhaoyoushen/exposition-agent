@@ -27,9 +27,7 @@ import {
   discardUnsaved,
   dropUnsavedOfOthers,
   finishUnsaved,
-  getUnsaved,
   keepTyped,
-  subscribeUnsaved,
   usePageInUse,
   useUnsaved,
   type UnsavedCapture,
@@ -44,7 +42,7 @@ import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
-import { onStay, renewStay, stayOnBack, useBackAttempt } from "../ui/use-stay-on-back";
+import { onStay, renewStay, useBackAttempt } from "../ui/use-stay-on-back";
 import {
   CARD_SAVED_FOR_LEAD_TEXT,
   RecordingView,
@@ -52,28 +50,10 @@ import {
   SAVED_TEXT,
   TypingScreen,
 } from "./capture-flow";
+import { guardBack } from "./guard-back";
 
 /** 换页面后等这么久再看停在哪一页。 */
 const SETTLE_MS = 1000;
-
-/**
- * 已经留住了后退：从有第一份起，到一份都没有为止只留一次。一份接一份时中间不放开，否则刚退掉多放的
- * 那条历史记录又要再放，两步会撞在一起。放在模块里而不是组件里：后退可能经过外壳之外的页面
- * （例如 /join），那时这个组件会卸载，仍然要能走回来。
- */
-let guarding = false;
-
-function guardBack(): void {
-  if (guarding || !getUnsaved().length) return;
-  guarding = true;
-  const release = stayOnBack();
-  const unsubscribe = subscribeUnsaved(() => {
-    if (getUnsaved().length) return;
-    unsubscribe();
-    guarding = false;
-    release();
-  });
-}
 
 /** 每一份一个 React key：轮到下一份时界面从头开始，不带着上一份的字和“正在存”。 */
 const keys = new WeakMap<UnsavedCapture, number>();
