@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./support/test";
-import { json, NOW, USER_ID } from "./support/shell-stub";
+import { oldTexts, reopenWithOld, typeOne as type } from "./support/old-items";
+import { json, NOW } from "./support/shell-stub";
 import {
   prepare,
   RECORDED_MS,
@@ -15,10 +16,6 @@ import {
  * 页面里的 `Date` 是冻结的，但定时器和这里量的时间都是真实的。
  */
 const NOTES = "c0000000-0000-4000-8000-0000000000aa";
-const EPOCH = "5e5e0000-0000-4000-8000-000000000001";
-const FAIR = "e1a0c0de-0000-4000-8000-00000000000a";
-const TEAM = "7ea70000-0000-4000-8000-000000000001";
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** “几秒内”：每分钟的检查远在这之后。 */
 const SOON_MS = 4_000;
 /** 查回执最多等多久（`api-client.ts` 的默认超时）。 */
@@ -52,67 +49,6 @@ async function open(page: Page, slow: Slow) {
   return { arrived, uploads };
 }
 
-/** 在手机上放 `count` 条以前存下的文字（默认 8 天前，已到期），再重新打开。 */
-async function reopenWithOld(
-  page: Page,
-  count: number,
-  { label = "到期", age = 8 * DAY_MS, maybeSent = false } = {},
-) {
-  await expect(page.getByRole("button", { name: /打字记录/ })).toBeVisible();
-  const items = Array.from({ length: count }, (_, n) => ({
-    id: `e0000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
-    ownerUserId: USER_ID,
-    teamId: TEAM,
-    teamName: "展位团队",
-    membershipEpoch: EPOCH,
-    exhibitionId: FAIR,
-    exhibitionTimeZone: "Europe/Berlin",
-    target: { kind: "inbox" },
-    captureKind: "text",
-    captureGroupId: null,
-    firstSavedAt: new Date(NOW.getTime() - age + n * 1000).toISOString(),
-    text: `${label} ${n + 1}`,
-    durationMs: null,
-    mime: null,
-    chunkCount: 0,
-    state: "saved",
-    transcribeFailure: null,
-    blocked: null,
-    rejectReason: null,
-    maybeSent,
-    attempts: 0,
-    lastFailure: null,
-    expiry: null,
-  }));
-  await page.evaluate(
-    (rows) =>
-      new Promise<void>((resolve, reject) => {
-        const request = indexedDB.open("ea-device");
-        request.onerror = () => reject(request.error);
-        request.onsuccess = () => {
-          const tx = request.result.transaction("items", "readwrite");
-          for (const row of rows) tx.objectStore("items").put(row);
-          tx.oncomplete = () => {
-            request.result.close();
-            resolve();
-          };
-          tx.onerror = () => reject(tx.error);
-        };
-      }),
-    items,
-  );
-  await page.reload();
-}
-
-/** 在记录首页打一条字存下；返回存好的真实时刻。 */
-async function type(page: Page, text: string): Promise<number> {
-  await page.getByRole("button", { name: /打字记录/ }).click();
-  await page.getByLabel("记录内容").fill(text);
-  await page.getByRole("button", { name: "存下来" }).click();
-  await expect(page.getByText("已存到手机，可以接待下一位了。")).toBeVisible();
-  return Date.now();
-}
-
 test("录音还在转写时记下一位：录音一传完，下一位就接着传，各一条", async ({ page }) => {
   const { arrived } = await open(page, { transcribe: 6_000 });
   await startRecording(page);
@@ -133,7 +69,7 @@ for (const count of [1, 5, 20]) {
   }) => {
     const submit = 1_000;
     const { arrived } = await open(page, { submit });
-    await reopenWithOld(page, count);
+    await reopenWithOld(page, oldTexts(count));
     await expect.poll(() => arrived.size).toBeGreaterThan(0);
     const saved = await type(page, "新的");
     await expect.poll(() => arrived.has("新的"), { timeout: 30_000 }).toBe(true);
@@ -154,7 +90,10 @@ test("5 条旧内容“可能已发出”、查回执一直没有回应：新的
 }) => {
   const { arrived } = await open(page, { receiptsHang: true });
   const asked = page.waitForRequest((request) => request.url().endsWith("/sync/receipts"));
-  await reopenWithOld(page, 5, { label: "旧的", age: 60 * 60 * 1000, maybeSent: true });
+  await reopenWithOld(
+    page,
+    oldTexts(5, "旧的").map((row) => ({ ...row, age: 60 * 60 * 1000, maybeSent: true })),
+  );
   await asked;
   const saved = await type(page, "新的");
   await expect.poll(() => arrived.has("新的"), { timeout: 30_000 }).toBe(true);

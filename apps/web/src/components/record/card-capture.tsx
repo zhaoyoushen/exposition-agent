@@ -177,7 +177,7 @@ export function CardCapture({
           photo,
           firstSavedAt,
           replace: replace ?? null,
-          textReplacesId: typingReplaces && replace ? replace.id : null,
+          textReplaces: typingReplaces && replace ? replace : null,
           typed: null,
         });
         return;

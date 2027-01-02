@@ -132,7 +132,9 @@ export function LeadAppend({
             return (
               <li key={item.id} className="flex items-center justify-between gap-2 px-3 py-2">
                 <span className="text-meta text-muted">{itemMeta(item, now)}</span>
-                <StatusChip tone={TONE[chip.tone]}>{chip.text}</StatusChip>
+                <StatusChip tone={TONE[chip.tone]} spinner={chip.spinner}>
+                  {chip.text}
+                </StatusChip>
               </li>
             );
           })}

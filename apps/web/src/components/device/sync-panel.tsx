@@ -188,7 +188,9 @@ export function SyncPanel() {
                     ) : null}
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
-                    <StatusChip tone={TONE[row.chip.tone]}>{row.chip.text}</StatusChip>
+                    <StatusChip tone={TONE[row.chip.tone]} spinner={row.chip.spinner}>
+                      {row.chip.text}
+                    </StatusChip>
                     {item.state === "rejected" || item.blocked ? (
                       <button
                         type="button"

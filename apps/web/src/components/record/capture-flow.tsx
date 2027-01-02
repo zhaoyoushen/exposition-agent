@@ -367,14 +367,14 @@ export type HeldTyping = {
 export function TypingScreen({
   target,
   captureGroupId = null,
-  replaceItemId,
+  replaces,
   held,
   onDone = () => undefined,
 }: {
   target: ItemTarget;
   captureGroupId?: string | null;
-  /** “改为打字”：打的字代替这条录音（首次保存时间不变）。 */
-  replaceItemId?: string;
+  /** “改为打字”：打的字代替这一条，存成新的一条。 */
+  replaces?: LocalItem;
   /** 给了它就不会调用 `onDone`。 */
   held?: HeldTyping;
   onDone?: (done: CaptureDone) => void;
@@ -406,8 +406,8 @@ export function TypingScreen({
         await held.save(text);
         return;
       }
-      if (replaceItemId) {
-        await queue.replaceWithText(replaceItemId, text);
+      if (replaces) {
+        await queue.replaceWithText(replaces, text);
         onDone({ kind: "cancelled" });
         return;
       }
@@ -424,9 +424,8 @@ export function TypingScreen({
 
   /** 没存成的文字交给应用保管，由外壳里同样的打字屏接着显示；没有当前展会时交不出去，留在这里。 */
   function handOver(): boolean {
-    const context = replaceItemId
-      ? queue.items.find((item) => item.id === replaceItemId)
-      : queue.captureContext(target, captureGroupId);
+    // 要代替的那一条这时可能已经传上去、不在手机上了，所以用打开时的那一份。
+    const context = replaces ?? queue.captureContext(target, captureGroupId);
     if (!context) return false;
     const { ownerUserId, teamId, teamName, membershipEpoch, exhibitionId, exhibitionTimeZone } =
       context;
@@ -444,7 +443,7 @@ export function TypingScreen({
       },
       path: path.current,
       typed: latest.current,
-      replaceItemId: replaceItemId ?? null,
+      replaces: replaces ?? null,
     });
     onDone({ kind: "cancelled" });
     return true;
@@ -556,10 +555,11 @@ export function CaptureFlow({
   dataFlow,
   online,
   onDone,
-  replaceItemId,
+  replaces,
   captureGroupId = null,
 }: {
-  replaceItemId?: string;
+  /** “改为打字”：打的字代替这一条。 */
+  replaces?: LocalItem;
   /** 从名片的 06-02 进来时，这一条和那张名片同一组（EA-09）。 */
   captureGroupId?: string | null;
   mode: CaptureMode | null;
@@ -597,7 +597,7 @@ export function CaptureFlow({
   const leadId = target.kind === "lead" ? target.leadId : null;
   useEffect(() => {
     // 这一页正在录或正在打另一条：不认领，不然 `onDone` 会把这一条关掉；提示由外壳来出。
-    if (replaceItemId || mode) return;
+    if (replaces || mode) return;
     return onUnsavedSaved(({ context }, done) => {
       if (done.item.captureKind === "card") return false; // 名片由 `CardCapture` 认领
       const savedFor = context.target.kind === "lead" ? context.target.leadId : null;
@@ -605,14 +605,14 @@ export function CaptureFlow({
       onDone(done);
       return true;
     });
-  }, [mode, replaceItemId, leadId, onDone]);
+  }, [mode, replaces, leadId, onDone]);
 
   if (mode === "text")
     return (
       <TypingScreen
         target={target}
         captureGroupId={captureGroupId}
-        replaceItemId={replaceItemId}
+        replaces={replaces}
         onDone={onDone}
       />
     );

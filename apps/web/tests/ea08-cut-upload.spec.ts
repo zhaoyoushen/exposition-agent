@@ -146,7 +146,7 @@ test("已到期的录音补传被掐断（499）：不删除、不进“已删�
   await recordAndGetCut(page, gateway);
   const [saved] = await storedItems(page);
 
-  // 8 天以后重新打开（新的一次打开）：这条已过 7 天，只试一次补传，又被掐断。
+  // 8 天以后重新打开（新的一次打开）：这条已过 7 天，补传，又被掐断。
   await page.clock.setFixedTime(NOW.getTime() + 8 * DAY_MS);
   await page.reload();
   await expect.poll(() => gateway.transcribes).toBe(2);
@@ -160,7 +160,7 @@ test("已到期的录音补传被掐断（499）：不删除、不进“已删�
   await expect(page.getByText("已到期，等待上传").first()).toBeVisible();
   // “N 条内容已到期删除”的提示没有出现（它的标题一直在页面里、平时是隐藏的，所以只看看得见的）。
   await expect(page.getByText(/已到期删除|转写失败/).filter({ visible: true })).toHaveCount(0);
-  // 本次打开不再自己试（和没有回应、5xx 一样）。
+  // 还在等 5 秒的退避（测试里时钟是冻结的），不会接着又试。
   await page.waitForTimeout(1_500);
   expect(gateway.transcribes).toBe(2);
   expect(uploads.submits).toHaveLength(0);
