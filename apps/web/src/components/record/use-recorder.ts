@@ -41,7 +41,8 @@ export type { MicError };
 
 export type RecorderPhase = "idle" | "requesting" | "recording" | "saving";
 
-export type StopReason = "done" | "interrupted" | "limit";
+/** `left`：用户自己离开了录音屏（后退）。不算被打断，再存成功时说“已存到手机”。 */
+export type StopReason = "done" | "interrupted" | "limit" | "left";
 
 /** 没有录音：`not_started` 没有开始录；`empty` 录了，但一点声音都没录到。都没有存。 */
 export type NotRecorded = "not_started" | "empty";
@@ -349,7 +350,7 @@ export function useRecorder({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (recorder.current) stop("interrupted");
+      if (recorder.current) stop("left");
       else release();
     };
   }, [release, stop]);
