@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { dataUseNotice, type DataFlow } from "@/content/data-use-notice";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
+import { clearFlashNotice, showFlashNotice } from "@/lib/flash-notice";
 import { noticeSeenKey } from "@/lib/sign-out";
 import type { ItemTarget, LocalItem } from "@/lib/local-queue/types";
 import {
@@ -29,10 +30,12 @@ import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
-import { useBackAttempt } from "../ui/use-stay-on-back";
+import { stayOnBack, useBackAttempt } from "../ui/use-stay-on-back";
+import { guardBack } from "./guard-back";
 import {
   useRecorder,
   type MicError,
+  type NotRecorded,
   type RecorderPhase,
   type RecorderResult,
 } from "./use-recorder";
@@ -42,12 +45,25 @@ export type CaptureMode = "voice" | "text";
 export type CaptureDone =
   | { kind: "saved"; item: LocalItem; interrupted: boolean; durationMs: number | null }
   | { kind: "cancelled" }
+  /** 没有开始录，或一点声音都没录到。由这一页显示 `NOT_RECORDED_TEXT`。 */
+  | { kind: "not_recorded"; why: NotRecorded }
   | { kind: "mic_error"; error: MicError };
 
 /** 存进手机以后的提示：没有客户的，和给这位客户补充的。 */
 export const SAVED_TEXT = "已存到手机，可以接待下一位了。";
 export const SAVED_FOR_LEAD_TEXT = "已存到手机，联网后自动补充给这位客户。";
 export const CARD_SAVED_FOR_LEAD_TEXT = "名片已存到手机，识别后补充给这位客户。";
+
+/**
+ * 没有录音时的提示（Designer 2027-01-02）：和“录音被打断”同一种提示条，不自动消失，右侧“知道了”。
+ * 不能写客户名、展会名：离开录音屏以后才知道没录到时，提示条可能出现在别的页面上。
+ */
+export const NOT_RECORDED_TEXT: Record<NotRecorded, string> = {
+  empty: "刚才那段没录到，没有存下。请再录一次，或打字记录。",
+  not_started: "没能开始录音。请再试一次，也可以先打字。",
+};
+/** 外壳提示条里“没录到”那一条的名字，用来只清掉它。 */
+export const NOT_RECORDED_NOTICE = "not-recorded";
 
 const noticeKey = noticeSeenKey;
 
@@ -266,6 +282,12 @@ function RecordingScreen({
       });
       onDone({ kind: "cancelled" });
     },
+    onNotRecorded: (why, left) => {
+      // 录音屏还在：由这一页自己说。已经离开了才交给外壳的提示条；两边都说会叠在同一个位置。
+      if (!left) onDone({ kind: "not_recorded", why });
+      else
+        showFlashNotice({ key: NOT_RECORDED_NOTICE, text: NOT_RECORDED_TEXT[why], sticky: true });
+    },
   });
   const { start, phase, error } = recorder;
 
@@ -281,6 +303,7 @@ function RecordingScreen({
       return;
     }
     path.current = window.location.pathname + window.location.search;
+    clearFlashNotice(NOT_RECORDED_NOTICE);
     void start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -345,14 +368,14 @@ export type HeldTyping = {
 export function TypingScreen({
   target,
   captureGroupId = null,
-  replaceItemId,
+  replaces,
   held,
   onDone = () => undefined,
 }: {
   target: ItemTarget;
   captureGroupId?: string | null;
-  /** “改为打字”：打的字代替这条录音（首次保存时间不变）。 */
-  replaceItemId?: string;
+  /** “改为打字”：打的字代替这一条，存成新的一条。 */
+  replaces?: LocalItem;
   /** 给了它就不会调用 `onDone`。 */
   held?: HeldTyping;
   onDone?: (done: CaptureDone) => void;
@@ -372,6 +395,9 @@ export function TypingScreen({
   // 失败过一次以后，每次修改都要记住。
   const everFailed = useRef(startedFailed);
   const [confirmClose, setConfirmClose] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  /** 问“放弃这段文字？”之前的光标（选区的两头）。 */
+  const caret = useRef<[number, number]>([0, 0]);
   const check = checkRecordText(text);
   const over = !check.ok && check.reason === "too_long" ? check.over : 0;
 
@@ -384,8 +410,8 @@ export function TypingScreen({
         await held.save(text);
         return;
       }
-      if (replaceItemId) {
-        await queue.replaceWithText(replaceItemId, text);
+      if (replaces) {
+        await queue.replaceWithText(replaces, text);
         onDone({ kind: "cancelled" });
         return;
       }
@@ -402,9 +428,8 @@ export function TypingScreen({
 
   /** 没存成的文字交给应用保管，由外壳里同样的打字屏接着显示；没有当前展会时交不出去，留在这里。 */
   function handOver(): boolean {
-    const context = replaceItemId
-      ? queue.items.find((item) => item.id === replaceItemId)
-      : queue.captureContext(target, captureGroupId);
+    // 要代替的那一条这时可能已经传上去、不在手机上了，所以用打开时的那一份。
+    const context = replaces ?? queue.captureContext(target, captureGroupId);
     if (!context) return false;
     const { ownerUserId, teamId, teamName, membershipEpoch, exhibitionId, exhibitionTimeZone } =
       context;
@@ -422,8 +447,10 @@ export function TypingScreen({
       },
       path: path.current,
       typed: latest.current,
-      replaceItemId: replaceItemId ?? null,
+      replaces: replaces ?? null,
     });
+    // 外壳先接着留住后退，这一屏再放开（`onDone` 以后卸载时）：中间不能断，见 `guardBack`。
+    guardBack();
     onDone({ kind: "cancelled" });
     return true;
   }
@@ -434,16 +461,64 @@ export function TypingScreen({
     if (everFailed.current) held?.keep(value);
   }
 
-  const leave = () => (held ? held.leave() : onDone({ kind: "cancelled" }));
+  // 打开期间留住后退（EA-DEVICE-06）：字只在这个组件里，页面一走就没了。外壳里的打字屏由 `guardBack` 留住。
+  const letGo = useRef<() => void>(() => undefined);
+  const ownsBack = !held;
+  useEffect(() => {
+    if (!ownsBack) return;
+    // 晚一步再放那条历史记录：开发模式（StrictMode）会挂载、卸载、再挂载，马上放的话，退掉第一条的那次后退
+    // 晚到，会被当成用户按了后退，刚打开就关掉。
+    const timer = window.setTimeout(() => {
+      letGo.current = stayOnBack({ keepPage: true });
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      // 同步放开：外壳去登录页之前靠 `stayLeaving()` 知道还有一次后退没到。
+      letGo.current();
+    };
+  }, [ownsBack]);
+
+  function leave() {
+    if (held) {
+      held.leave();
+      return;
+    }
+    // 先放开再关：没有字时后退已经退掉了多放的那条，等卸载才放开的话又会前进回去，历史里多出一条。
+    letGo.current();
+    onDone({ kind: "cancelled" });
+  }
   /** 写了字再关会丢掉这段文字，先问一句；没写字直接关（Designer PR #49 复核第 5 处）。 */
   function close() {
     // 文字正在写进手机：等它有结果，不然放弃以后又存下了，或没存成又冒出来。
     if (saving) return;
-    if (text.trim()) setConfirmClose(true);
-    else leave();
+    if (!text.trim()) {
+      leave();
+      return;
+    }
+    // 面板已经开着时又来一次后退：光标位置已经记过，不要用面板开着时的。
+    if (!confirmClose && box.current)
+      caret.current = [box.current.selectionStart, box.current.selectionEnd];
+    setConfirmClose(true);
   }
-  // 没存成以后，后退和 ✕ 走同一条路，不能按了没反应（Designer 2026-12-26）。
-  useBackAttempt(held ? close : undefined);
+  // 后退和 ✕ 走同一条路：有字先问，没字直接关（Designer 2026-12-26、2027-01-02）。
+  useBackAttempt(() => {
+    // 外壳里正盖着没存进手机的内容：后退归它管，下面这一屏不动，不然会被关掉，或叠出两个面板。
+    if (!held && getUnsaved().length) return;
+    close();
+  });
+
+  // “继续写”以后光标回到原来的位置接着打；没存成的那一屏照旧不弹键盘，免得盖住失败那一行。
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    if (wasAsking.current && !confirmClose && !held && box.current) {
+      // 先失焦再聚焦：从后退打开的面板关掉时，Chromium 自己把焦点还给输入框，但光标到了开头、按键也打不进去，
+      // 这时直接 focus() 什么都不做（已经有焦点了）。
+      box.current.blur();
+      box.current.focus();
+      box.current.setSelectionRange(...caret.current);
+    }
+    wasAsking.current = confirmClose;
+  }, [confirmClose, held]);
 
   return (
     <div
@@ -478,6 +553,7 @@ export function TypingScreen({
         记录内容
       </label>
       <textarea
+        ref={box}
         id="typing-text"
         autoFocus={!startedFailed}
         value={text}
@@ -534,10 +610,11 @@ export function CaptureFlow({
   dataFlow,
   online,
   onDone,
-  replaceItemId,
+  replaces,
   captureGroupId = null,
 }: {
-  replaceItemId?: string;
+  /** “改为打字”：打的字代替这一条。 */
+  replaces?: LocalItem;
   /** 从名片的 06-02 进来时，这一条和那张名片同一组（EA-09）。 */
   captureGroupId?: string | null;
   mode: CaptureMode | null;
@@ -575,7 +652,7 @@ export function CaptureFlow({
   const leadId = target.kind === "lead" ? target.leadId : null;
   useEffect(() => {
     // 这一页正在录或正在打另一条：不认领，不然 `onDone` 会把这一条关掉；提示由外壳来出。
-    if (replaceItemId || mode) return;
+    if (replaces || mode) return;
     return onUnsavedSaved(({ context }, done) => {
       if (done.item.captureKind === "card") return false; // 名片由 `CardCapture` 认领
       const savedFor = context.target.kind === "lead" ? context.target.leadId : null;
@@ -583,14 +660,14 @@ export function CaptureFlow({
       onDone(done);
       return true;
     });
-  }, [mode, replaceItemId, leadId, onDone]);
+  }, [mode, replaces, leadId, onDone]);
 
   if (mode === "text")
     return (
       <TypingScreen
         target={target}
         captureGroupId={captureGroupId}
-        replaceItemId={replaceItemId}
+        replaces={replaces}
         onDone={onDone}
       />
     );

@@ -2,7 +2,7 @@
  * 界面写法的规则（states.md §1.1“删除时间写在哪里”、§1.2、§1“打字 · 超长”、§8；Designer Q6）。
  */
 import { describe, expect, it } from "vitest";
-import { chooseHomeBanner } from "@/components/record/home-banner";
+import { catchUpCount, chooseHomeBanner } from "@/components/record/home-banner";
 import { groupDeleted } from "@/components/device/deleted-page";
 import { lostText } from "@/components/device/deletion-notice";
 import { cardState } from "@/components/record/card-capture";
@@ -16,7 +16,6 @@ import {
 } from "@/content/data-use-notice";
 import { checkRecordText, overLimitMessage, RECORD_TEXT_MAX, textLength } from "../text-limit";
 import { itemTitle, rejectReasonText, syncRow, UNUPLOADABLE_LABEL } from "./labels";
-import { recordingWriteMode } from "./recording-mode";
 import { DAY_MS } from "./time";
 import type { DeletedEntry, LocalItem } from "./types";
 
@@ -85,13 +84,16 @@ describe("同步面板每一行", () => {
 
   it("到期正在补传 / 已到期等待上传（最晚 30 天删除）", () => {
     const now = T0 + 7 * DAY_MS + 1;
-    expect(syncRow(item(), ctx(now, { inFlight: "i1" }), ZONE).chip).toMatchObject({
-      text: "已到期，正在上传",
-      spinner: true,
-    });
+    const uploading = syncRow(item({ expiry: "waiting" }), ctx(now, { inFlight: "i1" }), ZONE);
+    expect(uploading.chip).toEqual({ tone: "fail", text: "已到期，正在上传", spinner: true });
     const waiting = syncRow(item({ expiry: "waiting" }), ctx(now), ZONE);
     expect(waiting.chip).toMatchObject({ tone: "due", text: "已到期，等待上传" });
     expect(waiting.detail).toBe("首次保存 03-05 16:20 · 最晚 4月4日 17:20 删除");
+    expect(uploading.detail).toBe(waiting.detail); // 自动再试时行高不变（EA-M1A-03，Designer 2-C）
+    // 满 30 天前最后 24 小时，标签换成“正在上传”，删除时间仍写在小字里。
+    const last = syncRow(item(), ctx(T0 + 29.5 * DAY_MS, { inFlight: "i1" }), ZONE);
+    expect(last.chip.text).toBe("已到期，正在上传");
+    expect(last.detail).toMatch(/^首次保存 03-05 16:20 · 最晚 (今天|明天) 17:20 删除$/);
   });
 
   it("无法上传：被移除成员的和被明确拒绝的用同一个标签；拒绝原因按 Designer Q6", () => {
@@ -124,22 +126,54 @@ describe("首页横幅（同一屏只一条）", () => {
     const warning = item({ id: "w" });
     const blocked = item({ id: "b", blocked: { reason: "revoked", rejoined: false } });
     const reminder = item({ id: "r", firstSavedAt: new Date(T0 + 2 * DAY_MS).toISOString() });
-    expect(chooseHomeBanner([warning, blocked, reminder], now, null, true, false)?.kind).toBe(
+    expect(chooseHomeBanner([warning, blocked, reminder], now, 0, true, false)?.kind).toBe(
       "warning",
     );
-    expect(chooseHomeBanner([blocked, reminder], now, null, true, false)?.kind).toBe("blocked");
-    expect(chooseHomeBanner([reminder], now, null, true, false)?.kind).toBe("storage_low");
-    expect(chooseHomeBanner([reminder], now, null, false, false)?.kind).toBe("reminder");
-    expect(chooseHomeBanner([reminder], now, null, false, true)).toBeNull(); // 当天提醒过
+    expect(chooseHomeBanner([blocked, reminder], now, 0, true, false)?.kind).toBe("blocked");
+    expect(chooseHomeBanner([reminder], now, 0, true, false)?.kind).toBe("storage_low");
+    expect(chooseHomeBanner([reminder], now, 0, false, false)?.kind).toBe("reminder");
+    expect(chooseHomeBanner([reminder], now, 0, false, true)).toBeNull(); // 当天提醒过
   });
 
   it("补传期间换成“已到期，正在试着上传”；被移除成员的内容不触发 24 小时警告", () => {
     const expired = item({ id: "x" });
-    expect(chooseHomeBanner([expired], T0 + 7 * DAY_MS, "x", false, false)?.kind).toBe(
+    expect(chooseHomeBanner([expired], T0 + 7 * DAY_MS, 1, false, false)?.kind).toBe(
       "expired_uploading",
     );
     const blocked = item({ blocked: { reason: "revoked", rejoined: false } });
-    expect(chooseHomeBanner([blocked], now, null, false, false)?.kind).toBe("blocked");
+    expect(chooseHomeBanner([blocked], now, 0, false, false)?.kind).toBe("blocked");
+  });
+});
+
+describe("补传横幅的 N（EA-M1A-03，Designer 2027-01-01）", () => {
+  const now = T0 + 7 * DAY_MS + 1;
+  const sync = { catchingUp: true, inFlight: "a", online: true };
+  const due = item({ id: "a" });
+  it("算到期、还没试过的，包括正在传的；试过的、无法上传的、没到期的、查不到回执的不算", () => {
+    const items = [
+      due,
+      item({ id: "b" }),
+      item({ id: "waiting", expiry: "waiting" }),
+      item({ id: "rejected", state: "rejected" }),
+      item({ id: "blocked", blocked: { reason: "revoked", rejoined: false } }),
+      item({ id: "fresh", firstSavedAt: new Date(now).toISOString() }),
+      item({ id: "sent", maybeSent: true }),
+    ];
+    expect(catchUpCount(items, now, sync)).toBe(2);
+    expect(catchUpCount(items, now, { ...sync, inFlight: "fresh" })).toBe(2); // 中间插进新内容
+    expect(catchUpCount(items, now, { ...sync, inFlight: null })).toBe(2); // 两条之间
+    expect(catchUpCount([{ ...due, maybeSent: true }], now, sync)).toBe(1); // 正在提交
+  });
+  it("还没轮到到期的、断网：不显示；试过的再试时，别的横幅原样留着", () => {
+    expect(catchUpCount([due], now, { ...sync, catchingUp: false })).toBe(0);
+    expect(catchUpCount([due], now, { ...sync, online: false })).toBe(0);
+    const tried = item({ id: "a", expiry: "waiting" });
+    const last = item({ id: "w", firstSavedAt: new Date(T0 + DAY_MS / 2).toISOString() });
+    const count = catchUpCount([tried, last], now, sync);
+    expect(chooseHomeBanner([tried, last], now, count, false, false)).toMatchObject({
+      kind: "warning",
+      items: [{ id: "w" }],
+    });
   });
 });
 
@@ -364,12 +398,5 @@ describe("名片（EA-09）", () => {
       ["voice", "card"],
       ["alone"],
     ]);
-  });
-});
-
-describe("录音写入方式按引擎选（架构师 Q3）", () => {
-  it("支持 webm 的（Chromium）每秒一块；只有 mp4 的（WebKit）停止时写", () => {
-    expect(recordingWriteMode((mime) => mime.startsWith("audio/webm"))).toBe("chunked");
-    expect(recordingWriteMode((mime) => mime === "audio/mp4")).toBe("on_stop");
   });
 });

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setFlashNotice, takeFlashNotice } from "@/lib/flash-notice";
 import { customerOpen } from "@/lib/local-queue/unsaved-capture";
-import type { CaptureDone, CaptureMode } from "./capture-flow";
+import { NOT_RECORDED_NOTICE, type CaptureDone, type CaptureMode } from "./capture-flow";
 import type { SavedCard } from "./card-capture";
 
 /*
@@ -205,6 +206,68 @@ describe("录音被打断", () => {
     expect(notice("上次的录音被打断，已存下 1 分 12 秒。")).not.toBeNull();
     tap("知道了");
     expect(clearRecovered).toHaveBeenCalledOnce();
+  });
+});
+
+describe("没录到、没能开始录", () => {
+  const EMPTY = "刚才那段没录到，没有存下。请再录一次，或打字记录。";
+  const fail = (why: "empty" | "not_started" = "empty") =>
+    act(async () => done({ kind: "not_recorded", why }));
+
+  it.each([
+    ["empty", EMPTY],
+    ["not_started", "没能开始录音。请再试一次，也可以先打字。"],
+  ] as const)("%s：不自动消失，不说已存，也不说麦克风未授权；点“知道了”消失", async (why, text) => {
+    await fail(why);
+    await pass(10_000);
+    expect(notice(text)).not.toBeNull();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(notice(SAVED)).toBeNull();
+    expect(screen.queryByText("麦克风未授权")).toBeNull();
+    tap("知道了");
+    expect(notice(text)).toBeNull();
+  });
+
+  it("开始新录音：消失", async () => {
+    await fail();
+    tap(/说一位客户/);
+    expect(notice(EMPTY)).toBeNull();
+  });
+
+  it("“名片已存到手机”那一屏上：留在这一屏，提示照样显示", async () => {
+    await openCard();
+    tap("说说需求");
+    await fail();
+    expect(screen.getByRole("button", { name: "说说需求" })).toBeTruthy();
+    expect(notice(EMPTY)).not.toBeNull();
+  });
+
+  it("照提示改为打字、存下了：换成“已存到手机”", async () => {
+    await fail();
+    await save();
+    expect(notice(EMPTY)).toBeNull();
+    expect(notice(SAVED)).not.toBeNull();
+  });
+
+  it("又录了一条但被打断：换成“录音被打断”", async () => {
+    await fail("not_started");
+    await save(true);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(notice(CUT)).not.toBeNull();
+  });
+
+  it("拍了名片：只去掉它，外壳里等着的那一条也清掉", async () => {
+    await fail();
+    setFlashNotice({ key: NOT_RECORDED_NOTICE, text: EMPTY });
+    await openCard();
+    expect(screen.queryAllByRole("status")).toHaveLength(0);
+    expect(takeFlashNotice()).toBeNull();
+  });
+
+  it("打了字但没存成（或没存就关了）：还在", async () => {
+    await fail();
+    await act(async () => done({ kind: "cancelled" }));
+    expect(notice(EMPTY)).not.toBeNull();
   });
 });
 

@@ -9,12 +9,15 @@
 import { useEffect, useRef, useState } from "react";
 import { itemMeta, listChip } from "@/lib/local-queue/labels";
 import type { ItemTarget } from "@/lib/local-queue/types";
+import { clearFlashNotice } from "@/lib/flash-notice";
 import { useDeviceQueue } from "../device/device-queue";
 import { useMinuteClock } from "../device/sync-panel";
 import { CardCapture } from "../record/card-capture";
 import {
   CaptureFlow,
   CARD_SAVED_FOR_LEAD_TEXT,
+  NOT_RECORDED_NOTICE,
+  NOT_RECORDED_TEXT,
   SAVED_FOR_LEAD_TEXT,
   type CaptureDone,
   type CaptureMode,
@@ -52,7 +55,9 @@ export function LeadAppend({
   const queue = useDeviceQueue();
   const now = useMinuteClock();
   const [mode, setMode] = useState<CaptureMode | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  // `stays`：没录到、没能开始录，不自动消失，右侧“知道了”。
+  const [toast, setToast] = useState<{ text: string; stays?: boolean } | null>(null);
+  const hideToast = () => setToast(null);
   const [micError, setMicError] = useState(false);
   const [cardOpen, setCardOpen] = useState(false);
   const cardFlow = me?.data_flow?.card ?? null;
@@ -68,15 +73,28 @@ export function LeadAppend({
     previous.current = mine.length;
   }, [mine.length, onUploaded]);
 
+  function startVoice() {
+    hideToast();
+    setMode("voice");
+  }
+
+  /** 用户又存下了一条：换掉这一页的“没录到”，外壳里还没来得及显示的那一条也清掉。 */
+  function showSaved(text: string) {
+    clearFlashNotice(NOT_RECORDED_NOTICE);
+    setToast({ text });
+  }
+
   function done(result: CaptureDone) {
     setMode(null);
     if (result.kind === "mic_error") {
       setMicError(true);
       return;
     }
+    if (result.kind === "not_recorded")
+      setToast({ text: NOT_RECORDED_TEXT[result.why], stays: true });
     if (result.kind !== "saved") return;
     setMicError(false);
-    setToast(
+    showSaved(
       result.interrupted && result.durationMs !== null
         ? `录音被打断，已存下 ${durationLabel(result.durationMs)}。`
         : SAVED_FOR_LEAD_TEXT,
@@ -87,7 +105,7 @@ export function LeadAppend({
     <div className="mt-4 grid gap-2">
       <p className="m-0 text-body font-semibold text-ink">补充一条</p>
       <div className={cardFlow ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2"}>
-        <Button variant="secondary" disabled={blocked} onClick={() => setMode("voice")}>
+        <Button variant="secondary" disabled={blocked} onClick={startVoice}>
           录音
         </Button>
         <Button variant="secondary" disabled={blocked} onClick={() => setMode("text")}>
@@ -121,7 +139,9 @@ export function LeadAppend({
             return (
               <li key={item.id} className="flex items-center justify-between gap-2 px-3 py-2">
                 <span className="text-meta text-muted">{itemMeta(item, now)}</span>
-                <StatusChip tone={TONE[chip.tone]}>{chip.text}</StatusChip>
+                <StatusChip tone={TONE[chip.tone]} spinner={chip.spinner}>
+                  {chip.text}
+                </StatusChip>
               </li>
             );
           })}
@@ -144,11 +164,16 @@ export function LeadAppend({
           onClose={() => setCardOpen(false)}
           onSaved={() => {
             setCardOpen(false);
-            setToast(CARD_SAVED_FOR_LEAD_TEXT);
+            showSaved(CARD_SAVED_FOR_LEAD_TEXT);
           }}
         />
       ) : null}
-      <FloatingToast text={toast} onHide={() => setToast(null)} />
+      <FloatingToast
+        text={toast?.text ?? null}
+        stays={toast?.stays}
+        action={toast?.stays ? { label: "知道了", onClick: hideToast } : undefined}
+        onHide={hideToast}
+      />
     </div>
   );
 }

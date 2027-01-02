@@ -21,6 +21,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Exhibition } from "@/lib/exhibition-context";
 import { countsChanged } from "@/lib/counts-changed";
+import { clearFlashNotice } from "@/lib/flash-notice";
 import { itemMeta, itemTitle, listChip } from "@/lib/local-queue/labels";
 import { getMeta, setMeta } from "@/lib/local-queue/store";
 import { useAnyCustomerOpen, useCustomerOpen } from "@/lib/local-queue/unsaved-capture";
@@ -38,8 +39,15 @@ import { FloatingToast, TOAST_MS } from "../ui/floating-toast";
 import { KeepTogether } from "../ui/keep-together";
 import { StatusChip, type StatusTone } from "../ui/status-chip";
 import { CardCapture, CardSavedPage, type SavedCard } from "./card-capture";
-import { CaptureFlow, SAVED_TEXT, type CaptureDone, type CaptureMode } from "./capture-flow";
-import { chooseHomeBanner, HomeBannerView, storageLow } from "./home-banner";
+import {
+  CaptureFlow,
+  NOT_RECORDED_NOTICE,
+  NOT_RECORDED_TEXT,
+  SAVED_TEXT,
+  type CaptureDone,
+  type CaptureMode,
+} from "./capture-flow";
+import { catchUpCount, chooseHomeBanner, HomeBannerView, storageLow } from "./home-banner";
 import { HomeTips } from "./home-tips";
 import type { MicError } from "./use-recorder";
 
@@ -71,30 +79,53 @@ function useHomeNotices() {
   // 存下的次数，0 是不显示。从存下那一刻数 4 秒，和提示这时看不看得见无关；又存一条就重新数。
   const [saved, setSaved] = useState(0);
   const [interrupted, setInterrupted] = useState<string | null>(null);
+  // 没录到、没能开始录：和“录音被打断”同一个位置，不会同时有（开始录音时两个都去掉）。
+  const [notRecorded, setNotRecorded] = useState<string | null>(null);
   useEffect(() => {
     if (!saved) return;
     const timer = window.setTimeout(() => setSaved(0), TOAST_MS);
     return () => window.clearTimeout(timer);
   }, [saved]);
 
-  const onSaved = useCallback((cut: string | null) => {
-    if (cut) setInterrupted(cut);
-    else setSaved((count) => count + 1);
+  // 用户又存下了一条（录音、打字、名片）：“没有存下”换成这一次的提示，离开录音屏以后才出的那一条也清掉
+  // （Designer 2027-01-02）。没存成、后台上传成功都不算，不调用这里。
+  const clearNotRecorded = useCallback(() => {
+    setNotRecorded(null);
+    clearFlashNotice(NOT_RECORDED_NOTICE);
   }, []);
+  const onSaved = useCallback(
+    (cut: string | null) => {
+      clearNotRecorded();
+      if (cut) setInterrupted(cut);
+      else setSaved((count) => count + 1);
+    },
+    [clearNotRecorded],
+  );
   const dismissInterrupted = () => {
     setInterrupted(null);
+    setNotRecorded(null);
     clearRecovered();
   };
   // 上次没来得及转正的录音（页面加载时发现）：同一个提示条，“上次的录音被打断”。
   const shownInterrupted =
     interrupted ??
     (recovered !== null ? `上次的录音被打断，已存下 ${durationLabel(recovered)}。` : null);
-  return { saved: saved > 0, interrupted: shownInterrupted, onSaved, dismissInterrupted };
+  return {
+    saved: saved > 0,
+    interrupted: shownInterrupted,
+    notRecorded,
+    onSaved,
+    onNotRecorded: setNotRecorded,
+    clearNotRecorded,
+    dismissInterrupted,
+  };
 }
 
 export function RecordHome() {
   const notices = useHomeNotices();
-  const cardOpen = useAnyCustomerOpen(); // “名片已存到手机”那一屏不显示这两条
+  // “名片已存到手机”那一屏不显示“已存到手机”和“录音被打断”；“没录到”要显示，不然用户以为存下了。
+  const cardOpen = useAnyCustomerOpen();
+  const stays = notices.notRecorded ?? (cardOpen ? null : notices.interrupted);
   return (
     <>
       <h1 className="sr-only">记录</h1>
@@ -103,17 +134,19 @@ export function RecordHome() {
           <Home
             exhibition={exhibition}
             onSaved={notices.onSaved}
+            onNotRecorded={notices.onNotRecorded}
+            clearNotRecorded={notices.clearNotRecorded}
             dismissInterrupted={notices.dismissInterrupted}
           />
         )}
       </WithCurrentExhibition>
-      {cardOpen ? null : notices.interrupted ? (
+      {stays ? (
         <FloatingToast
-          text={notices.interrupted}
+          text={stays}
           stays
           action={{ label: "知道了", onClick: notices.dismissInterrupted }}
         />
-      ) : (
+      ) : cardOpen ? null : (
         <FloatingToast text={notices.saved ? SAVED_TEXT : null} />
       )}
     </>
@@ -174,11 +207,17 @@ function SecondaryEntry({
 function Home({
   exhibition,
   onSaved,
+  onNotRecorded,
+  clearNotRecorded,
   dismissInterrupted,
 }: {
   exhibition: Exhibition;
   /** 存下了。录音被打断时给那一句，平时给 null。 */
   onSaved: (interrupted: string | null) => void;
+  /** 没录到或没能开始录，给要显示的那一句。 */
+  onNotRecorded: (text: string) => void;
+  /** 存下了名片：“名片已存到手机”那一屏自己会说，这里只去掉“没录到”。 */
+  clearNotRecorded: () => void;
   dismissInterrupted: () => void;
 }) {
   const { me, offline } = useShell();
@@ -221,7 +260,7 @@ function Home({
   const banner = chooseHomeBanner(
     queue.items,
     now,
-    queue.inFlight,
+    catchUpCount(queue.items, now, queue),
     lowStorage,
     reminderDay === "unknown" || reminderDay === phoneDay(now),
   );
@@ -250,6 +289,7 @@ function Home({
         setMicError(done.error);
         return;
       }
+      if (done.kind === "not_recorded") onNotRecorded(NOT_RECORDED_TEXT[done.why]);
       if (done.kind !== "saved") return;
       setCard(null);
       setMicError(null);
@@ -259,7 +299,7 @@ function Home({
           : null,
       );
     },
-    [onSaved],
+    [onSaved, onNotRecorded],
   );
 
   const cardFlow = me?.data_flow?.card ?? null;
@@ -296,6 +336,7 @@ function Home({
         onSaved={(saved) => {
           setCardSheet(false);
           setMicError(null);
+          clearNotRecorded();
           setCard(saved);
         }}
       />
@@ -413,7 +454,9 @@ function Home({
                       <KeepTogether text={itemMeta(item, now)} />
                     </p>
                   </div>
-                  <StatusChip tone={TONE[chip.tone]}>{chip.text}</StatusChip>
+                  <StatusChip tone={TONE[chip.tone]} spinner={chip.spinner}>
+                    {chip.text}
+                  </StatusChip>
                 </li>
               );
             })}

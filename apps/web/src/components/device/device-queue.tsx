@@ -43,9 +43,10 @@ import {
   setMeta,
   subscribe,
 } from "@/lib/local-queue/store";
-import { SyncEngine, webLock } from "@/lib/local-queue/sync";
+import { SyncEngine, webLock, type RunOptions } from "@/lib/local-queue/sync";
 import { isUnsavedDraft } from "@/lib/local-queue/unsaved-capture";
 import { loginRefused } from "@/lib/login-refusal";
+import { storedUserId } from "@/lib/stored-session";
 import { getSupabase } from "@/lib/supabase";
 import { EXPIRY_CHECK_MS } from "@/lib/local-queue/time";
 import type {
@@ -89,12 +90,18 @@ export type DeviceQueue = {
   /** ea08b 第 2 点：删除当前账号的本机内容（缺省全部）。删不干净返回失败和剩余条数。 */
   discard: (filter?: (item: LocalItem) => boolean) => Promise<DiscardResult>;
   retryTranscription: (id: string) => Promise<void>;
-  replaceWithText: (id: string, text: string) => Promise<void>;
+  /**
+   * “改为打字”：`old` 是打字页打开时的那一条，这时它可能已经不在手机上了。登录的已经不是它的账号时抛出，
+   * 什么都不写、录音不动（见 `mayStoreFor`）。
+   */
+  replaceWithText: (old: LocalItem, text: string) => Promise<void>;
   markNotified: (ids: string[]) => Promise<void>;
-  /** 有内容存下或修改后调用：立即试一次同步。 */
-  kick: () => void;
+  /** 有内容存下或修改后调用：立即试一次同步。`itemId`：改的是已有的这一条，它不等退避。 */
+  kick: (itemId?: string) => void;
   /** 正在上传的那一条（同步面板“上传中”）。 */
   inFlight: string | null;
+  /** 正在补传还没试过的到期内容（首页横幅，见 `catchUpCount`）。 */
+  catchingUp: boolean;
   /** 服务器说请求太频繁（429），正在等一会儿再试。 */
   limited: boolean;
   /**
@@ -207,8 +214,38 @@ export function forgetDeviceSession(): void {
   engineInstance = null;
 }
 
+/**
+ * 现在能不能替这个账号存：浏览器里存着的登录就是它，或者登录在这一页上被拒绝了、页面还留着（ADR 0020）。
+ * 别的标签页换了账号或退出时，这一页可能还没来得及离开。直接读存储，不用 `getSession()`：令牌过期又断网时
+ * 它也回答“没有登录”。
+ */
+function mayStoreFor(ownerUserId: string): boolean {
+  const stored = storedUserId();
+  return stored === null ? loginRefused() : stored === ownerUserId;
+}
+
+/**
+ * “改为打字”存下时的上下文：展会、时区、目标和分组用原来那条的。团队名和 epoch：现在还在同一个团队就用现在的，
+ * 和直接打字一样（移出又加入以后也传得上去）；已经在别的团队或还没读到 `/me` 就用原来的，不会传进别的团队，
+ * 最多标“无法上传”、留在手机上。
+ */
+function replacementContext(old: LocalItem, current: CaptureBase | null): CaptureContext {
+  const member =
+    current?.userId === old.ownerUserId && current.teamId === old.teamId ? current : null;
+  return {
+    ownerUserId: old.ownerUserId,
+    teamId: old.teamId,
+    teamName: member?.teamName ?? old.teamName,
+    membershipEpoch: member?.epoch ?? old.membershipEpoch,
+    exhibitionId: old.exhibitionId,
+    exhibitionTimeZone: old.exhibitionTimeZone,
+    target: old.target,
+    captureGroupId: old.captureGroupId,
+  };
+}
+
 /** 跑一轮同步。登录在这一页上被拒绝以后，页面可能还留着：什么都不发，等重新登录。 */
-async function syncOnce(engine: SyncEngine, options?: { manual?: boolean }): Promise<void> {
+async function syncOnce(engine: SyncEngine, options?: RunOptions): Promise<void> {
   if (loginRefused()) return;
   await engine.run(options).catch(() => undefined);
 }
@@ -293,6 +330,7 @@ export function DeviceQueueProvider({
   );
   const [recovered, setRecovered] = useState<number | null>(null);
   const [inFlight, setInFlight] = useState<string | null>(null);
+  const [catchingUp, setCatchingUp] = useState(false);
   const [limited, setLimited] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelIntent, setPanelIntent] = useState<"discard_blocked" | null>(null);
@@ -341,6 +379,7 @@ export function DeviceQueueProvider({
         setDeleted(removed);
         setUploading(engine.uploading);
         setInFlight(engine.inFlight);
+        setCatchingUp(engine.catchingUp);
         setLimited(engine.waitingAfterLimit());
         setCounted(true);
         setReady(true);
@@ -384,10 +423,10 @@ export function DeviceQueueProvider({
   }, [userId]);
 
   const runAll = useCallback(
-    async (manual = false) => {
+    async (options: RunOptions = {}) => {
       await engine.runExpiry().catch(() => undefined);
       if (!session.base) return;
-      await syncOnce(engine, { manual });
+      await syncOnce(engine, options);
       scheduleRetry(engine);
     },
     [engine, session],
@@ -405,7 +444,8 @@ export function DeviceQueueProvider({
         void runAll();
       }
     };
-    const onOnline = () => void runAll();
+    // 恢复联网：正在等退避的马上试，不等 10 分钟（429 的等待不变，架构师 2027-01-01）。
+    const onOnline = () => void runAll({ online: true });
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void runAll();
     }, EXPIRY_CHECK_MS);
@@ -470,9 +510,12 @@ export function DeviceQueueProvider({
     [session],
   );
 
-  const kick = useCallback(() => {
-    void syncOnce(engine).then(() => scheduleRetry(engine));
-  }, [engine]);
+  const kick = useCallback(
+    (itemId?: string) => {
+      void syncOnce(engine, { item: itemId }).then(() => scheduleRetry(engine));
+    },
+    [engine],
+  );
 
   const saveTyped = useCallback(
     async (text: string, target?: ItemTarget, captureGroupId?: string | null) => {
@@ -525,26 +568,28 @@ export function DeviceQueueProvider({
       saveTyped,
       syncNow: async () => {
         if (!userId && reloadAccount) reloadAccount();
-        else await runAll(true);
+        else await runAll({ manual: true });
       },
       discard,
       retryTranscription: async (id) => {
         await retryTranscription(id);
-        kick();
+        kick(id);
       },
-      replaceWithText: async (id, text) => {
-        await replaceWithText(id, text);
+      replaceWithText: async (old, text) => {
+        if (!mayStoreFor(old.ownerUserId)) throw new Error("登录的已经不是这条内容的账号。");
+        await replaceWithText(old.id, replacementContext(old, session.base), text);
         kick();
       },
       markNotified,
       kick,
       inFlight,
+      catchingUp,
       limited,
       panelOpen,
       openPanel: (options) => {
         setPanelIntent(options?.discardBlocked ? "discard_blocked" : null);
         setPanelOpen(true);
-        if (options?.sync) void runAll(true);
+        if (options?.sync) void runAll({ manual: true });
       },
       closePanel: () => {
         setPanelOpen(false);
@@ -568,9 +613,11 @@ export function DeviceQueueProvider({
     captureContext,
     saveTyped,
     runAll,
+    session,
     discard,
     kick,
     inFlight,
+    catchingUp,
     limited,
     panelOpen,
     panelIntent,

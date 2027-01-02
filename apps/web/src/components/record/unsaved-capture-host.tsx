@@ -21,21 +21,13 @@
  */
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import {
-  replaceCard,
-  replaceRecording,
-  replaceWithText,
-  saveCard,
-  saveText,
-} from "@/lib/local-queue/store";
+import { replaceCard, replaceRecording, saveCard, saveText } from "@/lib/local-queue/store";
 import {
   deleteUnsavedDraft,
   discardUnsaved,
   dropUnsavedOfOthers,
   finishUnsaved,
-  getUnsaved,
   keepTyped,
-  subscribeUnsaved,
   usePageInUse,
   useUnsaved,
   type UnsavedCapture,
@@ -50,7 +42,7 @@ import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
-import { onStay, renewStay, stayOnBack, useBackAttempt } from "../ui/use-stay-on-back";
+import { onStay, renewStay, useBackAttempt } from "../ui/use-stay-on-back";
 import {
   CARD_SAVED_FOR_LEAD_TEXT,
   RecordingView,
@@ -58,28 +50,10 @@ import {
   SAVED_TEXT,
   TypingScreen,
 } from "./capture-flow";
+import { guardBack } from "./guard-back";
 
 /** 换页面后等这么久再看停在哪一页。 */
 const SETTLE_MS = 1000;
-
-/**
- * 已经留住了后退：从有第一份起，到一份都没有为止只留一次。一份接一份时中间不放开，否则刚退掉多放的
- * 那条历史记录又要再放，两步会撞在一起。放在模块里而不是组件里：后退可能经过外壳之外的页面
- * （例如 /join），那时这个组件会卸载，仍然要能走回来。
- */
-let guarding = false;
-
-function guardBack(): void {
-  if (guarding || !getUnsaved().length) return;
-  guarding = true;
-  const release = stayOnBack();
-  const unsubscribe = subscribeUnsaved(() => {
-    if (getUnsaved().length) return;
-    unsubscribe();
-    guarding = false;
-    release();
-  });
-}
 
 /** 每一份一个 React key：轮到下一份时界面从头开始，不带着上一份的字和“正在存”。 */
 const keys = new WeakMap<UnsavedCapture, number>();
@@ -157,17 +131,17 @@ function finishAndTell(capture: UnsavedCapture, done: UnsavedSaved): void {
 /** 打的字没存成：字能接着改、能再存。后退和 ✕ 一样，有字先问，只有“放弃”才离开。 */
 function UnsavedTextScreen({ capture }: { capture: UnsavedText }) {
   const queue = useDeviceQueue();
-  const { context, replaceItemId } = capture;
+  const { context, replaces } = capture;
 
   async function save(text: string) {
-    if (replaceItemId) {
-      await replaceWithText(replaceItemId, text);
+    if (replaces) {
+      await queue.replaceWithText(replaces, text);
       finishUnsaved(capture, null);
     } else {
       const item = await saveText(context, text);
       finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
+      queue.kick();
     }
-    queue.kick();
   }
 
   return (
@@ -242,18 +216,18 @@ function UnsavedRecordingScreen({ capture }: { capture: UnsavedRecording }) {
 function UnsavedCardScreen({ capture }: { capture: UnsavedCard }) {
   const queue = useDeviceQueue();
   const [typing, setTyping] = useState(() => capture.typed !== null);
-  const { context, photo, replace, textReplacesId, firstSavedAt } = capture;
+  const { context, photo, replace, textReplaces, firstSavedAt } = capture;
 
   /** 文字写进手机之后才放掉照片；写入失败会抛出，照片原样留着。 */
   async function saveTyped(text: string) {
-    if (textReplacesId) {
-      await replaceWithText(textReplacesId, text);
+    if (textReplaces) {
+      await queue.replaceWithText(textReplaces, text);
       finishUnsaved(capture, null);
     } else {
       const item = await saveText(context, text);
       finishAndTell(capture, { kind: "saved", item, interrupted: false, durationMs: null });
+      queue.kick();
     }
-    queue.kick();
   }
 
   async function saveAgain() {
