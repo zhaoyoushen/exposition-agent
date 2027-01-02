@@ -166,12 +166,21 @@ export async function saveCard(
  */
 export async function replaceCard(old: LocalItem, photo: Blob): Promise<LocalItem> {
   const item: LocalItem = {
-    ...old,
-    id: crypto.randomUUID(),
+    ...replacement(old),
     captureKind: "card",
     text: null,
     mime: photo.type,
     chunkCount: 1,
+  };
+  await putPhoto(item, photo, old.id);
+  return item;
+}
+
+/** 代替旧内容的那一条：新编号，上传状态从头开始，其余照抄（内容本身由调用方填）。 */
+function replacement(old: LocalItem): LocalItem {
+  return {
+    ...old,
+    id: crypto.randomUUID(),
     state: "saved",
     transcribeFailure: null,
     rejectReason: null,
@@ -180,22 +189,22 @@ export async function replaceCard(old: LocalItem, photo: Blob): Promise<LocalIte
     lastFailure: null,
     expiry: null,
   };
-  await putPhoto(item, photo, old.id);
-  return item;
+}
+
+/** 删掉被代替的那一条和它的录音或照片；已经有文字，或已经不在手机上的，不动。 */
+async function dropReplaced(tx: IDBTransaction, oldId: string): Promise<void> {
+  const items = tx.objectStore("items");
+  const old = (await requestResult(items.get(oldId))) as LocalItem | undefined;
+  if (!old || old.text !== null) return;
+  items.delete(oldId);
+  deleteChunks(tx, oldId);
 }
 
 async function putPhoto(item: LocalItem, photo: Blob, oldId: string | null): Promise<void> {
   const data = await storable(photo);
   await write(["items", "chunks"], async (tx) => {
-    const items = tx.objectStore("items");
-    if (oldId) {
-      const old = (await requestResult(items.get(oldId))) as LocalItem | undefined;
-      if (old && old.text === null) {
-        items.delete(oldId);
-        deleteChunks(tx, oldId);
-      }
-    }
-    items.add(item);
+    if (oldId) await dropReplaced(tx, oldId);
+    tx.objectStore("items").add(item);
     tx.objectStore("chunks").add({ itemId: item.id, seq: 0, data, mime: item.mime } as Chunk);
   });
 }
@@ -431,28 +440,23 @@ export async function restoreFailedRetries(ownerUserId: string): Promise<void> {
 }
 
 /**
- * “改为打字”：用户打的字代替录音，同一事务删掉录音。首次保存时间不变（ea08d 第 8 点）。
- * 采集方式改成 text：这条内容现在是人打的字，不是转写。
+ * “改为打字”：和直接打字一样存成新的一条（新编号，首次保存时间是存下的这一刻，7 天和 30 天重新算，
+ * PO 2027-01-01），同一个事务里删掉被代替的录音或照片；写入失败时两样都不变。
+ * 打字页开着时旧的可能还在自己再试：已经转写出文字、已经传上去或已经删掉的，就不动它，打的字照样存下——
+ * 可能多一条，不丢用户打的字（EA-M1A-03）。`context` 由 `queue.replaceWithText` 给，页面不直接调用这里。
  */
-export async function replaceWithText(itemId: string, text: string): Promise<LocalItem | null> {
-  return write(["items", "chunks"], async (tx) => {
-    const store = tx.objectStore("items");
-    const item = (await requestResult(store.get(itemId))) as LocalItem | undefined;
-    if (!item) return null;
-    const next: LocalItem = {
-      ...item,
-      text,
-      captureKind: "text",
-      chunkCount: 0,
-      durationMs: null,
-      state: "saved",
-      transcribeFailure: null,
-      attempts: 0,
-    };
-    store.put(next);
-    deleteChunks(tx, itemId);
-    return next;
+export async function replaceWithText(
+  oldId: string,
+  context: CaptureContext,
+  text: string,
+  now: number = Date.now(),
+): Promise<LocalItem> {
+  const item = newItem(context, "text", { text }, now);
+  await write(["items", "chunks"], async (tx) => {
+    await dropReplaced(tx, oldId);
+    tx.objectStore("items").add(item);
   });
+  return item;
 }
 
 export function setMaybeSent(itemId: string, maybeSent: boolean) {

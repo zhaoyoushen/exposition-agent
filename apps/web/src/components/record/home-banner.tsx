@@ -9,6 +9,7 @@ import { earliestDelete } from "@/lib/local-queue/labels";
 import {
   deleteAt,
   deleteTimeLabel,
+  hardLimitAt,
   isUnuploadable,
   phoneTimeZone,
   stageOf,
@@ -26,17 +27,40 @@ export type HomeBanner =
   | { kind: "reminder"; items: LocalItem[] }
   | null;
 
-/** 选出首页要显示的那一条（纯函数，便于测试）。 */
+/**
+ * 首页横幅“N 条内容已到期，正在试着上传”的 N：这一轮里到期、还没试过的，包括正在传的那一条；0 是不显示。
+ * 第一条还没试过的开始传时出现，到它们都试过才收起——中间插进新内容、两条之间的空当都不收，录音按钮只动两次
+ * （Designer 2026-12-31、2027-01-01）。试过没传上的（`expiry === "waiting"`）以后再试不算，所以自动再试、
+ * “立即同步”都不出这条横幅。断网就收起，不等进行中的请求失败。
+ */
+export function catchUpCount(
+  items: LocalItem[],
+  now: number,
+  sync: { catchingUp: boolean; inFlight: string | null; online: boolean },
+): number {
+  if (!sync.catchingUp || !sync.online) return 0;
+  return items.filter(
+    (item) =>
+      now >= deleteAt(item) &&
+      now < hardLimitAt(item) &&
+      !isUnuploadable(item) &&
+      item.state !== "recording" &&
+      item.expiry !== "waiting" &&
+      // “可能已发出”、还没查到回执的，这一轮轮不到；正在提交的那一条也带这个标记，要算。
+      (!item.maybeSent || item.id === sync.inFlight),
+  ).length;
+}
+
+/** 选出首页要显示的那一条（纯函数，便于测试）。`catchUp` 见 `catchUpCount`。 */
 export function chooseHomeBanner(
   items: LocalItem[],
   now: number,
-  inFlight: string | null,
+  catchUp: number,
   storageLow: boolean,
   reminderShownToday: boolean,
 ): HomeBanner {
+  if (catchUp > 0) return { kind: "expired_uploading", count: catchUp };
   const uploadable = items.filter((item) => !isUnuploadable(item));
-  const retrying = uploadable.filter((item) => item.id === inFlight && now >= deleteAt(item));
-  if (retrying.length) return { kind: "expired_uploading", count: retrying.length };
   const warning = uploadable.filter((item) => stageOf(item, now) === "warning");
   if (warning.length) return { kind: "warning", items: warning };
   const blocked = items.filter((item) => item.blocked);
@@ -67,7 +91,7 @@ export function HomeBannerView({
   const action = <BannerAction onClick={onSync}>立即同步</BannerAction>;
   if (banner.kind === "expired_uploading")
     return (
-      <Banner tone="alert" title={`${banner.count} 条内容已到期，正在试着上传`}>
+      <Banner tone="alert" role="status" title={`${banner.count} 条内容已到期，正在试着上传`}>
         没传上的先留着，稍后再试；服务器明确不收的会被删除。
       </Banner>
     );

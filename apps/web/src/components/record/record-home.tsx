@@ -47,7 +47,7 @@ import {
   type CaptureDone,
   type CaptureMode,
 } from "./capture-flow";
-import { chooseHomeBanner, HomeBannerView, storageLow } from "./home-banner";
+import { catchUpCount, chooseHomeBanner, HomeBannerView, storageLow } from "./home-banner";
 import { HomeTips } from "./home-tips";
 import type { MicError } from "./use-recorder";
 
@@ -260,7 +260,7 @@ function Home({
   const banner = chooseHomeBanner(
     queue.items,
     now,
-    queue.inFlight,
+    catchUpCount(queue.items, now, queue),
     lowStorage,
     reminderDay === "unknown" || reminderDay === phoneDay(now),
   );
@@ -454,7 +454,9 @@ function Home({
                       <KeepTogether text={itemMeta(item, now)} />
                     </p>
                   </div>
-                  <StatusChip tone={TONE[chip.tone]}>{chip.text}</StatusChip>
+                  <StatusChip tone={TONE[chip.tone]} spinner={chip.spinner}>
+                    {chip.text}
+                  </StatusChip>
                 </li>
               );
             })}

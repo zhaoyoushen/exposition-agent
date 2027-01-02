@@ -101,6 +101,16 @@ describe("StatusChip", () => {
     }
   });
 
+  it("spinner：红色标签也画转圈，代替感叹号（“已到期，正在上传”）", () => {
+    const { container } = render(
+      <StatusChip tone="failed" spinner>
+        已到期，正在上传
+      </StatusChip>,
+    );
+    expect(container.querySelectorAll("[data-spinner]")).toHaveLength(1);
+    expect(container.querySelector("svg")).toBeNull();
+  });
+
   it("所有语气统一 24px 高、1.5px 边框；只有待确认用黄框", () => {
     for (const tone of tones) {
       const { container, unmount } = render(<StatusChip tone={tone}>x</StatusChip>);
