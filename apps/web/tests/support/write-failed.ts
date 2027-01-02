@@ -48,6 +48,8 @@ export async function saveAgainAndFail(page: Page) {
   await expect.poll(refused).toBeGreaterThan(before);
   await expect(again).not.toHaveAttribute("aria-busy", "true");
   await expect(panel(page)).toBeVisible();
+  // 没存成就不能同时说“已存到手机”。只数一次、不重试：提示几秒后自己消失，重试会等到它没了才通过。
+  expect(await page.getByText("已存到手机").count()).toBe(0);
 }
 
 export type Uploads = { audio: number[]; submits: Record<string, unknown>[] };
