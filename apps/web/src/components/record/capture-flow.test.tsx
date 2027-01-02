@@ -186,7 +186,8 @@ it("离开以后才知道没录到：外壳的提示条说一次；开始新录�
 
   getUserMedia.mockResolvedValue(new WebkitStream());
   const again = await openUntil("说完了");
-  expect(screen.queryByText(NOT_RECORDED_TEXT.empty)).toBeNull();
+  // 提示条和录音屏在这里是两个 React 根，先后差一点，所以要等。
+  await waitFor(() => expect(screen.queryByText(NOT_RECORDED_TEXT.empty)).toBeNull());
   again.unmount();
   first.unmount();
 

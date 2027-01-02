@@ -318,7 +318,7 @@ it("WebKit，录音中按后退（卸载）：声音存下，然后才关麦克�
   unmount();
   expect(track.readyState).toBe("live");
   await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-  expect(onSaved.mock.calls[0][0]).toMatchObject({ reason: "interrupted" });
+  expect(onSaved.mock.calls[0][0]).toMatchObject({ reason: "left" });
   expect(track.readyState).toBe("ended");
   expect(onNotRecorded).not.toHaveBeenCalled();
   await expectAudioSaved();
@@ -331,7 +331,7 @@ it("WebKit，每秒一块时按后退：已经存的块和剩下的声音都在"
   unmount();
   await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   expect(onSaved.mock.calls[0][0]).toMatchObject({
-    reason: "interrupted",
+    reason: "left",
     item: { chunkCount: 2, state: "saved" },
   });
   expect(track.readyState).toBe("ended");
@@ -369,6 +369,16 @@ it("WebKit，点了“说完了”、数据还没给就后退：声音照样存�
   unmount();
   await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   expect(onSaved.mock.calls[0][0]).toMatchObject({ reason: "done" });
+  expect(track.readyState).toBe("ended");
+  await expectAudioSaved();
+});
+
+it("WebKit，先切到后台、数据还没给就卸载：原因还是被打断，不改成自己离开", async () => {
+  const { unmount, track, onSaved } = await recordOnWebkit();
+  act(() => turn("hidden"));
+  unmount();
+  await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  expect(onSaved.mock.calls[0][0]).toMatchObject({ reason: "interrupted" });
   expect(track.readyState).toBe("ended");
   await expectAudioSaved();
 });
