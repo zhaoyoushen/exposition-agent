@@ -102,9 +102,10 @@ export function ReviewScreen({ messageId, fromNotes }: { messageId: string; from
         />
       }
     >
-      <ShellGate>
-        <ReviewPage messageId={messageId} fromNotes={fromNotes} backBarRef={backBar} />
-      </ShellGate>
+      {/* 表单放在外壳状态的后面，不放在里面：红条上点“刷新”时外壳回到读取中，放在里面会整个卸载，改过的
+          文字就没了（EA-DEVICE-08）。两个都不带会变的 key。 */}
+      <ShellGate>{null}</ShellGate>
+      <ReviewPage messageId={messageId} fromNotes={fromNotes} backBarRef={backBar} />
     </AppPage>
   );
 }
@@ -135,7 +136,7 @@ export function ReviewPage({
   fromNotes: boolean;
   backBarRef?: Ref<BackBarHandler>;
 }) {
-  const { current, me } = useShell();
+  const { status, current, me } = useShell();
   const [records, setRecords] = useState<PendingRecord[] | null>(null);
   const [zone, setZone] = useState<string | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
@@ -148,13 +149,19 @@ export function ReviewPage({
   } | null>(null);
   // 表单里有改过的文字，或正在等提交结果：组变了也不能换掉表单。
   const hold = useRef(false);
+  // 打开以后一直按这一条自己的展会读：先前点的切换展会这时才完成，新展会的清单里没有它，按那份清单会误说
+  // “已经处理过了”，改过的文字也交不上去（EA-DEVICE-08）。
+  const shown = opened?.records.some((item) => item.id === messageId) ? opened : null;
+  const readId = shown ? shown.exhibitionId : current?.id;
 
+  // `current` 也在依赖里：回到前台时外壳给一个新对象，这里跟着重新读取。刷新后可能选不出当前展会，
+  // 已经打开的这一条仍按它自己的展会读，所以只看 `readId`。
   useEffect(() => {
-    if (!current) return;
+    if (!readId) return;
     let active = true;
     (fromNotes
-      ? loadNotes(current.id).then((body) => ({ list: body.items, zone: body.exhibition_timezone }))
-      : loadPending(current.id).then((body) => ({
+      ? loadNotes(readId).then((body) => ({ list: body.items, zone: body.exhibition_timezone }))
+      : loadPending(readId).then((body) => ({
           list: body.review,
           zone: body.exhibition_timezone,
         }))
@@ -170,7 +177,7 @@ export function ReviewPage({
         if (at < 0) return;
         const latest = {
           records: groups[at],
-          exhibitionId: current.id,
+          exhibitionId: readId,
           position: `${at + 1} / ${groups.length}`,
         };
         // `hold` 只管正开着的这一项；换到下一项时，上一项留下的值不算。
@@ -186,9 +193,11 @@ export function ReviewPage({
     return () => {
       active = false;
     };
-  }, [current, fromNotes, messageId, attempt]);
+  }, [current, readId, fromNotes, messageId, attempt]);
 
-  if (!opened || !opened.records.some((item) => item.id === messageId)) {
+  if (!shown) {
+    // 外壳读取中、读取失败由 `ShellGate` 显示；已经打开的不受影响，表单一直挂着。
+    if (status !== "ready") return null;
     if (loadFailure)
       return (
         <div role="alert">
@@ -207,10 +216,12 @@ export function ReviewPage({
       );
     return <AlreadyProcessed />;
   }
-  const { records: group, exhibitionId, position } = opened;
+  const { records: group, exhibitionId, position } = shown;
   const groups = groupRecords(records ?? []);
   const index = groups.findIndex((items) => items.some((item) => item.id === messageId));
-  const following = fromNotes ? undefined : (groups[index + 1] ?? groups[0]);
+  // 展会已经换了：下一条是原来展会的，新打开的页面会按现在的展会去找，找不到。这时提交后回到清单。
+  const following =
+    fromNotes || exhibitionId !== current?.id ? undefined : (groups[index + 1] ?? groups[0]);
   // 同组的另一半可能刚到：它和这一项还是同一组，不算下一条。
   const next = following?.some((item) => group.some(({ id }) => id === item.id))
     ? undefined
@@ -317,6 +328,11 @@ function ReviewForm({
   if (leaveOpen && !guarded) setLeaveOpen(false);
   // 已经决定离开（提交成功，或选了“仍然离开”）：之后刷新不再提示。
   const left = useRef(false);
+  // 等提交结果时展会可能换了：离开时用最新的地址，不用点提交那一刻的。
+  const latestDoneHref = useRef(doneHref);
+  useEffect(() => {
+    latestDoneHref.current = doneHref;
+  }, [doneHref]);
 
   function askBeforeLeaving() {
     // 正在提交或确认：留在这一页，也不开面板——这时按钮都不能用，面板给的选择兑现不了。
@@ -364,7 +380,7 @@ function ReviewForm({
       return;
     }
     setFlashNotice("已开始整理");
-    leave(doneHref);
+    leave(latestDoneHref.current);
   }
 
   function target(): ReviewTarget | null {

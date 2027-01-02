@@ -14,7 +14,7 @@ const push = vi.fn();
 const replace = vi.fn();
 const router = { push, replace };
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
-const shell = { current: { id: "fair-1" }, me: { user_id: "user-1" } };
+const shell = { status: "ready", current: { id: "fair-1" }, me: { user_id: "user-1" } };
 vi.mock("../shell/shell-provider", () => ({ useShell: () => shell }));
 const api = vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>();
 vi.mock("@/lib/api-client", async (original) => ({
