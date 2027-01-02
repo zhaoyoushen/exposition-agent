@@ -736,7 +736,7 @@ describe("用副本打开，最后选的展会今天不在展期内", () => {
       holdUnsaved({
         kind: "text",
         typed: "Marco",
-        replaceItemId: null,
+        replaces: null,
         path: "/record",
         context: { ownerUserId: USER } as never,
       }),
@@ -866,7 +866,7 @@ describe("登录被明确拒绝", () => {
       holdUnsaved({
         kind: "text",
         typed: "Marco",
-        replaceItemId: null,
+        replaces: null,
         path: "/record",
         context: { ownerUserId: USER } as never,
       }),

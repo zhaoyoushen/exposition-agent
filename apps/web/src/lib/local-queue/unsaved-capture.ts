@@ -47,7 +47,7 @@ export type UnsavedText = UnsavedBase & {
   kind: "text";
   typed: string;
   /** 待处理里的“改为打字”：文字代替这条录音。 */
-  replaceItemId: string | null;
+  replaces: LocalItem | null;
 };
 
 /** 名片照片（EA-09）：手机上处理好的 JPEG，还没有写进队列。 */
@@ -59,7 +59,7 @@ export type UnsavedCard = UnsavedBase & {
   /** “重拍”：存成后代替这一条。 */
   replace: LocalItem | null;
   /** 从面板打的字代替这一条（待处理里的“重拍”）；null 时文字是新的一条。 */
-  textReplacesId: string | null;
+  textReplaces: LocalItem | null;
   /** 从面板进的打字页没存成的文字；没有失败过是 null。 */
   typed: string | null;
 };

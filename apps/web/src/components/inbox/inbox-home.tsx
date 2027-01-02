@@ -217,7 +217,9 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
                       {chip.text !== failedText ? ` · ${failedText}` : ""}
                     </p>
                   </div>
-                  <StatusChip tone={TONE[chip.tone]}>{chip.text}</StatusChip>
+                  <StatusChip tone={TONE[chip.tone]} spinner={chip.spinner}>
+                    {chip.text}
+                  </StatusChip>
                 </div>
                 <div className="flex gap-2">
                   {card && item.transcribeFailure === "no_speech" ? (
@@ -388,7 +390,7 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
   );
 }
 
-/** “改为打字”：打的字代替这段录音（首次保存时间不变），录音同一事务删掉。 */
+/** “改为打字”：打的字代替这段录音，存成新的一条（期限从存下时重新算），录音同一事务删掉。 */
 function ReplaceWithText({
   item,
   userId,
@@ -410,7 +412,7 @@ function ReplaceWithText({
       dataFlow={null}
       online={queue.online}
       onDone={() => onClose()}
-      replaceItemId={item.id}
+      replaces={item}
     />
   );
 }

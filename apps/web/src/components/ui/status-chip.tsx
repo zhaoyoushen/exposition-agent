@@ -44,6 +44,8 @@ export type StatusChipProps = {
   tone: StatusTone;
   /** 用户看到的状态文字，必须有：颜色和图形只是辅助。 */
   children: ReactNode;
+  /** 画转圈，代替这种语气平时的图形（红色的“已到期，正在上传”）。颜色和文字不变。 */
+  spinner?: boolean;
   className?: string;
   /** 悬停说明（例如“时间已校正”的原因）；读屏仍读标签文字，不另加 aria-label。 */
   title?: string;
@@ -55,7 +57,7 @@ export type StatusChipProps = {
  * 纯展示组件，没有交互，也不带 live region：状态变化需要朗读时，由页面在外层放 role="status"。
  * 13px 是方案允许的最小字号，只用于标签。
  */
-export function StatusChip({ tone, children, className, title }: StatusChipProps) {
+export function StatusChip({ tone, children, spinner = false, className, title }: StatusChipProps) {
   return (
     <span
       data-tone={tone}
@@ -66,7 +68,7 @@ export function StatusChip({ tone, children, className, title }: StatusChipProps
         className,
       )}
     >
-      {toneIcon[tone]}
+      {spinner ? <SpinnerIcon /> : toneIcon[tone]}
       <span>{children}</span>
     </span>
   );

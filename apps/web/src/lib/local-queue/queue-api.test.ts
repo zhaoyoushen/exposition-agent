@@ -276,7 +276,7 @@ describe("只有我们服务器的明确拒绝才算拒绝", () => {
     const sync = engineAt(clock);
     server.override[step] = answer;
     await sync.run();
-    await sync.run(); // 本次打开只自动试一次
+    await sync.run(); // 还在等 5 秒的退避
     expect(server.count(step)).toBe(1);
     expect(await getItem(item.id)).toMatchObject({ state: "saved", expiry: "waiting" });
     expect(await listDeleted(ALICE, DUE)).toEqual([]);

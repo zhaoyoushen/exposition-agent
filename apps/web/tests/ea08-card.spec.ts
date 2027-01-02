@@ -447,6 +447,16 @@ const failWrites = (page: Page) =>
     };
   });
 
+/** 只有照片写不进去（`chunks`），文字照常能存：“改为打字”就是为这时准备的。 */
+const failPhotoWrites = (page: Page) =>
+  page.evaluate(() => {
+    const original = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (this: IDBObjectStore, ...args) {
+      if (this.name === "chunks") throw new DOMException("full", "QuotaExceededError");
+      return original.apply(this, args);
+    };
+  });
+
 const restoreWrites = (page: Page) =>
   page.evaluate(() => (window as unknown as { restoreAdd: () => void }).restoreAdd());
 
@@ -632,7 +642,7 @@ test("待处理里“重拍”没存成、改为打字：文字代替那张名�
   // 记录页那一屏也有“重拍”：等换到待处理再点。
   await expect(page.getByRole("main").getByText("未命名客户 · 名片")).toBeVisible();
   await expect(page).toHaveURL(/\/inbox$/);
-  await failWrites(page);
+  await failPhotoWrites(page);
   await page.getByRole("button", { name: "重拍" }).click();
   await takePhoto(page);
   const panel = page.getByRole("alertdialog", { name: "这张名片没存进手机" });
@@ -646,6 +656,7 @@ test("待处理里“重拍”没存成、改为打字：文字代替那张名�
   });
   await expect(panel).toHaveCount(0);
   await expect.poll(async () => (await storedItems(page)).length).toBe(0);
+  expect(state.submits).toHaveLength(1);
 });
 
 test("拍完名片再打字，文字没存成：再存以后仍和名片同一组", async ({ page }) => {

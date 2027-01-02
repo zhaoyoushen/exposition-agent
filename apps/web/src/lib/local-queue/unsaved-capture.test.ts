@@ -117,7 +117,7 @@ describe("没存进手机的录音", () => {
       photo: new Blob(["jpeg"], { type: "image/jpeg" }),
       firstSavedAt: 1000,
       replace: null,
-      textReplacesId: null,
+      textReplaces: null,
       typed: null,
     };
     holdUnsaved(card);
