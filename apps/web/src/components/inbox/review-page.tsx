@@ -102,9 +102,10 @@ export function ReviewScreen({ messageId, fromNotes }: { messageId: string; from
         />
       }
     >
-      <ShellGate>
-        <ReviewPage messageId={messageId} fromNotes={fromNotes} backBarRef={backBar} />
-      </ShellGate>
+      {/* 表单放在外壳状态的后面，不放在里面：红条上点“刷新”时外壳回到读取中，放在里面会整个卸载，改过的
+          文字就没了（EA-DEVICE-08）。两个都不带会变的 key。 */}
+      <ShellGate>{null}</ShellGate>
+      <ReviewPage messageId={messageId} fromNotes={fromNotes} backBarRef={backBar} />
     </AppPage>
   );
 }
@@ -135,7 +136,7 @@ export function ReviewPage({
   fromNotes: boolean;
   backBarRef?: Ref<BackBarHandler>;
 }) {
-  const { current, me } = useShell();
+  const { status, current, me } = useShell();
   const [records, setRecords] = useState<PendingRecord[] | null>(null);
   const [zone, setZone] = useState<string | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
@@ -150,13 +151,13 @@ export function ReviewPage({
   const hold = useRef(false);
   // 打开以后一直按这一条自己的展会读：先前点的切换展会这时才完成，新展会的清单里没有它，按那份清单会误说
   // “已经处理过了”，改过的文字也交不上去（EA-DEVICE-08）。
-  const readId = opened?.records.some((item) => item.id === messageId)
-    ? opened.exhibitionId
-    : current?.id;
+  const shown = opened?.records.some((item) => item.id === messageId) ? opened : null;
+  const readId = shown ? shown.exhibitionId : current?.id;
 
-  // `current` 也在依赖里：回到前台时外壳给一个新对象，这里跟着重新读取。
+  // `current` 也在依赖里：回到前台时外壳给一个新对象，这里跟着重新读取。刷新后可能选不出当前展会，
+  // 已经打开的这一条仍按它自己的展会读，所以只看 `readId`。
   useEffect(() => {
-    if (!current || !readId) return;
+    if (!readId) return;
     let active = true;
     (fromNotes
       ? loadNotes(readId).then((body) => ({ list: body.items, zone: body.exhibition_timezone }))
@@ -194,7 +195,9 @@ export function ReviewPage({
     };
   }, [current, readId, fromNotes, messageId, attempt]);
 
-  if (!opened || !opened.records.some((item) => item.id === messageId)) {
+  if (!shown) {
+    // 外壳读取中、读取失败由 `ShellGate` 显示；已经打开的不受影响，表单一直挂着。
+    if (status !== "ready") return null;
     if (loadFailure)
       return (
         <div role="alert">
@@ -213,7 +216,7 @@ export function ReviewPage({
       );
     return <AlreadyProcessed />;
   }
-  const { records: group, exhibitionId, position } = opened;
+  const { records: group, exhibitionId, position } = shown;
   const groups = groupRecords(records ?? []);
   const index = groups.findIndex((items) => items.some((item) => item.id === messageId));
   // 展会已经换了：下一条是原来展会的，新打开的页面会按现在的展会去找，找不到。这时提交后回到清单。

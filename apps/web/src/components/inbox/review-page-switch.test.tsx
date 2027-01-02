@@ -8,7 +8,7 @@ import type { PendingRecord } from "@/lib/pending-api";
  */
 const router = { push: vi.fn(), replace: vi.fn() };
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
-const shell = { current: { id: "fair-a" }, me: { user_id: "user-1" } };
+const shell = { status: "ready", current: { id: "fair-a" }, me: { user_id: "user-1" } };
 vi.mock("../shell/shell-provider", () => ({ useShell: () => shell }));
 const api = vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>();
 vi.mock("@/lib/api-client", async (original) => ({

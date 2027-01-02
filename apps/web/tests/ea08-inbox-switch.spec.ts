@@ -1,3 +1,4 @@
+import path from "node:path";
 import { expect, test, type Page, type Route } from "./support/test";
 import { FAIR, json, NOW } from "./support/shell-stub";
 import { LEAD, prepare, setFailWrites, storedItems } from "./support/write-failed";
@@ -6,7 +7,9 @@ import { LEAD, prepare, setFailWrites, storedItems } from "./support/write-faile
  * 待处理里点了切换展会，结果还没回来就打开“改为打字”或“重拍”，切换这时才完成（EA-DEVICE-08）。
  * 用 playwright.ea08.config.ts 运行，两种浏览器都跑；后端是替身，IndexedDB、焦点和键盘输入是真的。
  * 新建展会、外壳读取中等情形由 inbox-switch.test.tsx 覆盖。
+ * 最后一个用例是切换失败后点“刷新”；SHELL_SCREENSHOTS=1 时截图写到 docs/ux/screenshots/ea-device-08/。
  */
+const SHOTS = path.resolve(__dirname, "../../../docs/ux/screenshots/ea-device-08");
 const OTHER = "e1a0c0de-0000-4000-8000-00000000000b";
 const TEXT = "Marco，要 200 把椅子";
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -33,6 +36,8 @@ const REVIEW = {
   is_mine: true,
   resolution: "needs_selection",
 };
+const serverError = (route: Route) =>
+  json(route, { error: { code: "DOWN", message: "", retryable: true } }, 500);
 /** 换了展会以后清单里的那位客户；打字屏、面板盖着时在下面。 */
 const listed = (page: Page, id: string) => page.getByText(customerOf(id));
 
@@ -40,10 +45,18 @@ const listed = (page: Page, id: string) => page.getByText(customerOf(id));
 async function openSwitching(page: Page, kind: "voice" | "card") {
   let held: Route | null = null;
   let reachable = false;
+  // 外壳重新读取展会清单时怎么回答：照常、按住不回、服务器出错。
+  let fairs: "ok" | "hold" | "fail" = "ok";
+  let heldFairs: Route | null = null;
   const conversations: string[] = [];
   const reviewed: { records: { message_id: string; content: string }[] }[] = [];
   const uploads = await prepare(page, {
     extra: (route, method, p) => {
+      if (p === "/exhibitions" && fairs === "hold") {
+        heldFairs = route;
+        return;
+      }
+      if (p === "/exhibitions" && fairs === "fail") return serverError(route);
       if (p === "/exhibitions")
         return json(route, {
           items: [exhibition(FAIR, "法兰克福春季家居展"), exhibition(OTHER, "科隆五金展")],
@@ -103,6 +116,12 @@ async function openSwitching(page: Page, kind: "voice" | "card") {
   const release = () => json(held!, { name: "王小雨", last_exhibition_id: OTHER });
   return {
     release,
+    failSwitch: () => serverError(held!),
+    setFairs: (next: typeof fairs) => (fairs = next),
+    failHeldFairs: async () => {
+      await expect.poll(() => heldFairs !== null).toBe(true);
+      await serverError(heldFairs!);
+    },
     reviewed,
     uploads,
     conversations,
@@ -251,4 +270,46 @@ test("核对文字改了字，切换这时完成：不说已经处理过了，�
   expect(state.reviewed).toMatchObject([
     { records: [{ message_id: REVIEW.id, content: "Casa Brisa，联系人 Marco，要报价" }] },
   ]);
+});
+
+async function shoot(page: Page, name: string) {
+  if (!process.env.SHELL_SCREENSHOTS) return;
+  const original = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: path.join(SHOTS, `${name}-360x640.png`) });
+  await page.setViewportSize(original);
+}
+
+test("核对文字改了字，切换失败，点“刷新”：刷新中、刷新失败、读好以后字都在，能提交", async ({
+  page,
+}) => {
+  const state = await openSwitching(page, "voice");
+  await page.getByRole("link", { name: REVIEW.content }).click();
+  const text = page.getByLabel("记录文字");
+  const edited = "Casa Brisa，联系人 Marco，要报价";
+  await text.fill(edited);
+  await state.failSwitch();
+  await expect(page.getByText("操作没有完成")).toBeVisible();
+
+  state.setFairs("hold");
+  await button(page, "刷新").click();
+  await expect(page.getByText("正在读取…")).toBeVisible();
+  await expect(text).toHaveValue(edited);
+  await shoot(page, "01-review-refreshing");
+
+  state.setFairs("fail");
+  await state.failHeldFairs();
+  await expect(page.getByText("没有读取到你的展会")).toBeVisible();
+  await expect(text).toHaveValue(edited);
+  await shoot(page, "02-review-refresh-failed");
+
+  state.setFairs("ok");
+  await button(page, "重新读取").click();
+  await expect(page.getByText("没有读取到你的展会")).toHaveCount(0);
+  await expect(text).toHaveValue(edited);
+  await page.getByRole("button", { name: "文字没问题，开始整理" }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  expect(state.reviewed).toMatchObject([{ records: [{ message_id: REVIEW.id, content: edited }] }]);
 });
