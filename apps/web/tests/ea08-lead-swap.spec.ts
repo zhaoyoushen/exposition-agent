@@ -147,3 +147,69 @@ test("录音时页面换了：没有停，说完了才存下一条", async ({ pa
   await expect(review(page)).toBeVisible();
   expect((await storedItems(page)).map((item) => item.captureKind)).toEqual(["voice"]);
 });
+
+test("服务器一直不回应确认：三个按钮先不能点，超时以后恢复，页面没有离开", async ({ page }) => {
+  await prepare(page, {
+    upload: false,
+    extra: async (route, _method, p) => {
+      if (p === `/leads/${LEAD}`) return json(route, leadDetail({ draft: DRAFT }));
+      // 收下请求，永远不回。
+      if (p.endsWith("/confirm") || p === "/sync/receipts") return undefined;
+      return false;
+    },
+  });
+  await page.goto(`/leads/${LEAD}`);
+  await button(page, "确认客户资料").click();
+  for (const name of ["录音", "打字"]) await expect(button(page, name)).toBeDisabled();
+  await button(page, "录音").scrollIntoViewIfNeeded();
+  await shoot(page, "04-confirming-disabled");
+  // 确认请求最多等 8 秒，再按编号查询最多 8 秒。
+  await expect(button(page, "打字")).toBeEnabled({ timeout: 20_000 });
+  await expect(button(page, "重新核对")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/leads/${LEAD}$`));
+});
+
+for (const order of [
+  ["确认客户资料", "打字"],
+  ["打字", "确认客户资料"],
+])
+  for (const gap of [0, 50])
+    test(`先点“${order[0]}”，${gap ? `${gap} 毫秒后` : "同一瞬间"}点“${order[1]}”：只有先点的生效`, async ({
+      page,
+    }) => {
+      let confirms = 0;
+      await prepare(page, {
+        upload: false,
+        extra: async (route, _method, p) => {
+          if (p === `/leads/${LEAD}`) return json(route, leadDetail({ draft: DRAFT }));
+          if (!p.endsWith("/confirm")) return false;
+          confirms += 1;
+          await new Promise((done) => setTimeout(done, 500));
+          return json(route, leadDetail({ confirmed_data: FIELDS, version: 1 }));
+        },
+      });
+      await page.goto(`/leads/${LEAD}`);
+      await expect(button(page, "打字")).toBeEnabled();
+      await page.evaluate(
+        async ({ names, ms }) => {
+          // 先都找好：第二次点的是点按开始时手指下面的那个按钮。
+          const [first, second] = names.map((name) =>
+            [...document.querySelectorAll("button")].find((el) => el.textContent === name)!,
+          );
+          first.click();
+          if (ms) await new Promise((done) => setTimeout(done, ms));
+          second.click();
+        },
+        { names: order, ms: gap },
+      );
+      if (order[0] === "打字") {
+        await box(page).fill(TEXT);
+        await page.waitForTimeout(1_500);
+        expect(confirms).toBe(0);
+        await expect(box(page)).toHaveValue(TEXT);
+      } else {
+        await expect(page).toHaveURL(/\/inbox$/);
+        await expect(typing(page)).toHaveCount(0);
+        expect(confirms).toBe(1);
+      }
+    });

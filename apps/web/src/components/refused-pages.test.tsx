@@ -55,7 +55,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("./leads/lead-append", () => ({
   LeadAppend: () => null,
   LeadAppendLayer: () => null,
-  useLeadAppend: () => ({}),
+  useLeadAppend: () => ({ isOpen: () => false }),
 }));
 const api = vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>();
 vi.mock("@/lib/api-client", async (original) => ({

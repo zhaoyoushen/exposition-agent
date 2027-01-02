@@ -51,10 +51,10 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/leads/lead-1",
   useSearchParams: () => new URLSearchParams(),
 }));
-const api = vi.fn<(path: string) => Promise<unknown>>();
+const api = vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>();
 vi.mock("@/lib/api-client", async (original) => ({
   ...(await original<typeof import("@/lib/api-client")>()),
-  apiRequest: (path: string) => api(path),
+  apiRequest: (path: string, init?: RequestInit) => api(path, init),
 }));
 const { LeadDetail } = await import("./lead-detail");
 
@@ -296,4 +296,175 @@ it("同事删了这位客户（读取 404）：打字屏留着，还能存进手
   await pass(0);
   expect(saveTyped.mock.calls[0][0]).toBe(TEXT);
   expect(screen.getByText(SAVED)).toBeTruthy();
+});
+
+/**
+ * 确认成功会离开这一页，开着的打字屏、录音屏会一起关掉：确认期间三个按钮都不能点；反过来，它们开着时
+ * 不开始确认（架构师，PR #99 评审第 1 条；QA 的“几乎同时点”）。
+ */
+describe("正在确认时不让补充", () => {
+  const REVIEW = lead("processing", { draft: draft("d-1") });
+  const ENTRIES = ["录音", "打字", "拍名片"];
+  const TIMEOUT = () => new ApiError("连接超时，请重试。", 0, undefined, "TIMEOUT");
+  let current: object;
+  let answer: { ok: (value?: unknown) => Promise<void>; fail: (error: Error) => Promise<void> };
+  let receipts: () => Promise<unknown>;
+  const confirms = () => api.mock.calls.filter(([path]) => path.endsWith("/confirm")).length;
+  const disabled = () =>
+    ENTRIES.map((name) => screen.getByRole<HTMLButtonElement>("button", { name }).disabled);
+  const ALL = [true, true, true];
+  const NONE = [false, false, false];
+
+  beforeEach(async () => {
+    current = REVIEW;
+    receipts = async () => ({ accepted: [] });
+    router.push.mockReset();
+    api.mockReset().mockImplementation((path) => {
+      if (path === "/sync/receipts") return receipts();
+      if (!path.endsWith("/confirm")) return Promise.resolve(current);
+      return new Promise((resolve, reject) => {
+        answer = {
+          ok: (value = {}) => act(async () => resolve(value)),
+          fail: (error) => act(async () => reject(error)),
+        };
+      });
+    });
+    render(<LeadDetail leadId="lead-1" />);
+    await pass(50);
+    expect(disabled()).toEqual(NONE);
+  });
+
+  it("没回来时都不能点，说明文字不变；成功以后页面还在，也不放开", async () => {
+    tap("确认客户资料");
+    expect(disabled()).toEqual(ALL);
+    tap("打字"); // 紧接着点：打不开
+    expect(screen.queryByLabelText("记录内容")).toBeNull();
+    expect(screen.getByText("存到手机后自动上传，补充给这位客户，不用等。")).toBeTruthy();
+    expect(screen.queryByText(/请先保存正在编辑的草稿/)).toBeNull();
+    await answer.ok();
+    await pass(1_000);
+    expect(router.push).toHaveBeenCalledWith("/inbox");
+    expect(disabled()).toEqual(ALL);
+  });
+
+  it("被拒绝：恢复可点", async () => {
+    tap("确认客户资料");
+    await answer.fail(new ApiError("不能确认。", 403, undefined, "FORBIDDEN"));
+    expect(disabled()).toEqual(NONE);
+  });
+
+  it("超时，查询说没有处理：恢复可点", async () => {
+    tap("确认客户资料");
+    await answer.fail(TIMEOUT());
+    await pass(0);
+    expect(disabled()).toEqual(NONE);
+  });
+
+  it("超时，查询也超时：恢复可点；“重新核对”期间又不能点，查到成功就不放开", async () => {
+    receipts = () => Promise.reject(TIMEOUT());
+    tap("确认客户资料");
+    await answer.fail(TIMEOUT());
+    await pass(0);
+    expect(disabled()).toEqual(NONE);
+    let found!: (value: unknown) => void;
+    receipts = () => new Promise((resolve) => (found = resolve));
+    tap("重新核对");
+    expect(disabled()).toEqual(ALL);
+    const body = api.mock.calls.findLast(([path]) => path === "/sync/receipts")![1]!.body as string;
+    await act(async () => found({ accepted: JSON.parse(body).client_ids }));
+    expect(router.push).toHaveBeenCalledWith("/inbox");
+    expect(disabled()).toEqual(ALL);
+  });
+
+  it.each([
+    ["已经确认", lead("processing", confirmed)],
+    ["换成新的一份草稿", lead("processing", { draft: draft("d-2") })],
+  ])("途中轮询先读到%s、核对页换掉：那次请求结束才放开", async (_name, after) => {
+    tap("确认客户资料");
+    const old = h1();
+    current = after;
+    await pass(4_100);
+    expect(old.isConnected).toBe(false);
+    expect(disabled()).toEqual(ALL);
+    await answer.fail(new ApiError("不能确认。", 403, undefined, "FORBIDDEN"));
+    expect(disabled()).toEqual(NONE);
+  });
+
+  it("途中核对页换掉，那次确认成功了：照样跳转，不放开", async () => {
+    tap("确认客户资料");
+    current = lead("processing", confirmed);
+    await pass(4_100);
+    await answer.ok();
+    expect(router.push).toHaveBeenCalledWith("/inbox");
+    expect(disabled()).toEqual(ALL);
+  });
+
+  it("换成新的一份以后又确认一次：先结束的那次不会提前放开", async () => {
+    tap("确认客户资料");
+    const first = answer;
+    current = lead("processing", { draft: draft("d-2") });
+    await pass(4_100);
+    tap("确认客户资料");
+    expect(confirms()).toBe(2);
+    await first.fail(new ApiError("不能确认。", 403, undefined, "FORBIDDEN"));
+    expect(disabled()).toEqual(ALL);
+    await answer.fail(new ApiError("不能确认。", 403, undefined, "FORBIDDEN"));
+    expect(disabled()).toEqual(NONE);
+  });
+
+  /** 两次点按落在同一次重新渲染之前：第二次点的时候按钮还没禁用。 */
+  const together = (...names: string[]) => {
+    const buttons = names.map((name) => screen.getByRole("button", { name }));
+    return act(async () => buttons.forEach((button) => button.click()));
+  };
+  const opened = () =>
+    screen.queryByLabelText("记录内容") ?? document.querySelector("dialog[open]");
+
+  describe.each(ENTRIES)("同一瞬间点“%s”和确认", (name) => {
+    it("先点它：不发确认请求；关掉以后能确认", async () => {
+      await together(name, "确认客户资料");
+      await idle();
+      expect(confirms()).toBe(0);
+      expect(opened()).not.toBeNull();
+      if (name === "打字") tap("关闭");
+      else if (name === "录音") tap("先不录");
+      else fireEvent(screen.getByTestId("card-camera"), new Event("cancel"));
+      await pass(0);
+      expect(opened()).toBeNull();
+      tap("确认客户资料");
+      expect(confirms()).toBe(1);
+    });
+
+    it("先点确认：打不开", async () => {
+      await together("确认客户资料", name);
+      await idle();
+      expect(confirms()).toBe(1);
+      expect(opened()).toBeNull();
+    });
+
+    it("先点“重新核对”：打不开", async () => {
+      receipts = () => Promise.reject(TIMEOUT());
+      tap("确认客户资料");
+      await answer.fail(TIMEOUT());
+      await pass(0);
+      const queries = () => api.mock.calls.filter(([path]) => path === "/sync/receipts").length;
+      receipts = () => new Promise(() => undefined);
+      await together("重新核对", name);
+      await idle();
+      expect(queries()).toBe(2);
+      expect(opened()).toBeNull();
+    });
+
+    it("先点它再点“重新核对”：不查", async () => {
+      receipts = () => Promise.reject(TIMEOUT());
+      tap("确认客户资料");
+      await answer.fail(TIMEOUT());
+      await pass(0);
+      const before = api.mock.calls.filter(([path]) => path === "/sync/receipts").length;
+      await together(name, "重新核对");
+      await idle();
+      expect(api.mock.calls.filter(([path]) => path === "/sync/receipts").length).toBe(before);
+      expect(opened()).not.toBeNull();
+    });
+  });
 });

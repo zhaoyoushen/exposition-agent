@@ -84,6 +84,12 @@ export type DraftReviewProps = {
   /** “核对整理结果”标题：载入新结果后焦点落在这里（PR #41）。 */
   reviewHeadingRef: RefObject<HTMLHeadingElement | null>;
   onDirtyChange: (dirty: boolean) => void;
+  /**
+   * 确认（或“重新核对”）开始前报 `true`，结束时报 `false`；成功时不报 `false`，因为接着就要离开这一页。
+   * 报 `true` 时返回 false：“补充一条”正开着，这次不能开始，成功后的跳转会把它关掉。
+   * 由请求自己调用，不跟着这个组件的挂载走：途中轮询可能先把核对页换掉，那次确认回来照样会跳转。
+   */
+  onConfirming: (confirming: boolean) => boolean;
   /** 放弃我的修改，载入新结果（PR #41）。 */
   onLoadNewer: () => void;
   /** 重新读取客户（409、拆分失败后）。 */
@@ -140,6 +146,7 @@ export function DraftReview({
   records,
   reviewHeadingRef,
   onDirtyChange,
+  onConfirming,
   onLoadNewer,
   refresh,
   onHold,
@@ -372,9 +379,11 @@ export function DraftReview({
       focusMultiBlock();
       return;
     }
+    if (mode === "confirm" && !onConfirming(true)) return;
     setProblem(null);
     setStale(null);
     setPending({ mode, checking: false });
+    let confirmed = false;
     try {
       const outcome = await submitReview({
         mode,
@@ -386,27 +395,32 @@ export function DraftReview({
         // 第一个请求没有明确结果、开始按编号查询：按钮换成“正在确认…”。
         onChecking: (step) => setPending({ mode: step, checking: true }),
       });
+      confirmed = outcome.kind === "confirmed";
       apply(outcome);
     } finally {
       setPending(null);
+      if (mode === "confirm" && !confirmed) onConfirming(false);
     }
   }
 
   async function recheck(step: ReviewStep) {
     if (refused) return;
+    if (step === "confirm" && !onConfirming(true)) return;
     setPending({ mode: step, checking: true });
+    let confirmed = false;
     try {
-      apply(
-        await recheckReview({
-          step,
-          draft,
-          api: reviewApi(lead.id),
-          submissions: submissions.current,
-          saved: saved.current,
-        }),
-      );
+      const outcome = await recheckReview({
+        step,
+        draft,
+        api: reviewApi(lead.id),
+        submissions: submissions.current,
+        saved: saved.current,
+      });
+      confirmed = outcome.kind === "confirmed";
+      apply(outcome);
     } finally {
       setPending(null);
+      if (step === "confirm" && !confirmed) onConfirming(false);
     }
   }
 

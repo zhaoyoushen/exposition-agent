@@ -51,6 +51,8 @@ export type LeadAppendState = {
   micError: boolean;
   /** 这位客户在这台手机上还没传完的内容。 */
   mine: LocalItem[];
+  /** 现在有没有开着（打字、录音、拍名片）。点的那一刻就准，不等重新渲染。 */
+  isOpen: () => boolean;
   startVoice: () => void;
   startText: () => void;
   openCard: () => void;
@@ -66,9 +68,12 @@ export type LeadAppendState = {
  */
 export function useLeadAppend({
   leadId,
+  mayOpen = () => true,
   onUploaded,
 }: {
   leadId: string;
+  /** 打开之前问一次：正在确认时返回 false，什么都不打开。 */
+  mayOpen?: () => boolean;
   onUploaded: () => void;
 }): LeadAppendState {
   const queue = useDeviceQueue();
@@ -76,6 +81,7 @@ export function useLeadAppend({
   const [toast, setToast] = useState<LeadAppendState["toast"]>(null);
   const [micError, setMicError] = useState(false);
   const [cardOpen, setCardOpen] = useState(false);
+  const open = useRef({ capture: false, card: false });
   const hideToast = () => setToast(null);
   const mine = queue.items.filter(
     (item) => item.target.kind === "lead" && item.target.leadId === leadId,
@@ -94,7 +100,21 @@ export function useLeadAppend({
     setToast({ text });
   }
 
+  function start(next: CaptureMode) {
+    if (!mayOpen()) return;
+    open.current.capture = true;
+    if (next === "voice") hideToast();
+    setMode(next);
+  }
+
+  function setCard(next: boolean) {
+    if (next && !mayOpen()) return;
+    open.current.card = next;
+    setCardOpen(next);
+  }
+
   function done(result: CaptureDone) {
+    open.current.capture = false;
     setMode(null);
     if (result.kind === "mic_error") {
       setMicError(true);
@@ -117,15 +137,13 @@ export function useLeadAppend({
     toast,
     micError,
     mine,
-    startVoice: () => {
-      hideToast();
-      setMode("voice");
-    },
-    startText: () => setMode("text"),
-    openCard: () => setCardOpen(true),
-    closeCard: () => setCardOpen(false),
+    isOpen: () => open.current.capture || open.current.card,
+    startVoice: () => start("voice"),
+    startText: () => start("text"),
+    openCard: () => setCard(true),
+    closeCard: () => setCard(false),
     cardSaved: () => {
-      setCardOpen(false);
+      setCard(false);
       showSaved(CARD_SAVED_FOR_LEAD_TEXT);
     },
     done,
@@ -137,10 +155,13 @@ export function useLeadAppend({
 export function LeadAppend({
   append,
   blocked,
+  leaving = false,
 }: {
   append: LeadAppendState;
   /** 草稿有没保存的修改时先不让补充（和原来的“保存补充”一致）。 */
   blocked: boolean;
+  /** 正在确认，成功就离开这一页：三个按钮都不能点，说明文字不变。 */
+  leaving?: boolean;
 }) {
   const { me } = useShell();
   const queue = useDeviceQueue();
@@ -152,16 +173,16 @@ export function LeadAppend({
     <div className="mt-4 grid gap-2">
       <p className="m-0 text-body font-semibold text-ink">补充一条</p>
       <div className={cardFlow ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2"}>
-        <Button variant="secondary" disabled={blocked} onClick={append.startVoice}>
+        <Button variant="secondary" disabled={blocked || leaving} onClick={append.startVoice}>
           录音
         </Button>
-        <Button variant="secondary" disabled={blocked} onClick={append.startText}>
+        <Button variant="secondary" disabled={blocked || leaving} onClick={append.startText}>
           打字
         </Button>
         {cardFlow ? (
           <Button
             variant="secondary"
-            disabled={blocked}
+            disabled={blocked || leaving}
             onClick={append.openCard}
             className="px-2 whitespace-nowrap"
           >

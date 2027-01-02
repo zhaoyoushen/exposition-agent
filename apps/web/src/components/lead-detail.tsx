@@ -379,10 +379,24 @@ function Editor({ leadId }: { leadId: string }) {
   }
 
   // 状态放在这里，不放在 `records` 里：页面换成新的整理结果时，正在打的字、录的音不能跟着卸载。
+  // 确认成功会离开这一页，开着的打字屏、录音屏会一起关掉，所以确认和“补充一条”同一时刻只能有一个。
+  // 点的那一刻就要知道：两次点按可能都发生在重新渲染之前，那时按钮还没禁用，只看 state 两个都会开始，
+  // 所以判断用 ref，state 只管按钮的样子。
+  // 用计数不用布尔：核对页被换掉以后还能再点一次确认，先结束的那次不能把另一次的也放开。
+  const confirmsRef = useRef(0);
+  const [confirms, setConfirms] = useState(0);
   const append = useLeadAppend({
     leadId,
+    mayOpen: () => confirmsRef.current === 0,
     onUploaded: () => void refresh().catch(() => undefined),
   });
+
+  function onConfirming(confirming: boolean): boolean {
+    if (confirming && append.isOpen()) return false;
+    confirmsRef.current += confirming ? 1 : -1;
+    setConfirms(confirmsRef.current);
+    return true;
+  }
 
   const edited = !!lead?.draft && (lead.draft.revision > 1 || draftDirty);
   const timezone = lead ? leadTimezone(lead, current) : undefined;
@@ -408,7 +422,7 @@ function Editor({ leadId }: { leadId: string }) {
         <h2 ref={sourceHeading} tabIndex={-1} className="focus:outline-none">
           交流原文
         </h2>
-        <LeadAppend append={append} blocked={busy || draftDirty} />
+        <LeadAppend append={append} blocked={busy || draftDirty} leaving={confirms > 0} />
         {lead.messages.length ? (
           <>
             {lead.older_messages_before && (
@@ -525,6 +539,7 @@ function Editor({ leadId }: { leadId: string }) {
         records={records}
         reviewHeadingRef={reviewHeading}
         onDirtyChange={onDirtyChange}
+        onConfirming={onConfirming}
         onLoadNewer={loadNewer}
         refresh={refresh}
         onHold={holdForm}
