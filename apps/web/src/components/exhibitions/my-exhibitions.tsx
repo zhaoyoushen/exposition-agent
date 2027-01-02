@@ -8,6 +8,7 @@ import { exhibitionListSubtitle, type Exhibition } from "@/lib/exhibition-contex
 import { FAILURE_TEXT, failureReason } from "@/lib/team-api";
 import { ShellGate } from "../shell/shell-gate";
 import { useShell } from "../shell/shell-provider";
+import { useStillHere } from "../shell/use-still-here";
 import { Button, buttonClassName } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { EmptyState } from "../ui/empty-state";
@@ -22,6 +23,7 @@ import { StatusChip } from "../ui/status-chip";
  */
 export function MyExhibitions() {
   const router = useRouter();
+  const stillHere = useStillHere();
   const { exhibitions, current, switchExhibition } = useShell();
   const [more, setMore] = useState<Exhibition[]>([]);
   const [nextOffset, setNextOffset] = useState<number | null>(
@@ -33,7 +35,8 @@ export function MyExhibitions() {
   const rows = [...exhibitions, ...more.filter((row) => !exhibitions.some((x) => x.id === row.id))];
 
   async function open(id: string) {
-    if (await switchExhibition(id)) router.push("/leads");
+    // 切换照样生效；等结果时用户已经去了别的页面就不再跳转（EA-DEVICE-07）。
+    if ((await switchExhibition(id)) && stillHere()) router.push("/leads");
   }
 
   async function loadMore() {

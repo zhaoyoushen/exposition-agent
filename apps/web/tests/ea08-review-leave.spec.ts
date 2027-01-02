@@ -31,6 +31,11 @@ async function openFromInbox(
 ) {
   const { submits = [], receipts = [] } = plan;
   const state = { list: [FIRST, SECOND], reads: 0 };
+  let sent: string[] = [];
+  /** 服务器处理了最近一次提交的记录：它们不再待处理（提交成功，或查回执得知已处理）。 */
+  const processed = () => {
+    state.list = state.list.filter((id) => !sent.includes(id));
+  };
   await stub(page, async (route, method, p) => {
     if (p === "/me/pending") {
       state.reads += 1;
@@ -55,14 +60,15 @@ async function openFromInbox(
       });
     }
     if (p === "/me/pending/review" && method === "POST") {
+      const { records } = route.request().postDataJSON() as { records: { message_id: string }[] };
+      sent = records.map((item) => item.message_id);
       let next = submits.shift() ?? 202;
       if (typeof next !== "number") {
         await next;
         next = 202;
       }
       if (next !== 202) return apiError(route, next, "UNAVAILABLE", "x");
-      const { records } = route.request().postDataJSON() as { records: { message_id: string }[] };
-      state.list = state.list.filter((id) => !records.some((item) => item.message_id === id));
+      processed();
       return json(route, { records: [] }, 202);
     }
     if (p === "/sync/receipts") {
@@ -73,6 +79,7 @@ async function openFromInbox(
       }
       if (next === "fail") return apiError(route, 503, "UNAVAILABLE", "x");
       const { client_ids } = route.request().postDataJSON() as { client_ids: string[] };
+      if (next === "done") processed();
       return json(route, { accepted: next === "done" ? client_ids : [] });
     }
     return false;
