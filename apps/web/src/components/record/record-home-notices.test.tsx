@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setFlashNotice, takeFlashNotice } from "@/lib/flash-notice";
 import { customerOpen } from "@/lib/local-queue/unsaved-capture";
-import type { CaptureDone, CaptureMode } from "./capture-flow";
+import { NOT_RECORDED_NOTICE, type CaptureDone, type CaptureMode } from "./capture-flow";
 import type { SavedCard } from "./card-capture";
 
 /*
@@ -246,6 +247,27 @@ describe("没录到、没能开始录", () => {
     await save();
     expect(notice(EMPTY)).toBeNull();
     expect(notice(SAVED)).not.toBeNull();
+  });
+
+  it("又录了一条但被打断：换成“录音被打断”", async () => {
+    await fail("not_started");
+    await save(true);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(notice(CUT)).not.toBeNull();
+  });
+
+  it("拍了名片：只去掉它，外壳里等着的那一条也清掉", async () => {
+    await fail();
+    setFlashNotice({ key: NOT_RECORDED_NOTICE, text: EMPTY });
+    await openCard();
+    expect(screen.queryAllByRole("status")).toHaveLength(0);
+    expect(takeFlashNotice()).toBeNull();
+  });
+
+  it("打了字但没存成（或没存就关了）：还在", async () => {
+    await fail();
+    await act(async () => done({ kind: "cancelled" }));
+    expect(notice(EMPTY)).not.toBeNull();
   });
 });
 

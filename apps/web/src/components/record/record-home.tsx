@@ -87,13 +87,20 @@ function useHomeNotices() {
     return () => window.clearTimeout(timer);
   }, [saved]);
 
-  const onSaved = useCallback((cut: string | null) => {
-    // 又存下了一条：“没有存下”不能盖住“已存到手机”，离开录音屏以后才出的那一条也一样。
+  // 用户又存下了一条（录音、打字、名片）：“没有存下”换成这一次的提示，离开录音屏以后才出的那一条也清掉
+  // （Designer 2027-01-02）。没存成、后台上传成功都不算，不调用这里。
+  const clearNotRecorded = useCallback(() => {
     setNotRecorded(null);
     clearFlashNotice(NOT_RECORDED_NOTICE);
-    if (cut) setInterrupted(cut);
-    else setSaved((count) => count + 1);
   }, []);
+  const onSaved = useCallback(
+    (cut: string | null) => {
+      clearNotRecorded();
+      if (cut) setInterrupted(cut);
+      else setSaved((count) => count + 1);
+    },
+    [clearNotRecorded],
+  );
   const dismissInterrupted = () => {
     setInterrupted(null);
     setNotRecorded(null);
@@ -109,6 +116,7 @@ function useHomeNotices() {
     notRecorded,
     onSaved,
     onNotRecorded: setNotRecorded,
+    clearNotRecorded,
     dismissInterrupted,
   };
 }
@@ -127,6 +135,7 @@ export function RecordHome() {
             exhibition={exhibition}
             onSaved={notices.onSaved}
             onNotRecorded={notices.onNotRecorded}
+            clearNotRecorded={notices.clearNotRecorded}
             dismissInterrupted={notices.dismissInterrupted}
           />
         )}
@@ -199,6 +208,7 @@ function Home({
   exhibition,
   onSaved,
   onNotRecorded,
+  clearNotRecorded,
   dismissInterrupted,
 }: {
   exhibition: Exhibition;
@@ -206,6 +216,8 @@ function Home({
   onSaved: (interrupted: string | null) => void;
   /** 没录到或没能开始录，给要显示的那一句。 */
   onNotRecorded: (text: string) => void;
+  /** 存下了名片：“名片已存到手机”那一屏自己会说，这里只去掉“没录到”。 */
+  clearNotRecorded: () => void;
   dismissInterrupted: () => void;
 }) {
   const { me, offline } = useShell();
@@ -324,6 +336,7 @@ function Home({
         onSaved={(saved) => {
           setCardSheet(false);
           setMicError(null);
+          clearNotRecorded();
           setCard(saved);
         }}
       />
