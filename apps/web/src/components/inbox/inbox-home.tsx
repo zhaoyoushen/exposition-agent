@@ -63,13 +63,47 @@ const CARD_FAILURE = {
   failed: " · 照片还在这台手机上，不用重拍",
 };
 
+/**
+ * 打字屏和名片面板的状态、界面都放在这里，在 `WithCurrentExhibition` 外面（EA-DEVICE-08）：清单按展会用 key
+ * 整块重建，外壳读取中、读不到时也会卸载；放在里面，先前点的切换展会这时才完成，打的字就没了。
+ * 存下的内容跟着原来那一条的展会、目标和组，和现在是哪个展会无关。
+ */
 export function InboxHome() {
+  const { me } = useShell();
+  // 展会名称在打开时记下：换了展会以后不能写成新的那个。
+  const [typing, setTyping] = useState<{ item: LocalItem; exhibitionName: string } | null>(null);
+  const [retaking, setRetaking] = useState<LocalItem | null>(null);
   return (
     <>
       <h1 className="m-0 mb-3 text-title font-bold">待处理</h1>
       <WithCurrentExhibition>
-        {(exhibition) => <Inbox key={exhibition.id} exhibition={exhibition} />}
+        {(exhibition) => (
+          <Inbox
+            key={exhibition.id}
+            exhibition={exhibition}
+            onType={(item) => setTyping({ item, exhibitionName: exhibition.name })}
+            onRetake={setRetaking}
+          />
+        )}
       </WithCurrentExhibition>
+      {/* 一直挂着，只用 open 控制：没存进手机、后来才存成的照片也由它认领。 */}
+      <CardCapture
+        open={retaking !== null}
+        dataFlow={me?.data_flow ?? null}
+        target={retaking?.target ?? { kind: "inbox" }}
+        replace={retaking}
+        typingReplaces
+        onClose={() => setRetaking(null)}
+        onSaved={() => setRetaking(null)}
+      />
+      {typing ? (
+        <ReplaceWithText
+          item={typing.item}
+          userId={me?.user_id ?? ""}
+          exhibitionName={typing.exhibitionName}
+          onClose={() => setTyping(null)}
+        />
+      ) : null}
     </>
   );
 }
@@ -107,15 +141,22 @@ const rowLink = cx(
   focusRing,
 );
 
-function Inbox({ exhibition }: { exhibition: Exhibition }) {
-  const { me } = useShell();
+function Inbox({
+  exhibition,
+  onType,
+  onRetake,
+}: {
+  exhibition: Exhibition;
+  /** 点了“改为打字”。 */
+  onType: (item: LocalItem) => void;
+  /** 点了“重拍”。 */
+  onRetake: (item: LocalItem) => void;
+}) {
   const queue = useDeviceQueue();
   const now = useMinuteClock();
   const [pending, setPending] = useState<Pending | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [typingFor, setTypingFor] = useState<LocalItem | null>(null);
-  const [retaking, setRetaking] = useState<LocalItem | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
 
   useEffect(() => {
@@ -223,7 +264,7 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
                 </div>
                 <div className="flex gap-2">
                   {card && item.transcribeFailure === "no_speech" ? (
-                    <Button onClick={() => setRetaking(item)}>重拍</Button>
+                    <Button onClick={() => onRetake(item)}>重拍</Button>
                   ) : card ? (
                     <Button onClick={() => void queue.retryTranscription(item.id)}>重新识别</Button>
                   ) : (
@@ -234,7 +275,7 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
                       重新转写
                     </Button>
                   )}
-                  <Button variant="ghost" onClick={() => setTypingFor(item)}>
+                  <Button variant="ghost" onClick={() => onType(item)}>
                     改为打字
                   </Button>
                 </div>
@@ -367,24 +408,6 @@ function Inbox({ exhibition }: { exhibition: Exhibition }) {
           <span className="font-semibold">展会笔记（{pending.notes_count}）</span>
           <span aria-hidden="true">›</span>
         </Link>
-      ) : null}
-
-      <CardCapture
-        open={retaking !== null}
-        dataFlow={me?.data_flow ?? null}
-        target={retaking?.target ?? { kind: "inbox" }}
-        replace={retaking}
-        typingReplaces
-        onClose={() => setRetaking(null)}
-        onSaved={() => setRetaking(null)}
-      />
-      {typingFor ? (
-        <ReplaceWithText
-          item={typingFor}
-          userId={me?.user_id ?? ""}
-          exhibitionName={exhibition.name}
-          onClose={() => setTypingFor(null)}
-        />
       ) : null}
     </div>
   );
