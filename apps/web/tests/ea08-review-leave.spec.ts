@@ -31,6 +31,11 @@ async function openFromInbox(
 ) {
   const { submits = [], receipts = [] } = plan;
   const state = { list: [FIRST, SECOND], reads: 0 };
+  let sent: string[] = [];
+  /** 服务器处理了最近一次提交的记录：它们不再待处理（提交成功，或查回执得知已处理）。 */
+  const processed = () => {
+    state.list = state.list.filter((id) => !sent.includes(id));
+  };
   await stub(page, async (route, method, p) => {
     if (p === "/me/pending") {
       state.reads += 1;
@@ -55,13 +60,15 @@ async function openFromInbox(
       });
     }
     if (p === "/me/pending/review" && method === "POST") {
+      const { records } = route.request().postDataJSON() as { records: { message_id: string }[] };
+      sent = records.map((item) => item.message_id);
       let next = submits.shift() ?? 202;
       if (typeof next !== "number") {
         await next;
         next = 202;
       }
       if (next !== 202) return apiError(route, next, "UNAVAILABLE", "x");
-      state.list = state.list.filter((id) => id !== FIRST);
+      processed();
       return json(route, { records: [] }, 202);
     }
     if (p === "/sync/receipts") {
@@ -72,6 +79,7 @@ async function openFromInbox(
       }
       if (next === "fail") return apiError(route, 503, "UNAVAILABLE", "x");
       const { client_ids } = route.request().postDataJSON() as { client_ids: string[] };
+      if (next === "done") processed();
       return json(route, { accepted: next === "done" ? client_ids : [] });
     }
     return false;
@@ -244,7 +252,7 @@ test("改了又改回原值：等守卫退掉后一次后退就离开", async ({
 
 for (const loaded of [false, true])
   for (const how of ["提交", "重新确认"])
-    test(`${how}成功${loaded ? "（下一条已经打开过）" : ""}：到下一条，一秒后还在，不弹面板`, async ({
+    test(`${how}成功${loaded ? "（下一条已经打开过）" : ""}：到下一条，一秒后还在，不弹面板；下一条提交后照样离开`, async ({
       page,
     }) => {
       await openFromInbox(
@@ -275,7 +283,16 @@ for (const loaded of [false, true])
       // 下一条是新的一页：它自己的守卫照常工作。
       await edit(page);
       await page.goBack();
-      await expect(panel(page, NORMAL.title)).toBeVisible();
+      const sheet = panel(page, NORMAL.title);
+      await expect(sheet).toBeVisible();
+      // “用户还在这一页”记的是下一条的地址，不是第一条的：再提交一次也要能自动离开（EA-DEVICE-07）。
+      await settle(page);
+      await sheet.getByRole("button", { name: "留在这里" }).click();
+      await expect(sheet).toBeHidden();
+      await button(page, "文字没问题，开始整理").click();
+      await expect(page).toHaveURL(/\/inbox$/);
+      await page.waitForTimeout(1200);
+      await expect(page).toHaveURL(/\/inbox$/);
     });
 
 for (const how of ["提交", "重新确认"])

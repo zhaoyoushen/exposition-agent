@@ -7,11 +7,12 @@ import { AppPage } from "./app-page";
 import { buttonClassName } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
 import { useShell } from "./shell-provider";
+import { useStillHere } from "./use-still-here";
 
 /**
  * 旧的 /exhibitions/[id] 链接：等外壳读完数据，把该展会设为当前展会（写回服务器），再替换成新地址。
  * 用 replace 而不是 push：返回键不会再回到这个只做跳转的地址。
- * 展会不存在或无权访问时不跳转，说明原因并给出“我的展会”入口。
+ * 展会不存在或无权访问时不跳转，说明原因并给出“我的展会”入口。等结果时用户已经离开也不跳转（EA-DEVICE-07）。
  */
 export function LegacyExhibitionRedirect({
   exhibitionId,
@@ -21,6 +22,7 @@ export function LegacyExhibitionRedirect({
   to: "/leads" | "/record";
 }) {
   const router = useRouter();
+  const stillHere = useStillHere();
   const { status, switchExhibition } = useShell();
   const [failed, setFailed] = useState(false);
   const started = useRef(false);
@@ -29,10 +31,10 @@ export function LegacyExhibitionRedirect({
     if (status !== "ready" || started.current) return;
     started.current = true;
     void switchExhibition(exhibitionId).then((ok) => {
-      if (ok) router.replace(to);
-      else setFailed(true);
+      if (!ok) setFailed(true);
+      else if (stillHere()) router.replace(to);
     });
-  }, [status, exhibitionId, switchExhibition, router, to]);
+  }, [status, exhibitionId, switchExhibition, router, to, stillHere]);
 
   return (
     <AppPage>
