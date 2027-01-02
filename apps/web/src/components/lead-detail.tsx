@@ -26,7 +26,7 @@ import {
   type DeletePhase,
 } from "./leads/delete-record-sheet";
 import { failureCause, isRejection, retryUnclearReason } from "@/lib/request-failure";
-import { setFlashNotice, showFlashNotice } from "@/lib/flash-notice";
+import { setFlashNotice } from "@/lib/flash-notice";
 import { DeleteLeadSheet } from "./leads/delete-lead-sheet";
 import { LeadMoreActions } from "./leads/lead-more-actions";
 import { ProcessingBanner } from "./leads/processing-banner";
@@ -500,12 +500,9 @@ function Editor({ leadId }: { leadId: string }) {
           markLeadDeleted(lead.id);
           const name = leadName(lead);
           onDirtyChange(false);
-          const notice = name ? `已删除 ${name}` : "已删除这位客户";
-          if (!stillHere()) {
-            showFlashNotice(notice);
-            return;
-          }
-          setFlashNotice(notice);
+          // 用户已经自己离开了：不跳转，也不出提示（Designer 2027-01-02）。
+          if (!stillHere()) return;
+          setFlashNotice(name ? `已删除 ${name}` : "已删除这位客户");
           router.replace("/leads");
         }}
       />

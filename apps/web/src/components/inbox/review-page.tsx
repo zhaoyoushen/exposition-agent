@@ -40,7 +40,7 @@ import {
   type RefObject,
 } from "react";
 import { withoutRefresh } from "@/lib/failure-text";
-import { setFlashNotice, showFlashNotice } from "@/lib/flash-notice";
+import { setFlashNotice } from "@/lib/flash-notice";
 import { useKeepPage } from "@/lib/local-queue/unsaved-capture";
 import { formatShortTime } from "@/lib/lead-title";
 import { kindsLabel } from "@/lib/local-queue/labels";
@@ -358,9 +358,8 @@ function ReviewForm({
 
   function done() {
     countsChanged("now");
-    // 没改文字时后退不拦，等结果的时候用户可能已经走了：不跳转。
+    // 没改文字时后退不拦，等结果的时候用户可能已经走了：不跳转，也不出提示（Designer 2027-01-02）。
     if (!stillHere()) {
-      showFlashNotice("已开始整理");
       setOutcome({ kind: "idle" });
       return;
     }

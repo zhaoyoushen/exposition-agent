@@ -61,7 +61,8 @@ async function openFromInbox(
         next = 202;
       }
       if (next !== 202) return apiError(route, next, "UNAVAILABLE", "x");
-      state.list = state.list.filter((id) => id !== FIRST);
+      const { records } = route.request().postDataJSON() as { records: { message_id: string }[] };
+      state.list = state.list.filter((id) => !records.some((item) => item.message_id === id));
       return json(route, { records: [] }, 202);
     }
     if (p === "/sync/receipts") {
@@ -244,7 +245,7 @@ test("改了又改回原值：等守卫退掉后一次后退就离开", async ({
 
 for (const loaded of [false, true])
   for (const how of ["提交", "重新确认"])
-    test(`${how}成功${loaded ? "（下一条已经打开过）" : ""}：到下一条，一秒后还在，不弹面板`, async ({
+    test(`${how}成功${loaded ? "（下一条已经打开过）" : ""}：到下一条，一秒后还在，不弹面板；下一条提交后照样离开`, async ({
       page,
     }) => {
       await openFromInbox(
@@ -275,7 +276,16 @@ for (const loaded of [false, true])
       // 下一条是新的一页：它自己的守卫照常工作。
       await edit(page);
       await page.goBack();
-      await expect(panel(page, NORMAL.title)).toBeVisible();
+      const sheet = panel(page, NORMAL.title);
+      await expect(sheet).toBeVisible();
+      // “用户还在这一页”记的是下一条的地址，不是第一条的：再提交一次也要能自动离开（EA-DEVICE-07）。
+      await settle(page);
+      await sheet.getByRole("button", { name: "留在这里" }).click();
+      await expect(sheet).toBeHidden();
+      await button(page, "文字没问题，开始整理").click();
+      await expect(page).toHaveURL(/\/inbox$/);
+      await page.waitForTimeout(1200);
+      await expect(page).toHaveURL(/\/inbox$/);
     });
 
 for (const how of ["提交", "重新确认"])

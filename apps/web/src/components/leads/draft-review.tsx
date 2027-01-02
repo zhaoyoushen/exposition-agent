@@ -289,10 +289,13 @@ export function DraftReview({
     focusMultiBlock();
   }, [prompt]);
 
-  /** 请求成功后自动离开，提示留给下一页。用户已经自己离开时不跳转，提示在现在那一页上出。 */
+  /**
+   * 请求成功后自动离开，提示留给下一页。用户已经自己离开时不跳转，4 秒的成功提示也不出、不留着：会盖掉
+   * 那一页上的“没录到”，或过后才冒出来（Designer 2027-01-02）。只有要用户接着做事的（`sticky`，拆分成功）照样出。
+   */
   function leaveAfterRequest(href: string, notice: string | FlashNotice) {
     if (!stillHere()) {
-      showFlashNotice(notice);
+      if (typeof notice !== "string" && notice.sticky) showFlashNotice(notice);
       return;
     }
     setFlashNotice(notice);

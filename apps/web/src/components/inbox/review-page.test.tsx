@@ -168,14 +168,19 @@ describe("提交还没回来用户就离开了", () => {
   it("对照：没有离开，照常跳转", async () => {
     await submitThen(() => undefined);
     expect(moved()).toEqual(["/inbox"]);
+    expect(takeFlashNotice()?.text).toBe("已开始整理");
   });
 
   it.each([
     ["页面已经换掉", cleanup],
     ["地址已经变了", () => window.history.replaceState(null, "", "/record")],
-  ])("%s：不跳转，提示照样给", async (_name, leave) => {
+  ])("%s：不跳转，不出提示，数字照样更新", async (_name, leave) => {
+    const heard = vi.fn();
+    const stop = onCountsChanged(heard);
     await submitThen(leave);
+    stop();
     expect(moved()).toEqual([]);
-    expect(takeFlashNotice()?.text).toBe("已开始整理");
+    expect(takeFlashNotice()).toBeNull();
+    expect(heard.mock.calls).toEqual([["now"]]);
   });
 });

@@ -7,7 +7,9 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
-import { takeFlashNotice } from "@/lib/flash-notice";
+import { onCountsChanged } from "@/lib/counts-changed";
+import { showFlashNotice, takeFlashNotice } from "@/lib/flash-notice";
+import { clearDeletedLeads, deletedLeads } from "@/lib/lead-list";
 import { resetDatabaseForTests } from "@/lib/local-queue/db";
 
 const dataFlow = {
@@ -57,6 +59,7 @@ vi.mock("@/lib/api-client", async (original) => ({
   apiRequest: (path: string, init?: RequestInit) => api(path, init),
 }));
 const { LeadDetail } = await import("./lead-detail");
+const { FlashNotice } = await import("./shell/flash-notice");
 
 const stopped = vi.fn();
 /** 一直在录；停止时交出 `tail`，空串就是没录到。 */
@@ -438,13 +441,21 @@ describe("正在确认时不让补充", () => {
     });
     afterEach(() => window.history.replaceState(null, "", "/"));
 
-    it("页面已经换掉：不跳转，提示照样给", async () => {
+    it("页面已经换掉：不跳转；那一页上的“没录到”还在，不出“已确认”，数字马上更新", async () => {
+      const heard = vi.fn();
+      const stop = onCountsChanged(heard);
       const succeed = await start();
       cleanup();
+      render(<FlashNotice />);
+      act(() => showFlashNotice({ key: "not-recorded", text: EMPTY, sticky: true }));
       await succeed();
       await pass(1_000);
+      stop();
       expect(moved()).toEqual([]);
-      expect(takeFlashNotice()?.text).toContain("已确认");
+      expect(screen.getByText(EMPTY)).toBeTruthy();
+      expect(screen.queryByText(/已确认/)).toBeNull();
+      expect(takeFlashNotice()).toBeNull();
+      expect(heard.mock.calls).toEqual([["now"]]);
     });
 
     it("后退了、地址已经变了但页面还没卸载：不跳转", async () => {
@@ -647,6 +658,7 @@ describe("等结果时用户已经离开：不跳转", () => {
   beforeEach(async () => {
     reply = null;
     hold = () => false;
+    clearDeletedLeads();
     router.push.mockReset();
     router.replace.mockReset();
     api.mockReset().mockImplementation((path, init) => {
@@ -663,29 +675,34 @@ describe("等结果时用户已经离开：不跳转", () => {
   });
   afterEach(() => window.history.replaceState(null, "", "/"));
 
-  describe.each(EXITS)("$name", ({ to, notice, start, finish }) => {
-    async function expectNotice() {
-      const text = takeFlashNotice()?.text;
-      if (notice === null) expect(text).toBeUndefined();
-      else expect(text).toContain(notice);
-    }
-
+  describe.each(EXITS)("$name", ({ name, to, notice, start, finish }) => {
     it("对照：还在这一页，照常跳转", async () => {
       await start();
       expect(reply).not.toBeNull();
       await act(async () => finish());
       await pass(1_000);
       expect(moved()).toEqual([to]);
-      await expectNotice();
+      const text = takeFlashNotice()?.text;
+      if (notice === null) expect(text).toBeUndefined();
+      else expect(text).toContain(notice);
     });
 
-    it("页面已经换掉", async () => {
+    it("页面已经换掉：只有拆分成功照样出提示", async () => {
       await start();
       cleanup();
+      const heard = vi.fn();
+      const stop = onCountsChanged(heard);
       await act(async () => finish());
       await pass(1_000);
+      stop();
+      if (name === "删除客户") {
+        // 提示不出，但首页数字马上更新，列表里也去掉这一位。
+        expect(heard.mock.calls).toEqual([["now"]]);
+        expect(deletedLeads().has("lead-1")).toBe(true);
+      }
       expect(moved()).toEqual([]);
-      await expectNotice();
+      if (name === "拆分成功") expect(takeFlashNotice()?.text).toContain(notice);
+      else expect(takeFlashNotice()).toBeNull();
     });
 
     it("地址已经变了", async () => {
