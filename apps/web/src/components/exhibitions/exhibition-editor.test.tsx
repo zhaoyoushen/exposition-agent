@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -234,5 +234,42 @@ describe("展会设置：确认存下了才交给外壳", () => {
     await userEvent.click(again);
     expect(await screen.findByText("展会设置已保存。")).toBeTruthy();
     expect(shell.upsertExhibition.mock.calls).toEqual([[EXTENDED]]);
+  });
+});
+
+describe("新建展会：等结果时用户已经离开（EA-DEVICE-07）", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  /** 提交后停在等服务器；返回“服务器建好了”。 */
+  async function startCreate() {
+    let created!: () => void;
+    on(
+      "POST /exhibitions",
+      (call) => new Promise((ok) => (created = () => ok({ ...call.body, id: "new-1" }))),
+    );
+    render(<NewExhibition />);
+    await fillValid();
+    await userEvent.click(screen.getByRole("button", { name: "创建展会" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    return () => act(async () => created());
+  }
+
+  it("对照：还在这一页，照常去“记录”", async () => {
+    await (
+      await startCreate()
+    )();
+    expect(router.push.mock.calls).toEqual([["/record"]]);
+  });
+
+  it.each([
+    ["页面已经换掉", cleanup],
+    ["地址已经变了", () => window.history.replaceState(null, "", "/leads")],
+  ])("%s：不跳转；展会照样进清单、设为当前展会", async (_name, leave) => {
+    const succeed = await startCreate();
+    leave();
+    await succeed();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(shell.upsertExhibition).toHaveBeenCalledWith(expect.objectContaining({ id: "new-1" }));
+    expect(shell.switchExhibition).toHaveBeenCalledWith("new-1");
   });
 });

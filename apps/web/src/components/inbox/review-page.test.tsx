@@ -1,8 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import { onCountsChanged } from "@/lib/counts-changed";
+import { takeFlashNotice } from "@/lib/flash-notice";
 
 /*
  * 核对文字页：提交 503，按编号查回执又读不懂（例如代理换成了别的页面）。
@@ -13,7 +14,7 @@ const push = vi.fn();
 const replace = vi.fn();
 const router = { push, replace };
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
-const shell = { current: { id: "fair-1" }, me: { user_id: "user-1" } };
+const shell = { status: "ready", current: { id: "fair-1" }, me: { user_id: "user-1" } };
 vi.mock("../shell/shell-provider", () => ({ useShell: () => shell }));
 const api = vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>();
 vi.mock("@/lib/api-client", async (original) => ({
@@ -139,5 +140,47 @@ describe("提交 503，回执也读不懂", () => {
     );
     await expectRetryOffered();
     expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+/** 没改文字时后退不拦：等结果的时候用户可能已经在别的页面打字，再跳转会把那边关掉（EA-DEVICE-07）。 */
+describe("提交还没回来用户就离开了", () => {
+  async function submitThen(leave: () => void) {
+    let succeed!: (value: unknown) => void;
+    answer([], []);
+    const fallback = api.getMockImplementation()!;
+    api.mockImplementation((path, init) =>
+      path === "/me/pending/review"
+        ? new Promise((resolve) => (succeed = resolve))
+        : fallback(path, init),
+    );
+    const user = userEvent.setup();
+    render(<ReviewPage messageId="record-1" fromNotes={false} />);
+    await user.click(await screen.findByRole("button", { name: "文字没问题，开始整理" }));
+    await vi.waitFor(() => expect(succeed).toBeTypeOf("function"));
+    leave();
+    await act(async () => succeed({ records: [] }));
+  }
+  const moved = () => [...push.mock.calls, ...replace.mock.calls].flat();
+  beforeEach(() => void takeFlashNotice());
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it("对照：没有离开，照常跳转", async () => {
+    await submitThen(() => undefined);
+    expect(moved()).toEqual(["/inbox"]);
+    expect(takeFlashNotice()?.text).toBe("已开始整理");
+  });
+
+  it.each([
+    ["页面已经换掉", cleanup],
+    ["地址已经变了", () => window.history.replaceState(null, "", "/record")],
+  ])("%s：不跳转，不出提示，数字照样更新", async (_name, leave) => {
+    const heard = vi.fn();
+    const stop = onCountsChanged(heard);
+    await submitThen(leave);
+    stop();
+    expect(moved()).toEqual([]);
+    expect(takeFlashNotice()).toBeNull();
+    expect(heard.mock.calls).toEqual([["now"]]);
   });
 });

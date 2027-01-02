@@ -16,7 +16,24 @@ vi.mock("../record/capture-flow", async (original) => ({
     return null;
   },
 }));
-const { LeadAppend } = await import("./lead-append");
+const { LeadAppend, LeadAppendLayer, useLeadAppend } = await import("./lead-append");
+
+/** 和客户页一样：状态在外面，按钮和采集界面各是一块。 */
+function Harness() {
+  const append = useLeadAppend({ leadId: "lead-1", onUploaded: () => undefined });
+  return (
+    <>
+      <LeadAppend append={append} blocked={false} />
+      <LeadAppendLayer
+        append={append}
+        leadId="lead-1"
+        conversationId="c-1"
+        leadName="Casa Brisa"
+        exhibitionName="春季家居展"
+      />
+    </>
+  );
+}
 
 const EMPTY = "刚才那段没录到，没有存下。请再录一次，或打字记录。";
 const SAVED = "已存到手机，联网后自动补充给这位客户。";
@@ -27,16 +44,7 @@ const tap = (name: string) => fireEvent.click(screen.getByRole("button", { name 
 
 beforeEach(() => {
   vi.useFakeTimers();
-  render(
-    <LeadAppend
-      leadId="lead-1"
-      conversationId="c-1"
-      leadName="Casa Brisa"
-      exhibitionName="春季家居展"
-      blocked={false}
-      onUploaded={() => undefined}
-    />,
-  );
+  render(<Harness />);
 });
 afterEach(() => {
   cleanup();
