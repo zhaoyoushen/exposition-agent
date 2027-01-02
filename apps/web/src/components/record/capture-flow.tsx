@@ -30,7 +30,8 @@ import { useDeviceQueue } from "../device/device-queue";
 import { Button } from "../ui/button";
 import { cx, focusRing } from "../ui/cx";
 import { Sheet } from "../ui/sheet";
-import { useBackAttempt } from "../ui/use-stay-on-back";
+import { stayOnBack, useBackAttempt } from "../ui/use-stay-on-back";
+import { guardBack } from "./guard-back";
 import {
   useRecorder,
   type MicError,
@@ -445,6 +446,8 @@ export function TypingScreen({
       typed: latest.current,
       replaces: replaces ?? null,
     });
+    // 外壳先接着留住后退，这一屏再放开（`onDone` 以后卸载时）：中间不能断，见 `guardBack`。
+    guardBack();
     onDone({ kind: "cancelled" });
     return true;
   }
@@ -455,7 +458,32 @@ export function TypingScreen({
     if (everFailed.current) held?.keep(value);
   }
 
-  const leave = () => (held ? held.leave() : onDone({ kind: "cancelled" }));
+  // 打开期间留住后退（EA-DEVICE-06）：字只在这个组件里，页面一走就没了。外壳里的打字屏由 `guardBack` 留住。
+  const letGo = useRef<() => void>(() => undefined);
+  const ownsBack = !held;
+  useEffect(() => {
+    if (!ownsBack) return;
+    // 晚一步再放那条历史记录：开发模式（StrictMode）会挂载、卸载、再挂载，马上放的话，退掉第一条的那次后退
+    // 晚到，会被当成用户按了后退，刚打开就关掉。
+    const timer = window.setTimeout(() => {
+      letGo.current = stayOnBack();
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      // 同步放开：外壳去登录页之前靠 `stayLeaving()` 知道还有一次后退没到。
+      letGo.current();
+    };
+  }, [ownsBack]);
+
+  function leave() {
+    if (held) {
+      held.leave();
+      return;
+    }
+    // 先放开再关：没有字时后退已经退掉了多放的那条，等卸载才放开的话又会前进回去，历史里多出一条。
+    letGo.current();
+    onDone({ kind: "cancelled" });
+  }
   /** 写了字再关会丢掉这段文字，先问一句；没写字直接关（Designer PR #49 复核第 5 处）。 */
   function close() {
     // 文字正在写进手机：等它有结果，不然放弃以后又存下了，或没存成又冒出来。
@@ -463,8 +491,20 @@ export function TypingScreen({
     if (text.trim()) setConfirmClose(true);
     else leave();
   }
-  // 没存成以后，后退和 ✕ 走同一条路，不能按了没反应（Designer 2026-12-26）。
-  useBackAttempt(held ? close : undefined);
+  // 后退和 ✕ 走同一条路：有字先问，没字直接关（Designer 2026-12-26、2027-01-02）。
+  useBackAttempt(() => {
+    // 外壳里正盖着没存进手机的内容：后退归它管，下面这一屏不动，不然会被关掉，或叠出两个面板。
+    if (!held && getUnsaved().length) return;
+    close();
+  });
+
+  // “继续写”以后光标回到原来的位置接着打；没存成的那一屏照旧不弹键盘，免得盖住失败那一行。
+  const box = useRef<HTMLTextAreaElement>(null);
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    if (wasAsking.current && !confirmClose && !held) box.current?.focus();
+    wasAsking.current = confirmClose;
+  }, [confirmClose, held]);
 
   return (
     <div
@@ -499,6 +539,7 @@ export function TypingScreen({
         记录内容
       </label>
       <textarea
+        ref={box}
         id="typing-text"
         autoFocus={!startedFailed}
         value={text}
